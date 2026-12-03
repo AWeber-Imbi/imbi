@@ -6578,6 +6578,7 @@ async def draft_release_notes(
         fallback=fallback,
         system=_release_notes_system(org_slug),
         cache_system_prompt=True,
+        subject=auth.principal_name,
     )
     notes = completion.data
     # Below 1.0.0 a breaking change is a minor bump; label it as one.

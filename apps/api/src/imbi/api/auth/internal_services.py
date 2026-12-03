@@ -10,8 +10,8 @@ existing install up to date. ``imbi-workflows`` calls imbi-api as its
 own account for the deploy and rollback steps of a workflow (ADR 0021).
 
 imbi-assistant and imbi-slackbot forward the *caller's* token for
-their tool calls. Their own accounts only get the token of their AI
-Provider (WIF plan 4.6, ``ai_provider:token``). imbi-mcp has no entry.
+their tool calls. Their own accounts only call models through imbi-api
+(``POST /ai/v1/messages``, ``ai_provider:token``). imbi-mcp has no entry.
 
 Credentials come from the environment when it supplies them, so a
 deployment whose secret already lives in a Helm values file or an

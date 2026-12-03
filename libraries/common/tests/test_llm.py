@@ -1,9 +1,15 @@
 """Tests for the shared Anthropic client wrapper."""
 
+import hashlib
+import os
+import typing
 import unittest
 import unittest.mock
+from collections import abc
 
+import anthropic
 import pydantic
+from posthog.ai import anthropic as ph_anthropic
 
 from imbi.common.llm import (
     AnthropicClient,
@@ -179,6 +185,66 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
         await client.aclose()
         fake.close.assert_awaited_once()
         self.assertFalse(client.available)
+
+
+class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
+    """With ``POSTHOG_AI_OBSERVABILITY``, calls go through the PostHog
+    wrapper with the principal and one trace each (#1179)."""
+
+    def _client(self) -> AnthropicClient:
+        return AnthropicClient(
+            settings=AnthropicSettings(
+                _env_file=None, ANTHROPIC_API_KEY='sk-x'
+            ),  # type: ignore[call-arg]
+        )
+
+    async def _call(
+        self, client: AnthropicClient
+    ) -> abc.Mapping[str, typing.Any]:
+        create = unittest.mock.AsyncMock(
+            return_value=unittest.mock.MagicMock(content=[])
+        )
+        with unittest.mock.patch.object(
+            client._client.messages,  # type: ignore[union-attr]
+            'create',
+            create,
+        ):
+            await client.complete_json(
+                'p',
+                schema=_ReleaseNotes,
+                fallback=_fallback(),
+                subject='A@B.c',
+            )
+        return create.call_args.kwargs
+
+    @unittest.mock.patch('imbi.common.posthog.init', return_value=True)
+    @unittest.mock.patch.dict(
+        os.environ,
+        {'POSTHOG_API_KEY': 'phc_x', 'POSTHOG_AI_OBSERVABILITY': 'true'},
+        clear=True,
+    )
+    async def test_wrapper_gets_the_principal(
+        self, _init: unittest.mock.MagicMock
+    ) -> None:
+        client = self._client()
+        self.assertIsInstance(client._client, ph_anthropic.AsyncAnthropic)
+        kwargs = await self._call(client)
+        self.assertEqual(
+            kwargs['posthog_distinct_id'], hashlib.sha256(b'a@b.c').hexdigest()
+        )
+        self.assertTrue(kwargs['posthog_trace_id'])
+        self.assertEqual(
+            kwargs['posthog_properties'], {'$ai_session_id': None}
+        )
+
+    @unittest.mock.patch.dict(
+        os.environ, {'POSTHOG_API_KEY': 'phc_x'}, clear=True
+    )
+    async def test_plain_client_gets_no_posthog_arguments(self) -> None:
+        client = self._client()
+        self.assertIs(type(client._client), anthropic.AsyncAnthropic)
+        kwargs = await self._call(client)
+        self.assertFalse([k for k in kwargs if k.startswith('posthog_')])
 
 
 class CompletionResultTestCase(unittest.TestCase):

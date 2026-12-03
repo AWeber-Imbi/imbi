@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import typing
+import uuid
 
 import pydantic
 import pydantic_settings
@@ -111,10 +112,22 @@ class AnthropicClient:
         self._client = client
         if self._client is None and self._settings.api_key:
             self._client = self._build_client()
+        #: The client is the PostHog wrapper, so a call takes the
+        #: ``posthog_*`` arguments.
+        self._observed = False
+        if self._client is not None:
+            import anthropic as _anthropic
+
+            from imbi.common.llm import observability
+
+            wrapper = observability.client_class()
+            self._observed = wrapper is not _anthropic.AsyncAnthropic and (
+                isinstance(self._client, wrapper)
+            )
 
     def _build_client(self) -> anthropic.AsyncAnthropic | None:
         try:
-            import anthropic as _anthropic
+            from imbi.common.llm import observability
         except ImportError:
             LOGGER.warning(
                 'anthropic SDK not installed; AnthropicClient disabled '
@@ -128,7 +141,7 @@ class AnthropicClient:
         )
         if not api_key:
             return None
-        return _anthropic.AsyncAnthropic(
+        return observability.client_class()(
             api_key=api_key,
             timeout=self._settings.timeout,
             max_retries=self._settings.max_retries,
@@ -157,6 +170,7 @@ class AnthropicClient:
         model: str | None = None,
         system: str | None = None,
         cache_system_prompt: bool = False,
+        subject: str | None = None,
     ) -> CompletionResult[T]:
         """Issue a JSON-shaped completion.
 
@@ -165,7 +179,9 @@ class AnthropicClient:
         any failure path.  When ``cache_system_prompt`` is ``True`` and
         ``system`` is provided, the system block is sent with prompt
         caching enabled — useful for callers that re-use the same
-        instructions across many requests.
+        instructions across many requests. ``subject`` (the principal
+        of the call) is the PostHog ``distinct_id`` when AI
+        observability is on; each call is one trace with no session.
         """
         if self._client is None:
             return CompletionResult(data=fallback, degraded=True)
@@ -186,6 +202,12 @@ class AnthropicClient:
         }
         if system_blocks is not None:
             kwargs['system'] = system_blocks
+        if self._observed and subject:
+            from imbi.common.llm import observability
+
+            kwargs.update(
+                observability.tracking(subject, str(uuid.uuid4()), None)
+            )
         try:
             response = typing.cast(
                 typing.Any, await self._client.messages.create(**kwargs)

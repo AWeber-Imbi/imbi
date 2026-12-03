@@ -168,8 +168,7 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'ai_provider:token',
         'ai_provider',
         'token',
-        'Get the AI provider token of the calling service, and call '
-        'AI models through imbi-api (only the imbi-assistant and '
+        'Call AI models through imbi-api (only the imbi-assistant and '
         'imbi-slackbot service accounts can call them)',
     ),
     # Prompt CMS. ``promote`` is separate from ``update``: moving a

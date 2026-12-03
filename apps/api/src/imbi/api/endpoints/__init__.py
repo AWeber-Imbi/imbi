@@ -9,7 +9,6 @@ from .admin import admin_router
 from .admin_plugins import admin_plugins_router
 from .ai_providers import (
     ai_provider_drivers_router,
-    ai_provider_tokens_router,
 )
 from .ai_proxy import ai_proxy_router
 from .api_keys import api_keys_router
@@ -45,7 +44,6 @@ prefixed_routers: list[fastapi.APIRouter] = [
     admin_plugins_router,
     admin_router,
     ai_provider_drivers_router,
-    ai_provider_tokens_router,
     ai_proxy_router,
     api_keys_router,
     auth_providers_router,
