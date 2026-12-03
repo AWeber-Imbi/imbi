@@ -864,7 +864,7 @@ async def sync_deployment_state(
                     f'A deployment of project {project_id} in environment '
                     f'{slug!r} has no id'
                 )
-            state[slug] = state_ids(entry)
+            state[slug] = _state_ids(entry)
         if rows and _decode(rows[0]['state']) == state:
             return False
         if not dry_run:
@@ -988,7 +988,7 @@ def _release_id(node: ProjectDeployment) -> str:
     return str((node.release or {}).get('id') or '')
 
 
-def state_ids(entry: EnvironmentReleaseState) -> dict[str, str | None]:
+def _state_ids(entry: EnvironmentReleaseState) -> dict[str, str | None]:
     """The ids of the current and latest attempt of one environment,
     as :func:`sync_deployment_state` stores them."""
     return {

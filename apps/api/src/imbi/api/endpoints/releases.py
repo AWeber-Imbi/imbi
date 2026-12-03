@@ -1132,10 +1132,10 @@ async def list_current_releases(
         if env:
             by_env[env['slug']] = (env, None, None)
 
-    # Read through the reader the projects list uses so the two views
-    # agree on which attempt is current.  Environments the project no
-    # longer deploys in are skipped: the response has always enumerated
-    # ``DEPLOYED_IN``.
+    # Read through the reader whose answer the projects list stores and
+    # reads back, so the two views agree on which attempt is current.
+    # Environments the project no longer deploys in are skipped: the
+    # response has always enumerated ``DEPLOYED_IN``.
     latest_by_slug: dict[str, LatestDeployment] = {}
     # In-flight attempts that :func:`_hydrate_release_train` polls.  The
     # current release is success-only, so these are the only attempts
