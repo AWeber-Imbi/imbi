@@ -375,7 +375,7 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
             await asyncio.sleep(5)
 
         with (
-            mock.patch.object(broker, 'REVOKE_TIMEOUT', 0.01),
+            mock.patch.object(broker, 'REVOKE_TIMEOUT', 0.5),
             mock.patch.object(self.fake, 'revoke', slow),
         ):
             self.assertEqual(await self.resolve(), MATERIAL.encode())
