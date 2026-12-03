@@ -583,11 +583,11 @@ async def list_organizations(
     mine = (
         []
         if auth.is_admin
-        else list(await permissions.member_organizations(db, auth))
+        else list((await permissions.member_organizations(db, auth)).values())
     )
     query: typing.LiteralString = (
         'MATCH (o:Organization)'
-        ' WHERE {all} OR o.slug IN {slugs}'
+        ' WHERE {all} OR o.id IN {org_ids}'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
         ' OPTIONAL MATCH (u:User)-[:MEMBER_OF]->(o)'
         ' WITH o, count(DISTINCT t) AS team_count,'
@@ -602,7 +602,7 @@ async def list_organizations(
     organizations: list[dict[str, typing.Any]] = []
     records = await db.execute(
         query,
-        {'all': auth.is_admin, 'slugs': mine},
+        {'all': auth.is_admin, 'org_ids': mine},
         columns=['o', 'team_count', 'member_count', 'project_count'],
     )
     for record in records:
