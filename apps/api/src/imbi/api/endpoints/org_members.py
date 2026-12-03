@@ -27,7 +27,7 @@ from imbi.api import email as mailer
 from imbi.api import models, settings
 from imbi.api.auth import local_auth, permissions
 from imbi.api.auth import organizations as org_auth
-from imbi.api.endpoints import _helpers, user_activity, users
+from imbi.api.endpoints import _helpers, users
 from imbi.common import graph
 from imbi.common import patch as json_patch
 
@@ -48,6 +48,21 @@ class MemberInvite(pydantic.BaseModel):
 
 class InviteResult(pydantic.BaseModel):
     email: str
+
+
+_HAS_IDENTITY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+OPTIONAL MATCH (u)-[:HAS_IDENTITY]->(c:IdentityConnection)
+OPTIONAL MATCH (oi:OAuthIdentity)-[:OAUTH_IDENTITY]->(u)
+RETURN count(c) + count(oi) AS identities
+"""
+
+
+async def _has_identity(db: graph.Graph, email: str) -> bool:
+    """True when the user has a linked SSO or OAuth identity record,
+    also one with an empty subject."""
+    rows = await db.execute(_HAS_IDENTITY, {'email': email}, ['identities'])
+    return bool(rows) and bool(graph.parse_agtype(rows[0]['identities']))
 
 
 @org_members_router.post(
@@ -113,9 +128,7 @@ async def invite_member(
                 not existing
                 or (
                     not existing[0].password_hash
-                    and not await user_activity.resolve_user_subjects(
-                        db, address
-                    )
+                    and not await _has_identity(db, address)
                 )
             ) and (await local_auth.get_config(db)).enabled
             if set_password:

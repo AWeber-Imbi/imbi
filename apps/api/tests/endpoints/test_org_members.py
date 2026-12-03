@@ -357,27 +357,31 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
     ) -> None:
         """An account with an SSO identity and no password gets only
         the member notice: a local password would bypass its identity
-        provider."""
-        subject = f'sso-{self.stranger}'
-        await self.graph.execute(
-            'MATCH (u:User {{email: {email}}})'
-            ' CREATE (u)-[:HAS_IDENTITY]->'
-            '(:IdentityConnection {{subject: {subject}}})'
-            ' RETURN 1 AS ok',
-            {'email': self.stranger, 'subject': subject},
-            ['ok'],
+        provider. Also when the identity has an empty subject."""
+        unlink = (
+            'MATCH (:User {{email: {email}}})-[:HAS_IDENTITY]->'
+            '(c:IdentityConnection) DETACH DELETE c RETURN 1 AS ok'
         )
         self.addAsyncCleanup(
-            self.graph.execute,
-            'MATCH (c:IdentityConnection {{subject: {subject}}})'
-            ' DETACH DELETE c RETURN 1 AS ok',
-            {'subject': subject},
-            ['ok'],
+            self.graph.execute, unlink, {'email': self.stranger}, ['ok']
         )
-        sent = await self._invite_with_mail(self.stranger)
-        sent['reset'].assert_not_awaited()
-        sent['welcome'].assert_not_awaited()
-        sent['notice'].assert_awaited_once()
+        for subject in (f'sso-{self.stranger}', ''):
+            with self.subTest(subject=subject):
+                await self.graph.execute(
+                    'MATCH (u:User {{email: {email}}})'
+                    ' CREATE (u)-[:HAS_IDENTITY]->'
+                    '(:IdentityConnection {{subject: {subject}}})'
+                    ' RETURN 1 AS ok',
+                    {'email': self.stranger, 'subject': subject},
+                    ['ok'],
+                )
+                sent = await self._invite_with_mail(self.stranger)
+                sent['reset'].assert_not_awaited()
+                sent['welcome'].assert_not_awaited()
+                sent['notice'].assert_awaited_once()
+                await self.graph.execute(
+                    unlink, {'email': self.stranger}, ['ok']
+                )
 
     async def test_invite_survives_mail_failure(self) -> None:
         await self._invite_with_mail(
