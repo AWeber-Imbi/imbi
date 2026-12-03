@@ -168,6 +168,7 @@ unset.
 | `IGGY_URL` | IggyDSN | `iggy+tcp://iggy:iggy@localhost:8090` | Apache Iggy connection string. The scheme selects the transport: `iggy`, `iggy+tcp`, `iggy+quic`, `iggy+http`, `iggy+ws`. |
 | `IGGY_CONNECT_TIMEOUT` | float | `10.0` | Connection timeout in seconds |
 | `IGGY_MAX_CONNECT_ATTEMPTS` | int | `10` | Connection attempts at startup |
+| `IGGY_MESSAGE_EXPIRY` | timedelta | `7 days, 0:00:00` | How long a topic keeps a message: seconds or an ISO 8601 duration |
 | `VALKEY_URL` | ValkeyDSN | `valkey://localhost:6379/0` | Valkey DSN |
 | `IMBI_PLUGINS` | list[str] | `[]` | Comma-separated `package.module:Attr` paths of plugins that do not use the `imbi_plugin_*` package name |
 | `IMBI_PLUGINS_DISABLED` | list[str] | `[]` | Comma-separated plugin slugs not to load |

@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import typing
 import unittest
 from unittest import mock
@@ -287,18 +288,56 @@ class IggyClientTestCase(unittest.IsolatedAsyncioTestCase):
         self.mock_client.get_topic.return_value = None
         await iggy.ensure_topic('events', 'gateway')
         self.mock_client.create_stream.assert_awaited_once_with('events')
+        expiry = topic_options.call_args.kwargs.pop('message_expiry')
         topic_options.assert_called_once_with(
             partitions_count=client.PARTITIONS_COUNT
         )
+        self.assertIsInstance(expiry, client.IggyExpiry.ExpireDuration)
+        self.assertEqual(datetime.timedelta(days=7), expiry.duration)
         self.mock_client.create_topic.assert_awaited_once_with(
             'events', 'gateway', topic_options.return_value
         )
 
     async def test_ensure_topic_skips_what_exists(self) -> None:
         iggy = client.Iggy.get_instance()
+        self.mock_client.get_topic.return_value = mock.Mock(
+            message_expiry=client.IggyExpiry.ExpireDuration(
+                iggy._settings.message_expiry
+            )
+        )
         await iggy.ensure_topic('events', 'gateway')
         self.mock_client.create_stream.assert_not_awaited()
         self.mock_client.create_topic.assert_not_awaited()
+        self.mock_client.update_topic.assert_not_awaited()
+
+    async def test_ensure_topic_sets_the_expiry_of_an_existing_topic(
+        self,
+    ) -> None:
+        self.enterContext(
+            mock.patch.dict(
+                common_iggy.TOPICS, {'events': ('gateway',)}, clear=True
+            )
+        )
+        for current in (
+            client.IggyExpiry.ServerDefault(),
+            client.IggyExpiry.NeverExpire(),
+            client.IggyExpiry.ExpireDuration(datetime.timedelta(days=1)),
+        ):
+            with self.subTest(current=current):
+                client.Iggy._instance = None
+                self.mock_client.update_topic.reset_mock()
+                self.mock_client.get_topic.return_value = mock.Mock(
+                    message_expiry=current
+                )
+                await client.Iggy.get_instance().ensure_topic(
+                    'events', 'gateway'
+                )
+                self.mock_client.update_topic.assert_awaited_once()
+                kwargs = self.mock_client.update_topic.call_args.kwargs
+                self.assertEqual(
+                    datetime.timedelta(days=7),
+                    kwargs['message_expiry'].duration,
+                )
 
     async def test_ensure_topic_is_cached(self) -> None:
         # `_require_client` initializes on first use, which provisions

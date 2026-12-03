@@ -21,6 +21,11 @@ and inserts them into ClickHouse.
   imbi-api makes the sink configuration from that list.
 - Each Imbi service creates the streams and topics that are missing when it
   starts.
+- Each topic deletes a message after `IGGY_MESSAGE_EXPIRY` (default 7
+  days). Each service sets this expiry on the topics when it starts. Iggy
+  cannot delete one message, so the expiry is what removes the events of
+  a deleted organization. A message that the sink does not read in this
+  time is lost, so do not let a sink stay stopped for longer.
 
 ### Run the Iggy server
 

@@ -20,6 +20,7 @@ import prometheus_client
 import pydantic
 from apache_iggy import (
     IggyClient,
+    IggyExpiry,
     PendingOperationError,
     SendMessage,
     TopicOptions,
@@ -261,6 +262,10 @@ class Iggy:
     async def ensure_topic(self, stream: str, topic: str) -> None:
         """Create the stream and topic when they do not exist yet.
 
+        The topic gets the `message_expiry` setting. A topic that exists
+        with a different expiry is updated to it, so a topic created
+        before the setting, or with an older value, gets it at startup.
+
         Cached per process, so the round trips happen once. Two workers
         racing on the same pair both succeed: the loser of the race is
         told the stream or topic already exists, which is the outcome it
@@ -269,18 +274,38 @@ class Iggy:
         client = await self._require_client()
         if (stream, topic) in self._provisioned:
             return
+        expiry = self._settings.message_expiry
         with _translate_errors(f'provisioning {stream}/{topic}', self, client):
             if await client.get_stream(stream) is None:
                 LOGGER.debug('Creating Iggy stream %s', stream)
                 await _tolerate_exists(client.create_stream(stream))
-            if await client.get_topic(stream, topic) is None:
+            details = await client.get_topic(stream, topic)
+            if details is None:
                 LOGGER.debug('Creating Iggy topic %s/%s', stream, topic)
                 await _tolerate_exists(
                     client.create_topic(
                         stream,
                         topic,
-                        TopicOptions(partitions_count=PARTITIONS_COUNT),
+                        TopicOptions(
+                            partitions_count=PARTITIONS_COUNT,
+                            message_expiry=IggyExpiry.ExpireDuration(expiry),
+                        ),
                     )
+                )
+            elif not (
+                isinstance(details.message_expiry, IggyExpiry.ExpireDuration)
+                and details.message_expiry.duration == expiry
+            ):
+                LOGGER.info(
+                    'Setting the message expiry of Iggy topic %s/%s to %s',
+                    stream,
+                    topic,
+                    expiry,
+                )
+                await client.update_topic(
+                    stream,
+                    topic,
+                    message_expiry=IggyExpiry.ExpireDuration(expiry),
                 )
         # Only when this client is still the cached one. A concurrent
         # failure may have discarded it while the round trips above were

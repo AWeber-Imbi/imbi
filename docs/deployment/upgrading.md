@@ -75,6 +75,16 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. The Iggy topics now delete a message 7 days after it was published
+   (`IGGY_MESSAGE_EXPIRY`). Before, a topic kept its messages for the
+   server default. Each service sets the expiry on the existing topics
+   when it starts, and Iggy then deletes the older messages. You do not
+   have to run a command. Before you deploy, make sure that the ClickHouse
+   sink consumers have no lag, because a message that the sink did not
+   read in 7 days is lost.
+
 ## 2.73.0
 
 1. Platform permissions: the `admin` role no longer gives the
