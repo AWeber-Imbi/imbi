@@ -241,24 +241,10 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
                 self.assertEqual(response.json()['detail']['error'], error)
 
     async def _seed_lineage(self, count: int) -> None:
-        """Write ``count`` closed child runs in the lineage ``L``."""
         assert self.workflow is not None
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'INSERT INTO workflow_runtime.runs (id, organization_id,'
-                ' workflow_id, version, trigger_node_id, origin_kind,'
-                ' origin_id, origin, activated_by, status) SELECT'
-                " gen_random_uuid(), %s, %s, 1, 'start', 'workflow',"
-                " gen_random_uuid()::text, %s, %s, 'succeeded'"
-                ' FROM generate_series(1, %s)',
-                (
-                    self.org,
-                    self.workflow['id'],
-                    pg_json.Jsonb({'kind': 'workflow', 'lineage': 'L'}),
-                    self.email,
-                    count,
-                ),
-            )
+        await support.seed_lineage(
+            self.pool, self.org, self.workflow['id'], self.email, count
+        )
 
     async def _lineage_run(self) -> str:
         return await self._run(

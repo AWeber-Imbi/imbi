@@ -885,21 +885,14 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         """Write ``count`` closed child runs in the lineage ``first``."""
         workflow = await self.definitions.get(self.org, self.slug)
         assert workflow is not None
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'INSERT INTO workflow_runtime.runs (id, organization_id,'
-                ' workflow_id, version, trigger_node_id, origin_kind,'
-                ' origin_id, origin, activated_by, status) SELECT'
-                " gen_random_uuid(), %s, %s, 1, 'start', 'workflow',"
-                " gen_random_uuid()::text, %s, 'ops@example.com',"
-                " 'succeeded' FROM generate_series(1, %s)",
-                (
-                    self.org,
-                    workflow['id'],
-                    pg_json.Jsonb({'kind': 'workflow', 'lineage': 'first'}),
-                    count,
-                ),
-            )
+        await support.seed_lineage(
+            self.pool,
+            self.org,
+            workflow['id'],
+            'ops@example.com',
+            count,
+            lineage='first',
+        )
 
     async def test_lineage_cap_counts_child_runs(self) -> None:
         """The child runs of ``run_workflow`` steps count in the lineage

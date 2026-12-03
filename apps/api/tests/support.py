@@ -37,6 +37,7 @@ import orjson
 import psycopg
 import psycopg_pool
 import pydantic
+from psycopg.types import json as pg_json
 from starlette import testclient
 
 from imbi.common import clickhouse, iggy
@@ -162,6 +163,34 @@ async def until_blocked_by(
                 if row[0] >= count:
                     return
             await asyncio.sleep(0.02)
+
+
+async def seed_lineage(
+    pool: psycopg_pool.AsyncConnectionPool[typing.Any],
+    organization_id: str,
+    workflow_id: typing.Any,
+    activated_by: str,
+    count: int,
+    kind: str = 'workflow',
+    lineage: str = 'L',
+) -> None:
+    """Write ``count`` closed runs of origin ``kind`` in ``lineage``."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            'INSERT INTO workflow_runtime.runs (id, organization_id,'
+            ' workflow_id, version, trigger_node_id, origin_kind, origin_id,'
+            ' origin, activated_by, status) SELECT gen_random_uuid(), %s,'
+            " %s, 1, 'start', %s, gen_random_uuid()::text, %s, %s,"
+            " 'succeeded' FROM generate_series(1, %s)",
+            (
+                organization_id,
+                workflow_id,
+                kind,
+                pg_json.Jsonb({'kind': kind, 'lineage': lineage}),
+                activated_by,
+                count,
+            ),
+        )
 
 
 def lock_on_match(db: mock.AsyncMock) -> mock.AsyncMock:

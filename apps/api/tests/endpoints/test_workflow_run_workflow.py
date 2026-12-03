@@ -232,18 +232,8 @@ class EngineRunWorkflowTestCase(WorkflowRunTestCase):
         """Write ``count`` closed runs of origin ``kind`` in ``lineage``."""
         target = await self.store.get(self.org, self.target)
         assert target is not None
-        await self._sql(
-            'INSERT INTO workflow_runtime.runs (id, organization_id,'
-            ' workflow_id, version, trigger_node_id, origin_kind, origin_id,'
-            ' origin, activated_by, status) SELECT gen_random_uuid(), %s,'
-            " %s, 1, 'start', %s, gen_random_uuid()::text, %s, %s,"
-            " 'succeeded' FROM generate_series(1, %s)",
-            self.org,
-            target['id'],
-            kind,
-            pg_json.Jsonb({'kind': kind, 'lineage': lineage}),
-            self.email,
-            count,
+        await support.seed_lineage(
+            self.pool, self.org, target['id'], self.email, count, kind, lineage
         )
 
     async def _write_child(self, key: str) -> dict[str, typing.Any]:
