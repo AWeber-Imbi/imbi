@@ -137,6 +137,18 @@ class TaskTestCase(unittest.IsolatedAsyncioTestCase):
             if call.args[0].endswith(path)
         ]
 
+    def refuse_outcome_once(self, err: api.Refused) -> None:
+        """Make imbi-api refuse the first outcome with ``err``."""
+        post = self.client.post.side_effect
+        refusals = [err]
+
+        async def refuse_once(path: str, *args: typing.Any, **kw: typing.Any):
+            if path.endswith('/outcome') and refusals:
+                raise refusals.pop()
+            return await post(path, *args, **kw)
+
+        self.client.post.side_effect = refuse_once
+
 
 class RunWithSecretTestCase(TaskTestCase):
     ARGS: typing.ClassVar[dict[str, typing.Any]] = {
@@ -2366,15 +2378,7 @@ class RunTestCase(TaskTestCase):
         self.assertIsInstance(result, sdk.ResultMessage)
         result = typing.cast(sdk.ResultMessage, result)
         result.structured_output = {'subjects': 1}
-        post = self.client.post.side_effect
-        refusals = [api.Refused(422, 'invalid_structured_output')]
-
-        async def refuse_once(path: str, *args: typing.Any, **kw: typing.Any):
-            if path.endswith('/outcome') and refusals:
-                raise refusals.pop()
-            return await post(path, *args, **kw)
-
-        self.client.post.side_effect = refuse_once
+        self.refuse_outcome_once(api.Refused(422, 'invalid_structured_output'))
         summary = await self.run_task.run()
         self.assertNotIn('output', summary)
         self.assertEqual(
@@ -2390,6 +2394,26 @@ class RunTestCase(TaskTestCase):
                     'reason': 'invalid_structured_output',
                 },
             ],
+        )
+
+    async def test_fails_when_the_outcome_is_refused(self) -> None:
+        # An open task goes back to the queue and runs again (#1262).
+        self.refuse_outcome_once(api.Refused(422, '422'))
+        await self.run_task.run()
+        self.assertEqual(
+            self.posted('/outcome'),
+            [
+                {'outcome': 'done_acted', 'reason': 'listed'},
+                {'outcome': 'failed_external', 'reason': 'outcome_refused'},
+            ],
+        )
+
+    async def test_an_unavailable_api_leaves_the_task_open(self) -> None:
+        self.refuse_outcome_once(api.Refused(503, '503'))
+        await self.run_task.run()
+        self.assertEqual(
+            self.posted('/outcome'),
+            [{'outcome': 'done_acted', 'reason': 'listed'}],
         )
 
     async def test_fails_when_the_structured_output_cannot_encode(

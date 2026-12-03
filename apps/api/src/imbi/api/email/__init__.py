@@ -14,6 +14,7 @@ import html
 import logging
 from urllib import parse
 
+from imbi.api.auth import password
 from imbi.common import graph, iggy
 
 from .client import EmailClient
@@ -119,8 +120,12 @@ async def send_password_reset(
         email=email,
     )
 
-    # Store token in graph
-    await db.merge(token_model)
+    # Store only the hash of the token. The email has the token.
+    await db.merge(
+        token_model.model_copy(
+            update={'token': password.reset_token_hash(token_model.token)}
+        )
+    )
     LOGGER.debug('Password reset token stored in graph for %s', username)
 
     # Build reset URL with token (handle existing query params)
@@ -162,11 +167,13 @@ async def send_workflow_email(
     subject: str,
     body: str,
     organization_id: str,
+    template_name: str = 'workflow',
 ) -> models.EmailAudit:
     """Send the plain-text message of a workflow email step (ADR 0021).
 
     The caller resolves the recipients: Imbi users and teams of the
-    workflow's organization only.
+    workflow's organization only. Other plain-text notices use it with
+    their own ``template_name``, which the audit record keeps.
     """
     audit = await email_client.send_email(
         models.EmailMessage(
@@ -174,7 +181,7 @@ async def send_workflow_email(
             subject=subject,
             text_body=body,
             html_body='<pre>' + html.escape(body) + '</pre>',
-            template_name='workflow',
+            template_name=template_name,
         )
     )
     audit.organization_id = organization_id

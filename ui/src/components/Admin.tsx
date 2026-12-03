@@ -29,6 +29,7 @@ import {
   StickyNote,
   Tags,
   Target,
+  UserCog,
   Users,
   UsersRound,
   Webhook,
@@ -51,6 +52,7 @@ import { IntegrationsManagement } from './admin/integrations/IntegrationsManagem
 import { LinkDefinitionManagement } from './admin/LinkDefinitionManagement'
 import { MaintenanceManagement } from './admin/MaintenanceManagement'
 import { McpServerManagement } from './admin/McpServerManagement'
+import { MemberManagement } from './admin/MemberManagement'
 import { OrganizationManagement } from './admin/OrganizationManagement'
 import { PluginsManagement } from './admin/PluginsManagement'
 import { ProjectTypeManagement } from './admin/ProjectTypeManagement'
@@ -171,6 +173,15 @@ const SECTIONS: SectionDef[] = [
     icon: SlidersHorizontal,
     id: 'default-settings',
     label: 'Defaults',
+    scope: 'org',
+  },
+  {
+    component: MemberManagement,
+    description: 'Invite members and manage their roles',
+    group: 'People',
+    icon: UserCog,
+    id: 'members',
+    label: 'Members',
     scope: 'org',
   },
   {

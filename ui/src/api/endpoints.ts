@@ -149,6 +149,7 @@ import type {
   Integration,
   IntegrationCreate,
   IntegrationUpdate,
+  InviteResult,
   LatestDeployment,
   LifecyclePreviewResponse,
   LinkDefinition,
@@ -163,6 +164,7 @@ import type {
   MCPServerTestConfig,
   MCPServerTestResult,
   MCPServerUpdate,
+  MemberInvite,
   MfaSetup,
   MfaStatus,
   OperationsLogFilters,
@@ -272,6 +274,9 @@ export const getAuthProviders = (signal?: AbortSignal) =>
 
 export const loginWithPassword = (credentials: LoginRequest) =>
   apiClient.post<TokenResponse>('/auth/login', credentials)
+
+export const confirmPasswordReset = (token: string, password: string) =>
+  apiClient.post<void>('/auth/password-reset/confirm', { password, token })
 
 // The API answers a password login for an MFA user that sent no code with
 // 401 "MFA code required". ApiError does not keep the X-MFA-Required
@@ -1679,6 +1684,24 @@ export const listOrganizationMembers = async (
   )
   return Array.isArray(response) ? response : []
 }
+
+const memberPath = (orgSlug: string, email: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/members/${encodeURIComponent(email)}`
+
+export const inviteOrganizationMember = (orgSlug: string, data: MemberInvite) =>
+  apiClient.post<InviteResult>(
+    `/organizations/${encodeURIComponent(orgSlug)}/members/invite`,
+    data,
+  )
+
+export const updateOrganizationMemberRole = (
+  orgSlug: string,
+  email: string,
+  operations: PatchOperation[],
+) => apiClient.patch<void>(memberPath(orgSlug, email), operations)
+
+export const removeOrganizationMember = (orgSlug: string, email: string) =>
+  apiClient.delete<void>(memberPath(orgSlug, email))
 
 // Dynamic blueprint schema extraction from OpenAPI spec
 
