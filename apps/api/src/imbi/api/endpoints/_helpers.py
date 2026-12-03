@@ -382,34 +382,15 @@ async def require_org_environments(
         )
 
 
-async def caller_org_slugs(
-    db: graph.Graph, auth: permissions.AuthContext
-) -> set[str]:
-    """The slugs of the organizations that the caller is a member of
-    (see :func:`permissions.member_organizations`)."""
-    return set(await permissions.member_organizations(db, auth))
-
-
-_ORG_IDS_QUERY: typing.LiteralString = (
-    'MATCH (o:Organization) WHERE o.slug IN {slugs} RETURN o.id AS id'
-)
-
-
 async def caller_org_ids(
-    db: graph.Graph,
-    auth: permissions.AuthContext,
-    slugs: collections.abc.Collection[str] | None = None,
+    db: graph.Graph, auth: permissions.AuthContext
 ) -> list[str]:
-    """The ids of the caller's organizations (see
-    :func:`caller_org_slugs`, or ``slugs`` when the caller has them
-    already), for an ``IN`` filter on ``organization_id``. An
-    organization with no id yet is left out."""
-    slugs = list(await caller_org_slugs(db, auth) if slugs is None else slugs)
-    if not slugs:
-        return []
-    records = await db.execute(_ORG_IDS_QUERY, {'slugs': slugs}, ['id'])
-    ids = (graph.parse_agtype(r['id']) for r in records)
-    return [str(value) for value in ids if value]
+    """The ids of the caller's organizations, for an ``IN`` filter on
+    ``organization_id``. The ids come from the membership query itself:
+    a second lookup by slug could return the id of another organization
+    that took a renamed slug. An organization with no id yet is left
+    out."""
+    return list((await permissions.member_organizations(db, auth)).values())
 
 
 async def lookup_project_slugs(

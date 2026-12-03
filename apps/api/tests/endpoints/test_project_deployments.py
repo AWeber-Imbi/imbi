@@ -17,7 +17,7 @@ from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models
-from imbi.api.auth import password, permissions
+from imbi.api.auth import organizations, password, permissions
 from imbi.api.endpoints import _helpers, project_deployments, releases
 from imbi.api.endpoints.project_deployments import (
     DraftReleaseNotes,
@@ -4791,16 +4791,11 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
         release_id: str | None,
         result: typing.Any,
         *,
-        in_org: bool = True,
         committish: str | None = 'abc1234',
         principal: str = 'gateway',
     ) -> typing.Any:
         db = mock.AsyncMock()
         with (
-            mock.patch(
-                f'{_MODULE}._project_in_org',
-                mock.AsyncMock(return_value=in_org),
-            ),
             mock.patch(
                 f'{_MODULE}._release_id_for',
                 mock.AsyncMock(return_value=release_id),
@@ -4854,21 +4849,6 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('rel-9', response.release_id)
         self.assertEqual('rel-9', self.upsert.await_args.kwargs['release_id'])
 
-    async def test_project_outside_the_organization_is_a_404(self) -> None:
-        """The permission is global, so the path has to be checked.
-
-        Without this the org in the URL would not have to own the
-        project: the upsert matches the project by id and the
-        environment by org, independently of each other.
-        """
-        with self.assertRaises(fastapi.HTTPException) as ctx:
-            await self._record(
-                None,
-                common_deployments.UpsertResult('dep-1', 'created'),
-                in_org=False,
-            )
-        self.assertEqual(404, ctx.exception.status_code)
-
     async def test_full_sha_is_normalized_before_lookup(self) -> None:
         """Releases store the short form; a full SHA would never match."""
         await self._record(
@@ -4912,10 +4892,6 @@ class UnattachedDeploymentRouteTestCase(ProjectDeploymentsTestCase):
 
     def _post(self, body: dict[str, typing.Any]) -> typing.Any:
         with (
-            mock.patch(
-                f'{_MODULE}._project_in_org',
-                mock.AsyncMock(return_value=True),
-            ),
             mock.patch(
                 f'{_MODULE}._release_id_for',
                 mock.AsyncMock(return_value=None),
@@ -8693,10 +8669,6 @@ class IngestDriftNotesTests(ProjectDeploymentsTestCase):
     def test_forwards_the_push_to_the_drift_ingester(self) -> None:
         apply_diff = mock.AsyncMock(return_value=3)
         with (
-            mock.patch(
-                f'{_MODULE}._project_in_org',
-                mock.AsyncMock(return_value=True),
-            ),
             mock.patch('imbi.api.drift.apply_notes_diff', apply_diff),
             testclient.TestClient(self.test_app) as client,
         ):
@@ -8707,16 +8679,16 @@ class IngestDriftNotesTests(ProjectDeploymentsTestCase):
         self.assertEqual('a' * 40, kwargs['before'])
         self.assertEqual('b' * 40, kwargs['after'])
 
-    def test_unknown_project_is_404(self) -> None:
-        with (
-            mock.patch(
-                f'{_MODULE}._project_in_org',
-                mock.AsyncMock(return_value=False),
-            ),
-            testclient.TestClient(self.test_app) as client,
-        ):
+    def test_project_of_another_org_is_404(self) -> None:
+        # The real PROJECT_MEMBER check: the route does not check the
+        # project again (#1138). The graph finds no project in myorg.
+        del self.test_app.dependency_overrides[
+            organizations.member_project_org_id
+        ]
+        with testclient.TestClient(self.test_app) as client:
             response = client.post(self.URL, json=self.BODY)
         self.assertEqual(404, response.status_code)
+        self.assertIn('not found in', response.json()['detail'])
 
     def test_without_write_permission_is_403(self) -> None:
         # The gateway posts here as the drift-sync principal; the
@@ -8741,10 +8713,6 @@ class IngestDriftNotesTests(ProjectDeploymentsTestCase):
 
     def test_plugin_without_notes_support_is_400(self) -> None:
         with (
-            mock.patch(
-                f'{_MODULE}._project_in_org',
-                mock.AsyncMock(return_value=True),
-            ),
             mock.patch(
                 'imbi.api.drift.apply_notes_diff',
                 mock.AsyncMock(side_effect=NotImplementedError),

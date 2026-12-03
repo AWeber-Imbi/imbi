@@ -26,6 +26,7 @@ from apps.api.tests.endpoints.test_project_deployments import (
 from imbi.api import models
 from imbi.api.auth import (
     autonomous,
+    organizations,
     password,
     permissions,
     principals,
@@ -217,7 +218,28 @@ class MissingActAsServiceTestCase(_AutonomousBase):
 
 
 class NonMemberTestCase(_AutonomousBase):
+    """The real ``PROJECT_MEMBER`` dependency refuses the account: the
+    deployment routes do not check membership again (#1138)."""
+
     member: typing.ClassVar[bool] = False
+
+    def setUp(self) -> None:
+        super().setUp()
+        for check in (
+            organizations.member_org_id,
+            organizations.member_project_org_id,
+        ):
+            del self.test_app.dependency_overrides[check]
+
+    async def _execute(
+        self,
+        query: str,
+        params: dict[str, typing.Any] | None = None,
+        columns: list[str] | None = None,
+    ) -> list[dict[str, typing.Any]]:
+        if 'u IS NOT NULL AS member' in query:
+            return [{'id': '"org-id"', 'member': 'false'}]
+        return await super()._execute(query, params, columns)
 
     def test_org_membership_is_required(self) -> None:
         response = self._deploy()
