@@ -484,7 +484,8 @@ async def run_command(
             f'Command timed out after {timeout_seconds} seconds',
         )
     else:
-        stderr_str = stderr.decode('utf-8')
+        # Git can echo non-UTF-8 path bytes in error messages.
+        stderr_str = stderr.decode('utf-8', errors='replace')
         if stderr_str:
             LOGGER.debug('STDERR: %s', stderr_str)
         if binary:

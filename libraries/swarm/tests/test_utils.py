@@ -759,3 +759,12 @@ class RunCommandCancelTestCase(unittest.IsolatedAsyncioTestCase):
                 await task
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
+
+    async def test_non_utf8_stderr_is_replaced(self) -> None:
+        code, stdout, stderr = await utils.run_command(
+            ['sh', '-c', r"printf 'bad \377 path' >&2; exit 128"],
+            binary=True,
+        )
+        self.assertEqual(code, 128)
+        self.assertEqual(stdout, b'')
+        self.assertEqual(stderr, 'bad � path')
