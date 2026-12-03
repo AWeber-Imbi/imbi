@@ -257,7 +257,6 @@ async def assert_not_in_release_period(
     refs: collections.abc.Sequence[str],
     *,
     new_tag: str | None = None,
-    org: OrgPeriods | None = None,
 ) -> None:
     """Raise 409 ``release_period_blocked`` for an unapproved change.
 
@@ -269,11 +268,69 @@ async def assert_not_in_release_period(
     ``new_tag`` is a tag a promote may cut: it must agree with ``refs``
     only when it already exists, since a tag not cut yet resolves to
     nothing.
-
-    ``org`` is the caller's :func:`load` of ``org_slug``, so that one
-    snapshot of the periods decides.
     """
-    org = org or await load(db, org_slug)
+    await _assert_approved(
+        db, await load(db, org_slug), project_id, environment, refs, new_tag
+    )
+
+
+async def assert_promote_can_ship(
+    db: graph.Graph,
+    org_slug: str,
+    project_id: str,
+    environment: str,
+    *,
+    approved: str,
+    tag: str,
+    tagged_sha: str | None,
+    compare: collections.abc.Callable[
+        [str, str],
+        collections.abc.Awaitable[plugin_base.CompareResult | None],
+    ],
+) -> None:
+    """Gate a promote again when its build has tagged a commit.
+
+    The build may tag a version-bump commit on top of ``approved``,
+    which no approval can name before the build. That commit ships on
+    the approval of ``approved`` only when ``compare(approved,
+    tagged_sha)`` shows a version bump and nothing else
+    (:func:`is_version_bump`, #1134). Otherwise, also when ``compare``
+    returns ``None`` because it failed, ``tagged_sha`` and ``tag`` need
+    their own approval. A tag that resolves to no commit refuses.
+    """
+    org = await load(db, org_slug)
+    if not org.active(environment):
+        return
+    if tagged_sha is None:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': BLOCKED_ERROR,
+                'message': (
+                    f'Environment {environment!r} is in a sensitive '
+                    f'release period, and Imbi cannot confirm which '
+                    f'commit tag {tag!r} ships.'
+                ),
+            },
+        )
+    diff = await compare(approved, tagged_sha)
+    refs = (
+        [approved]
+        if diff is not None and is_version_bump(diff, tagged_sha)
+        else [tagged_sha, tag]
+    )
+    await _assert_approved(db, org, project_id, environment, refs, None)
+
+
+async def _assert_approved(
+    db: graph.Graph,
+    org: OrgPeriods,
+    project_id: str,
+    environment: str,
+    refs: collections.abc.Sequence[str],
+    new_tag: str | None,
+) -> None:
+    """The gate of :func:`assert_not_in_release_period` on ``org``."""
     periods = org.active(environment)
     if not periods:
         return
