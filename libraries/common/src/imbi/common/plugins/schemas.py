@@ -131,7 +131,7 @@ async def apply_plugin_schemas(
     postgres = settings.Postgres()
 
     async with await psycopg.AsyncConnection.connect(
-        str(postgres.url),
+        postgres.session_url,
         autocommit=True,
     ) as conn:
         await conn.execute(
