@@ -163,13 +163,7 @@ export function MemberManagement() {
                   >
                     <SelectValue placeholder="No role" />
                   </SelectTrigger>
-                  <SelectContent>
-                    {roles.map((role) => (
-                      <SelectItem key={role.slug} value={role.slug}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
+                  <RoleOptions roles={roles} />
                 </Select>
               ) : (
                 <span className="text-secondary">{m.role ?? 'No role'}</span>
@@ -256,13 +250,7 @@ function InviteDialog({
               <SelectTrigger aria-label="Role">
                 <SelectValue placeholder="Select a role" />
               </SelectTrigger>
-              <SelectContent>
-                {roles.map((r) => (
-                  <SelectItem key={r.slug} value={r.slug}>
-                    {r.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
+              <RoleOptions roles={roles} />
             </Select>
           </FormField>
         </div>
@@ -285,5 +273,17 @@ function InviteDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function RoleOptions({ roles }: { roles: Role[] }) {
+  return (
+    <SelectContent>
+      {roles.map((role) => (
+        <SelectItem key={role.slug} value={role.slug}>
+          {role.name}
+        </SelectItem>
+      ))}
+    </SelectContent>
   )
 }

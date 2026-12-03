@@ -1352,9 +1352,9 @@ export interface IncidentView {
   url: string
 }
 
-// Admin local-auth (password login) toggle.
 export type InviteResult = Schemas['InviteResult']
 
+// Admin local-auth (password login) toggle.
 export type LocalAuthConfig = Schemas['LocalAuthRead']
 
 export interface LogEntryResponse {
