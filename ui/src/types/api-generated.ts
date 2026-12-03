@@ -26260,6 +26260,8 @@ export interface components {
             cost_limit: string | null;
             /** Planner Ticket Id */
             planner_ticket_id: string | null;
+            /** Planner Ticket Short Id */
+            planner_ticket_short_id: string | null;
             /** Selection Done At */
             selection_done_at: string | null;
             /**
