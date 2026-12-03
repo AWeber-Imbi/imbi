@@ -276,6 +276,30 @@ describe('LogsExplorer', () => {
     expect(await screen.findByText('events')).toBeInTheDocument()
   })
 
+  it('keeps the histogram and shows a retry when a refetch fails', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const fetchHistogram = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockRejectedValue(new Error('down'))
+    render(
+      <QueryClientProvider client={client}>
+        {explorer(
+          vi.fn().mockResolvedValue(page([entry('boom')])),
+          histogramProps(fetchHistogram),
+        )}
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('events')).toBeInTheDocument()
+    void client.refetchQueries()
+    expect(
+      await screen.findByText('The histogram did not load.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('events')).toBeInTheDocument()
+  })
+
   it('keeps the loaded rows and retries a failed next page', async () => {
     let fail = true
     const fetchLogs = vi.fn(async (params: { cursor?: string }) => {

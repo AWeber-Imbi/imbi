@@ -1017,16 +1017,20 @@ export function LogsExplorer({
           showing an empty chart. */}
       {config.showHistogram && activeLogSource?.supportsHistogram && (
         <Swap
+          className="space-y-2"
           ready={histData !== undefined || !!histError}
           skeleton={<HistogramSkeleton />}
         >
-          {histData === undefined ? (
+          {/* A failed refetch keeps the cached data, so show the notice
+              above the old chart. */}
+          {histError && (
             <RetryNotice
               className="bg-tertiary rounded-md border p-3"
               message="The histogram did not load."
               onRetry={() => void refetchHistogram()}
             />
-          ) : (
+          )}
+          {histData !== undefined && (
             <Histogram
               buckets={buckets}
               levels={levels}
