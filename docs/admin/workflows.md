@@ -426,10 +426,16 @@ To start one run per ticket at a time, set **Concurrency** to **One run
 per key**, then set the concurrency key to `{{ trigger.task_id }}`. With
 the other modes, the concurrency key does not apply.
 
-Do not set a dedupe key for this trigger. Imbi starts one run of each
-trigger for each write, also when it gets the same write again, so a
-repeat of a write starts no second run without a dedupe key. A key that
-you make from the trigger fields cannot tell a repeat from a new move:
+Do not set a dedupe key for this trigger. Imbi records each write that
+changes a field one time, and starts one run of each trigger for that
+record. When Imbi delivers the same record again, for example after a
+restart, it starts no second run. A write that sets a field to the
+value that it has already changes nothing and starts no run. But a
+retry of an earlier write after a later write changed the field is a
+new change, and it starts a new run: when a ticket moves to
+`implementing`, then to `review`, a retry of the first write moves it
+back to `implementing` and starts a run again. A key that you make from
+the trigger fields cannot tell a repeat from a new move:
 
 - A key such as
   `{{ trigger.task_id }}:{{ trigger.field }}:{{ trigger.to_value }}`
