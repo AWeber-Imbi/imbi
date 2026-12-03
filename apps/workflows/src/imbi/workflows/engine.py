@@ -1090,12 +1090,14 @@ def _scope(
     """Return the values that references can name: typed, and for text.
 
     ``roots`` are the names that are not step keys: ``trigger``, and
-    ``item`` and ``index`` for a step of a for_each body. A skipped node
-    resolves to nothing: ``None`` as a whole value, and empty text for
-    each of its output fields in a template.
+    ``item`` and ``index`` for a step of a for_each body. A root wins
+    over a step with the same key, so a skipped trigger node keyed
+    ``trigger`` cannot hide the payload. A skipped node resolves to
+    nothing: ``None`` as a whole value, and empty text for each of its
+    output fields in a template.
     """
-    typed: dict[str, typing.Any] = dict(roots)
-    text: dict[str, typing.Any] = dict(roots)
+    typed: dict[str, typing.Any] = {}
+    text: dict[str, typing.Any] = {}
     for node_id, step in steps.items():
         key = step['node_key']
         if step['status'] in ('succeeded', 'failed'):
@@ -1103,6 +1105,8 @@ def _scope(
         elif step['status'] == 'skipped':
             typed[key] = None
             text[key] = _blank_output(nodes.get(node_id), step['node_type'])
+    typed.update(roots)
+    text.update(roots)
     return typed, text
 
 

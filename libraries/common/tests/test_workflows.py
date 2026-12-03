@@ -195,6 +195,15 @@ class ValidationTestCase(unittest.TestCase):
         issues = _check(nodes, [('start', 0, 'a'), ('start', 0, 'b')])
         self.assertIn('duplicate_key', _codes(issues))
 
+    def test_trigger_key_is_reserved(self) -> None:
+        """A step keyed ``trigger`` would hide the trigger payload."""
+        manual = {**_node('start', 'manual'), 'key': 'trigger'}
+        issues = _check(
+            [manual, _node('a', 'wait', {'duration': '1m'})],
+            [('start', 0, 'a')],
+        )
+        self.assertEqual(_codes(issues), {'reserved_key'})
+
     def test_missing_param_is_warning_wrong_type_is_error(self) -> None:
         issues = _check(
             [
