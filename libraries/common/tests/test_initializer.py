@@ -179,6 +179,15 @@ class ScheduleCronJobsTestCase(unittest.IsolatedAsyncioTestCase):
             await initializer._schedule_cron_jobs(cur, 'imbi', CRON_SCHEMATA)
         self.assertFalse(any('cron.schedule(%s' in q for q in executed(cur)))
 
+    async def test_role_without_schema_usage_schedules_nothing(self) -> None:
+        cur = cursor(index_exists=True, duplicates=[])
+        cur.execute.side_effect = (
+            initializer.psycopg.errors.InsufficientPrivilege()
+        )
+        with self.assertLogs(initializer.LOGGER, 'WARNING'):
+            await initializer._schedule_cron_jobs(cur, 'imbi', CRON_SCHEMATA)
+        cur.execute.assert_awaited_once()
+
     async def test_no_jobs_runs_no_query(self) -> None:
         cur = cursor(index_exists=True, duplicates=[])
         await initializer._schedule_cron_jobs(cur, 'imbi', {})

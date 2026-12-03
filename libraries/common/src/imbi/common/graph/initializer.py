@@ -92,12 +92,16 @@ async def _schedule_cron_jobs(
     if not jobs:
         return
     # to_regprocedure gives NULL, not an error, when pg_cron is absent.
-    await cursor.execute(
-        "SELECT has_function_privilege(p, 'EXECUTE')"
-        "  FROM to_regprocedure('cron.schedule(text, text, text)') AS p"
-        ' WHERE p IS NOT NULL',
-    )
-    row = await cursor.fetchone()
+    # It raises an error when the role has no USAGE on schema cron.
+    try:
+        await cursor.execute(
+            "SELECT has_function_privilege(p, 'EXECUTE')"
+            "  FROM to_regprocedure('cron.schedule(text, text, text)') AS p"
+            ' WHERE p IS NOT NULL',
+        )
+        row = await cursor.fetchone()
+    except psycopg.errors.InsufficientPrivilege:
+        row = None
     if row is None or not row[0]:
         LOGGER.warning(
             'pg_cron is not installed or this role cannot run'
