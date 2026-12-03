@@ -322,9 +322,10 @@ export function LogsExplorer({
     linkRange?.start,
   )
   const [customEnd, setCustomEnd] = useState<Date | undefined>(linkRange?.end)
-  // Refresh increments this, so that a relative range ends at the
-  // time of the refresh.
-  const [refreshCount, setRefreshCount] = useState(0)
+  // Refresh sets this to the time of the refresh, so that a relative
+  // range ends at that time. A time, not a count, so that a refresh
+  // after a remount does not use the key of an earlier search.
+  const [refreshedAt, setRefreshedAt] = useState(0)
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '')
   // The native query that the API received last. It changes only on
   // Enter, so that each key press does not send a request.
@@ -423,7 +424,7 @@ export function LogsExplorer({
   const datetimes = useMemo(
     () => rangeToDatetimes(range, customStart, customEnd),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [range, customStartIso, customEndIso, refreshCount],
+    [range, customStartIso, customEndIso, refreshedAt],
   )
 
   const apiFilters = useMemo(() => {
@@ -450,7 +451,7 @@ export function LogsExplorer({
     datetimes.end,
     apiFilters,
     envs,
-    refreshCount,
+    refreshedAt,
   ]
   // Reset the view in the same render that changes the search.
   const searchKey = JSON.stringify(logsKey)
@@ -511,7 +512,7 @@ export function LogsExplorer({
   }, [searchKey])
 
   // Start again from the first page. The new query key fetches.
-  const handleRefresh = useCallback(() => setRefreshCount((n) => n + 1), [])
+  const handleRefresh = useCallback(() => setRefreshedAt(Date.now()), [])
 
   const handleSearch = useCallback(() => {
     // A new native query changes the query key, which fetches.
