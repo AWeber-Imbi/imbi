@@ -1345,7 +1345,8 @@ async def list_swarm_project_runs(
 ) -> list[Row]:
     """Return each attempt of each selected project, with its ticket
     and the newest warning notice of that ticket. The notice is ticket
-    text, so it is only filled for callers who can read tickets."""
+    text, so it is only filled for admins and for callers with the
+    ``ticket:read`` permission."""
     await _swarm_run(store, org_id, slug, run_id)
     rows = await store.project_runs(org_id, run_id)
     if not _may_read_tickets(auth):

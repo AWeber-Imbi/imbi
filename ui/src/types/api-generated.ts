@@ -8697,7 +8697,9 @@ export interface paths {
         /**
          * List Swarm Project Runs
          * @description Return each attempt of each selected project, with its ticket
-         *     and the newest warning notice of that ticket.
+         *     and the newest warning notice of that ticket. The notice is ticket
+         *     text, so it is only filled for admins and for callers with the
+         *     ``ticket:read`` permission.
          */
         get: operations["list_swarm_project_runs_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs_get"];
         put?: never;

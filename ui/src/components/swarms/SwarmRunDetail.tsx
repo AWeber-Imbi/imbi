@@ -101,7 +101,7 @@ export function SwarmRunDetail({
   const failed = countOf(r.counts, ['failed', 'interrupted'])
   const inProgress = countOf(r.counts, ['active'])
   const reason = reasonText(r.reason)
-  const plannerDetail = reason && (r.planner_notice ?? r.planner_outcome_reason)
+  const plannerDetail = reason && (r.planner_notice || r.planner_outcome_reason)
   const elapsed = durationMs(
     r.created_at,
     r.ended_at ?? new Date().toISOString(),
