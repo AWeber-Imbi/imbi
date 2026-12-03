@@ -4929,6 +4929,18 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self._compare(('pyproject.toml', toml.format('1'), toml.format('1.0')))
         await self._assert_the_bump_needs_its_own_approval()
 
+    async def test_a_version_added_on_one_side_is_refused(self) -> None:
+        """#1291: each side must set the project's version."""
+        toml = '[project]\nname = "app"\n'
+        self._compare(('pyproject.toml', toml, toml + 'version = "2.45.3"\n'))
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_version_removed_on_one_side_is_refused(self) -> None:
+        """#1291: each side must set the project's version."""
+        toml = '[project]\nname = "app"\n'
+        self._compare(('pyproject.toml', toml + 'version = "2.45.2"\n', toml))
+        await self._assert_the_bump_needs_its_own_approval()
+
     async def test_an_attr_version_is_refused(self) -> None:
         """#1291: only a semver or PEP 440 version is a bump."""
         self._compare(
