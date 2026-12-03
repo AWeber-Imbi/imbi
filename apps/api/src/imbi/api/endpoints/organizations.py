@@ -130,32 +130,6 @@ organizations_router = fastapi.APIRouter(
 )
 
 
-async def _check_org_access(
-    slug: str,
-    db: graph.Graph,
-    auth: permissions.AuthContext,
-    permission: str,
-) -> None:
-    """Allow a platform operator (``is_admin``) on every organization.
-    Any other caller must be a member and must hold ``permission`` in
-    their role there. This narrows ``auth.permissions`` to that role.
-
-    Raises:
-        403: The caller is not a member, or does not hold
-            ``permission`` in the organization.
-        404: No such organization.
-
-    """
-    if auth.is_admin:
-        return
-    await org_auth.check_member(slug, db, auth)
-    if not permissions.holds(permission, auth.permissions):
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail=f'Permission denied: {permission} required',
-        )
-
-
 # Every route under /organizations/{org_slug} checks that the caller is a
 # member of the organization. Mount each org sub-router here, not on
 # organizations_router.
@@ -603,12 +577,13 @@ async def list_organizations(
 
     """
     mine = (
-        None
+        []
         if auth.is_admin
-        else await permissions.member_organizations(db, auth)
+        else list(await permissions.member_organizations(db, auth))
     )
     query: typing.LiteralString = (
         'MATCH (o:Organization)'
+        ' WHERE {all} OR o.slug IN {slugs}'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
         ' OPTIONAL MATCH (u:User)-[:MEMBER_OF]->(o)'
         ' WITH o, count(DISTINCT t) AS team_count,'
@@ -623,12 +598,11 @@ async def list_organizations(
     organizations: list[dict[str, typing.Any]] = []
     records = await db.execute(
         query,
+        {'all': auth.is_admin, 'slugs': mine},
         columns=['o', 'team_count', 'member_count', 'project_count'],
     )
     for record in records:
         org_data = graph.parse_agtype(record['o'])
-        if mine is not None and org_data['slug'] not in mine:
-            continue
         team_count = graph.parse_agtype(record['team_count'])
         member_count = graph.parse_agtype(record['member_count'])
         project_count = graph.parse_agtype(record['project_count'])
@@ -650,11 +624,9 @@ async def get_organization(
     slug: str,
     request: fastapi.Request,
     db: graph.Pool,
-    auth: typing.Annotated[
+    _auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('organization:read'),
-        ),
+        fastapi.Depends(org_auth.org_access('organization:read')),
     ],
 ) -> dict[str, typing.Any]:
     """Retrieve an organization by slug.
@@ -671,7 +643,6 @@ async def get_organization(
         404: Organization not found.
 
     """
-    await _check_org_access(slug, db, auth, 'organization:read')
     query: typing.LiteralString = (
         'MATCH (o:Organization {{slug: {slug}}})'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
@@ -957,9 +928,7 @@ async def patch_organization(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('organization:update'),
-        ),
+        fastapi.Depends(org_auth.org_access('organization:update')),
     ],
 ) -> dict[str, typing.Any]:
     """Partially update an organization using JSON Patch (RFC 6902).
@@ -985,7 +954,6 @@ async def patch_organization(
         422: Patch test operation failed.
 
     """
-    await _check_org_access(slug, db, auth, 'organization:update')
     results = await db.match(models.Organization, {'slug': slug})
     existing = results[0] if results else None
     if existing is None:
@@ -1046,11 +1014,9 @@ async def patch_organization(
 async def list_organization_members(
     slug: str,
     db: graph.Pool,
-    auth: typing.Annotated[
+    _auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('organization:read'),
-        ),
+        fastapi.Depends(org_auth.org_access('organization:read')),
     ],
 ) -> list[OrganizationMember]:
     """List all members of an organization with their roles.
@@ -1067,7 +1033,6 @@ async def list_organization_members(
         404: Organization not found.
 
     """
-    await _check_org_access(slug, db, auth, 'organization:read')
     query: typing.LiteralString = (
         'MATCH (o:Organization {{slug: {slug}}})'
         ' OPTIONAL MATCH (u:User)-[m:MEMBER_OF]->(o)'

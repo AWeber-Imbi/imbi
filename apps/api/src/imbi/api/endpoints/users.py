@@ -339,6 +339,16 @@ async def create_user(
     )
 
 
+#: The users who are members of one of the organizations ``slugs``.
+_SHARED_ORG_USERS_QUERY: typing.LiteralString = """
+MATCH (u:User)-[:MEMBER_OF]->(o:Organization)
+WHERE o.slug IN {slugs}
+  AND ({is_active} IS NULL OR u.is_active = {is_active})
+  AND ({is_admin} IS NULL OR u.is_admin = {is_admin})
+RETURN DISTINCT u
+"""
+
+
 @users_router.get('/', response_model=list[models.UserResponse])
 async def list_users(
     db: graph.Pool,
@@ -363,33 +373,40 @@ async def list_users(
             password hashes.
 
     """
-    visible: set[str] | None = None
-    if not auth.is_admin:
-        orgs = await permissions.member_organizations(db, auth)
-        records = await db.execute(
-            'MATCH (u:User)-[:MEMBER_OF]->(o:Organization)'
-            ' WHERE o.slug IN {slugs}'
-            ' RETURN DISTINCT u.email AS email',
-            {'slugs': list(orgs)},
-            ['email'],
-        )
-        visible = {str(graph.parse_agtype(r['email'])) for r in records}
     parameters: dict[str, typing.Any] = {}
     if is_active is not None:
         parameters['is_active'] = is_active
     if is_admin is not None:
         parameters['is_admin'] = is_admin
 
-    nodes = await db.match(
-        models.User,
-        parameters if parameters else None,
-        order_by='email',
-    )
+    if auth.is_admin:
+        nodes = await db.match(
+            models.User,
+            parameters if parameters else None,
+            order_by='email',
+        )
+    else:
+        records = await db.execute(
+            _SHARED_ORG_USERS_QUERY,
+            {
+                'slugs': list(
+                    await permissions.member_organizations(db, auth)
+                ),
+                'is_active': is_active,
+                'is_admin': is_admin,
+            },
+            ['u'],
+        )
+        nodes = sorted(
+            (
+                models.User.model_validate(graph.parse_agtype(r['u']))
+                for r in records
+            ),
+            key=lambda user: user.email,
+        )
 
     users: list[models.UserResponse] = []
     for user in nodes:
-        if visible is not None and user.email not in visible:
-            continue
         users.append(
             models.UserResponse(
                 email=user.email,
@@ -1129,8 +1146,7 @@ async def add_to_organization(
     MATCH (u:User {{email: {email}}}),
           (o:Organization {{slug: {org_slug}}}),
           (r:Role {{slug: {role_slug}}})
-    OPTIONAL MATCH (u)-[existing_m:MEMBER_OF]->(o)
-    RETURN u, o, r, existing_m
+    RETURN u, o, r
     """
     records = await db.execute(
         query,
@@ -1139,7 +1155,7 @@ async def add_to_organization(
             'org_slug': org_slug,
             'role_slug': role_slug,
         },
-        columns=['u', 'o', 'r', 'existing_m'],
+        columns=['u', 'o', 'r'],
     )
     if not records:
         raise fastapi.HTTPException(
@@ -1147,22 +1163,7 @@ async def add_to_organization(
             detail=f'User {email!r}, organization {org_slug!r},'
             f' or role {role_slug!r} not found',
         )
-    existing_m = records[0].get('existing_m')
-    if existing_m is None:
-        await db.execute(
-            'MATCH (u:User {{email: {email}}}),'
-            ' (o:Organization {{slug: {org_slug}}})'
-            ' CREATE (u)-[:MEMBER_OF {{role: {role_slug}}}]->(o)',
-            {'email': email, 'org_slug': org_slug, 'role_slug': role_slug},
-        )
-    else:
-        await db.execute(
-            'MATCH (:User {{email: {email}}})'
-            '-[m:MEMBER_OF]->'
-            '(:Organization {{slug: {org_slug}}})'
-            ' SET m.role = {role_slug}',
-            {'email': email, 'org_slug': org_slug, 'role_slug': role_slug},
-        )
+    await _helpers.set_user_membership(db, email, org_slug, role_slug)
 
 
 @users_router.patch(
@@ -1228,22 +1229,7 @@ async def remove_from_organization(
 
     """
     email = urlparse.unquote(email)
-
-    query = """
-    MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->
-          (o:Organization {{slug: {org_slug}}})
-    DELETE m
-    RETURN m
-    """
-    records = await db.execute(
-        query,
-        {
-            'email': email,
-            'org_slug': org_slug,
-        },
-        columns=['m'],
-    )
-    if not records:
+    if not await _helpers.remove_user_membership(db, email, org_slug):
         raise fastapi.HTTPException(
             status_code=404,
             detail=f'User {email!r} is not a member of '

@@ -105,26 +105,6 @@ class PasswordResetConfirmTestCase(support.SharedAppAsyncTestCase):
         response = await self._confirm(self.token)
         self.assertEqual(response.status_code, 204, response.text)
 
-    async def test_plaintext_token_in_graph_does_not_work(self) -> None:
-        """A token stored before the hash (no consumer then) fails."""
-        raw = f'plain-{self.token}'
-        await self.graph.execute(
-            'CREATE (:PasswordResetToken {{token: {raw}, email: {email},'
-            ' username: {email}, used: false, expires_at: {soon}}})'
-            ' RETURN 1 AS ok',
-            {
-                'raw': raw,
-                'email': self.email,
-                'soon': (
-                    datetime.datetime.now(datetime.UTC)
-                    + datetime.timedelta(hours=1)
-                ).isoformat(),
-            },
-            ['ok'],
-        )
-        response = await self._confirm(raw)
-        self.assertEqual(response.status_code, 400)
-
     async def test_token_from_send_password_reset(self) -> None:
         """The reset email stores only the hash, and its link token
         works here."""

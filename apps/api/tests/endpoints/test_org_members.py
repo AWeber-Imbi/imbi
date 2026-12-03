@@ -10,9 +10,11 @@ import fastapi
 import httpx
 
 from apps.api.tests import support
-from imbi.api import models
-from imbi.api.auth import permissions
-from imbi.api.endpoints import org_members
+from imbi.api import email as mailer
+from imbi.api import models, settings
+from imbi.api.auth import local_auth, permissions
+from imbi.api.auth import organizations as org_auth
+from imbi.api.email import dependencies as email_dependencies
 from imbi.common import graph
 from imbi.common.auth import permissions as common_permissions
 
@@ -107,11 +109,13 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
                 permissions=set(self.granted),
             )
 
-        self.mailer = (mock.Mock(), mock.Mock())
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = current_user
         overrides[graph._inject_graph] = lambda: self.graph
-        overrides[org_members._email] = lambda: self.mailer
+        overrides[email_dependencies._get_email_client] = lambda: mock.Mock()
+        overrides[email_dependencies._get_template_manager] = (
+            lambda: mock.Mock()
+        )
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),
             base_url='http://test',
@@ -213,7 +217,7 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         db = mock.AsyncMock()
         db.execute.return_value = [{'platform': False, 'permissions': []}]
         with self.assertRaises(fastapi.HTTPException) as ctx:
-            await org_members._check_role(
+            await org_auth.check_assignable_role(
                 db,
                 mock.Mock(is_admin=True),
                 common_permissions.SCHEDULER_ACCOUNT,
@@ -278,22 +282,16 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
             'notice': mock.AsyncMock(),
         }
         with (
+            mock.patch.object(mailer, 'send_password_reset', sent['reset']),
+            mock.patch.object(mailer, 'send_welcome_email', sent['welcome']),
+            mock.patch.object(mailer, 'send_workflow_email', sent['notice']),
             mock.patch.object(
-                org_members.mailer, 'send_password_reset', sent['reset']
-            ),
-            mock.patch.object(
-                org_members.mailer, 'send_welcome_email', sent['welcome']
-            ),
-            mock.patch.object(
-                org_members.mailer, 'send_workflow_email', sent['notice']
-            ),
-            mock.patch.object(
-                org_members.local_auth,
+                local_auth,
                 'get_config',
                 mock.AsyncMock(return_value=mock.Mock(enabled=local_enabled)),
             ),
             mock.patch.object(
-                org_members.settings,
+                settings,
                 'get_server_config',
                 return_value=mock.Mock(ui_url='https://imbi.test'),
             ),
