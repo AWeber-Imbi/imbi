@@ -4,6 +4,7 @@ import unittest
 import unittest.mock
 
 from fastapi import testclient
+from posthog.ai import anthropic as ph_anthropic
 
 from imbi.api import app, lifespans, settings
 from imbi.common.llm import tokens as llm_tokens
@@ -127,8 +128,10 @@ class ApplicationLifespanTestCase(unittest.TestCase):
             any('Anthropic client initialized' in line for line in cm.output)
         )
 
-    def test_anthropic_hook_uses_the_ai_provider_token(self) -> None:
-        """With IMBI_AI_PROVIDER_API, the client sends the WIF token."""
+    def _provider_hook_client(self) -> tuple[typing.Any, typing.Any]:
+        """Run ``anthropic_hook`` with ``IMBI_AI_PROVIDER_API`` set and
+        return its ``AnthropicClient`` and SDK client. The hook closes
+        them on exit."""
         loop = asyncio.new_event_loop()
         captured: list[typing.Any] = []
         try:
@@ -140,14 +143,35 @@ class ApplicationLifespanTestCase(unittest.TestCase):
 
                 async def _run() -> None:
                     async with lifespans.anthropic_hook() as client:
-                        # The hook closes the client on exit.
-                        captured.append(client._client)
+                        captured.append((client, client._client))
 
                 loop.run_until_complete(_run())
         finally:
             loop.close()
+        return captured[0]
 
-        self.assertIsInstance(captured[0]._client.auth, llm_tokens.BearerAuth)
+    @unittest.mock.patch.dict(
+        'os.environ', {'POSTHOG_AI_OBSERVABILITY': 'false'}
+    )
+    def test_anthropic_hook_uses_the_ai_provider_token(self) -> None:
+        """With IMBI_AI_PROVIDER_API, the client sends the WIF token."""
+        client, sdk_client = self._provider_hook_client()
+        self.assertIsInstance(sdk_client._client.auth, llm_tokens.BearerAuth)
+        self.assertFalse(client._observed)
+
+    @unittest.mock.patch('imbi.common.posthog.init', return_value=True)
+    @unittest.mock.patch.dict(
+        'os.environ',
+        {'POSTHOG_API_KEY': 'phc_x', 'POSTHOG_AI_OBSERVABILITY': 'true'},
+    )
+    def test_anthropic_hook_uses_the_posthog_wrapper(
+        self, _init: unittest.mock.MagicMock
+    ) -> None:
+        """With AI observability on, the provider client is the PostHog
+        wrapper (#1179)."""
+        client, sdk_client = self._provider_hook_client()
+        self.assertIsInstance(sdk_client, ph_anthropic.AsyncAnthropic)
+        self.assertTrue(client._observed)
 
     def test_openapi_refresh_blueprint_failure(self) -> None:
         failure = RuntimeError('blueprint refresh failed')

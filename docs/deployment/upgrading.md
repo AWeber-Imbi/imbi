@@ -77,6 +77,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. `POST /ai-providers/token` is removed (#1078). The assistant and the
+   Slack bot call models through `POST /ai/v1/messages` since 2.66.0.
+   Upgrade imbi-assistant and imbi-slackbot to 2.66.0 or later before
+   you deploy this imbi-api. Older images of these services cannot get
+   a model token from this imbi-api.
 1. Scheduler: imbi-api now reads the `X-Imbi-Scheduled-Task-Accountable`
    header only from the `imbi-scheduler` service account (#1316). Before,
    any service account could send it and act as the user that it named.

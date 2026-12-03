@@ -9,7 +9,7 @@ import fastapi.testclient
 import psycopg.errors
 
 from apps.api.tests import support
-from imbi.api import models, secret_broker, settings
+from imbi.api import models, secret_broker
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import ai_providers
 from imbi.api.llm import tokens
@@ -19,7 +19,6 @@ from imbi.common import models as common_models
 from imbi.common.llm import discovery, generate
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.llm import tokens as common_tokens
-from imbi.common.prompts import resolve as prompt_resolve
 
 ORG = 'acme'
 #: The id that the mocked membership check gives ``ORG``.
@@ -97,7 +96,6 @@ SLUG_TAKEN = ai_providers._SLUG_TAKEN_QUERY
 COUNTS = ai_providers._COUNTS_QUERY
 CONFIGURED = ai_providers._CONFIGURED_QUERY
 MODEL_TYPES = ai_providers._MODEL_TYPES_QUERY
-SERVICE_PROVIDER = ai_providers._SERVICE_QUERY
 CREATE = 'CREATE (p:AIProvider'
 UPDATE = 'SET p.'
 DELETE = 'DETACH DELETE p'
@@ -1423,196 +1421,25 @@ class WorkloadIdentityTestCase(AIProviderTestBase):
         )
 
 
-class ServiceTokenTestCase(AIProviderTestBase):
-    """``POST /ai-providers/token``: the token of the caller's provider."""
+class ServiceTokenRemovedTestCase(AIProviderTestBase):
+    """``POST /ai-providers/token`` is removed (#1078)."""
 
-    def setUp(self) -> None:
-        super().setUp()
-        self.exchanger = identity.FakeExchanger()
-        patcher = mock.patch.dict(
-            identity.EXCHANGERS, {'anthropic': self.exchanger}
+    def test_the_route_is_gone(self) -> None:
+        # A request is not sufficient: the old handler also returned 404
+        # for a caller without a service account. Examine the routes.
+        routes = [
+            route
+            for route in self.test_app.routes
+            if isinstance(route, fastapi.routing.APIRoute)
+        ]
+        # The sibling router of the legacy route is registered.
+        self.assertTrue(any('/ai-provider-drivers' in r.path for r in routes))
+        self.assertFalse(
+            any(
+                r.path.endswith('/ai-providers/token') and 'POST' in r.methods
+                for r in routes
+            )
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.auth_context = permissions.AuthContext(
-            service_account=models.ServiceAccount(
-                slug='imbi-assistant', display_name='Imbi Assistant'
-            ),
-            auth_method='api_key',
-            permissions={'ai_provider:token'},
-        )
-        configured = mock.patch.object(
-            settings,
-            'get_ai_providers',
-            return_value=settings.AIProviders(assistant='acme/anthropic'),
-        )
-        configured.start()
-        self.addCleanup(configured.stop)
-        self.mock_store.identity_source.return_value = SOURCE
-
-    def post(self, failed: str | None = None) -> typing.Any:
-        return self.client.post('/ai-providers/token', json={'failed': failed})
-
-    def test_returns_the_token_of_the_provider(self) -> None:
-        router = self.route(
-            (SERVICE_PROVIDER, [{'p': provider_props(workload_identity=WIF)}])
-        )
-        response = self.post()
-        self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertTrue(body['token'])
-        self.assertIn('expires_at', body)
-        # The setting names the provider by organization and slug.
-        self.assertEqual(
-            router.params_for(SERVICE_PROVIDER),
-            {'org': 'acme', 'slug': 'anthropic'},
-        )
-        # Cached: a second call mints nothing.
-        self.assertEqual(self.post().json()['token'], body['token'])
-        self.assertEqual(len(self.exchanger.seen), 1)
-        # A failed token that is current is renewed.
-        renewed = self.post(failed=body['token']).json()['token']
-        self.assertNotEqual(renewed, body['token'])
-        self.assertEqual(len(self.exchanger.seen), 2)
-
-    def test_not_in_the_openapi_document(self) -> None:
-        paths = self.test_app.openapi()['paths']
-        self.assertNotIn('/ai-providers/token', paths)
-        self.assertNotIn(f'{BASE}/token', paths)
-
-    def test_a_caller_without_a_provider_is_404(self) -> None:
-        for slug in ('imbi-slackbot', 'imbi-gateway'):
-            with self.subTest(slug=slug):
-                self.auth_context.service_account = models.ServiceAccount(
-                    slug=slug, display_name=slug
-                )
-                self.assertEqual(self.post().status_code, 404)
-        # A user (even an admin) is not a service.
-        self.auth_context = permissions.AuthContext(
-            user=self.user, auth_method='jwt'
-        )
-        self.assertEqual(self.post().status_code, 404)
-
-    def test_needs_the_permission(self) -> None:
-        self.auth_context.permissions = set()
-        self.assertEqual(self.post().status_code, 403)
-
-    def test_an_unknown_provider_is_404(self) -> None:
-        self.route()
-        self.assertEqual(self.post().status_code, 404)
-
-    def test_a_provider_without_workload_identity_is_409(self) -> None:
-        self.route((SERVICE_PROVIDER, [{'p': provider_props()}]))
-        self.assertEqual(self.post().status_code, 409)
-
-    def test_no_identity_source_is_502(self) -> None:
-        self.route(
-            (SERVICE_PROVIDER, [{'p': provider_props(workload_identity=WIF)}])
-        )
-        self.mock_store.identity_source.return_value = None
-        self.assertEqual(self.post().status_code, 502)
-
-    def post_for(
-        self, user: str | None = 'ada@example.com', org: str | None = None
-    ) -> typing.Any:
-        return self.client.post(
-            '/ai-providers/token',
-            json={'provider': 'acme/claude', 'user': user, 'org': org},
-        )
-
-    def route_for(self, member_of: list[str], **provider: typing.Any) -> None:
-        self.route(
-            (
-                SERVICE_PROVIDER,
-                [{'p': provider_props(workload_identity=WIF, **provider)}],
-            ),
-            (
-                prompt_resolve.MEMBER_ORGS_QUERY,
-                [{'id': org} for org in member_of],
-            ),
-        )
-
-    def test_a_named_provider_of_the_user(self) -> None:
-        # A catalog provider, not the provider of the service (ADR 0018).
-        self.route_for([ORG_ID])
-        response = self.post_for()
-        self.assertEqual(response.status_code, 200, response.text)
-        router = self.mock_db.execute.side_effect
-        self.assertEqual(
-            router.params_for(SERVICE_PROVIDER),
-            {'org': 'acme', 'slug': 'claude'},
-        )
-        self.assertEqual(
-            router.params_for(prompt_resolve.MEMBER_ORGS_QUERY),
-            {'email': 'ada@example.com'},
-        )
-
-    def test_the_slackbot_needs_the_organization_of_its_workspace(
-        self,
-    ) -> None:
-        # The slackbot works in its Slack workspace's organization only
-        # (#1027). It names that organization, and the provider must be
-        # in it and the organization must have a Slack workspace.
-        self.auth_context.service_account = models.ServiceAccount(
-            slug='imbi-slackbot', display_name='Imbi Slackbot'
-        )
-        self.route_for([ORG_ID])
-        router = self.mock_db.execute.side_effect
-        router.rules.insert(
-            0, (ai_providers._SLACK_ORG_QUERY, [{'id': ORG_ID}])
-        )
-        for org, status in (
-            (None, 403),
-            # Another workspace's organization of the same user.
-            ('other-org', 403),
-            ('acme', 200),
-        ):
-            with self.subTest(org=org):
-                self.assertEqual(self.post_for(org=org).status_code, status)
-        self.assertEqual(
-            router.params_for(ai_providers._SLACK_ORG_QUERY),
-            {'org_id': ORG_ID},
-        )
-        # The organization has no Slack workspace.
-        router.rules.pop(0)
-        self.assertEqual(self.post_for(org='acme').status_code, 403)
-
-    def test_a_provider_of_another_organization_is_403(self) -> None:
-        self.route_for(['org-other'])
-        self.assertEqual(self.post_for().status_code, 403)
-        self.assertEqual(self.exchanger.seen, [])
-
-    def test_a_named_provider_must_be_anthropic(self) -> None:
-        self.route_for([ORG_ID], driver='openai')
-        self.assertEqual(self.post_for().status_code, 403)
-
-    def test_a_named_provider_needs_the_user(self) -> None:
-        self.route_for([ORG_ID])
-        self.assertEqual(self.post_for(user=None).status_code, 422)
-
-    def test_an_organization_service_account_is_refused(self) -> None:
-        # An automation account of an organization, even with the
-        # permission, cannot name a user of another organization.
-        self.auth_context.service_account = models.ServiceAccount(
-            slug='acme-deploy-bot', display_name='Deploy bot'
-        )
-        self.route_for([ORG_ID])
-        self.assertEqual(self.post_for().status_code, 404)
-        self.assertEqual(self.exchanger.seen, [])
-
-    def test_a_named_provider_needs_a_service(self) -> None:
-        self.auth_context = permissions.AuthContext(
-            user=self.user, auth_method='jwt'
-        )
-        self.route_for([ORG_ID])
-        self.assertEqual(self.post_for().status_code, 404)
-
-    def test_a_named_provider_without_workload_identity_is_409(self) -> None:
-        self.route(
-            (SERVICE_PROVIDER, [{'p': provider_props()}]),
-            (prompt_resolve.MEMBER_ORGS_QUERY, [{'id': ORG_ID}]),
-        )
-        self.assertEqual(self.post_for().status_code, 409)
 
 
 class OrgScopeTestCase(AIProviderTestBase):

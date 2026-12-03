@@ -582,17 +582,14 @@ The `409` names the workflows. To unblock the delete:
 | `ai_model:update` | Change a provider or a model, including the enabled flag. Sync prices from LiteLLM. |
 | `ai_model:delete` | Delete providers and models. |
 | `ai_model:credentials` | Set and remove provider credentials. Set or change the base URL, the driver, or **Allow http:// for agents** of a provider. |
-| `ai_provider:token` | Get the token of the AI provider of the calling service, and call models through imbi-api. The `imbi-assistant`, `imbi-slackbot`, and `admin` roles have it. |
+| `ai_provider:token` | Call models through imbi-api (`POST /ai/v1/messages`). The `imbi-assistant`, `imbi-slackbot`, and `admin` roles have it. |
 
 Administrators hold all six. The Developer, Default, and Read Only roles hold
 `ai_model:read`.
 
-`POST /ai-providers/token` is deprecated: the assistant and the Slack bot of
-the previous release use it during a rolling deploy, and the next release
-removes it. It needs a service account with a configured
-provider, and `POST /ai/v1/messages` is for the `imbi-assistant` and
-`imbi-slackbot` service accounts only. A human administrator gets `404`
-from both. This is expected, not a fault.
+`POST /ai/v1/messages` is for the `imbi-assistant` and `imbi-slackbot`
+service accounts only. A human administrator gets `404` from it. This is
+expected, not a fault.
 
 `ai_model:credentials` is deliberately separate from `ai_model:update`.
 Changing a model's temperature must not imply the right to replace the

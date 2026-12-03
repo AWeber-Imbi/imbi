@@ -21,14 +21,29 @@ def client_class() -> type[anthropic.AsyncAnthropic]:
     return ph_anthropic.AsyncAnthropic
 
 
+def observed(client_class: type[anthropic.AsyncAnthropic]) -> bool:
+    """Whether ``client_class`` is the PostHog wrapper, which takes the
+    ``posthog_*`` arguments of :func:`tracking`."""
+    return client_class is not anthropic.AsyncAnthropic
+
+
+def tracking_if(
+    is_observed: bool, subject: str, trace_id: str, session_id: str | None
+) -> dict[str, typing.Any]:
+    """:func:`tracking` for the PostHog wrapper. Empty for the plain
+    client, which does not take the arguments."""
+    return tracking(subject, trace_id, session_id) if is_observed else {}
+
+
 def tracking(
-    subject: str, trace_id: str, session_id: str
+    subject: str, trace_id: str, session_id: str | None
 ) -> dict[str, typing.Any]:
     """Keyword arguments that link an LLM call to a user, a trace, and
     a session.
 
     A trace is one turn. A session (``$ai_session_id``) is the
-    conversation that holds the turns. Only the PostHog wrapper takes
+    conversation that holds the turns; ``None`` for a call that is
+    complete in one trace. Only the PostHog wrapper takes
     them. Privacy mode is set on the PostHog client
     (``POSTHOG_AI_PRIVACY_MODE``).
     """

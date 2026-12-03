@@ -24,9 +24,12 @@ def tracking(
     them. Privacy mode is set on the PostHog client
     (``POSTHOG_AI_PRIVACY_MODE``).
     """
-    if _clients is None or not _clients.observed:
-        return {}
-    return observability.tracking(user_email, trace_id, session_id)
+    return observability.tracking_if(
+        _clients is not None and _clients.observed,
+        user_email,
+        trace_id,
+        session_id,
+    )
 
 
 async def initialize() -> None:

@@ -305,9 +305,7 @@ class AIProviders(pydantic_settings.BaseSettings):
     ``api`` is the client of imbi-api itself. ``assistant`` and
     ``slackbot`` are the providers of the environment level of the model
     calls of those services (``POST /ai/v1/messages``, #1046). Empty:
-    imbi-api uses ``ANTHROPIC_API_KEY``. The deprecated
-    ``POST /ai-providers/token`` also gives their tokens, to the
-    containers of the previous release.
+    imbi-api uses ``ANTHROPIC_API_KEY``.
 
     ``assistant_model`` and ``slackbot_model`` are the configured models
     of the two services (``IMBI_ASSISTANT_MODEL``,

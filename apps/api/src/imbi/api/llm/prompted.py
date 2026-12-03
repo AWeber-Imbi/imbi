@@ -62,6 +62,7 @@ async def complete[T: pydantic.BaseModel](
             f'"{key}", whose value is the {key}. No other text, no '
             'markdown fences.'
         ),
+        subject=auth.principal_name,
     )
 
 

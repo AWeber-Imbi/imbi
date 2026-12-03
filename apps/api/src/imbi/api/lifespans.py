@@ -32,7 +32,7 @@ from imbi.api.scoring import queue as score_queue
 # Re-exported: the app composes it with the other hooks.
 from imbi.api.storage import storage_hook as storage_hook
 from imbi.common import clickhouse, graph, iggy, valkey
-from imbi.common.llm import AnthropicClient, AnthropicSettings
+from imbi.common.llm import AnthropicClient, AnthropicSettings, observability
 from imbi.common.llm import tokens as llm_tokens
 from imbi.common.workflows import script_runner
 
@@ -128,15 +128,18 @@ async def anthropic_hook() -> abc.AsyncGenerator[AnthropicClient]:
     provider_ref = settings.get_ai_providers().api
     if provider_ref:
         anthropic_settings = AnthropicSettings()
+        client_class = observability.client_class()
         client = AnthropicClient(
             anthropic_settings,
             client=llm_tokens.bearer_client(
                 tokens.ProviderToken(
                     provider_ref, lambda: _graph, secret_broker.get_store
                 ),
+                client_class,
                 timeout=anthropic_settings.timeout,
                 max_retries=anthropic_settings.max_retries,
             ),
+            observed=observability.observed(client_class),
         )
     else:
         client = AnthropicClient()

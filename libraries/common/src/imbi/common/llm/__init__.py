@@ -22,11 +22,17 @@ import json
 import logging
 import re
 import typing
+import uuid
 
 import pydantic
 import pydantic_settings
 
 from imbi.common import settings as common_settings
+
+try:
+    from imbi.common.llm import observability
+except ImportError:  # The ``llm`` extra (the anthropic SDK) is not installed.
+    observability = None  # type: ignore[assignment]
 
 if typing.TYPE_CHECKING:
     import anthropic
@@ -106,16 +112,18 @@ class AnthropicClient:
         settings: AnthropicSettings | None = None,
         *,
         client: anthropic.AsyncAnthropic | None = None,
+        observed: bool = False,
     ) -> None:
+        """``observed``: ``client`` is the PostHog wrapper
+        (:func:`observability.observed`)."""
         self._settings = settings or AnthropicSettings()
         self._client = client
+        self._observed = observed
         if self._client is None and self._settings.api_key:
             self._client = self._build_client()
 
     def _build_client(self) -> anthropic.AsyncAnthropic | None:
-        try:
-            import anthropic as _anthropic
-        except ImportError:
+        if observability is None:
             LOGGER.warning(
                 'anthropic SDK not installed; AnthropicClient disabled '
                 "(install imbi-common's `llm` extra)"
@@ -128,7 +136,9 @@ class AnthropicClient:
         )
         if not api_key:
             return None
-        return _anthropic.AsyncAnthropic(
+        client_class = observability.client_class()
+        self._observed = observability.observed(client_class)
+        return client_class(
             api_key=api_key,
             timeout=self._settings.timeout,
             max_retries=self._settings.max_retries,
@@ -157,6 +167,7 @@ class AnthropicClient:
         model: str | None = None,
         system: str | None = None,
         cache_system_prompt: bool = False,
+        subject: str | None = None,
     ) -> CompletionResult[T]:
         """Issue a JSON-shaped completion.
 
@@ -165,7 +176,9 @@ class AnthropicClient:
         any failure path.  When ``cache_system_prompt`` is ``True`` and
         ``system`` is provided, the system block is sent with prompt
         caching enabled — useful for callers that re-use the same
-        instructions across many requests.
+        instructions across many requests. ``subject`` (the principal
+        of the call) is the PostHog ``distinct_id`` when AI
+        observability is on; each call is one trace with no session.
         """
         if self._client is None:
             return CompletionResult(data=fallback, degraded=True)
@@ -186,6 +199,12 @@ class AnthropicClient:
         }
         if system_blocks is not None:
             kwargs['system'] = system_blocks
+        if subject and observability is not None:
+            kwargs.update(
+                observability.tracking_if(
+                    self._observed, subject, str(uuid.uuid4()), None
+                )
+            )
         try:
             response = typing.cast(
                 typing.Any, await self._client.messages.create(**kwargs)
