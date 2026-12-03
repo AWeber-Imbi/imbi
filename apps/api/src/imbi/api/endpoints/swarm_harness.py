@@ -513,7 +513,10 @@ async def upload_swarm_workspace(
         await workspaces.delete(storage_client, [key])
         raise
     if previous and previous != key:
-        await workspaces.delete(storage_client, [previous])
+        if not await workspaces.delete(storage_client, [previous]):
+            await store.orphan_archives(
+                project_run['organization_id'], [previous]
+            )
 
 
 @swarm_harness_router.get(

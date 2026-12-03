@@ -362,3 +362,17 @@ columns = ["organization_id", "state"]
 [[tables.indexes]]
 name = "project_runs_run_state_idx"
 columns = ["run_id", "state"]
+
+# One row per archive whose storage delete failed and that no manifest
+# names: an archive that an upload replaced, or an archive of a deleted
+# swarm. The purge deletes it again.
+[[tables]]
+name = "orphaned_archives"
+
+[tables.columns]
+key = "TEXT NOT NULL"
+organization_id = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["key"]

@@ -75,6 +75,18 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. Swarms: when the delete of a workspace archive that a repeat upload
+   replaced fails, or the delete of an archive of a deleted swarm fails,
+   imbi-api now records the archive in the new table
+   `swarms.orphaned_archives` and the hourly purge deletes it again.
+   imbi-api adds the table at startup. The bucket lifecycle rule on
+   `swarms/*/workspaces/` from 2.73.0 is no longer necessary. You can
+   keep it (8 days or more) as a second safeguard. An object that a
+   failed delete left before this release has no record: only the
+   lifecycle rule removes it.
+
 ## 2.73.0
 
 1. Platform permissions: the `admin` role no longer gives the

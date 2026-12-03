@@ -236,9 +236,9 @@ runner adds a notice to the ticket and the attempt has no archive, so
 is a stored copy of the repository, with its uncommitted changes: do
 not use the option for a repository that must not be copied.
 
-A swarm delete deletes the archives after the swarm. When an archive
-does not delete, the API logs it and the object stays in storage; use a
-bucket lifecycle rule to remove such objects.
+A swarm delete deletes the archives after the swarm. A repeat upload
+deletes the archive that it replaces. When such a delete fails, the API
+records the archive, and the hourly purge tries the delete again.
 
 - **Resume** needs the last attempt of the project, in the `failed`
   state, with an archive that has not expired. The new attempt (mode

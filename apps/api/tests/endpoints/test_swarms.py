@@ -1319,6 +1319,37 @@ class WorkspaceTests(SwarmTestCase):
         self.assertEqual(list(self.storage.objects), [kept])
         response = await self.client.get(f'{self.base}/bump')
         self.assertEqual(response.status_code, 404, response.text)
+        # The purge deletes it again.
+        await workspaces.purge(self.swarms, self.storage)
+        self.assertEqual(self.storage.objects, {})
+        self.assertEqual(await self.orphaned_archives(), [])
+
+    async def test_purge_deletes_a_replaced_archive_that_stayed(
+        self,
+    ) -> None:
+        _, (first, _) = await self.failed_run()
+        await self.upload(first['short_id'])
+        [old] = self.storage.objects
+        with mock.patch.object(
+            self.storage, 'delete', side_effect=RuntimeError('storage')
+        ):
+            response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(len(self.storage.objects), 2)
+        self.assertEqual(await self.orphaned_archives(), [old])
+        await workspaces.purge(self.swarms, self.storage)
+        self.assertNotIn(old, self.storage.objects)
+        self.assertEqual(len(self.storage.objects), 1)
+        self.assertEqual(await self.orphaned_archives(), [])
+        # The current archive keeps its manifest.
+        self.assertIsNotNone(await self.manifest(first['id']))
+
+    async def orphaned_archives(self) -> list[str]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT key FROM swarms.orphaned_archives'
+            )
+            return [row[0] for row in await cur.fetchall()]
 
     async def test_no_attempt_after_a_cancel(self) -> None:
         """A cancel that commits before the insert wins."""

@@ -235,14 +235,17 @@ class SwarmStore:
         workspace archives. ``delete_archives`` deletes the archives
         after the rows commit, so a rollback cannot bring back a
         manifest of a deleted archive. An archive that does not delete
-        stays in storage with no manifest; ``delete_archives`` logs it.
+        is recorded, so the purge deletes it again.
 
         ``missing``: the swarm is gone, or its owner team changed since
         the caller read ``checked``."""
         keys = await self._delete_rows(organization_id, checked)
         if isinstance(keys, str):
             return keys
-        await delete_archives(keys)
+        deleted = await delete_archives(keys)
+        await self.orphan_archives(
+            organization_id, [key for key in keys if key not in deleted]
+        )
         return 'deleted'
 
     async def _delete_rows(
@@ -937,22 +940,43 @@ class SwarmStore:
             )
         return found['key'] if found else None
 
+    async def orphan_archives(
+        self, organization_id: str, keys: list[str]
+    ) -> None:
+        """Record archives that no manifest names and whose delete
+        failed, so that the purge deletes them again."""
+        if not keys:
+            return
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO swarms.orphaned_archives (key, organization_id)'
+                ' SELECT unnest(%s::text[]), %s ON CONFLICT DO NOTHING',
+                (keys, organization_id),
+            )
+
     async def expired_workspaces(self, limit: int = 100) -> list[Row]:
-        """Return the id and the storage key of expired archives."""
+        """Return the storage keys of expired archives and of orphaned
+        archives (:meth:`orphan_archives`)."""
         return await self._all(
-            "SELECT id, workspace ->> 'key' AS key FROM swarms.project_runs"
+            "(SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
             " WHERE workspace IS NOT NULL AND (workspace ->> 'expires_at')"
-            '::timestamptz < NOW() LIMIT %s',
-            (limit,),
+            '::timestamptz < NOW() LIMIT %s) UNION ALL'
+            ' (SELECT key FROM swarms.orphaned_archives LIMIT %s)',
+            (limit, limit),
         )
 
     async def clear_workspaces(self, keys: list[str]) -> None:
-        """Clear the manifests of the archives ``keys``. A manifest
-        that an upload replaced has another key, so it stays."""
-        async with self._pool.connection() as conn:
+        """Clear the manifests and the orphan records of the archives
+        ``keys``. A manifest that an upload replaced has another key,
+        so it stays."""
+        async with self._pool.connection() as conn, conn.transaction():
             await conn.execute(
                 'UPDATE swarms.project_runs SET workspace = NULL,'
                 " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
+                (keys,),
+            )
+            await conn.execute(
+                'DELETE FROM swarms.orphaned_archives WHERE key = ANY(%s)',
                 (keys,),
             )
 
