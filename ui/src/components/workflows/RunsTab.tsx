@@ -195,7 +195,11 @@ export function RunsTab({
 
       {totals.error && (
         <ErrorBanner
-          message="The totals and the failure causes count only the listed runs, so they can be low."
+          message={
+            totals.data
+              ? 'The totals and the failure causes can be stale.'
+              : 'The totals and the failure causes count only the listed runs, so they can be low.'
+          }
           title="Failed to load run counts"
         />
       )}
