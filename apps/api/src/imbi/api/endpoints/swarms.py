@@ -39,7 +39,6 @@ from imbi.api.harness import marketplaces, platform
 from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
-from imbi.common.auth import permissions as common_permissions
 from imbi.common.llm import resolve as llm_resolve
 from imbi.swarm.models import results
 
@@ -421,18 +420,6 @@ def conflict(error: str, message: str) -> fastapi.HTTPException:
     return fastapi.HTTPException(
         status_code=409, detail={'error': error, 'message': message}
     )
-
-
-def _refuse_internal(name: str) -> None:
-    """Raise 403 ``internal_accountable`` when ``name`` is one of
-    Imbi's own service accounts: it acts with no limit in every
-    organization that it is a member of, so it cannot be accountable for
-    a swarm."""
-    if name in common_permissions.INTERNAL_ACCOUNTABLE:
-        raise autonomous.forbidden(
-            'internal_accountable',
-            f'{name!r} cannot be accountable for a swarm',
-        )
 
 
 def _check_unchanged(
@@ -942,8 +929,9 @@ async def activate_swarm(
 
     Raises:
         403: ``owner_team_forbidden``; ``internal_accountable`` (see
-            :func:`_refuse_internal`); or the version pushes to the default
-            branch and the caller lacks ``swarm:push_default_branch``.
+            :func:`autonomous.refuse_internal`); or the version pushes
+            to the default branch and the caller lacks
+            ``swarm:push_default_branch``.
         404: No such swarm or version.
         409: ``not_draft``: the version is not the draft, or a save
             changed it while the gates ran. ``draft_changed``: a save
@@ -955,7 +943,7 @@ async def activate_swarm(
 
     """
     activator = auth.accountable_principal
-    _refuse_internal(activator)
+    autonomous.refuse_internal(activator, 'a swarm')
     swarm = await _swarm(store, org_id, slug)
     row = await store.version(org_id, swarm['id'], data.version)
     if row is None:
@@ -1177,7 +1165,7 @@ async def start_swarm_run(
     """
     # Before the gates of a draft, so that they cannot hide this error.
     # start_run keeps the check for its other callers.
-    _refuse_internal(auth.accountable_principal)
+    autonomous.refuse_internal(auth.accountable_principal, 'a swarm')
     swarm = await _swarm(store, org_id, slug)
     number = data.version or swarm['active_version']
     if number is None:
@@ -1246,19 +1234,19 @@ async def start_run(
     Raises:
         403: ``internal_accountable``: ``started_by``, or the activator
             of an active version, is one of Imbi's own service accounts
-            (see :func:`_refuse_internal`).
+            (see :func:`autonomous.refuse_internal`).
         409: The model cannot be used (see :func:`_check_model`).
         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
             the project type is not in the org.
 
     """
-    _refuse_internal(started_by)
+    autonomous.refuse_internal(started_by, 'a swarm')
     org_id: str = swarm['organization_id']
     number: int = version['version']
     active = version['state'] == 'active'
     accountable = version['activated_by'] if active else started_by
     # A version activated before #1310 can have an internal activator.
-    _refuse_internal(accountable)
+    autonomous.refuse_internal(accountable, 'a swarm')
     _, settings = await service.organization(db, org_id)
     org_limit = settings.max_cost_per_run
     cost_limit = data.options.cost_limit

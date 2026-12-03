@@ -134,10 +134,10 @@ class Tasks:
         Raises `UnresolvableIdentity` for an identity that fire time would
         refuse, so the caller can answer 422 rather than store a task that
         skips every firing. Not a model validator: the same check would then
-        run on every read, and rotating ``IMBI_SCHEDULER_SA_SLUG`` would make
+        run on every read, and a change to the check would make
         already-stored tasks unloadable instead of merely unrunnable.
         """
-        reason = identity.unresolvable(task.identity, self._settings)
+        reason = identity.unresolvable(task.identity)
         if reason is not None:
             raise UnresolvableIdentity(reason)
         statement = sql.SQL(
@@ -292,7 +292,7 @@ class Tasks:
         else nothing changes and the return is ``None``. It is not the
         organization that `task` writes: a patch can move the task.
         """
-        reason = identity.unresolvable(task.identity, self._settings)
+        reason = identity.unresolvable(task.identity)
         if reason is not None:
             raise UnresolvableIdentity(reason)
         assignments = sql.SQL(', ').join(

@@ -36,7 +36,7 @@ import orjson
 import pydantic
 from starlette import testclient
 
-from imbi.common import clickhouse, iggy
+from imbi.common import clickhouse, graph, iggy
 from imbi.common.iggy import client as iggy_client
 from imbi.common.plugins.base import Plugin, PluginManifest
 from imbi.common.plugins.registry import RegistryEntry
@@ -208,6 +208,96 @@ class SharedAppAsyncTestCase(unittest.IsolatedAsyncioTestCase):
         _use_given_permissions(self)
         use_anthropic(self.test_app)
         return super().run(result)
+
+
+class InternalServiceTestCase(SharedAppAsyncTestCase):
+    """Adds fixtures that act as one of Imbi's own services. A subclass
+    sets ``graph`` (open) and ``org`` (an organization slug)."""
+
+    graph: graph.Graph
+    org: str
+
+    async def act_as_internal_service(
+        self,
+        slug: str,
+        permissions_: collections.abc.Iterable[str] = (
+            'ticket:create',
+            'ticket:read',
+        ),
+        on_behalf_of: str | None = None,
+        accountable: str | None = None,
+    ) -> None:
+        """Authenticate as one of Imbi's own services, a member of
+        ``org``, narrowed to the user ``on_behalf_of`` when set (as
+        ``narrow_to_accountable`` does). ``accountable`` alone names an
+        admin accountable principal, which is not narrowed.
+
+        The account can already exist in the shared database, from the
+        setup of another test, so it is only deleted when made here.
+        """
+        from imbi.api import models
+        from imbi.api.auth import permissions
+
+        if not await self.graph.execute(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN s.slug AS slug',
+            {'slug': slug},
+            ['slug'],
+        ):
+            self.addAsyncCleanup(
+                self.graph.execute,
+                'MATCH (s:ServiceAccount {{slug: {slug}}}) DETACH DELETE s'
+                ' RETURN 1 AS ok',
+                {'slug': slug},
+                ['ok'],
+            )
+        await self.graph.execute(
+            """
+            MATCH (o:Organization {{slug: {org}}})
+            MERGE (s:ServiceAccount {{slug: {slug}}})
+            MERGE (s)-[:MEMBER_OF]->(o)
+            RETURN s.slug AS slug
+            """,
+            {'org': self.org, 'slug': slug},
+            ['slug'],
+        )
+        ctx = permissions.AuthContext(
+            service_account=models.ServiceAccount(
+                slug=slug, display_name=slug
+            ),
+            auth_method='client_credentials',
+            permissions=set(permissions_),
+            on_behalf_of=(
+                ('User', 'email', on_behalf_of) if on_behalf_of else None
+            ),
+            accountable=on_behalf_of or accountable,
+        )
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            lambda: ctx
+        )
+
+    async def grant_role(
+        self, role: str, permission: str, member: str, **params: str
+    ) -> None:
+        """Make ``role`` grant ``permission`` and give it to ``member``.
+
+        ``member`` is a Cypher node pattern such as
+        ``(:User {{email: {email}}})``, with its values in ``params``.
+        """
+        # Two queries: AGE refuses a plan that rescans a CREATE, and a
+        # MATCH joined after the CREATE can get such a plan.
+        await self.graph.execute(
+            'MERGE (p:Permission {{name: {permission}}})'
+            ' CREATE (r:Role {{slug: {role}, name: {role}}})'
+            ' CREATE (r)-[:GRANTS]->(p) RETURN 1 AS ok',
+            {'role': role, 'permission': permission},
+            ['ok'],
+        )
+        await self.graph.execute(
+            f'MATCH {member}-[m:MEMBER_OF]->()'
+            ' SET m.role = {role} RETURN 1 AS ok',
+            {'role': role, **params},
+            ['ok'],
+        )
 
 
 async def _sink_payloads(

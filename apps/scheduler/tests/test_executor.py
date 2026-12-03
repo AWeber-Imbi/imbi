@@ -31,7 +31,6 @@ def config(**overrides: object) -> settings.Scheduler:
     values: dict[str, object] = {
         'IMBI_INTERNAL_API_URL': API_URL,
         'gateway_url': GATEWAY_URL,
-        'sa_slug': 'imbi-scheduler',
         'sa_client_id': 'cid',
         'sa_client_secret': 'secret',
     }

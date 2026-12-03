@@ -1510,11 +1510,17 @@ async def activate_workflow(
     The version is validated again, because the step types can change
     after a save.
 
+    Runs of the workflow act for the activator: for a scheduled task,
+    the principal accountable for the task, not the scheduler (#1303).
+
     Raises:
         403: ``missing_permissions``: the caller does not hold every
             permission that the steps of the version need.
             ``secret_grant_forbidden``: an HTTP request step declares a
             secret that the caller cannot grant to the workflow.
+            ``internal_accountable``: only one of Imbi's own services is
+            accountable for the request (see
+            :func:`autonomous.refuse_internal`).
         404: No such workflow or version.
         409: ``conflict``: the owner team of the workflow changed, or
             the workflow was deleted, during the activation.
@@ -1524,6 +1530,8 @@ async def activate_workflow(
             swarm that is missing or not active.
 
     """
+    activator = auth.accountable_principal
+    autonomous.refuse_internal(activator, 'a workflow')
     workflow = await _get(store, db, org_id, slug)
     number = (data.version if data else None) or workflow['latest_version']
     row = await store.version(org_id, slug, number)
@@ -1591,7 +1599,7 @@ async def activate_workflow(
         org_id,
         slug,
         number,
-        auth.principal_name,
+        activator,
         [
             workflows.Trigger(node.id, node.type, node.params)
             for node in wf_graph.nodes

@@ -9138,11 +9138,17 @@ export interface paths {
          *     The version is validated again, because the step types can change
          *     after a save.
          *
+         *     Runs of the workflow act for the activator: for a scheduled task,
+         *     the principal accountable for the task, not the scheduler (#1303).
+         *
          *     Raises:
          *         403: ``missing_permissions``: the caller does not hold every
          *             permission that the steps of the version need.
          *             ``secret_grant_forbidden``: an HTTP request step declares a
          *             secret that the caller cannot grant to the workflow.
+         *             ``internal_accountable``: only one of Imbi's own services is
+         *             accountable for the request (see
+         *             :func:`autonomous.refuse_internal`).
          *         404: No such workflow or version.
          *         409: ``conflict``: the owner team of the workflow changed, or
          *             the workflow was deleted, during the activation.
@@ -10277,8 +10283,9 @@ export interface paths {
          *
          *     Raises:
          *         403: ``owner_team_forbidden``; ``internal_accountable`` (see
-         *             :func:`_refuse_internal`); or the version pushes to the default
-         *             branch and the caller lacks ``swarm:push_default_branch``.
+         *             :func:`autonomous.refuse_internal`); or the version pushes
+         *             to the default branch and the caller lacks
+         *             ``swarm:push_default_branch``.
          *         404: No such swarm or version.
          *         409: ``not_draft``: the version is not the draft, or a save
          *             changed it while the gates ran. ``draft_changed``: a save

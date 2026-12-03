@@ -23,7 +23,6 @@ from imbi.scheduler import (
     identity,
     models,
     runs,
-    settings,
     store,
     triggers,
 )
@@ -276,7 +275,7 @@ async def patch_task(  # noqa: PLR0913
             raise fastapi.HTTPException(status_code=422, detail=reason)
     # The same predicate ``Tasks.create`` and fire time use, so a patch cannot
     # put a task into a state creation would have refused.
-    reason = identity.unresolvable(updated.identity, settings.get_settings())
+    reason = identity.unresolvable(updated.identity)
     if reason is not None:
         raise fastapi.HTTPException(status_code=422, detail=reason)
     if not _only_disables(task, updated):

@@ -78,7 +78,6 @@ as `skipped` rather than failed. Both are required.
 | `IMBI_SCHEDULER_API_PREFIX` | `/api` | Path the task and run routes are mounted under. `/status` is never prefixed. |
 | `IMBI_SCHEDULER_SCHEMA` | `scheduler` | Postgres schema holding task definitions |
 | `IMBI_SCHEDULER_GATEWAY_URL` | `http://localhost:8003` | imbi-gateway base URL for `gateway` targets |
-| `IMBI_SCHEDULER_SA_SLUG` | `imbi-scheduler` | The service account's slug |
 | `IMBI_SCHEDULER_MAX_CONCURRENT_RUNS` | `20` | Per-process ceiling on runs in flight |
 | `IMBI_SCHEDULER_CONSECUTIVE_SKIPS_LIMIT` | `5` | Consecutive skipped runs before the task is disabled |
 | `IMBI_SCHEDULER_CONSECUTIVE_NO_EFFECT_LIMIT` | `5` | Consecutive no-effect runs before a warning is logged |
