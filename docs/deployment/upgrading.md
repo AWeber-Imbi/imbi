@@ -128,8 +128,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    with `CREATE INDEX CONCURRENTLY` before you deploy. imbi-api then
    skips them. `CREATE INDEX CONCURRENTLY` cannot run in a transaction
    block, so send each statement separately with autocommit on (not
-   all in one `psql -c`). The schema name is the graph name (default
-   `imbi`):
+   all in one `psql -c`). The schema name is the graph name. The
+   statements in this item use the default, `imbi`. If your graph has a
+   different name, replace `imbi` with it in the `CREATE`, query and
+   `DROP` statements:
 
     ```sql
     CREATE INDEX CONCURRENTLY IF NOT EXISTS project_id_idx ON imbi."Project" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
