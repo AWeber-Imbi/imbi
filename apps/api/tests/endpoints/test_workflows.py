@@ -14,7 +14,6 @@ import httpx
 import orjson
 
 from apps.api.tests import secret_support, support
-from apps.api.tests.endpoints import test_agent_tasks
 from imbi.api import models, secret_broker, swarms, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import prompts
@@ -96,7 +95,7 @@ def _sized(size: int) -> dict[str, typing.Any]:
     return body
 
 
-class WorkflowTestCase(support.SharedAppAsyncTestCase):
+class WorkflowTestCase(support.InternalServiceTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         suffix = uuid.uuid4().hex[:10]
@@ -612,8 +611,7 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         for cannot activate (#1303)."""
         await self._create(graph=DEPLOY_GRAPH)
         activate = f'{self.base}/deploy-guard/activate'
-        await test_agent_tasks.AgentTaskTestCase.act_as_internal_service(
-            self,  # type: ignore[arg-type]
+        await self.act_as_internal_service(
             common_permissions.SCHEDULER_ACCOUNT,
             self.permissions,
         )
@@ -624,8 +622,7 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         )
         # The accountable principal must be a member with a role.
         role = f'wf-{self.org}'
-        await test_agent_tasks.AgentTaskTestCase.grant_role(
-            self,  # type: ignore[arg-type]
+        await self.grant_role(
             role,
             'workflow:write',
             '(:User {{email: {email}}})',
@@ -637,8 +634,7 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
             {'role': role},
             ['ok'],
         )
-        await test_agent_tasks.AgentTaskTestCase.act_as_internal_service(
-            self,  # type: ignore[arg-type]
+        await self.act_as_internal_service(
             common_permissions.SCHEDULER_ACCOUNT,
             self.permissions,
             self.email,
