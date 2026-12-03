@@ -5349,6 +5349,32 @@ class HttpStepTestCase(EngineTestCase):
         self.assertLess(body['time_limit_seconds'], 0.4)
         self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
 
+    async def test_refused_token_retries_on_the_longer_backoff(self) -> None:
+        # The token request is refused, as while imbi-api restarts: the
+        # step waits UNREACHABLE_BACKOFF, not RETRY_BACKOFF.
+        self.answers = [self._response()]
+        api = self.engine.steps.api
+        step_path = executors.Executors._step_path
+        lapsed: list[bool] = []
+
+        async def lapse(self_: executors.Executors, *args: typing.Any) -> str:
+            path = await step_path(self_, *args)
+            if not lapsed:
+                lapsed.append(True)
+                api._token = None
+                self.api.refused = 1
+            return path
+
+        with (
+            mock.patch.object(executors.Executors, '_step_path', lapse),
+            mock.patch.object(engine, 'RETRY_BACKOFF', 3600),
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0),
+        ):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['fetch']['attempt'], 2)
+        self.assertEqual(len(self.calls), 1)
+
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
     ) -> None:

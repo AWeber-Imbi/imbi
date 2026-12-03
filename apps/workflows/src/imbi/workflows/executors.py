@@ -1058,6 +1058,10 @@ class Executors:
                 token = await self.api.bearer()
         except TimeoutError:
             return resume
+        except httpx.TransportError as e:
+            raise StepError(
+                type(e).__name__, retry=True, unreachable=True
+            ) from e
         wait_seconds = (
             call.time_limit - (loop.time() - started)
             if call.time_limit
