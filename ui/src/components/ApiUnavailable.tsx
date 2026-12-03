@@ -57,15 +57,21 @@ function ApiUnavailableScreen({
   const [remaining, setRemaining] = useState(delayFor(1))
   const [checking, setChecking] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
+  // Cancels the in-flight probe when the screen unmounts.
+  const unmountRef = useRef(new AbortController())
   const titleId = useId()
   const total = delayFor(attempt)
 
   const check = useCallback(async () => {
+    const unmounted = unmountRef.current.signal
     setChecking(true)
     try {
       const response = await fetch(apiUrl(STATUS_PATH), {
         credentials: 'include',
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        signal: AbortSignal.any([
+          unmounted,
+          AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        ]),
       })
       if (response.ok) {
         markApiUp()
@@ -74,6 +80,7 @@ function ApiUnavailableScreen({
       }
       markApiDown(response)
     } catch {
+      if (unmounted.aborted) return
       markApiDown()
     }
     setChecking(false)
@@ -87,7 +94,11 @@ function ApiUnavailableScreen({
     const previousFocus = document.activeElement
     if (appRoot) appRoot.inert = true
     dialogRef.current?.focus()
+    // Fresh per mount: StrictMode runs this effect twice in development.
+    const unmount = new AbortController()
+    unmountRef.current = unmount
     return () => {
+      unmount.abort()
       if (appRoot) appRoot.inert = false
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
         previousFocus.focus()

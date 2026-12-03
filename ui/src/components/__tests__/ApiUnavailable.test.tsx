@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ThemeProvider } from '@/contexts/ThemeContext'
-import { markApiDown, markApiUp } from '@/stores/apiStatusStore'
+import {
+  markApiDown,
+  markApiUp,
+  useApiStatusStore,
+} from '@/stores/apiStatusStore'
 import { act, fireEvent, render, screen, waitFor } from '@/test/utils'
 
 import { ApiUnavailable } from '../ApiUnavailable'
@@ -41,6 +45,25 @@ describe('ApiUnavailable', () => {
     expect(appRoot.inert).toBe(false)
     expect(field).toHaveFocus()
     appRoot.remove()
+  })
+
+  it('cancels an in-flight probe when it closes', async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          )
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    act(() => markApiDown())
+    renderScreen()
+    fireEvent.click(screen.getByRole('button', { name: /Retry now/ }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    act(() => markApiUp())
+    await act(async () => {})
+    expect(useApiStatusStore.getState().down).toBeNull()
   })
 
   it('stays up while the API still fails', async () => {
