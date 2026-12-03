@@ -60,7 +60,8 @@ The link opens `/reset-password?token=...` in the UI. This page needs no
 sign-in. The user types the new password two times, and the UI sends it
 to `POST /auth/password-reset/confirm` with `{"token", "password"}`.
 
-- A token works one time and expires after 24 hours.
+- A token works one time and expires after 24 hours. The graph keeps
+  only the SHA-256 hash of the token; only the email has the token.
 - An unknown, used, or expired token gets one `400` response. The
   response does not tell which of these is true.
 - The password rules above apply. A password that breaks a rule gets

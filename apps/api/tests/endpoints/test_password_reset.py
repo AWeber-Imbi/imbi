@@ -2,6 +2,7 @@
 
 import datetime
 import uuid
+from unittest import mock
 
 import httpx
 
@@ -38,8 +39,8 @@ class PasswordResetConfirmTestCase(support.SharedAppAsyncTestCase):
             """,
             {
                 'email': self.email,
-                'token': self.token,
-                'old': self.old,
+                'token': password.reset_token_hash(self.token),
+                'old': password.reset_token_hash(self.old),
                 'soon': (now + datetime.timedelta(hours=1)).isoformat(),
                 'past': (now - datetime.timedelta(hours=1)).isoformat(),
             },
@@ -104,11 +105,51 @@ class PasswordResetConfirmTestCase(support.SharedAppAsyncTestCase):
         response = await self._confirm(self.token)
         self.assertEqual(response.status_code, 204, response.text)
 
-    async def test_token_stored_by_send_password_reset(self) -> None:
-        """The token that the reset email stores works here."""
-        token = email.models.PasswordResetToken.create(
-            username=self.email, email=self.email
+    async def test_plaintext_token_in_graph_does_not_work(self) -> None:
+        """A token stored before the hash (no consumer then) fails."""
+        raw = f'plain-{self.token}'
+        await self.graph.execute(
+            'CREATE (:PasswordResetToken {{token: {raw}, email: {email},'
+            ' username: {email}, used: false, expires_at: {soon}}})'
+            ' RETURN 1 AS ok',
+            {
+                'raw': raw,
+                'email': self.email,
+                'soon': (
+                    datetime.datetime.now(datetime.UTC)
+                    + datetime.timedelta(hours=1)
+                ).isoformat(),
+            },
+            ['ok'],
         )
-        await self.graph.merge(token)
+        response = await self._confirm(raw)
+        self.assertEqual(response.status_code, 400)
+
+    async def test_token_from_send_password_reset(self) -> None:
+        """The reset email stores only the hash, and its link token
+        works here."""
+        templates = mock.Mock()
+        client = mock.Mock()
+        client.send_email = mock.AsyncMock(
+            return_value=mock.Mock(status='sent')
+        )
+        with mock.patch.object(email, '_save_audit', mock.AsyncMock()):
+            token, _ = await email.send_password_reset(
+                client,
+                templates,
+                self.graph,
+                username=self.email,
+                email=self.email,
+                display_name='R',
+                reset_url_base='https://imbi.test/reset-password',
+            )
+        url = templates.render_email.call_args.args[1]['reset_url']
+        self.assertIn(f'token={token.token}', url)
+        stored = await self.graph.execute(
+            'MATCH (t:PasswordResetToken {{token: {raw}}}) RETURN 1 AS ok',
+            {'raw': token.token},
+            ['ok'],
+        )
+        self.assertEqual(stored, [])
         response = await self._confirm(token.token)
         self.assertEqual(response.status_code, 204, response.text)

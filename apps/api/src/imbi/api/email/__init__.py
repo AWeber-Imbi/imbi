@@ -14,6 +14,7 @@ import html
 import logging
 from urllib import parse
 
+from imbi.api.auth import password
 from imbi.common import graph, iggy
 
 from .client import EmailClient
@@ -119,8 +120,12 @@ async def send_password_reset(
         email=email,
     )
 
-    # Store token in graph
-    await db.merge(token_model)
+    # Store only the hash of the token. The email has the token.
+    await db.merge(
+        token_model.model_copy(
+            update={'token': password.reset_token_hash(token_model.token)}
+        )
+    )
     LOGGER.debug('Password reset token stored in graph for %s', username)
 
     # Build reset URL with token (handle existing query params)

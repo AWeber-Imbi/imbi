@@ -10,6 +10,7 @@ from unittest import mock
 
 import httpx
 
+from imbi.api.auth import password
 from imbi.api.email import client, templates
 from imbi.common import graph
 
@@ -245,6 +246,12 @@ class MailpitIntegrationTestCase(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(token.expires_at)
 
                 self.mock_db.merge.assert_called_once()
+                # The graph gets only the hash; the email has the token.
+                stored = self.mock_db.merge.call_args.args[0]
+                self.assertEqual(
+                    stored.token, password.reset_token_hash(token.token)
+                )
+                self.assertNotEqual(stored.token, token.token)
 
                 self.assertEqual(audit.to_email, 'test@example.com')
                 self.assertEqual(audit.template_name, 'password_reset')

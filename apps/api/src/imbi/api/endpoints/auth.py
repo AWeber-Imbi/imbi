@@ -1092,7 +1092,10 @@ async def confirm_password_reset(
     now = datetime.datetime.now(datetime.UTC)
     records = await db.execute(
         _CLAIM_RESET_TOKEN,
-        {'token': body.token, 'now': now.isoformat()},
+        {
+            'token': password_auth.reset_token_hash(body.token),
+            'now': now.isoformat(),
+        },
         ['email', 'expires_at'],
     )
     if not records:
