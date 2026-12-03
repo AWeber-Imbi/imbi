@@ -361,6 +361,22 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
         got = await self.client.get(f'{self._base()}/{self.slug}')
         self.assertEqual(got.status_code, 404, got.text)
 
+    async def test_removal_from_the_owner_clears_the_owner(self) -> None:
+        self.assertEqual((await self._create()).status_code, 201)
+        self.user.is_admin = True
+        removed = await self.client.delete(
+            f'/service-accounts/{self.slug}/organizations/{self.org}'
+        )
+        self.assertEqual(removed.status_code, 204, removed.text)
+        owner = await self._run(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN s.org_id AS ok',
+            slug=self.slug,
+        )
+        self.assertEqual(owner, [None])
+        self.user.is_admin = False
+        got = await self.client.get(f'{self._base()}/{self.slug}')
+        self.assertEqual(got.status_code, 404, got.text)
+
 
 class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
     """The startup backfill, in a transaction that is rolled back."""
