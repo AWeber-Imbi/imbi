@@ -81,21 +81,24 @@ async def _schedule_cron_jobs(
     ``cron.schedule`` with a job name replaces the job of that name, so
     a restart, or a change of schedule or command, does not add a job.
     ``{schema}`` in a command is the graph schema. A role that cannot
-    run ``cron.schedule`` gets a warning and no jobs.
+    run ``cron.schedule``, or a database without pg_cron, gets a
+    warning and no jobs.
 
     """
     jobs = schemata.get('cron_jobs', [])
     if not jobs:
         return
+    # to_regprocedure gives NULL, not an error, when pg_cron is absent.
     await cursor.execute(
-        'SELECT has_function_privilege('
-        "'cron.schedule(text, text, text)', 'EXECUTE')",
+        "SELECT has_function_privilege(p, 'EXECUTE')"
+        "  FROM to_regprocedure('cron.schedule(text, text, text)') AS p"
+        ' WHERE p IS NOT NULL',
     )
     row = await cursor.fetchone()
     if row is None or not row[0]:
         LOGGER.warning(
-            'This role cannot run cron.schedule; pg_cron jobs %s are'
-            ' not scheduled',
+            'pg_cron is not installed or this role cannot run'
+            ' cron.schedule; pg_cron jobs %s are not scheduled',
             ', '.join(job['name'] for job in jobs),
         )
         return
