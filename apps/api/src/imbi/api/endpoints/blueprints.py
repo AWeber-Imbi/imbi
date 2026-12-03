@@ -1,6 +1,7 @@
 """Blueprint CRUD endpoints"""
 
 import asyncio
+import json
 import logging
 import typing
 
@@ -268,8 +269,17 @@ async def patch_blueprint(
     current = existing.model_dump(mode='json')
     current.pop('created_at', None)
     current.pop('updated_at', None)
+    # The model dumps json_schema as a JSON string. Patch it as an
+    # object so a path inside it (/json_schema/properties/...) resolves.
+    stored_schema: str = current['json_schema']
+    current['json_schema'] = json.loads(stored_schema)
 
     patched = json_patch.apply_patch(current, operations)
+    schema_changed = patched.get('json_schema') != current['json_schema']
+    if not schema_changed:
+        # Unchanged: hand back the stored string, so the model loads it
+        # the way it loads any stored schema (no pattern check).
+        patched['json_schema'] = stored_schema
 
     if patched.get('slug') != slug:
         raise fastapi.HTTPException(
@@ -298,7 +308,7 @@ async def patch_blueprint(
             status_code=400,
             detail=f'Validation error: {e.errors()}',
         ) from e
-    if patched.get('json_schema') != current.get('json_schema'):
+    if schema_changed:
         _check_patterns(blueprint)
 
     await db.merge(blueprint, match_on=match_on)
