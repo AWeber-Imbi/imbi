@@ -284,12 +284,27 @@ class WebhookCreateModelTestCase(unittest.TestCase):
     def test_signature_without_integration_valid(self) -> None:
         obj = domain_models.WebhookCreate.model_validate(
             self._valid_payload(
-                signature=self._SIGNATURE, delivery_id_selector='/id'
+                signature=self._SIGNATURE,
+                secret='s',
+                delivery_id_selector='/id',
             ),
         )
         assert obj.signature is not None
         self.assertEqual('sha1', obj.signature.algorithm)
         self.assertEqual('/id', obj.delivery_id_selector)
+
+    def test_signature_and_secret_required_together(self) -> None:
+        for fields in (
+            {'signature': self._SIGNATURE},
+            {'secret': 's'},
+        ):
+            with (
+                self.subTest(fields=list(fields)),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                domain_models.WebhookCreate.model_validate(
+                    self._valid_payload(**fields)
+                )
 
     def test_org_fields_refused_with_integration(self) -> None:
         for field, value in (

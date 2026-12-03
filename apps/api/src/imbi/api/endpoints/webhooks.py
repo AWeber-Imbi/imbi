@@ -621,6 +621,13 @@ async def patch_webhook(
             status_code=400,
             detail=f'Validation error: {exc.errors()}',
         ) from exc
+    # Check the stored secret, not the secret of the patch document.
+    try:
+        models.require_signature_with_secret(
+            data.integration_slug, data.signature, encrypted_secret is not None
+        )
+    except ValueError as exc:
+        raise fastapi.HTTPException(status_code=400, detail=str(exc)) from exc
     _guard_workflow_rules(
         auth, patchable['rules'], [rule.model_dump() for rule in data.rules]
     )

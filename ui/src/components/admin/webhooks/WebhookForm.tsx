@@ -185,8 +185,14 @@ export function WebhookForm({
       // Omit the secret when the field is blank. The field always starts
       // empty, so a blank value means "keep the current secret" -- sending
       // an explicit null makes the PATCH diff emit `/secret: null`, which
-      // the API reads as an intentional clear.
-      ...(secret.trim() ? { secret: secret.trim() } : {}),
+      // the API reads as an intentional clear. A webhook with no
+      // integration and no signature has no use for a secret, so the
+      // form clears it; the API rejects a secret without a signature.
+      ...(!integrationSlug && !signature
+        ? { secret: null }
+        : secret.trim()
+          ? { secret: secret.trim() }
+          : {}),
       // Include slug only when editing so the PATCH can update it.
       ...(isEditing ? { slug: slug.trim() } : {}),
     }

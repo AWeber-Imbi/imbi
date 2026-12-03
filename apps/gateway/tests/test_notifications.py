@@ -729,6 +729,19 @@ class ProcessNotificationTests(helpers.TestCase):
         event = typing.cast('dict[str, typing.Any]', ACTION_CALLS[0]['event'])
         self.assertEqual('r-1', event['metadata']['delivery_id'])
 
+    async def test_org_webhook_delivery_id_skips_sensitive_header(
+        self,
+    ) -> None:
+        await self._add_rule(handler=_ORG_THING)
+        resp = await self._post_org(
+            b'{}',
+            {'Authorization': 'Bearer tok'},
+            delivery_id_selector='Authorization',
+        )
+        self.assertEqual(202, resp.status_code)
+        event = typing.cast('dict[str, typing.Any]', ACTION_CALLS[0]['event'])
+        self.assertIsNone(event['metadata'].get('delivery_id'))
+
     async def test_org_webhook_wrong_signature_dropped(self) -> None:
         await self._add_rule(handler=_ORG_THING)
         raw = b'{"type": "tag"}'

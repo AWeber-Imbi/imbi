@@ -608,7 +608,10 @@ async def _process_org_notification(  # noqa: PLR0913
         github_signature_verified=verified,
         signature_header=None if signature is None else signature.header,
         delivery_id=_selected_delivery_id(
-            webhook.get('delivery_id_selector'), body, request.headers
+            webhook.get('delivery_id_selector'),
+            body,
+            request.headers,
+            None if signature is None else signature.header,
         ),
     )
     matched_rules = _matched_rules(
@@ -640,12 +643,17 @@ async def _process_org_notification(  # noqa: PLR0913
 
 
 def _selected_delivery_id(
-    selector: object, body: object, headers: 'abc.Mapping[str, str]'
+    selector: object,
+    body: object,
+    headers: 'abc.Mapping[str, str]',
+    signature_header: str | None = None,
 ) -> str | None:
     """Return the delivery id at ``selector``, or ``None``.
 
     A selector that starts with ``/`` is a JSON pointer into ``body``;
-    any other value is a header name.
+    any other value is a header name. A header that
+    :func:`_safe_headers` redacts gives ``None``, so a credential never
+    becomes the persisted delivery id.
     """
     if not isinstance(selector, str) or not selector:
         return None
@@ -654,6 +662,10 @@ def _selected_delivery_id(
             value = jsonpointer.JsonPointer(selector).resolve(body)
         except jsonpointer.JsonPointerException:
             return None
+    elif selector.lower() in _SENSITIVE_HEADERS or (
+        selector.lower() == signature_header
+    ):
+        return None
     else:
         value = headers.get(selector)
     return None if value is None or value == '' else str(value)

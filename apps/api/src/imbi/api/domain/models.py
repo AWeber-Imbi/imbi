@@ -1072,6 +1072,21 @@ def _require_integration_slug(
             raise ValueError(f'{field} requires integration_slug')
 
 
+def require_signature_with_secret(
+    integration_slug: str | None,
+    signature: plugin_base.WebhookSignature | None,
+    has_secret: bool,
+) -> None:
+    """Reject a webhook with no integration that has only one of a
+    ``signature`` and a secret. The gateway drops each delivery to
+    such a webhook."""
+    if not integration_slug and (signature is not None) != has_secret:
+        raise ValueError(
+            'signature and secret must be set together without an'
+            ' integration_slug'
+        )
+
+
 class WebhookCreate(models.WebhookIntegrationEdge, OrgWebhookFields):
     """Request model for creating a webhook.
 
@@ -1091,6 +1106,9 @@ class WebhookCreate(models.WebhookIntegrationEdge, OrgWebhookFields):
     def validate_identifier_selector(self) -> typing.Self:
         """The edge properties require an integration."""
         _require_integration_slug(self)
+        require_signature_with_secret(
+            self.integration_slug, self.signature, self.secret is not None
+        )
         return self
 
 

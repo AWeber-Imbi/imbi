@@ -87,7 +87,11 @@ The fields below are available when you select no integration:
 | Delivery ID Selector | Where the unique id of a delivery is. A value that starts with `/` is a JSON Pointer into the body, for example `/id`. Any other value is an HTTP header name. Without an id, `create_ticket` and `start_workflow` skip the delivery |
 
 A webhook with a signature must also have a secret, and the reverse. The
-gateway drops a delivery that does not verify. Example, a Front rule
+API rejects a webhook that has only one of them. When you set the
+signature to **None**, the form also clears the secret. The gateway
+drops a delivery that does not verify. A delivery ID selector that names
+a header with credentials, such as `Authorization` or the signature
+header, gives no id. Example, a Front rule
 webhook: header `x-front-signature`, no prefix, SHA-1, base64, delivery id
 `/id`.
 
