@@ -404,6 +404,7 @@ def _build_schema(
     if _edge_models:
         _hoist_defs_to_components(schemas)
 
+    _document_string_detail_422(openapi_schema, schemas)
     _mark_ai_excluded_operations(openapi_schema)
     _mark_required_permissions(openapi_schema, app.routes)
 
@@ -474,6 +475,40 @@ def _mark_required_permissions(
             if operation is not None:
                 op = typing.cast(dict[str, typing.Any], operation)
                 op['x-imbi-permission'] = permissions
+
+
+def _document_string_detail_422(
+    openapi_schema: dict[str, typing.Any],
+    schemas: dict[str, typing.Any],
+) -> None:
+    """Document the string-detail 422 next to the validation error.
+
+    FastAPI documents every 422 as ``HTTPValidationError`` (a list of
+    field errors), but many routes also raise
+    ``HTTPException(422, detail=str)``. This adds ``HTTPError``
+    (``{detail: string}``) as the other body a 422 can have.
+    """
+    validation = {'$ref': '#/components/schemas/HTTPValidationError'}
+    string_detail = {'$ref': '#/components/schemas/HTTPError'}
+    found = False
+    for path_ops in openapi_schema.get('paths', {}).values():
+        for operation in path_ops.values():
+            media = (
+                operation.get('responses', {})
+                .get('422', {})
+                .get('content', {})
+                .get('application/json')
+            )
+            if media and media.get('schema') == validation:
+                media['schema'] = {'anyOf': [validation, string_detail]}
+                found = True
+    if found:
+        schemas['HTTPError'] = {
+            'title': 'HTTPError',
+            'type': 'object',
+            'properties': {'detail': {'title': 'Detail', 'type': 'string'}},
+            'required': ['detail'],
+        }
 
 
 def _mark_ai_excluded_operations(

@@ -13,6 +13,8 @@ from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.relationships import relationship_link
 from imbi.common import graph
 from imbi.common import patch as json_patch
+from imbi.common.auth import permissions as common_permissions
+from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
 
@@ -393,7 +395,8 @@ async def patch_role(
         403: ``platform`` changes and the caller is not a platform
             operator.
         404: Role not found.
-        409: The patch changes ``slug`` to the slug of another role.
+        409: The patch changes ``slug`` to the slug of another role,
+            or the role changed after the checks read it.
         422: Patch test failed, the patch changes the ``slug`` of a
             platform role, or the role loses ``platform`` while it
             still has platform grants or a platform parent role.
@@ -443,6 +446,24 @@ async def patch_role(
     await _check_platform_edges(db, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
+    # The guard and the merge run in one transaction. The guard matches
+    # the role only in the state that the checks above read, so a change
+    # to the role after the checks rolls back the update (409).
+    guard: typing.LiteralString = (
+        'MATCH (r:Role {{slug: {slug}}})'
+        ' WHERE coalesce(r.platform, false) = {platform}'
+    )
+    if existing.platform and not role.platform:
+        guard += (
+            ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
+            ' WHERE p.name IN {platform_permissions}'
+            ' OR p.name STARTS WITH {platform_prefix}'
+            ' WITH r, count(p) AS grants'
+            ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
+            ' WHERE parent.platform = true'
+            ' WITH r, grants, count(parent) AS parents'
+            ' WHERE grants = 0 AND parents = 0'
+        )
     if role.slug != slug:
         # Rename the node at the URL slug first, so the merge below
         # writes the node that the checks above examined. The unique
@@ -451,29 +472,44 @@ async def patch_role(
         # slug, so the same write moves them to the new slug. Otherwise
         # the members lose the role, and a new role with the old slug
         # gets their memberships.
-        rename_query: typing.LiteralString = (
-            'MATCH (r:Role {{slug: {slug}}})'
+        guard += (
             ' SET r.slug = {new_slug}'
             ' WITH r'
             ' OPTIONAL MATCH ()-[m:MEMBER_OF]->()'
             ' WHERE m.role = {slug}'
             ' SET m.role = {new_slug}'
-            ' RETURN DISTINCT r.slug AS slug'
         )
+    guard += ' RETURN DISTINCT r.slug'
+    params = {
+        'slug': slug,
+        'new_slug': role.slug,
+        'platform': existing.platform,
+        'platform_permissions': sorted(
+            common_permissions.PLATFORM_PERMISSIONS
+        ),
+        'platform_prefix': common_permissions.PLATFORM_PERMISSION_PREFIX,
+    }
+    try:
         with conflict_on_unique_violation(
             f'Role with slug {role.slug!r} already exists',
         ):
-            renamed = await db.execute(
-                rename_query,
-                {'slug': slug, 'new_slug': role.slug},
-                columns=['slug'],
+            await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+                [
+                    graph_cypher.Statement(guard, params, expect_rows=True),
+                    *graph_cypher.merge(role, ['slug']),
+                ]
             )
-        if not renamed:
+    except graph.StatementMatchedNothing:
+        if not await db.match(models.Role, {'slug': slug}):
             raise fastapi.HTTPException(
                 status_code=404,
                 detail=f'Role with slug {slug!r} not found',
-            )
-    await db.merge(role, match_on=['slug'])
+            ) from None
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Role {slug!r} changed during the update; try again',
+        ) from None
+    await db.embed_node(role)
 
     count_query: typing.LiteralString = (
         'MATCH (r:Role {{slug: {slug}}})'

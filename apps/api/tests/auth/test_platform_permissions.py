@@ -558,3 +558,82 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
             ['n'],
         )
         self.assertEqual(graph.parse_agtype(stale[0]['n']), 0)
+
+    async def _patch_after(
+        self,
+        slug: str,
+        path: str,
+        value: object,
+        change: str,
+    ) -> int:
+        """PATCH *slug*; run the Cypher *change* after the checks, as a
+        concurrent request would. Return the status code."""
+        import fastapi
+
+        from imbi.api.endpoints import roles
+        from imbi.common import patch as json_patch
+
+        async def concurrent(*_args: object) -> None:
+            await self.db.execute(change, {'slug': slug}, ['ok'])
+
+        admin = mock.patch.object(permissions, 'require_platform_operator')
+        hook = mock.patch.object(
+            roles, '_check_platform_edges', side_effect=concurrent
+        )
+        with admin, hook:
+            try:
+                await roles.patch_role(
+                    slug,
+                    [
+                        json_patch.PatchOperation(
+                            op='replace', path=path, value=value
+                        )
+                    ],
+                    self.request,
+                    self.db,  # type: ignore[arg-type]
+                    self.auth,
+                )
+            except fastapi.HTTPException as e:
+                return e.status_code
+        return 200
+
+    async def test_platform_change_after_check_conflicts(self) -> None:
+        status = await self._patch_after(
+            self.role,
+            '/description',
+            'changed',
+            'MATCH (r:Role {{slug: {slug}}}) SET r.platform = true'
+            ' RETURN 1 AS ok',
+        )
+        self.assertEqual(status, 409)
+        role = (await self.db.match(models.Role, {'slug': self.role}))[0]
+        self.assertIsNone(role.description)
+
+    async def test_demote(self) -> None:
+        status = await self._patch_after(
+            self.other, '/platform', False, 'RETURN 1 AS ok'
+        )
+        self.assertEqual(status, 200)
+        role = (await self.db.match(models.Role, {'slug': self.other}))[0]
+        self.assertFalse(role.platform)
+
+    async def test_platform_grant_after_demotion_check_conflicts(
+        self,
+    ) -> None:
+        perm = f'admin:maintenance:ren-{uuid.uuid4().hex[:10]}'
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (p:Permission {{name: {perm}}}) DETACH DELETE p',
+            {'perm': perm},
+        )
+        status = await self._patch_after(
+            self.other,
+            '/platform',
+            False,
+            'MATCH (r:Role {{slug: {slug}}})'
+            f" CREATE (r)-[:GRANTS]->(:Permission {{{{name: '{perm}'}}}})"
+            ' RETURN 1 AS ok',
+        )
+        self.assertEqual(status, 409)
+        role = (await self.db.match(models.Role, {'slug': self.other}))[0]
+        self.assertTrue(role.platform)
