@@ -77,6 +77,29 @@ def _check_patterns(blueprint: models.Blueprint) -> None:
         raise fastapi.HTTPException(status_code=400, detail=str(err)) from err
 
 
+def _decode_schema_value(
+    op: json_patch.PatchOperation,
+) -> json_patch.PatchOperation:
+    """Decode a JSON string value aimed at ``/json_schema`` itself.
+
+    The PATCH endpoint patches json_schema as an object, but the API
+    returns it as a string, so a client may send that string back in a
+    ``test`` (or ``add``/``replace``). Decode it to match the target.
+    """
+    if op.path != '/json_schema' or not isinstance(op.value, str):
+        return op
+    try:
+        value = json.loads(op.value)
+    except ValueError:
+        return op
+    return op.model_copy(update={'value': value})
+
+
+def _canonical(value: typing.Any) -> str:
+    """Serialize ``value`` in a form that tells 1 and true apart."""
+    return json.dumps(value, sort_keys=True)
+
+
 def _match_params(
     path_type: str,
     slug: str,
@@ -274,8 +297,14 @@ async def patch_blueprint(
     stored_schema: str = current['json_schema']
     current['json_schema'] = json.loads(stored_schema)
 
-    patched = json_patch.apply_patch(current, operations)
-    schema_changed = patched.get('json_schema') != current['json_schema']
+    patched = json_patch.apply_patch(
+        current, [_decode_schema_value(op) for op in operations]
+    )
+    # Compare serialized forms: == treats 1 and true as equal, which
+    # would drop an edit that only swaps a number for a boolean.
+    schema_changed = _canonical(patched.get('json_schema')) != _canonical(
+        current['json_schema']
+    )
     if not schema_changed:
         # Unchanged: hand back the stored string, so the model loads it
         # the way it loads any stored schema (no pattern check).

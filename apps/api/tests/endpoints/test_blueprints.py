@@ -501,6 +501,66 @@ class BlueprintEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_patch_blueprint_json_schema_string_test_op(self) -> None:
+        """A test op on /json_schema with the returned string passes."""
+        self._match_stage_blueprint()
+        stored = self.mock_db.match.return_value[0]
+        schema_string = stored.model_dump(mode='json')['json_schema']
+
+        with mock.patch(
+            'imbi.api.endpoints.blueprints.openapi.refresh_blueprint_models',
+        ):
+            response = self.client.patch(
+                '/blueprints/Project/stage',
+                json=[
+                    {
+                        'op': 'test',
+                        'path': '/json_schema',
+                        'value': schema_string,
+                    },
+                    {'op': 'replace', 'path': '/enabled', 'value': False},
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['enabled'])
+
+    def test_patch_blueprint_json_schema_number_to_bool(self) -> None:
+        """Swapping 1 for true in the schema is a change, not a no-op."""
+        from imbi.common import models as common_models
+
+        existing = common_models.Blueprint(
+            name='Flag',
+            slug='flag',
+            type='Project',
+            json_schema=common_models.Schema.model_validate(
+                {'type': 'object', 'properties': {'flag': {'default': 1}}}
+            ),
+        )
+        self.mock_db.match.return_value = [existing]
+        self.mock_db.merge.return_value = None
+
+        with mock.patch(
+            'imbi.api.endpoints.blueprints.openapi.refresh_blueprint_models',
+        ):
+            response = self.client.patch(
+                '/blueprints/Project/flag',
+                json=[
+                    {
+                        'op': 'replace',
+                        'path': '/json_schema/properties/flag/default',
+                        'value': True,
+                    }
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        merged = self.mock_db.merge.call_args.args[0]
+        schema = merged.json_schema.model_dump(
+            by_alias=True, exclude_none=True
+        )
+        self.assertIs(schema['properties']['flag']['default'], True)
+
     def test_blueprint_requires_authentication(self) -> None:
         """Verify blueprint endpoints reject unauthenticated."""
         from imbi.api.auth import permissions
