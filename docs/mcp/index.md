@@ -22,7 +22,7 @@ In code mode, `tools/list` has five tools, about 4 KB:
 | Tool | What it does |
 |---|---|
 | `tags` | Lists the tool groups (the API tags) and the number of tools in each, or each tool with the first paragraph of its description |
-| `search` | Finds tools by a query, for example `archive a project`. Shows 8 tools, each with the first paragraph of its description, unless the agent asks for more |
+| `search` | Finds tools by a query, for example `archive a project`. A word in a tool's name counts most, a plural also finds the singular, and a verb finds its synonyms, so `add a team` finds `create_team`. Shows 8 tools, each with the first paragraph of its description, unless the agent asks for more |
 | `get_schema` | Shows the full description and the parameters of the named tools, with each parameter's description |
 | `exec_read` | Runs Python that calls read-only tools. Read only, so a client can allow it without asking |
 | `exec_write` | Runs Python that calls any tool, including tools that create, change, or delete data. Destructive |

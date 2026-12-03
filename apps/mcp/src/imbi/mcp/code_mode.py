@@ -36,6 +36,7 @@ from fastmcp.server.transforms.search import base as search_base
 
 from imbi.common import cache
 from imbi.common import mcp as common_mcp
+from imbi.mcp import search as tool_search
 from mcp import types as mcp_types
 
 if typing.TYPE_CHECKING:
@@ -401,7 +402,9 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
     def __init__(self, *, default_mode: Mode = 'code') -> None:
         sandbox = _Sandbox(lambda ctx: self.get_tool_catalog(ctx))
         tags = fastmcp_code_mode.GetTags()
-        search = fastmcp_code_mode.Search(default_limit=SEARCH_LIMIT)
+        search = fastmcp_code_mode.Search(
+            search_fn=tool_search.search, default_limit=SEARCH_LIMIT
+        )
         super().__init__(
             sandbox_provider=sandbox,
             discovery_tools=[

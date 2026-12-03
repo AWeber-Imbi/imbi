@@ -183,6 +183,11 @@ class CodeModeServerTestCase(_TestCase):
         self.assertIn('archive_project', _text(found))
         self.assertIn('project_id', _text(schema))
 
+    async def test_search_matches_a_plural_to_its_singular(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            found = await client.call_tool('search', {'query': 'projects'})
+        self.assertIn('archive_project', _text(found))
+
     async def test_tags_lists_the_api_tags(self) -> None:
         async with fastmcp.Client(self.mcp) as client:
             result = await client.call_tool('tags', {})
