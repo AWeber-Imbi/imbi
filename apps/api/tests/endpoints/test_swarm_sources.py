@@ -278,15 +278,21 @@ class SyncTests(SourceTestCase):
                 'swarms/bad/workflow.toml': (
                     DEFINITION + claude + '"Analyze this project"\n'
                 ),
+                'swarms/self/workflow.toml': (
+                    DEFINITION + claude + '"workflow.toml"\n'
+                ),
             }
         )
         source = await self.add()
         found = {d['slug']: d['errors'] for d in source['directories']}
         self.assertEqual(found['good'], [])
-        self.assertEqual(len(found['bad']), 1)
-        self.assertTrue(
-            found['bad'][0].startswith('workflow.toml: actions.0.task_prompt:')
-        )
+        for slug in ('bad', 'self'):
+            self.assertEqual(len(found[slug]), 1)
+            self.assertTrue(
+                found[slug][0].startswith(
+                    'workflow.toml: actions.0.task_prompt:'
+                )
+            )
         # The activation checks the prompt against the git tree too.
         response = await self.activate('good', 1)
         self.assertEqual(response.status_code, 200, response.text)

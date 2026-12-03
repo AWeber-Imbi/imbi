@@ -294,7 +294,11 @@ async def _definitions(
         parsed = _parse(
             data,
             ctx.allowed_marketplaces,
-            {e.path[len(found.path) + 1 :] for e in files},
+            {
+                e.path[len(found.path) + 1 :]
+                for e in files
+                if e.path != definition_path
+            },
         )
         if isinstance(parsed, list):
             found.errors.extend(parsed)
