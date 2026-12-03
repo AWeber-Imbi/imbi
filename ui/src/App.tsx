@@ -64,6 +64,11 @@ const UserProfilePage = lazy(() =>
 const LoginPage = lazy(() =>
   import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })),
 )
+const ResetPasswordPage = lazy(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({
+    default: m.ResetPasswordPage,
+  })),
+)
 const OAuthCallbackPage = lazy(() =>
   import('./pages/OAuthCallbackPage').then((m) => ({
     default: m.OAuthCallbackPage,
@@ -104,6 +109,7 @@ function App() {
             <BootstrapGate fallback={<PageFallback />}>
               <Routes>
                 <Route element={<LoginPage />} path="/login" />
+                <Route element={<ResetPasswordPage />} path="/reset-password" />
                 <Route element={<OAuthCallbackPage />} path="/auth/callback" />
 
                 <Route

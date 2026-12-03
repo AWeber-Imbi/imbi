@@ -11,7 +11,11 @@ the document presence and document analytics routers use
 :func:`cookie_member_org_id`, and the ticket harness router
 uses ``harness_member_org_id`` on a direct mount. A
 caller that is not a member gets ``403 organization_forbidden``, as in
-:mod:`imbi.api.auth.autonomous`. There is no admin bypass.
+:mod:`imbi.api.auth.autonomous`. There is no admin bypass, with one
+exception: :func:`org_access` guards ``GET`` and ``PATCH
+/organizations/{slug}`` and ``GET /organizations/{slug}/members`` on
+``organizations_router``, and a platform operator (``is_admin``) passes
+it without a membership.
 
 A member's permissions on these routes are those of their role in that
 organization only (issue #455): :func:`check_member` narrows
@@ -21,6 +25,7 @@ the route's own, so each ``require_permission`` check sees the narrowed
 set.
 """
 
+import collections.abc
 import hashlib
 import logging
 import time
@@ -29,7 +34,7 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api.auth import autonomous, permissions
+from imbi.api.auth import autonomous, internal_services, permissions
 from imbi.common import graph, valkey
 from imbi.common.auth import permissions as common_permissions
 
@@ -346,3 +351,149 @@ async def member_project_org_id(
 
 #: Router or route ``dependencies`` for a route on one project.
 PROJECT_MEMBER = [fastapi.Depends(member_project_org_id)]
+
+
+def org_access(
+    permission: str,
+) -> typing.Callable[..., collections.abc.Awaitable[permissions.AuthContext]]:
+    """A dependency for a route with the organization in ``slug``.
+
+    A platform operator (``is_admin``) passes for every organization.
+    Any other caller must be a member and must hold ``permission`` in
+    their role there; this narrows ``AuthContext.permissions`` to that
+    role.
+
+    Raises:
+        403: The caller is not a member, or does not hold
+            ``permission`` in the organization.
+        404: No such organization.
+
+    """
+
+    async def check(
+        slug: str,
+        db: graph.Pool,
+        auth: typing.Annotated[
+            permissions.AuthContext,
+            fastapi.Depends(permissions.get_current_user),
+        ],
+    ) -> permissions.AuthContext:
+        if auth.is_admin:
+            return auth
+        await check_member(slug, db, auth)
+        if not permissions.holds(permission, auth.permissions):
+            raise fastapi.HTTPException(
+                status_code=403,
+                detail=f'Permission denied: {permission} required',
+            )
+        return auth
+
+    check.imbi_permission = permission  # type: ignore[attr-defined]
+    return check
+
+
+#: The roles of the service accounts of Imbi's own services.
+SERVICE_ROLES = frozenset(
+    s.role_slug for s in internal_services.INTERNAL_SERVICES
+)
+
+#: Whether the role exists, and whether it is a platform role.
+_ROLE_QUERY: typing.LiteralString = """
+MATCH (r:Role {{slug: {role_slug}}})
+RETURN coalesce(r.platform, false) AS platform
+"""
+
+
+def _forbidden(detail: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(status_code=403, detail=detail)
+
+
+def check_held(
+    auth: permissions.AuthContext, granted: set[str], what: str
+) -> None:
+    """Refuse when ``granted`` has a permission that the caller does not
+    have. Call it after :func:`check_member`, so that
+    ``auth.permissions`` is the caller's role in the organization. A
+    platform operator has every permission.
+
+    Raises:
+        403: The caller does not have all of ``granted``.
+
+    """
+    if auth.is_admin:
+        return
+    missing = sorted(
+        p for p in granted if not permissions.holds(p, auth.permissions)
+    )
+    if missing:
+        raise _forbidden(
+            f'{what} has permissions that you do not have: '
+            + ', '.join(missing)
+        )
+
+
+async def check_assignable_role(
+    db: graph.Graph, auth: permissions.AuthContext, role_slug: str
+) -> None:
+    """Refuse a role that the caller cannot give in an organization
+    route: a platform role, a service account role, or a role with a
+    permission that the caller does not have (:func:`check_held`).
+
+    Raises:
+        403: See above.
+        404: No such role.
+
+    """
+    records = await db.execute(
+        _ROLE_QUERY, {'role_slug': role_slug}, ['platform']
+    )
+    if not records:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Role {role_slug!r} not found'
+        )
+    if (
+        role_slug in SERVICE_ROLES
+        or graph.parse_agtype(records[0]['platform']) is True
+    ):
+        raise _forbidden(
+            f'Only a platform operator can assign role {role_slug!r}'
+        )
+    check_held(
+        auth,
+        await common_permissions.load_role_permissions(db, role_slug),
+        f'Role {role_slug!r}',
+    )
+
+
+async def check_member_target(
+    db: graph.Graph,
+    auth: permissions.AuthContext,
+    org_slug: str,
+    label: common_permissions.PrincipalLabel,
+    match_prop: common_permissions.PrincipalMatchProp,
+    value: str,
+) -> None:
+    """Refuse a change to the caller's own membership, or to a member
+    whose role in ``org_slug`` has a permission that the caller does
+    not have (:func:`check_held`).
+
+    Raises:
+        403: See above.
+
+    """
+    own = (
+        auth.user.email
+        if label == 'User' and auth.user is not None
+        else auth.service_account.slug
+        if label == 'ServiceAccount' and auth.service_account is not None
+        else None
+    )
+    if own == value:
+        raise _forbidden('You cannot change your own membership')
+    check_held(
+        auth,
+        await common_permissions.load_principal_permissions(
+            db, label, match_prop, value, org_slug=org_slug
+        ),
+        f'The role of {value!r}',
+    )

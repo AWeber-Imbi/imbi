@@ -206,6 +206,7 @@ it.
 | `organization:read` | View organizations | yes | yes | yes | yes | yes |  |  |  |  |
 | `organization:update` | Update organizations | yes | yes |  |  |  |  |  |  |  |
 | `organization:delete` | Delete organizations |  |  |  |  |  |  |  |  |  |
+| `organization:members:manage` | Add, invite, and remove organization members and change their roles | yes |  |  |  |  |  |  |  |  |
 | `team:create` | Create teams | yes |  |  |  |  |  |  |  |  |
 | `team:read` | View teams | yes | yes | yes | yes | yes |  |  |  |  |
 | `team:update` | Update teams | yes | yes |  |  |  |  |  |  |  |

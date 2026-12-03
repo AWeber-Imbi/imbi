@@ -482,6 +482,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Password Reset
+         * @description Set a password with the token of a password reset email.
+         *
+         *     A token works once and expires (24 hours by default). The new
+         *     password must agree with the password policy.
+         *
+         *     Raises:
+         *         400: The token is unknown, used, or expired, or its user cannot
+         *             have a password. All cases give the same response.
+         *         422: The password does not agree with the password policy.
+         */
+        post: operations["confirm_password_reset_api_auth_password_reset_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -2270,6 +2298,79 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/members/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite Member
+         * @description Invite a user to the organization, or change the role of a
+         *     member.
+         *
+         *     A new email gets a new user with no password and no admin rights.
+         *     When ``IMBI_UI_URL`` is set, Imbi sends an email: to a new user, a
+         *     link to set a password (``/reset-password``) when local login is
+         *     enabled, else a welcome email with the login link for SSO; to an
+         *     existing user, a notice that they are a member now, or the link to
+         *     set a password when the user has no password, no linked SSO
+         *     identity, and local login is enabled. The response is the same in
+         *     all cases.
+         *
+         *     Raises:
+         *         403: The role is a platform role or a service account role, or
+         *             the role or the member's current role has a permission that
+         *             the caller does not have, or the email is the caller's.
+         *         404: No such role.
+         */
+        post: operations["invite_member_api_organizations__org_slug__members_invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/members/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Member
+         * @description Remove a user from the organization.
+         *
+         *     Raises:
+         *         403: The member's role has a permission that the caller does
+         *             not have, or the member is the caller.
+         *         404: The user is not a member.
+         */
+        delete: operations["remove_member_api_organizations__org_slug__members__email__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Member Role
+         * @description Change the role of a member with one JSON Patch ``replace`` of
+         *     ``/role_slug``.
+         *
+         *     Raises:
+         *         400: The patch is not valid.
+         *         403: The role is a platform role or a service account role, or
+         *             the new or the current role has a permission that the
+         *             caller does not have, or the member is the caller.
+         *         404: No such role, or the user is not a member.
+         */
+        patch: operations["update_member_role_api_organizations__org_slug__members__email__patch"];
         trace?: never;
     };
     "/api/organizations/{org_slug}/teams/": {
@@ -11853,7 +11954,8 @@ export interface paths {
         };
         /**
          * List Organizations
-         * @description Retrieve all organizations ordered by name.
+         * @description Retrieve the caller's organizations ordered by name. A platform
+         *     operator (``is_admin``) gets all organizations.
          *
          *     Returns:
          *         List of organizations with relationships.
@@ -11900,6 +12002,8 @@ export interface paths {
          *         The organization with relationships.
          *
          *     Raises:
+         *         403: The caller is not a member, or has no
+         *             ``organization:read`` in it.
          *         404: Organization not found.
          */
         get: operations["get_organization_api_organizations__slug__get"];
@@ -11958,7 +12062,9 @@ export interface paths {
          *
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
-         *         403: The caller is not an install admin and the patch changes
+         *         403: The caller is not a member, or has no
+         *             ``organization:update`` in it. Or the caller is not an
+         *             install admin and the patch changes
          *             ``slack_team_id``, or the caller lacks
          *             ``release_period:write`` and the patch changes ``timezone``,
          *             or the caller lacks ``swarm_source:write`` and the patch
@@ -11988,6 +12094,8 @@ export interface paths {
          *         Members with id, email, display_name, role, and is_active.
          *
          *     Raises:
+         *         403: The caller is not a member, or has no
+         *             ``organization:read`` in it.
          *         404: Organization not found.
          */
         get: operations["list_organization_members_api_organizations__slug__members_get"];
@@ -12920,7 +13028,10 @@ export interface paths {
         };
         /**
          * List Users
-         * @description Retrieve all users with optional filtering.
+         * @description Retrieve users with optional filtering.
+         *
+         *     A platform operator (``is_admin``) gets all users. Any other caller
+         *     gets only the users who share an organization with them.
          *
          *     Parameters:
          *         is_active (bool | None): If provided, filter by active status.
@@ -19329,6 +19440,11 @@ export interface components {
                 [key: string]: number | string;
             } | null;
         };
+        /** InviteResult */
+        InviteResult: {
+            /** Email */
+            email: string;
+        };
         /**
          * LabelCount
          * @description A node label with its instance count.
@@ -20337,6 +20453,18 @@ export interface components {
              */
             servers: string[];
         };
+        /** MemberInvite */
+        MemberInvite: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Display Name */
+            display_name: string;
+            /** Role Slug */
+            role_slug: string;
+        };
         /**
          * MergedConfig
          * @description The configuration that a runner applies to one task.
@@ -21000,6 +21128,13 @@ export interface components {
             current_password?: string | null;
             /** New Password */
             new_password: string;
+        };
+        /** PasswordResetConfirm */
+        PasswordResetConfirm: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
         };
         /**
          * PatchOperation
@@ -30108,6 +30243,37 @@ export interface operations {
             };
         };
     };
+    confirm_password_reset_api_auth_password_reset_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_auth_login_post: {
         parameters: {
             query?: never;
@@ -32415,6 +32581,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginOpsLogTemplatesResponse"];
+                };
+            };
+        };
+    };
+    invite_member_api_organizations__org_slug__members_invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberInvite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_member_api_organizations__org_slug__members__email__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_member_role_api_organizations__org_slug__members__email__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

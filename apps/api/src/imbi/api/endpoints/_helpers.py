@@ -113,6 +113,49 @@ _ROLE_EXISTS_QUERY: typing.LiteralString = (
     'MATCH (r:Role {{slug: {role_slug}}}) RETURN r.slug AS slug'
 )
 
+_USER_SET_MEMBERSHIP_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}}), (o:Organization {{slug: {org_slug}}})
+MERGE (u)-[m:MEMBER_OF]->(o)
+SET m.role = {role_slug}
+RETURN u.email AS email
+"""
+
+_USER_REMOVE_MEMBERSHIP_QUERY: typing.LiteralString = """
+MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->
+      (:Organization {{slug: {org_slug}}})
+DELETE m
+RETURN 1 AS removed
+"""
+
+
+async def set_user_membership(
+    db: graph.Graph, email: str, org_slug: str, role_slug: str
+) -> bool:
+    """Make the user a member of the organization with ``role_slug``,
+    or change the role. Return ``False`` when the user or the
+    organization does not exist. The caller checks the role."""
+    return bool(
+        await db.execute(
+            _USER_SET_MEMBERSHIP_QUERY,
+            {'email': email, 'org_slug': org_slug, 'role_slug': role_slug},
+            ['email'],
+        )
+    )
+
+
+async def remove_user_membership(
+    db: graph.Graph, email: str, org_slug: str
+) -> bool:
+    """Remove the user from the organization. Return ``False`` when the
+    user is not a member."""
+    return bool(
+        await db.execute(
+            _USER_REMOVE_MEMBERSHIP_QUERY,
+            {'email': email, 'org_slug': org_slug},
+            ['removed'],
+        )
+    )
+
 
 async def update_membership_role(
     db: graph.Graph,

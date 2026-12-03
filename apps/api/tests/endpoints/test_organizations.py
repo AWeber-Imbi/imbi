@@ -494,6 +494,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         patch = [{'op': 'add', 'path': '/slack_team_id', 'value': 'T012AB3CD'}]
         response = self.client.patch('/organizations/engineering', json=patch)
         self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('Only an install admin', response.json()['detail'])
         response = self.client.post(
             '/organizations/',
             json={
@@ -503,7 +504,8 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
             },
         )
         self.assertEqual(response.status_code, 403, response.text)
-        self.mock_db.execute.assert_not_called()
+        # Only the membership check of the patch.
+        self.assertEqual(self.mock_db.execute.await_count, 1)
         self.mock_db.create.assert_not_called()
 
     def test_swarm_settings_at_create_need_swarm_source_write(self) -> None:
@@ -878,7 +880,22 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
             await set_team(stored[-1])
             return result
 
+        # An org admin is a member of the organization.
         self.admin.is_admin = False
+        self.admin.email = f'{self.org}@example.com'
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}})'
+            ' CREATE (:User {{email: {email}}})-[:MEMBER_OF]->(o)'
+            ' RETURN 1 AS ok',
+            {'org': self.org, 'email': self.admin.email},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (u:User {{email: {email}}}) DETACH DELETE u RETURN 1 AS ok',
+            {'email': self.admin.email},
+            ['ok'],
+        )
         for patch in (
             [{'op': 'replace', 'path': '/name', 'value': 'Renamed'}],
             [{'op': 'replace', 'path': '/slug', 'value': f'{self.org}-x'}],

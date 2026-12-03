@@ -82,6 +82,8 @@ class PasswordResetToken(common_models.GraphModel):
     """Password reset token stored in the graph database.
 
     Tokens are cryptographically secure, single-use, and expire after 24 hours.
+    The graph node keeps only the SHA-256 hash of ``token``
+    (:func:`imbi.api.auth.password.reset_token_hash`).
     """
 
     token: str
