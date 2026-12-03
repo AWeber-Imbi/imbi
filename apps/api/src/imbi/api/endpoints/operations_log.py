@@ -28,7 +28,10 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import organizations, permissions
-from imbi.api.endpoints._helpers import DEPLOYED_TO_ENVIRONMENT
+from imbi.api.endpoints._helpers import (
+    DEPLOYED_TO_ENVIRONMENT,
+    HAS_ENVIRONMENT,
+)
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -428,12 +431,14 @@ async def _list_impl(
     query_filters: dict[str, str | None] | None = None,
     since: str | None = None,
     until: str | None = None,
+    has_environment: bool = False,
 ) -> fastapi.Response:
     """Core implementation for listing operations log entries.
 
     ``forced_filters`` are applied unconditionally (e.g. project_id from the
     URL path). ``query_filters`` come from query-string parameters and are
-    applied only when non-None.
+    applied only when non-None. ``has_environment`` keeps only the entries
+    that name an environment.
     """
     if limit < 1 or limit > MAX_LIMIT:
         raise fastapi.HTTPException(
@@ -454,6 +459,8 @@ async def _list_impl(
         if value is not None:
             clauses.append(f'{field} = {{{field}:String}}')
             params[field] = value
+    if has_environment:
+        clauses.append(HAS_ENVIRONMENT)
 
     if since is not None:
         params['since'] = parse_iso(since, 'since')
@@ -596,9 +603,11 @@ async def list_operation_logs(
     performed_by: str | None = None,
     since: str | None = None,
     until: str | None = None,
+    has_environment: bool = False,
 ) -> fastapi.Response:
     """List the operations log entries of the organization (newest
-    first, keyset paginated)."""
+    first, keyset paginated). Set ``has_environment`` to keep only the
+    entries that name an environment."""
     return await _list_impl(
         request=request,
         limit=limit,
@@ -614,6 +623,7 @@ async def list_operation_logs(
         },
         since=since,
         until=until,
+        has_environment=has_environment,
     )
 
 

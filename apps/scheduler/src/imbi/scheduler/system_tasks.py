@@ -139,6 +139,21 @@ SYSTEM_TASKS: tuple[dict[str, typing.Any], ...] = (
             'path': '/maintenance/operations/drift-classify/run',
         },
     },
+    {
+        'slug': 'deployment-state-backfill',
+        'name': 'Repair stale deployment state',
+        'description': (
+            'Starts the deployment-state-backfill maintenance operation, '
+            'which stores the current deployment state again on each '
+            'project where a failed refresh left it stale.'
+        ),
+        'trigger': {'kind': 'interval', 'hours': 1},
+        'target': {
+            'kind': 'api',
+            'method': 'POST',
+            'path': '/maintenance/operations/deployment-state-backfill/run',
+        },
+    },
 )
 
 

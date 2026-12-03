@@ -234,16 +234,18 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             label='Backfill Deployment State',
             description=(
                 'Store the current and latest deployment of each '
-                'environment on every project whose stored state is '
-                'missing or stale. Every deployment write keeps the state '
+                'environment on every non-archived project whose stored '
+                'state is missing or stale. An archived project gets no '
+                'repair until it is unarchived; the first run after that '
+                'repairs it. Every deployment write keeps the state '
                 'current after this has run once. A deployment write that '
                 'cannot refresh the state logs the failure and leaves the '
-                'state stale; run Report Stale Deployment State and this '
-                'again to repair it. Reads only the graph, so it makes no '
-                'API calls. Safe to re-run.'
+                'state stale until the next run repairs it. Reads only the '
+                'graph, so it makes no API calls. Safe to re-run. The '
+                'scheduler runs this every hour.'
             ),
             pause_key=None,
-            enumerate=operations.enumerate_all_projects,
+            enumerate=operations.enumerate_stale_deployment_state_projects,
             execute=operations.execute_deployment_state_backfill,
         ),
         OperationDefinition(

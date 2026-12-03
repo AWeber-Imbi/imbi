@@ -1454,6 +1454,7 @@ export type OperationsLogEntryType = (typeof OPERATIONS_LOG_ENTRY_TYPES)[number]
 export interface OperationsLogFilters {
   entry_type?: OperationsLogEntryType
   environment_slug?: string
+  has_environment?: boolean
   performed_by?: string
   project_slug?: string
   since?: string

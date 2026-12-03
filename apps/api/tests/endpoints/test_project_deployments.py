@@ -3063,6 +3063,36 @@ class RecordDeploymentAuditTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row['completed_at'])
         self.assertEqual('Deployed', row['entry_type'])
 
+    async def test_delivery_lookup_failure_logs_action_and_tag(self) -> None:
+        # #1216: the row is lost, so the log must say which one.
+        with (
+            mock.patch(
+                f'{_MODULE}._project_delivery',
+                mock.AsyncMock(side_effect=RuntimeError('db down')),
+            ),
+            mock.patch(
+                f'{_MODULE}.iggy.publish_rows', new_callable=mock.AsyncMock
+            ) as publish,
+            self.assertLogs(project_deployments.LOGGER, 'ERROR') as logs,
+        ):
+            await project_deployments._record_deployment_audit(
+                db=mock.AsyncMock(),
+                project_id='p1',
+                project_slug='webform',
+                environment_slug='',
+                recorded_by='dang@aweber.com',
+                action='publish',
+                tag='1.2.3',
+                committish='c67213d',
+                plugin_slug='github',
+                run_url=None,
+            )
+        publish.assert_not_awaited()
+        [message] = logs.output
+        self.assertIn('p1', message)
+        self.assertIn('publish', message)
+        self.assertIn('1.2.3', message)
+
 
 class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
     """Promote dispatches the Release workflow when one is configured.

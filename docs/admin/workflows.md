@@ -422,9 +422,29 @@ changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 starts, which a later write can have changed; `changes` holds the values
 of the write.
 
-To start one run per ticket at a time, set the concurrency key to
-`{{ trigger.task_id }}`. To skip a repeat of the same move, set the
-dedupe key to `{{ trigger.task_id }}:{{ trigger.to_value }}`.
+To start one run per ticket at a time, set **Concurrency** to **One run
+per key**, then set the concurrency key to `{{ trigger.task_id }}`. With
+the other modes, the concurrency key does not apply.
+
+Do not set a dedupe key for this trigger. Imbi records each write that
+changes a field one time, and starts one run of each trigger for that
+record. When Imbi delivers the same record again, for example after a
+restart, it starts no second run. A write that sets a field to the
+value that it has already changes nothing and starts no run. But a
+retry of an earlier write after a later write changed the field is a
+new change, and it starts a new run: when a ticket moves to
+`implementing`, then to `review`, a retry of the first write moves it
+back to `implementing` and starts a run again. A key that you make from
+the trigger fields cannot tell a repeat from a new move:
+
+- A key such as
+  `{{ trigger.task_id }}:{{ trigger.field }}:{{ trigger.to_value }}`
+  is the same for a ticket that moves to `implementing`, then to
+  `review`, then to `implementing` again. Imbi skips the second
+  `implementing` run. A dedupe window does not prevent this for a
+  return within the window.
+- When a field is cleared, `to_value` is `null`. A key that names a
+  `null` value has no value, and Imbi does not dedupe the run.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a field change started.

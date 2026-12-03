@@ -28,6 +28,7 @@ is the first page that the Admin menu opens.
 | `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | `imbi-scheduler` |
 | `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | `imbi-scheduler` |
 | `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | none |
+| `admin:maintenance:deployment-state-backfill` | Start the deployment-state-backfill maintenance operation | `imbi-scheduler` |
 | `admin:dashboard:read` | View the admin system-health dashboard | none |
 
 <!-- END GENERATED -->
@@ -60,7 +61,7 @@ The page has two tabs: **Operations** and **Activity**.
 | **Classify Recent Commits for Drift** | `drift-classify` | Ask the drift classifier model whether each commit recorded in the last 24 hours with no drift verdict can change how the application behaves. A change that the model is sufficiently confident cannot (documentation, CI, tests) no longer shows as drift. Does nothing when IMBI_DRIFT_CLASSIFIER_MODEL is not set. Projects without a deployment integration are skipped. Safe to re-run. The scheduler runs this every hour. |
 | **Classify All Commits for Drift** | `drift-classify-all` | The same as Classify Recent Commits for Drift, for every commit with no drift verdict, however old. Use it once to backfill. Asks about at most 200 changes per project on each run; run it again to continue. Does nothing when IMBI_DRIFT_CLASSIFIER_MODEL is not set. |
 | **Report Stale Deployment State (dry run)** | `deployment-state-check` | Count the projects whose stored deployment state -- the current and latest deployment of each environment -- differs from what the Deployment nodes say now. Changes nothing. Succeeded means the project differs. |
-| **Backfill Deployment State** | `deployment-state-backfill` | Store the current and latest deployment of each environment on every project whose stored state is missing or stale. Every deployment write keeps the state current after this has run once. A deployment write that cannot refresh the state logs the failure and leaves the state stale; run Report Stale Deployment State and this again to repair it. Reads only the graph, so it makes no API calls. Safe to re-run. |
+| **Backfill Deployment State** | `deployment-state-backfill` | Store the current and latest deployment of each environment on every non-archived project whose stored state is missing or stale. An archived project gets no repair until it is unarchived; the first run after that repairs it. Every deployment write keeps the state current after this has run once. A deployment write that cannot refresh the state logs the failure and leaves the state stale until the next run repairs it. Reads only the graph, so it makes no API calls. Safe to re-run. The scheduler runs this every hour. |
 | **Backfill Deployments to Operations Log** | `opslog-backfill` | Ensure the operations log has Deployed entries for every attributed deployment event on each release, so deployer attribution resolves for deployments recorded outside Imbi. Also fills the release committish in on existing entries that predate it, so release trains group across every environment. |
 | **Report Orphaned Releases (dry run)** | `orphan-release-check` | Report releases whose tag never came to exist on the remote (leftovers of failed release dispatches) without deleting anything. Only counts a release when the remote positively confirms the tag is absent; projects whose integration cannot answer are skipped and logged. |
 | **Delete Orphaned Releases** | `orphan-release-purge` | Delete releases whose tag never came to exist on the remote: tagged, never built, never deployed, and the remote positively confirms the tag is absent. Blockers attached to them are removed too. Run Report Orphaned Releases first and review the logs. Projects whose integration cannot answer are skipped. |
@@ -91,8 +92,9 @@ The page has two tabs: **Operations** and **Activity**.
 The descriptions come from the code. Imbi runs only **Sync Agent
 Marketplaces**, **Sync CVE Catalog**, **Prune AI Model Calls**,
 **Prune Plugin Step Calls**, **Purge Deleted Organizations**, **Purge
-Deleted Projects and Documents**, **Close Out Stuck Deployments**, and
-**Classify Recent Commits for Drift** on a
+Deleted Projects and Documents**, **Close Out Stuck Deployments**,
+**Classify Recent Commits for Drift**, and **Backfill Deployment State**
+on a
 schedule, as system jobs
 (see [Scheduled jobs](scheduled-jobs.md)). It runs no other operation on a schedule. To run one now, see
 [Run an operation](#run-an-operation).
@@ -142,8 +144,9 @@ for that one operation. The `imbi-scheduler` role has only
 `admin:maintenance:plugin-step-calls-prune`,
 `admin:maintenance:org-purge`,
 `admin:maintenance:orphan-purge`,
-`admin:maintenance:deployment-sweep`, and
-`admin:maintenance:drift-classify`, for its system jobs. To run
+`admin:maintenance:deployment-sweep`,
+`admin:maintenance:drift-classify`, and
+`admin:maintenance:deployment-state-backfill`, for its system jobs. To run
 another operation on a schedule, an administrator makes a scheduled job
 that calls this endpoint: a scheduled job runs with the permissions of
 the person accountable for it, so the job works only when that person

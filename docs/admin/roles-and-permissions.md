@@ -343,6 +343,7 @@ it.
 | `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation |  |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation |  |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation |  |  |  |  |  |  |  |  |  |
+| `admin:maintenance:deployment-state-backfill` | Start the deployment-state-backfill maintenance operation |  |  |  |  | yes |  |  |  |  |
 | `project:configuration:read` | Read project configuration via plugins | yes | yes |  |  |  |  |  |  |  |
 | `project:configuration:read_secrets` | Read secret configuration values via plugins | yes | yes |  |  |  |  |  |  |  |
 | `project:configuration:write` | Write project configuration via plugins | yes | yes |  |  |  |  |  |  |  |

@@ -305,6 +305,7 @@ imbi-api as the scheduler's service account.
 | `orphan-purge` | Daily at 03:30 UTC | `POST /maintenance/operations/orphan-purge/run` |
 | `deployment-sweep` | Every 6 hours | `POST /maintenance/operations/deployment-sweep/run` |
 | `drift-classify` | Every hour | `POST /maintenance/operations/drift-classify/run` |
+| `deployment-state-backfill` | Every hour | `POST /maintenance/operations/deployment-state-backfill/run` |
 
 At startup the scheduler creates each system task that does not exist. It
 never changes a task that exists, so a changed schedule or a pause stays after
