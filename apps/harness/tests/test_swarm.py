@@ -561,3 +561,57 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.subject.cancelled())
         assert self.subject.cancel_timer is not None
         self.subject.cancel_timer.cancel()
+
+
+class BrokerTransportTestCase(unittest.IsolatedAsyncioTestCase):
+    """A host that ``NO_PROXY`` names goes direct: the egress proxy
+    takes only ``CONNECT`` and answered ``405`` to every imbi-api read of
+    the planner (#1254)."""
+
+    async def _server(self, status: int, seen: list[str]) -> str:
+        async def handle(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            seen.append((await reader.readline()).decode())
+            while (await reader.readline()) not in {b'\r\n', b''}:
+                pass
+            writer.write(
+                f'HTTP/1.1 {status} -\r\ncontent-length: 2\r\n'
+                'connection: close\r\n\r\n[]'.encode()
+            )
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        return f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+
+    def _client(self, proxy: str) -> httpx.AsyncClient:
+        env = {'HTTPS_PROXY': proxy, 'NO_PROXY': 'localhost,127.0.0.1'}
+        return httpx.AsyncClient(transport=swarm.BrokerTransport(env))
+
+    async def test_imbi_api_does_not_go_through_the_proxy(self) -> None:
+        proxied: list[str] = []
+        direct: list[str] = []
+        proxy = await self._server(405, proxied)
+        imbi = await self._server(200, direct)
+        async with self._client(proxy) as http:
+            response = await http.get(
+                f'{imbi}/api/organizations/acme/environments/'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(proxied, [])
+        self.assertEqual(
+            direct, ['GET /api/organizations/acme/environments/ HTTP/1.1\r\n']
+        )
+
+    async def test_other_hosts_go_through_the_proxy(self) -> None:
+        proxied: list[str] = []
+        proxy = await self._server(405, proxied)
+        async with self._client(proxy) as http:
+            response = await http.get('http://github.test/repos/o/r')
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(
+            proxied, ['GET http://github.test/repos/o/r HTTP/1.1\r\n']
+        )
