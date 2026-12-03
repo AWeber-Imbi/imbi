@@ -186,7 +186,7 @@ async def _require_accountable_member(
         db, *auth.on_behalf_of, org_slug=org_slug
     ):
         return
-    key = auth.on_behalf_of[2]
+    key = auth.accountable_principal
     LOGGER.warning(
         'Refusing a scheduled task request on organization %s: %s, '
         'accountable for it, is not a member',

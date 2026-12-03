@@ -1,5 +1,6 @@
 """Tests for the Jira action module."""
 
+import asyncio
 import pathlib
 import tempfile
 from unittest import mock
@@ -234,6 +235,34 @@ class JiraActionsTestCase(base.AsyncTestCase):
         result = await tool({'summary': 's', 'description': 'd'})
 
         self.assertTrue(result['is_error'])
+        mock_client.create_issue.assert_awaited_once()
+
+    async def test_tool_closure_concurrent_calls_create_once(self) -> None:
+        """Two concurrent tool calls create one ticket."""
+        issue = self._issue('SEC-7')
+
+        async def create_issue(**_kwargs: object) -> object:
+            await asyncio.sleep(0)
+            return issue
+
+        mock_client = mock.AsyncMock()
+        mock_client.create_issue.side_effect = create_issue
+        tool = self.executor._build_create_handler(
+            self._make_action(),
+            mock_client,
+            project_key='SEC',
+            issue_type='Task',
+            labels=[],
+            components=[],
+            priority=None,
+        )
+
+        results = await asyncio.gather(
+            tool({'summary': 's', 'description': 'd'}),
+            tool({'summary': 's', 'description': 'd'}),
+        )
+
+        self.assertEqual([r.get('is_error') for r in results], [None, True])
         mock_client.create_issue.assert_awaited_once()
 
     async def test_missing_jira_config_raises(self) -> None:

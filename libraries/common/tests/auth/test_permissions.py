@@ -533,6 +533,7 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             ('User', 'email', 'dev@example.com'), narrowed.on_behalf_of
         )
+        self.assertEqual('dev@example.com', narrowed.accountable_principal)
         # A copy: a cached context must not change.
         self.assertEqual({'project:read', 'workflow:run'}, ctx.permissions)
 
@@ -543,6 +544,7 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
             update={
                 'permissions': {'project:read'},
                 'on_behalf_of': ('User', 'email', 'signed@example.com'),
+                'accountable': 'signed@example.com',
             }
         )
         narrowed = await self._narrow(
@@ -552,6 +554,21 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
             granted={'project:read'},
         )
         self.assertIs(narrowed, signed)
+
+    async def test_header_does_not_replace_a_signed_admin(self) -> None:
+        """A signed admin has ``accountable`` and no ``on_behalf_of``; the
+        header cannot replace it either."""
+        signed = self._scheduler().model_copy(
+            update={'accountable': 'admin@example.com'}
+        )
+        narrowed = await self._narrow(
+            signed,
+            'dev@example.com',
+            principals=[self._user()],
+            granted={'project:read'},
+        )
+        self.assertIs(narrowed, signed)
+        self.assertEqual('admin@example.com', narrowed.accountable_principal)
 
     async def test_an_old_name_counts_for_its_ticket_name(self) -> None:
         ctx = self._scheduler()
@@ -584,12 +601,19 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_leaves_internal_and_admin_principals_alone(self) -> None:
         ctx = self._scheduler()
         for accountable in permissions.INTERNAL_ACCOUNTABLE:
-            self.assertIs(ctx, await self._narrow(ctx, accountable))
+            # The name stays, so a swarm can refuse it with any
+            # scheduler slug.
+            internal = await self._narrow(ctx, accountable)
+            self.assertEqual(ctx.permissions, internal.permissions)
+            self.assertIsNone(internal.on_behalf_of)
+            self.assertEqual(accountable, internal.accountable_principal)
         admin = self._user(is_admin=True)
-        self.assertIs(
-            ctx,
-            await self._narrow(ctx, 'dev@example.com', principals=[admin]),
-        )
+        named = await self._narrow(ctx, 'dev@example.com', principals=[admin])
+        # An admin keeps the permissions, but is the accountable name.
+        self.assertEqual(ctx.permissions, named.permissions)
+        self.assertIsNone(named.on_behalf_of)
+        self.assertEqual('dev@example.com', named.accountable_principal)
+        self.assertIsNone(ctx.accountable)
 
     async def test_ignores_the_header_from_any_other_caller(self) -> None:
         ctx = permissions.AuthContext(

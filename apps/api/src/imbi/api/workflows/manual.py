@@ -18,6 +18,7 @@ from imbi.common.workflows import graph as wf
 
 _TEAM_MEMBER_QUERY: typing.LiteralString = """
 MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{id: {team}}})
+WHERE coalesce(u.is_active, true)
 RETURN u.email AS email
 """
 
@@ -56,6 +57,10 @@ class NoManualTrigger(Refused):
 
 class Forbidden(Refused):
     code = 'forbidden'
+
+
+class PrincipalUnavailable(Refused):
+    code = 'principal_unavailable'
 
 
 class InvalidInputs(Refused):
@@ -98,6 +103,8 @@ async def check_who(
 
     A trigger without ``who`` (schedule, webhook) allows the owner team.
 
+    Only an active member of the owner team passes ``owner_team``.
+
     Raises:
         Forbidden: ``who`` does not include ``principal``.
 
@@ -123,6 +130,26 @@ async def is_admin(db: graph.Graph, email: str) -> bool:
         graph.parse_agtype(records[0]['is_active']) is not False
         and graph.parse_agtype(records[0]['is_admin']) is True
     )
+
+
+async def check_principal(db: graph.Graph, principal: str) -> bool:
+    """Make sure that ``principal`` is an active Imbi user, so that a
+    child step refuses a missing or deactivated person with its own
+    code, not ``forbidden``. Return whether the user is an admin.
+
+    Raises:
+        PrincipalUnavailable: No user ``principal``, or the user is
+            not active.
+
+    """
+    records = await db.execute(
+        _ADMIN_QUERY, {'email': principal}, ['is_admin', 'is_active']
+    )
+    if not records:
+        raise PrincipalUnavailable(f'{principal} is not an Imbi user')
+    if graph.parse_agtype(records[0]['is_active']) is False:
+        raise PrincipalUnavailable(f'{principal} is not an active user')
+    return graph.parse_agtype(records[0]['is_admin']) is True
 
 
 def _convert(kind: str, value: object) -> object:

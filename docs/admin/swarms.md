@@ -167,6 +167,11 @@ activation too: `swarm:write`, the owner team (or admin), a valid
 definition, and `swarm:push_default_branch` for a version that pushes
 to the default branch. No run can use a retired version.
 
+To run only the content that you saved, send the `updated_at` of the
+save response (or of the version that you read) as `updated_at`. When a
+later save changed the version, the start fails with 409
+`draft_changed`. The field is optional.
+
 1. The run starts in `selecting`, with a planner ticket. The run page
    links to it: when the run fails in `selecting`, the ticket has the
    reason.
@@ -184,6 +189,11 @@ The starter must be able to read projects, and the planner acts for the
 starter, so it selects only projects that the starter can read. The
 project runs act for the person who activated the version (the starter,
 for a dry run of the draft).
+
+A request from a scheduled task acts for the principal accountable for
+the task: that principal is the starter. A task that only Imbi's own
+service accounts are accountable for cannot start a swarm run (403
+`internal_accountable`).
 
 The start pins the enabled plugins of the definition to the synced
 marketplaces of the organization. The claim gives them to the runner
@@ -236,9 +246,10 @@ runner adds a notice to the ticket and the attempt has no archive, so
 is a stored copy of the repository, with its uncommitted changes: do
 not use the option for a repository that must not be copied.
 
-A swarm delete deletes the archives after the swarm. When an archive
-does not delete, the API logs it and the object stays in storage; use a
-bucket lifecycle rule to remove such objects.
+A swarm delete deletes the archives after the swarm. When such a delete
+fails, the API keeps a record of the archive, and the hourly purge tries
+the delete again. A repeat upload records the archive that it replaces,
+and the next purge deletes it, within about an hour.
 
 - **Resume** needs the last attempt of the project, in the `failed`
   state, with an archive that has not expired. The new attempt (mode
