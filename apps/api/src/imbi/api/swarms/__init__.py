@@ -8,8 +8,8 @@ ends a project run when its ticket closes. It runs three loops:
 - The sweep reconciles each run that starts project runs
   (:func:`imbi.api.swarms.service.reconcile`). It runs on one replica
   at a time.
-- The purge deletes the expired workspace archives once an hour. A
-  repeat does no harm, so it takes no lock.
+- The purge deletes the expired and the orphaned workspace archives
+  once an hour. A repeat does no harm, so it takes no lock.
 - The source loop syncs the sources
   (:func:`imbi.api.swarms.sources.sync`). Each replica claims the
   sources that it syncs.
