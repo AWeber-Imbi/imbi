@@ -177,8 +177,11 @@ def _has_nul(value: object) -> bool:
     return False
 
 
-def _parse(data: bytes, allowed_marketplaces: list[str]) -> Row | list[str]:
-    """Return the validated definition, or the errors."""
+def _parse(
+    data: bytes, allowed_marketplaces: list[str], files: abc.Collection[str]
+) -> Row | list[str]:
+    """Return the validated definition, or the errors. ``files`` are the
+    paths of the other files, relative to the directory."""
     try:
         definition = tomllib.loads(data.decode())
     except UnicodeDecodeError:
@@ -189,7 +192,7 @@ def _parse(data: bytes, allowed_marketplaces: list[str]) -> Row | list[str]:
     if _has_nul(definition):
         return [f'{WORKFLOW_FILE}: a key or a value has a NUL character']
     try:
-        return validation.validate(definition, allowed_marketplaces)
+        return validation.validate(definition, allowed_marketplaces, files)
     except validation.InvalidDefinition as error:
         return [f'{WORKFLOW_FILE}: {message}' for message in error.errors]
 
@@ -288,7 +291,11 @@ async def _definitions(
         if data is None:
             # The tree lists the file: keep the last good sync and retry.
             raise SyncError(f'{definition_path} cannot be read at {sha[:7]}')
-        parsed = _parse(data, ctx.allowed_marketplaces)
+        parsed = _parse(
+            data,
+            ctx.allowed_marketplaces,
+            {e.path[len(found.path) + 1 :] for e in files},
+        )
         if isinstance(parsed, list):
             found.errors.extend(parsed)
             continue

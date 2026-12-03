@@ -8,6 +8,7 @@ library (``imbi.swarm.models``). Every save and every activation calls
 import functools
 import re
 import typing
+from collections import abc
 
 import tomli_w
 
@@ -50,7 +51,9 @@ class InvalidDefinition(ValueError):
 
 
 def validate(
-    definition: dict[str, typing.Any], allowed_marketplaces: list[str]
+    definition: dict[str, typing.Any],
+    allowed_marketplaces: list[str],
+    files: abc.Collection[str],
 ) -> dict[str, typing.Any]:
     """Return the normalized definition (the JSON of the engine model,
     :func:`imbi.swarm.validation.validate`). Store it, not the input, so
@@ -61,13 +64,17 @@ def validate(
     ``allowed_marketplaces``, and any plugin source of the definition
     itself: ``plugins.marketplaces`` (the runner takes each marketplace
     from the registry of the organization), ``plugins.local_plugins``,
-    and an ``enabled_plugins`` key with no ``@marketplace``.
+    and an ``enabled_plugins`` key with no ``@marketplace``. Also
+    refused: a prompt of a ``claude`` action that is not a path in
+    ``files``, the paths of the other files of the version.
 
     Raises:
         InvalidDefinition: The definition is not valid.
 
     """
-    result = swarm_validation.validate(definition, set(allowed_marketplaces))
+    result = swarm_validation.validate(
+        definition, set(allowed_marketplaces), files
+    )
     if isinstance(result, list):
         raise InvalidDefinition(result)
     plugins = result.plugins

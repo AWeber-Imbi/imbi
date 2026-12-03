@@ -41,6 +41,15 @@ Limits: 1 MiB for each file, 10 MiB for each version. A file path must
 be relative and normal: no `.` or `..` part, no `//`, no backslash, and
 not `workflow.toml` (in any case).
 
+The `task_prompt`, `planning_prompt`, and `validation_prompt` of a
+`claude` action are file paths, not prompt text. Each one is the path of
+a file of the version, for example `prompts/task.md` (a `.j2` file is a
+Jinja2 template). Put the prompt text in that file. A save, an
+activation, and a source sync refuse a prompt that is not the path of a
+file of the version, with the error at the action
+(`actions.<n>.task_prompt: ...`). In the editor, select the file in
+the action; add the file in the Files section first.
+
 ## Sources
 
 A source is a git repository that holds swarm directories. Each child

@@ -22,6 +22,7 @@ import pathlib
 import tarfile
 import typing
 import uuid
+from collections import abc
 
 import fastapi
 import pydantic
@@ -481,13 +482,18 @@ async def _fields(
 
 
 async def _validated(
-    runners: harness.HarnessStore, org_id: str, definition: Row
+    runners: harness.HarnessStore,
+    org_id: str,
+    definition: Row,
+    files: abc.Collection[str],
 ) -> Row:
-    """Validate a definition with the marketplaces of the org, or raise
-    422 ``invalid_definition``."""
+    """Validate a definition and the paths of its files with the
+    marketplaces of the org, or raise 422 ``invalid_definition``."""
     _, config = await platform.load(runners, org_id)
     try:
-        return validation.validate(definition, config.allowed_marketplaces)
+        return validation.validate(
+            definition, config.allowed_marketplaces, files
+        )
     except validation.InvalidDefinition as err:
         raise _unprocessable(
             {'error': 'invalid_definition', 'errors': err.errors}
@@ -514,7 +520,12 @@ async def _check_runnable(
 
     """
     await require_owner(db, auth, swarm['owner_team_id'])
-    await _validated(runners, org_id, version['definition'])
+    await _validated(
+        runners,
+        org_id,
+        version['definition'],
+        {f['path'] for f in version['files']},
+    )
     if validation.pushes_default_branch(version['definition']) and not (
         auth.is_admin
         or permissions.holds('swarm:push_default_branch', auth.permissions)
@@ -570,6 +581,7 @@ async def _version(
             'name': data.name,
             'description': data.description or None,
         },
+        data.files,
     )
     version = swarms.Version(definition, data.files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:
@@ -1042,6 +1054,7 @@ async def duplicate_swarm(
             'name': name,
             'description': description or None,
         },
+        files,
     )
     version = swarms.Version(definition, files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:

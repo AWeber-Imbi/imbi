@@ -267,6 +267,27 @@ class SyncTests(SourceTestCase):
         response = await self.client.delete(f'{self.base}/python-upgrade')
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_a_prompt_must_be_a_file_of_the_directory(self) -> None:
+        claude = '[[actions]]\nname = "c"\ntype = "claude"\ntask_prompt = '
+        self.repo.commit(
+            {
+                'swarms/good/workflow.toml': (
+                    DEFINITION + claude + '"prompts/a.md"\n'
+                ),
+                'swarms/good/prompts/a.md': 'Do it.',
+                'swarms/bad/workflow.toml': (
+                    DEFINITION + claude + '"Analyze this project"\n'
+                ),
+            }
+        )
+        source = await self.add()
+        found = {d['slug']: d['errors'] for d in source['directories']}
+        self.assertEqual(found['good'], [])
+        self.assertEqual(len(found['bad']), 1)
+        self.assertTrue(
+            found['bad'][0].startswith('workflow.toml: actions.0.task_prompt:')
+        )
+
     async def test_a_new_tree_makes_a_new_draft(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         await self.add()
