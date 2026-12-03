@@ -770,6 +770,12 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'maintenance:drift-classify-all',
         'Start the drift-classify-all maintenance operation',
     ),
+    (
+        'admin:maintenance:deployment-state-backfill',
+        'admin',
+        'maintenance:deployment-state-backfill',
+        'Start the deployment-state-backfill maintenance operation',
+    ),
     # Project plugin access
     (
         'project:configuration:read',
@@ -1186,10 +1192,8 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             # who can make a task that runs as this account could then
             # start any operation, including the purges.
             'admin:maintenance:marketplace-sync',
-            # The cve-sync, ai-model-calls-prune,
-            # plugin-step-calls-prune, org-purge, orphan-purge,
-            # deployment-sweep, and drift-classify system tasks, for
-            # the same reason.
+            # The operations the other system tasks start, for the
+            # same reason.
             'admin:maintenance:cve-sync',
             'admin:maintenance:ai-model-calls-prune',
             'admin:maintenance:plugin-step-calls-prune',
@@ -1197,6 +1201,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'admin:maintenance:orphan-purge',
             'admin:maintenance:deployment-sweep',
             'admin:maintenance:drift-classify',
+            'admin:maintenance:deployment-state-backfill',
             'agent:read',
             # An `api` task can start agent work with a `schedule`
             # origin (ADR 0020).

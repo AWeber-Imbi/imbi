@@ -320,11 +320,8 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
         gateway writes only projects (which covers releases and SBOMs).
         Both can start agent tasks (ADR 0020) and workflow runs (ADR
         0021), with their own origin. The scheduler can also start the
-        marketplace-sync, cve-sync, ai-model-calls-prune,
-        plugin-step-calls-prune, org-purge, orphan-purge,
-        deployment-sweep, and drift-classify maintenance operations,
-        which its system tasks call. Widening either is a deliberate
-        decision, not a drive-by edit.
+        maintenance operations that its system tasks call. Widening
+        either is a deliberate decision, not a drive-by edit.
         """
         scheduler = next(
             r for r in seed.DEFAULT_ROLES if r[0] == 'imbi-scheduler'
@@ -347,6 +344,7 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
                 'admin:maintenance:orphan-purge',
                 'admin:maintenance:deployment-sweep',
                 'admin:maintenance:drift-classify',
+                'admin:maintenance:deployment-state-backfill',
             },
         )
 

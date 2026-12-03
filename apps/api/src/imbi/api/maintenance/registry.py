@@ -237,10 +237,10 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'environment on every project whose stored state is '
                 'missing or stale. Every deployment write keeps the state '
                 'current after this has run once. A deployment write that '
-                'cannot refresh the state logs the failure and leaves the '
-                'state stale; run Report Stale Deployment State and this '
-                'again to repair it. Reads only the graph, so it makes no '
-                'API calls. Safe to re-run.'
+                'cannot refresh the state logs the failure and can leave '
+                'the state stale; the scheduler runs this every 6 hours '
+                'to repair it. Reads only the graph, so it makes no API '
+                'calls. Safe to re-run.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_all_projects,

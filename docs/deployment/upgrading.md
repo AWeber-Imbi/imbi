@@ -88,6 +88,13 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    safeguard: an object that a failed delete left before this release
    has no record, and an upload whose manifest write and cleanup both
    fail while the database is not available cannot be recorded.
+2. Deployment state: run `imbi-api setup-permissions`. It gives the
+   scheduler's role the new permission
+   `admin:maintenance:deployment-state-backfill`. At startup,
+   imbi-scheduler then creates the `deployment-state-backfill` system
+   task. Every 6 hours it repairs a stored deployment state that a failed
+   refresh left stale. Until the permission exists, each run of the task
+   fails with 403.
 
 ## 2.73.0
 

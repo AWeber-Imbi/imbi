@@ -166,7 +166,7 @@ succeeds, the readers use the full scan until a later refresh succeeds.
 When the removal also fails, the stale state stays in place until a later
 refresh or a backfill. The `deployment-state-check` and
 `deployment-state-backfill` maintenance operations report and repair a
-stale state.
+stale state, and the scheduler runs the backfill every 6 hours.
 
 **Deployment sync** asks the plugin which deployment is active in each
 environment. When Imbi never recorded that deployment, the sync imports
