@@ -853,24 +853,15 @@ async def sync_deployment_state(
             ['project_id', 'state'],
         )
         params = _reader_params([project_id])
-        state: dict[str, dict[str, str | None]] = {}
-        for entry in _combine_states(
-            *[
-                await execute(query, params, _READER_COLUMNS)
-                for query in _READER_QUERIES
-            ]
-        ):
-            slug = str(entry.environment.get('slug') or '')
-            # A null id cannot identify the attempt, so refuse to store
-            # it rather than store a state that a reader cannot use.
-            if entry.latest.id is None or (
-                entry.current is not None and entry.current.id is None
-            ):
-                raise ValueError(
-                    f'A deployment of project {project_id} in environment '
-                    f'{slug!r} has no id'
-                )
-            state[slug] = _state_ids(entry)
+        state = _state_of(
+            project_id,
+            _combine_states(
+                *[
+                    await execute(query, params, _READER_COLUMNS)
+                    for query in _READER_QUERIES
+                ]
+            ),
+        )
         if rows and _decode(rows[0]['state']) == state:
             return False
         if not dry_run:
@@ -882,6 +873,66 @@ async def sync_deployment_state(
         return True
 
     return await db.locked(f'deployment-state:{project_id}', work)
+
+
+def _state_of(
+    project_id: str, entries: abc.Iterable[EnvironmentReleaseState]
+) -> dict[str, dict[str, str | None]]:
+    """The ``Project.deployment_state`` that *entries* make."""
+    state: dict[str, dict[str, str | None]] = {}
+    for entry in entries:
+        slug = str(entry.environment.get('slug') or '')
+        # A null id cannot identify the attempt, so refuse to store it
+        # rather than store a state that a reader cannot use.
+        if entry.latest.id is None or (
+            entry.current is not None and entry.current.id is None
+        ):
+            raise ValueError(
+                f'A deployment of project {project_id} in environment '
+                f'{slug!r} has no id'
+            )
+        state[slug] = _state_ids(entry)
+    return state
+
+
+async def stale_deployment_state_projects(
+    db: graph.Graph, project_ids: abc.Sequence[str]
+) -> list[str]:
+    """The ids in *project_ids* whose stored deployment state differs
+    from :func:`current_and_latest_by_project`.
+
+    One batched read for all the projects, with no lock, so that a
+    scheduled backfill calls :func:`sync_deployment_state` only for the
+    projects that need it (issue #1286).  That call reads again under
+    the lock, so a project that a write repairs in between is skipped.
+    A project with a deployment that has no id counts as stale, so the
+    backfill reports the error.
+    """
+    if not project_ids:
+        return []
+    by_project: dict[str, list[EnvironmentReleaseState]] = {}
+    for entry in await current_and_latest_by_project(db, project_ids):
+        by_project.setdefault(entry.project_id, []).append(entry)
+    stored = {
+        graph.parse_agtype(row['project_id']): _decode(row['state'])
+        for row in await db.execute(
+            _STATE_QUERY,
+            {'project_ids': list(project_ids)},
+            ['project_id', 'state'],
+        )
+    }
+    stale: list[str] = []
+    for project_id in project_ids:
+        if project_id not in stored:
+            continue  # The project no longer exists.
+        try:
+            state = _state_of(project_id, by_project.get(project_id, []))
+        except ValueError:
+            stale.append(project_id)
+            continue
+        if stored[project_id] != state:
+            stale.append(project_id)
+    return stale
 
 
 async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:

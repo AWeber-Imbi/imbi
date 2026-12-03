@@ -75,6 +75,16 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. Run `imbi-api setup-permissions` so `imbi-scheduler` gets
+   `admin:maintenance:deployment-state-backfill`. Then restart
+   imbi-scheduler: at its next start it creates the hourly
+   `deployment-state-backfill` system task. The task repairs the stored
+   deployment state of each project where a failed refresh left it
+   stale. Before, the state stayed stale until the next deployment
+   write or a manual run of **Backfill Deployment State**.
+
 ## 2.73.0
 
 1. Platform permissions: the `admin` role no longer gives the

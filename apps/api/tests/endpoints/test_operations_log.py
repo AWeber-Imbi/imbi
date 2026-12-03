@@ -418,6 +418,23 @@ class ListEntriesTests(_OpsLogTestBase):
         self.assertIn('project_slug = {project_slug:String}', sent_sql)
         self.assertEqual(sent_params['project_slug'], 'imbi-api')
 
+    def test_list_has_environment_filters_before_the_page(self) -> None:
+        # The clause must be inside the page subquery, before the LIMIT,
+        # so a page is never filled with rows the caller drops (#1216).
+        self._stub_list([])
+        response = self.client.get(f'{ORG_LOG}/?has_environment=true')
+        self.assertEqual(response.status_code, 200)
+        sql = self.mock_query.await_args_list[0].args[0]
+        inner = sql.split('(occurred_at, id) IN (', 1)[1]
+        self.assertIn("environment_slug != ''", inner.split('LIMIT', 1)[0])
+
+    def test_list_without_has_environment_keeps_all_rows(self) -> None:
+        self._stub_list([])
+        response = self.client.get(f'{ORG_LOG}/')
+        self.assertEqual(response.status_code, 200)
+        sql = self.mock_query.await_args_list[0].args[0]
+        self.assertNotIn("environment_slug != ''", sql)
+
     def test_list_since_until(self) -> None:
         self._stub_list([])
         since = '2026-04-01T00:00:00Z'

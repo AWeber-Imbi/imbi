@@ -238,12 +238,12 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'missing or stale. Every deployment write keeps the state '
                 'current after this has run once. A deployment write that '
                 'cannot refresh the state logs the failure and leaves the '
-                'state stale; run Report Stale Deployment State and this '
-                'again to repair it. Reads only the graph, so it makes no '
-                'API calls. Safe to re-run.'
+                'state stale until the next run repairs it. Reads only the '
+                'graph, so it makes no API calls. Safe to re-run. The '
+                'scheduler runs this every hour.'
             ),
             pause_key=None,
-            enumerate=operations.enumerate_all_projects,
+            enumerate=operations.enumerate_stale_deployment_state_projects,
             execute=operations.execute_deployment_state_backfill,
         ),
         OperationDefinition(

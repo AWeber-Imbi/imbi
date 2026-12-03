@@ -1182,6 +1182,39 @@ class DeploymentStateTests(DeploymentNodeTestCase):
             await deployments.sync_deployment_state(self.graph, PROJECT_ID)
         )
 
+    async def test_stale_projects_skips_a_current_state(self) -> None:
+        # #1286: the hourly backfill must not queue a current project.
+        await self.upsert(status='success', external_run_id='1')
+        self.assertEqual(
+            [],
+            await deployments.stale_deployment_state_projects(
+                self.graph, [PROJECT_ID, 'no-such-project']
+            ),
+        )
+
+    async def test_stale_projects_finds_a_write_without_refresh(self) -> None:
+        await self.upsert(status='success', external_run_id='1')
+        await self.graph.execute(
+            'MATCH (p:Project)<-[:BELONGS_TO]-(d:Deployment)'
+            " WHERE p.id = {project_id} SET d.status = 'failed'"
+            ' RETURN d.id AS id',
+            {'project_id': PROJECT_ID},
+            ['id'],
+        )
+        self.assertEqual(
+            [PROJECT_ID],
+            await deployments.stale_deployment_state_projects(
+                self.graph, [PROJECT_ID]
+            ),
+        )
+        await deployments.sync_deployment_state(self.graph, PROJECT_ID)
+        self.assertEqual(
+            [],
+            await deployments.stale_deployment_state_projects(
+                self.graph, [PROJECT_ID]
+            ),
+        )
+
     async def test_sync_refuses_a_deployment_without_an_id(self) -> None:
         await self.upsert(status='success', external_run_id='1')
         before = await self.stored()

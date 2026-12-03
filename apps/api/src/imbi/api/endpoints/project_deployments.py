@@ -1196,13 +1196,25 @@ async def _record_deployment_audit(
     publish is a step of a deployment, which its ``Deployed`` row
     records, so it writes no row. A blocker delete always writes one:
     it erases a record, so the erasure must stay visible.
+
+    When the delivery lookup for a cut or a publish fails, the row is
+    not written. The failure is logged at ERROR with the action and the
+    tag, so an operator can find the missing ``Released`` row.
     """
-    if (
-        not environment_slug
-        and action in ('release', 'publish')
-        and not (await _project_delivery(db, project_id)).releases_only
-    ):
-        return
+    if not environment_slug and action in ('release', 'publish'):
+        try:
+            delivery = await _project_delivery(db, project_id)
+        except Exception:
+            LOGGER.exception(
+                'Could not resolve the delivery of project %s; the %s '
+                'operations-log row for tag %s was not written',
+                project_id,
+                action,
+                tag,
+            )
+            return
+        if not delivery.releases_only:
+            return
     if organization_id is None:
         organization_id = await lookup_project_organization_id(db, project_id)
     entry = deployed_operation_log(

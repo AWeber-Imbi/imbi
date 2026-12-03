@@ -94,6 +94,19 @@ async def enumerate_all_projects(db: graph.Graph) -> list[str]:
     return [v for r in rows if (v := graph.parse_agtype(r['id']))]
 
 
+async def enumerate_stale_deployment_state_projects(
+    db: graph.Graph,
+) -> list[str]:
+    """Every non-archived project whose stored deployment state is stale.
+
+    One batched read finds them, so that the hourly backfill does not
+    lock and read each project (issue #1286).
+    """
+    return await deployments.stale_deployment_state_projects(
+        db, await enumerate_all_projects(db)
+    )
+
+
 async def _org_slug_for(db: graph.Graph, project_id: str) -> str | None:
     from imbi.api.endpoints._helpers import lookup_project_organization_slug
 

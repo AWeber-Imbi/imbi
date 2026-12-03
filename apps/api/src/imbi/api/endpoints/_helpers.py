@@ -345,8 +345,9 @@ def deployed_operation_log(
 # Only a row with an environment is a deployment. A hand-written
 # 'Deployed' entry, or one from before 'Released' existed, can have no
 # environment.
+HAS_ENVIRONMENT: typing.LiteralString = "environment_slug != ''"
 DEPLOYED_TO_ENVIRONMENT: typing.LiteralString = (
-    "entry_type = 'Deployed' AND environment_slug != ''"
+    "entry_type = 'Deployed' AND " + HAS_ENVIRONMENT
 )
 
 _ORG_ENVIRONMENTS_QUERY: typing.LiteralString = (
