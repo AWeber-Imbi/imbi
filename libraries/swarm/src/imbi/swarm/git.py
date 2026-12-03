@@ -8,6 +8,8 @@ import datetime
 import logging
 import pathlib
 import re
+import shutil
+import uuid
 
 from imbi.swarm import models, utils
 
@@ -140,23 +142,34 @@ async def clone_to_directory(
 
     LOGGER.debug('Cloning repository %s to %s', clone_url, dest_dir)
 
+    # Clone into a staging directory and move it into place only after
+    # the clone succeeds: a cache treats an existing directory as a
+    # complete clone.
+    staging = dest_dir.with_name(f'.{dest_dir.name}.{uuid.uuid4().hex}')
     command = [*_CLONE_COMMAND, 'clone']
     if branch:
         command.extend(['--branch', branch])
     if depth is not None:
         command.extend(['--depth', str(depth)])
-    command.extend(['--', clone_url, str(dest_dir)])
+    command.extend(['--', clone_url, str(staging)])
 
+    cloned = False
     try:
         returncode, stdout, stderr = await _run_git_command(
             command,
             cwd=working_directory,
             timeout_seconds=600,  # 10 minute timeout
         )
-    except TimeoutError as exc:
+        if returncode == 0:
+            staging.rename(dest_dir)
+            cloned = True
+    except (TimeoutError, OSError) as exc:
         raise RuntimeError(
             f'Failed to clone repository {clone_url}: {exc}'
         ) from exc
+    finally:
+        if not cloned:
+            await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
 
     if returncode != 0:
         raise RuntimeError(
@@ -972,8 +985,8 @@ async def get_file_at_commit(
 
     command = ['git', 'show', f'{commit_hash}:{file_path}']
 
-    returncode, stdout, stderr = await _run_git_command_bytes(
-        command, cwd=working_directory, timeout_seconds=30
+    returncode, stdout, stderr = await _run_git_command(
+        command, cwd=working_directory, timeout_seconds=30, binary=True
     )
 
     if returncode != 0:
@@ -999,41 +1012,6 @@ async def get_file_at_commit(
     return stdout
 
 
-async def _run_git_command_bytes(
-    command: list[str], cwd: pathlib.Path, timeout_seconds: float
-) -> tuple[int, bytes, str]:
-    """Run a git command and return its stdout as bytes, not text.
-
-    ``utils.run_command`` decodes stdout as UTF-8, which fails for the
-    content of a binary file.
-
-    Raises:
-        RuntimeError: If the command times out
-
-    """
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        cwd=cwd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        stdout, stderr = await asyncio.wait_for(
-            process.communicate(), timeout=timeout_seconds
-        )
-    except TimeoutError as exc:
-        process.kill()
-        await process.wait()
-        raise RuntimeError(
-            f'{" ".join(command)} timed out after {timeout_seconds} seconds'
-        ) from exc
-    return (
-        process.returncode or 0,
-        stdout,
-        stderr.decode('utf-8', errors='replace'),
-    )
-
-
 # The tree of a repository with no commit, to diff an empty clone.
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
@@ -1050,14 +1028,19 @@ async def diff_since(
         RuntimeError: If git diff fails
 
     """
-    returncode, _stdout, _stderr = await _run_git_command(
+    returncode, stdout, stderr = await _run_git_command(
         ['git', 'rev-parse', '--verify', '--quiet', 'HEAD'],
         cwd=working_directory,
         timeout_seconds=30,
     )
-    if returncode != 0:
+    if returncode == 1 and not stderr.strip():
         # HEAD is unborn: an empty clone where the run made no commit
         return '', ''
+    if returncode != 0:
+        raise RuntimeError(
+            f'Git rev-parse HEAD failed (exit code {returncode}): '
+            f'{stderr or stdout}'
+        )
     base = starting_commit or EMPTY_TREE
     output: list[str] = []
     for options in (['--binary'], ['--stat']):

@@ -1,7 +1,6 @@
 """Comprehensive tests for the git module."""
 
 import datetime
-import os
 import pathlib
 import subprocess
 import tempfile
@@ -100,19 +99,60 @@ class GitModuleTestCase(base.AsyncTestCase):
                 self.assertIn('not allowed', str(ctx.exception))
         self.assertFalse(marker.exists())
 
+    @mock.patch('imbi.swarm.git._run_git_command')
+    async def test_clone_to_directory_failure_leaves_no_directory(
+        self, mock_run_git: mock.AsyncMock
+    ) -> None:
+        """A failed clone leaves no partial clone for a cache to reuse."""
+
+        async def partial_clone(
+            command: list[str], **_kwargs: object
+        ) -> tuple[int, str, str]:
+            pathlib.Path(command[-1], '.git').mkdir(parents=True)
+            return 128, '', 'fatal: early EOF'
+
+        mock_run_git.side_effect = partial_clone
+        with self.assertRaises(RuntimeError):
+            await git.clone_to_directory(
+                working_directory=self.working_directory,
+                clone_url='https://github.com/test/plugin.git',
+                destination=pathlib.Path('plugin'),
+            )
+        self.assertEqual(list(self.working_directory.iterdir()), [])
+
+    @mock.patch('imbi.swarm.git._run_git_command')
+    async def test_clone_to_directory_moves_staged_clone(
+        self, mock_run_git: mock.AsyncMock
+    ) -> None:
+        """A clone is staged, then moved to the destination."""
+        staged: list[str] = []
+
+        async def run(
+            command: list[str], **_kwargs: object
+        ) -> tuple[int, str, str]:
+            if 'clone' in command:
+                staged.append(command[-1])
+                pathlib.Path(command[-1], '.git').mkdir(parents=True)
+                return 0, '', ''
+            return 0, 'abc123\n', ''
+
+        mock_run_git.side_effect = run
+        head = await git.clone_to_directory(
+            working_directory=self.working_directory,
+            clone_url='https://github.com/test/plugin.git',
+            destination=pathlib.Path('plugin'),
+        )
+        self.assertEqual(head, 'abc123')
+        self.assertNotEqual(staged[0], str(self.working_directory / 'plugin'))
+        self.assertEqual(
+            list(self.working_directory.iterdir()),
+            [self.working_directory / 'plugin'],
+        )
+        self.assertTrue((self.working_directory / 'plugin' / '.git').is_dir())
+
     async def test_clone_repository_from_the_runner_mirror(self) -> None:
         """A file:// mirror clones only when the runner gives it."""
-        # No inherited repository location (a git hook sets GIT_DIR), and
-        # no user or system configuration (commit signing).
-        inherited = {
-            k: v for k, v in os.environ.items() if not k.startswith('GIT_')
-        }
-        env = {
-            **inherited,
-            'GIT_CONFIG_GLOBAL': os.devnull,
-            'GIT_CONFIG_NOSYSTEM': '1',
-        }
-        self.enterContext(mock.patch.dict(os.environ, env, clear=True))
+        self.enterContext(base.isolated_git_env())
         source = self.working_directory / 'source'
         source.mkdir()
         identity = ['-c', 'user.name=t', '-c', 'user.email=t@t']
@@ -587,7 +627,7 @@ class GitModuleTestCase(base.AsyncTestCase):
 
         self.assertIsNone(result)
 
-    @mock.patch('imbi.swarm.git._run_git_command_bytes')
+    @mock.patch('imbi.swarm.git._run_git_command')
     async def test_get_file_at_commit_success(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
@@ -603,9 +643,10 @@ class GitModuleTestCase(base.AsyncTestCase):
             ['git', 'show', 'commit123:src/file.py'],
             cwd=self.working_directory,
             timeout_seconds=30,
+            binary=True,
         )
 
-    @mock.patch('imbi.swarm.git._run_git_command_bytes')
+    @mock.patch('imbi.swarm.git._run_git_command')
     async def test_get_file_at_commit_file_not_exists(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
@@ -618,7 +659,7 @@ class GitModuleTestCase(base.AsyncTestCase):
 
         self.assertIsNone(result)
 
-    @mock.patch('imbi.swarm.git._run_git_command_bytes')
+    @mock.patch('imbi.swarm.git._run_git_command')
     async def test_get_file_at_commit_git_error(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
@@ -1423,6 +1464,7 @@ class GitRealRepositoryTestCase(base.AsyncTestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(base.isolated_git_env())
         self.temp_dir = tempfile.TemporaryDirectory()
         self.repository_dir = pathlib.Path(self.temp_dir.name)
         self._git('init', '--quiet', '--initial-branch=main')
@@ -1493,6 +1535,12 @@ class GitRealRepositoryTestCase(base.AsyncTestCase):
         self.assertEqual(
             await git.diff_since(self.repository_dir, None), ('', '')
         )
+
+    async def test_diff_since_not_a_repository_raises(self) -> None:
+        """Only an unborn HEAD gives an empty preview."""
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(RuntimeError):
+                await git.diff_since(pathlib.Path(directory), None)
 
     async def test_diff_since_empty_tree(self) -> None:
         """With no starting commit, the diff starts at the empty tree."""

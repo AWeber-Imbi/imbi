@@ -3,6 +3,7 @@
 import asyncio
 import os
 import pathlib
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -759,3 +760,25 @@ class RunCommandCancelTestCase(unittest.IsolatedAsyncioTestCase):
                 await task
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
+
+    async def test_non_utf8_stderr_is_replaced(self) -> None:
+        code, stdout, stderr = await utils.run_command(
+            ['sh', '-c', r"printf 'bad \377 path' >&2; exit 128"],
+            binary=True,
+        )
+        self.assertEqual(code, 128)
+        self.assertEqual(stdout, b'')
+        self.assertEqual(stderr, 'bad � path')
+
+    async def test_binary_stdout_is_returned_unchanged(self) -> None:
+        code, stdout, stderr = await utils.run_command(
+            [
+                sys.executable,
+                '-c',
+                r"import sys; sys.stdout.buffer.write(b'\xff\xfe\x00ok')",
+            ],
+            binary=True,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout, b'\xff\xfe\x00ok')
+        self.assertEqual(stderr, '')
