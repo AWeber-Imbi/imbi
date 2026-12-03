@@ -708,7 +708,7 @@ class RunTests(SwarmTestCase):
             response.json()['detail']['error'], 'internal_accountable'
         )
 
-    async def test_refuses_an_internal_accountable_with_any_scheduler_slug(
+    async def test_refuses_an_internal_accountable(
         self,
     ) -> None:
         """A task that only the scheduler is accountable for cannot
