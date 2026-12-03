@@ -19,6 +19,17 @@ retired_indexes = [
   "webhook_slug_unique_idx",
 ]
 
+# Labels with a GIN index on `properties`, for Cypher map patterns such
+# as `(t:TokenMetadata {jti: $jti})`: those compile to a `@>` filter
+# that the btree indexes of `vlabel_indexes` cannot serve. TokenMetadata
+# is read on each authenticated request.
+vlabel_gin_indexes = [
+  "Component",
+  "Project",
+  "Release",
+  "TokenMetadata",
+]
+
 [[extensions]]
 name = "age"
 
@@ -452,6 +463,12 @@ attributes = ["name"]
 vlabel = "Project"
 attributes = ["slug"]
 
+# The project list reads deployments `WHERE p.id IN [...]`. Without
+# this index the planner starts from the BELONGS_TO and TARGETS edges.
+[[vlabel_indexes]]
+vlabel = "Project"
+attributes = ["id"]
+
 [[vlabel_indexes]]
 vlabel = "Prompt"
 attributes = ["id"]
@@ -485,6 +502,10 @@ unique = true
 [[vlabel_indexes]]
 vlabel = "Release"
 attributes = ["tag"]
+
+[[vlabel_indexes]]
+vlabel = "Release"
+attributes = ["id"]
 
 [[vlabel_indexes]]
 vlabel = "Role"

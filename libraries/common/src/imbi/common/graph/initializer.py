@@ -54,6 +54,11 @@ async def initialize() -> None:
                 postgres.graph_name,
                 schemata,
             )
+            await _create_gin_indexes(
+                cursor,
+                postgres.graph_name,
+                schemata,
+            )
             await _create_embeddings_table(
                 cursor,
                 schemata,
@@ -269,6 +274,32 @@ async def _create_vlabel_indexes(
                 schema=sql.Identifier(graph_name),
                 table=sql.Identifier(vlabel),
                 cols=cols,
+            ),
+        )
+
+
+async def _create_gin_indexes(
+    cursor: psycopg.AsyncCursor[typing.Any],
+    graph_name: str,
+    schemata: dict[str, typing.Any],
+) -> None:
+    """Give each label of ``vlabel_gin_indexes`` a GIN index on its properties.
+
+    A Cypher map pattern such as ``(t:TokenMetadata {jti: $jti})``
+    compiles to ``properties @> '{"jti": ...}'``. A btree index of
+    ``vlabel_indexes`` cannot serve that containment filter, so without
+    this index each such lookup reads the whole label table.
+
+    """
+    for vlabel in schemata.get('vlabel_gin_indexes', []):
+        await cursor.execute(
+            sql.SQL(
+                'CREATE INDEX IF NOT EXISTS {idx_name} ON {schema}.{table}'
+                ' USING gin (properties ag_catalog.gin_agtype_ops)',
+            ).format(
+                idx_name=sql.Identifier(f'{vlabel.lower()}_properties_gin'),
+                schema=sql.Identifier(graph_name),
+                table=sql.Identifier(vlabel),
             ),
         )
 

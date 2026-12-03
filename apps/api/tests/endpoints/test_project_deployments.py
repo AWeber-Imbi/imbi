@@ -4644,10 +4644,16 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self,
         *changes: tuple[str, str, str],
         ahead: int = 1,
+        behind: int = 0,
+        commits: list[str] | None = None,
+        files_truncated: bool = False,
+        status: str = 'modified',
     ) -> mock.AsyncMock:
         """The SCM compare of the approved commit to the tagged one.
 
         ``changes`` are (path, before, after); ``get_file`` serves them.
+        ``commits`` are the shas the compare lists, by default the tagged
+        one. ``status`` is the status of each file.
         """
         files = {path: (old, new) for path, old, new in changes}
         compare = mock.AsyncMock(
@@ -4655,11 +4661,15 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
                 base_sha=_APPROVED_SHA,
                 head_sha=_TAGGED_SHA,
                 ahead=ahead,
-                behind=0,
+                behind=behind,
                 commits=[
-                    Commit(sha=_TAGGED_SHA, short_sha='27f2f81', message='b')
+                    Commit(sha=sha, short_sha=sha[:7], message='b')
+                    for sha in (commits or [_TAGGED_SHA])
                 ],
-                files=[CompareFile(path=path) for path in files],
+                files=[
+                    CompareFile(path=path, status=status) for path in files
+                ],
+                files_truncated=files_truncated,
             )
         )
         handler = project_deployments._handler.return_value
@@ -4710,6 +4720,37 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         self._compare(_BUMP, ahead=2)
         await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_tag_behind_the_approved_commit_is_refused(
+        self,
+    ) -> None:
+        self._compare(_BUMP, behind=1)
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_compare_that_lists_another_commit_is_refused(
+        self,
+    ) -> None:
+        self._compare(_BUMP, commits=[_APPROVED_SHA])
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_compare_with_truncated_files_is_refused(self) -> None:
+        self._compare(_BUMP, files_truncated=True)
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_compare_with_no_files_is_refused(self) -> None:
+        self._compare()
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_version_file_not_modified_is_refused(self) -> None:
+        """Only a modified file is a bump; not an added, renamed or
+        removed one."""
+        for status in ('added', 'renamed', 'removed'):
+            with self.subTest(status=status):
+                self.periods.clear()
+                self.approved.clear()
+                self.resolve_sha.reset_mock()
+                self._compare(_BUMP, status=status)
+                await self._assert_the_bump_needs_its_own_approval()
 
     async def test_a_bump_that_changes_another_file_is_refused(
         self,
@@ -4947,6 +4988,33 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(fastapi.HTTPException) as refused:
             await self._promote_to_production(_APPROVED_SHA)
         self.assertEqual(409, refused.exception.status_code)
+        self.trigger.assert_not_awaited()
+
+    async def test_a_tag_moved_after_the_gate_is_not_deployed(
+        self,
+    ) -> None:
+        """#1321: the dispatch sends the tag, so it must still name the
+        commit that the gate checked."""
+        self._approve()
+        self._compare(_BUMP)
+        handler = project_deployments._handler.return_value
+        handler.resolve_committish.side_effect = [
+            self.tagged,
+            mock.Mock(sha='badc0ffee'),
+        ]
+        with self.assertRaisesRegex(RuntimeError, 'moved'):
+            await self._promote_to_production(_APPROVED_SHA)
+        self.trigger.assert_not_awaited()
+
+    async def test_a_failed_tag_recheck_is_not_deployed(self) -> None:
+        """#1321: a failed resolve before the dispatch fails closed."""
+        handler = project_deployments._handler.return_value
+        handler.resolve_committish.side_effect = [
+            self.tagged,
+            httpx.ConnectError('x'),
+        ]
+        with self.assertRaises(httpx.ConnectError):
+            await self._promote_to_production(_APPROVED_SHA)
         self.trigger.assert_not_awaited()
 
     async def test_an_unresolved_tag_ships_outside_a_period(self) -> None:

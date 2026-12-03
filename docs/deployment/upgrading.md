@@ -130,6 +130,46 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    environment keeps all its entries as **Released**. Before, these entries stayed **Deployed** with
    no environment, so the operations log, the deployment counts and the
    user activity showed them as deployments. Safe to re-run.
+1. Graph indexes: at the first start after the upgrade, imbi-api builds
+   new indexes with `CREATE INDEX` (#1326): `project_id_idx`,
+   `release_id_idx`, and a GIN index `<label>_properties_gin` for
+   `Component`, `Project`, `Release` and `TokenMetadata`. Each build
+   blocks writes to its table until it completes. On a large `Release`
+   table this can take some seconds. To prevent this, build the indexes
+   with `CREATE INDEX CONCURRENTLY` before you deploy. imbi-api then
+   skips them. `CREATE INDEX CONCURRENTLY` cannot run in a transaction
+   block, so send each statement separately with autocommit on (not
+   all in one `psql -c`). The schema name is the graph name. The
+   statements in this item use the default, `imbi`. If your graph has a
+   different name, replace `imbi` with it in the `CREATE`, query and
+   `DROP` statements:
+
+    ```sql
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS project_id_idx ON imbi."Project" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS release_id_idx ON imbi."Release" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS component_properties_gin ON imbi."Component" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS project_properties_gin ON imbi."Project" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS release_properties_gin ON imbi."Release" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS tokenmetadata_properties_gin ON imbi."TokenMetadata" USING gin (properties ag_catalog.gin_agtype_ops);
+    ```
+
+    A failed or interrupted concurrent build can keep an invalid index
+    with that name. `IF NOT EXISTS` (here and in imbi-api) then skips it,
+    and queries do not use it. After each prebuild, also when all
+    statements succeed, find invalid indexes with this query:
+
+    ```sql
+    SELECT c.relname FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'imbi' AND NOT i.indisvalid
+       AND c.relname IN ('project_id_idx', 'release_id_idx',
+                         'component_properties_gin', 'project_properties_gin',
+                         'release_properties_gin', 'tokenmetadata_properties_gin');
+    ```
+
+    For each index that it shows, run `DROP INDEX CONCURRENTLY imbi.<name>`,
+    then run its `CREATE INDEX CONCURRENTLY` statement again.
 
 ## 2.73.0
 
