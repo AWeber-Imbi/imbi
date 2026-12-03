@@ -1230,21 +1230,24 @@ class DeploymentStateTests(DeploymentNodeTestCase):
             ),
         )
 
-    async def test_failed_link_still_refreshes(self) -> None:
-        with (
-            mock.patch.object(
-                deployments,
-                '_link_environment',
-                mock.AsyncMock(side_effect=RuntimeError('lock timeout')),
-            ),
-            self.assertLogs(deployments.LOGGER, 'ERROR'),
-        ):
-            written = await self.upsert(status='success', external_run_id='1')
-        assert written is not None
-        self.assertEqual(
-            {ENV: {'current': written.id, 'latest': written.id}},
-            await self.stored(),
+    async def linked(self) -> int:
+        rows = await self.graph.execute(
+            """
+            MATCH (:Project {{id: {project_id}}})
+                  -[l:DEPLOYED_IN]->(:Environment {{slug: {env}}})
+            RETURN count(l) AS n
+            """,
+            {'project_id': PROJECT_ID, 'env': ENV},
+            ['n'],
         )
+        return int(graph.parse_agtype(rows[0]['n']))
+
+    async def test_success_links_environment_in_the_upsert(self) -> None:
+        await self.upsert(status='failed', external_run_id='1')
+        self.assertEqual(0, await self.linked())
+        await self.upsert(status='success', external_run_id='1')
+        await self.upsert(status='success', external_run_id=None)
+        self.assertEqual(1, await self.linked())
 
 
 class StateReaderTests(DeploymentNodeTestCase):

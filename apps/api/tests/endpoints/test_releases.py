@@ -1222,7 +1222,6 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],  # _fetch_release
             edge_row,  # _fetch_deployment_edge
             _upsert_row(),
-            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1315,7 +1314,6 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],
             edge_row,
             _upsert_row(),
-            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with (
             mock.patch(
@@ -1393,7 +1391,6 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],  # _fetch_release
             edge_row,  # _fetch_deployment_edge
             _upsert_row(created=False),
-            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with (
             mock.patch(
@@ -1552,7 +1549,6 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],
             [{'env': self._env(), 'nodes': []}],
             _upsert_row(),
-            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1565,13 +1561,13 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 200)
         calls = self._link_calls()
         self.assertEqual(len(calls), 1)
-        self.assertEqual(
-            calls[0].args[1],
+        self.assertLessEqual(
             {
                 'project_id': PROJECT_ID,
                 'env_slug': 'production',
                 'org_slug': ORG,
-            },
+            }.items(),
+            calls[0].args[1].items(),
         )
         # The edge no longer carries the current release (issue #998).
         self.assertNotIn('current_release', calls[0].args[0])
@@ -1601,7 +1597,6 @@ class RecordDeploymentAnnounceTestCase(_ReleasesTestBase):
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],  # _fetch_release
             [{'env': {'slug': 'production', 'name': 'P'}, 'nodes': []}],
-            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         upsert = mock.AsyncMock(
             return_value=deployment_nodes.UpsertResult('d1', 'created')
@@ -1671,8 +1666,6 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
                 }
             ],
             upsert if upsert is not None else _upsert_row(),
-            # only consumed by the DEPLOYED_IN link on success writes
-            [{'id': PROJECT_ID}],
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1711,12 +1704,11 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
         )
         self.assertEqual(outcome, 'noop')
         self.assertEqual(len(edge.deployments), 1)
-        # The upsert decides the replay changed nothing; for a success
-        # only the DEPLOYED_IN link follows.
-        self.assertEqual(self.mock_db.execute.await_count, 4)
+        # The upsert decides the replay changed nothing; the
+        # DEPLOYED_IN link is part of the upsert, so nothing follows.
+        self.assertEqual(self.mock_db.execute.await_count, 3)
 
     def test_replayed_success_links_the_environment(self) -> None:
-        # A repeat after a failed link must still create it.
         _edge, outcome = self._call(
             [],
             external_run_id='42',
