@@ -13,6 +13,33 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   uploadFile: vi.fn().mockResolvedValue({ id: 'abc123' }),
 }))
 
+// The real sets have thousands of icons each and are slow to load. These
+// small sets keep more than one group, and a "bot" icon in each set.
+const { smallSet } = vi.hoisted(() => ({
+  smallSet: (id: string, label: string) => ({
+    iconSet: {
+      description: label,
+      icons: ['bot', 'box'].map((name) => ({
+        label: name,
+        value: `${id}-${name}`,
+      })),
+      id,
+      label,
+      resolve: (value: string) =>
+        value.startsWith(`${id}-`) ? () => null : null,
+      resolveUrl: () => null,
+      valueFormat: `${id}-{name}`,
+    },
+  }),
+}))
+vi.mock('@/lib/icon-sets/aws', () => smallSet('aws', 'AWS'))
+vi.mock('@/lib/icon-sets/devicon', () => smallSet('devicon', 'Devicon'))
+vi.mock('@/lib/icon-sets/phosphor', () => smallSet('phosphor', 'Phosphor'))
+vi.mock('@/lib/icon-sets/simple-icons', () =>
+  smallSet('simple-icons', 'Simple Icons'),
+)
+vi.mock('@/lib/icon-sets/tabler', () => smallSet('tabler', 'Tabler'))
+
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOptionalOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))
