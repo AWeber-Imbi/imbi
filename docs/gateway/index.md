@@ -104,6 +104,23 @@ under `/payload` (`/payload/repository/id`).
 The person who saves the rules is accountable for them. An agent task that a
 rule makes belongs to that person.
 
+### A webhook with no integration
+
+A webhook with no integration matches no project. The gateway:
+
+1. Verifies the delivery with the **Signature** and the **Secret** of the
+   webhook. When the webhook has one of them but not the other, or the
+   signature does not verify, it drops the delivery.
+2. Reads the delivery id with the **Delivery ID Selector** into
+   `metadata.delivery_id`.
+3. Records one `events` row with an empty project id.
+4. Runs each matched rule one time, with an empty project in the plugin
+   context. It skips an action that needs a project (outcome `skipped`,
+   `requires a project`). `create_ticket` makes a task with no project.
+
+Rules of plugins that need credentials are skipped, because there is no
+integration to supply them.
+
 ## Signature verification
 
 | Source | Header | Secret | Prefix |

@@ -1486,9 +1486,12 @@ async def create_ticket(
         'description': _untrusted_description(
             text, webhook_id, delivery_id, action_config.agent_slug
         ),
-        'project_ids': [ctx.project_id],
-        'idempotency_key': (
-            f'{delivery_id}:{action_config.agent_slug}:{ctx.project_id}'
+        # A webhook with no integration matches no project: ``''``.
+        'project_ids': [ctx.project_id] if ctx.project_id else [],
+        'idempotency_key': ':'.join(
+            filter(
+                None, (delivery_id, action_config.agent_slug, ctx.project_id)
+            )
         ),
     }
     if action_config.custom_fields:

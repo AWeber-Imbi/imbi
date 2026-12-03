@@ -94,10 +94,37 @@ export function WebhookDetail({ onBack, onEdit, webhook }: WebhookDetailProps) {
               <div className="text-secondary text-sm">Integration</div>
               <div className="text-primary mt-1">
                 {(webhook.integration?.name as string | undefined) || (
-                  <span className="text-tertiary">None</span>
+                  <span className="text-tertiary">
+                    None (organization-wide)
+                  </span>
                 )}
               </div>
             </div>
+            {webhook.signature && (
+              <div>
+                <div className="text-secondary text-sm">Signature</div>
+                <div className="mt-1">
+                  <code className="bg-secondary text-primary rounded px-2 py-1 text-sm">
+                    {webhook.signature.scheme === 'standard-webhooks'
+                      ? 'standard-webhooks'
+                      : `hmac-${webhook.signature.algorithm}-${webhook.signature.encoding}`}{' '}
+                    {webhook.signature.header}
+                  </code>
+                </div>
+              </div>
+            )}
+            {webhook.delivery_id_selector && (
+              <div>
+                <div className="text-secondary text-sm">
+                  Delivery ID Selector
+                </div>
+                <div className="mt-1">
+                  <code className="bg-secondary text-primary rounded px-2 py-1 text-sm">
+                    {webhook.delivery_id_selector}
+                  </code>
+                </div>
+              </div>
+            )}
             {webhook.identifier_selector && (
               <div>
                 <div className="text-secondary text-sm">

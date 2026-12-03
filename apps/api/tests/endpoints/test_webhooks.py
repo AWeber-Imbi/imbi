@@ -392,6 +392,40 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
             'integration_slug requires identifier_selector', response.text
         )
 
+    def test_create_org_webhook_stores_signature(self) -> None:
+        signature = {
+            'header': 'x-front-signature',
+            'prefix': '',
+            'scheme': 'hmac-hex',
+            'algorithm': 'sha1',
+            'encoding': 'base64',
+            'secret': 'webhook',
+        }
+        record = copy.deepcopy(self.webhook_record)
+        record['webhook'] = {
+            **record['webhook'],
+            'signature': json.dumps(signature),
+            'delivery_id_selector': '/id',
+        }
+        self.mock_db.execute.return_value = [record]
+        # The real parse_agtype decodes the stored signature JSON.
+        with self._patch_encryption():
+            response = self.client.post(
+                '/organizations/engineering/webhooks/',
+                json={
+                    'name': 'Front',
+                    'secret': 's',
+                    'signature': signature,
+                    'delivery_id_selector': '/id',
+                },
+            )
+        self.assertEqual(response.status_code, 201, response.text)
+        write_params = self.mock_db.execute.await_args_list[-2].args[1]
+        self.assertEqual(signature, write_params['signature'])
+        self.assertEqual('/id', write_params['delivery_id_selector'])
+        self.assertEqual(signature, response.json()['signature'])
+        self.assertEqual('/id', response.json()['delivery_id_selector'])
+
     def test_create_with_identity_fields(self) -> None:
         """user_subject_selector and identity_integration_slug round-trip."""
         record = copy.deepcopy(self.webhook_record)
@@ -1228,8 +1262,9 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
                 'notification_path': '/abc123def4',
                 'secret': None,
             },
-            'tps': None,
-            'identifier_selector': None,
+            # A secret with no signature needs an integration.
+            'tps': {'name': 'GitHub', 'slug': 'github'},
+            'identifier_selector': '/repository/id',
             'rules': [],
         }
         updated_record = dict(existing_record)
@@ -1269,8 +1304,9 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
                 'notification_path': '/abc123def4',
                 'secret': 'enc:old-secret',
             },
-            'tps': None,
-            'identifier_selector': None,
+            # A secret with no signature needs an integration.
+            'tps': {'name': 'GitHub', 'slug': 'github'},
+            'identifier_selector': '/repository/id',
             'rules': [],
         }
         updated_record = dict(existing_record)
@@ -1346,6 +1382,43 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.mock_encryptor.encrypt.assert_not_called()
+
+    def test_patch_org_webhook_signature_needs_secret(self) -> None:
+        existing_record = {
+            'webhook': {
+                'id': 'abc123def4',
+                'name': 'Front',
+                'slug': 'front',
+                'notification_path': '/abc123def4',
+                'secret': 'enc:old-secret',
+                'signature': {
+                    'header': 'x-front-signature',
+                    'prefix': '',
+                    'secret': 'webhook',
+                },
+            },
+            'tps': None,
+            'identifier_selector': None,
+            'rules': [],
+        }
+        for op in (
+            {'op': 'replace', 'path': '/secret', 'value': None},
+            {'op': 'replace', 'path': '/signature', 'value': None},
+        ):
+            self.mock_db.execute.side_effect = [[existing_record]]
+            with (
+                self.subTest(path=op['path']),
+                self._patch_encryption(),
+                mock.patch(
+                    'imbi.common.graph.parse_agtype',
+                    side_effect=lambda x: x,
+                ),
+            ):
+                response = self.client.patch(
+                    '/organizations/engineering/webhooks/front', json=[op]
+                )
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertIn('set together', response.text)
 
     def test_patch_webhook_with_rules(self) -> None:
         existing_record = {

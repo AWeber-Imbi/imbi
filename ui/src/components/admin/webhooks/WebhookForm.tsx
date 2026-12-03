@@ -25,7 +25,14 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useIconWithCleanup } from '@/hooks/useIconWithCleanup'
 import { queryKeys } from '@/lib/queryKeys'
 import { slugify } from '@/lib/utils'
-import type { Webhook, WebhookCreate, WebhookRule } from '@/types'
+import type {
+  Webhook,
+  WebhookCreate,
+  WebhookRule,
+  WebhookSignature,
+} from '@/types'
+
+import { OrgWebhookFields } from './OrgWebhookFields'
 
 /** WebhookCreate plus an optional slug included only when editing. */
 export type WebhookSaveData = WebhookCreate & { slug?: string }
@@ -80,6 +87,12 @@ export function WebhookForm({
   const [eventTypeSelector, setEventTypeSelector] = useState(
     webhook?.event_type_selector || '',
   )
+  const [signature, setSignature] = useState<null | WebhookSignature>(
+    webhook?.signature ?? null,
+  )
+  const [deliveryIdSelector, setDeliveryIdSelector] = useState(
+    webhook?.delivery_id_selector || '',
+  )
   const [rules, setRules] = useState<RuleDraft[]>(() =>
     (webhook?.rules || []).map((r) => ({ ...r, _clientId: makeClientId() })),
   )
@@ -133,6 +146,9 @@ export function WebhookForm({
       newErrors.event_type_selector =
         'Event type selector requires an integration'
     }
+    if (secret.trim() && !integrationSlug && !signature) {
+      newErrors.secret = 'A secret requires a signature'
+    }
     for (let i = 0; i < rules.length; i++) {
       if (!rules[i].filter_expression.trim()) {
         newErrors[`rule_${i}_filter`] = 'Filter expression is required'
@@ -149,6 +165,11 @@ export function WebhookForm({
     if (!validate()) return
 
     const payload: WebhookSaveData = {
+      // Only a webhook with no integration has its own signature and
+      // delivery id selector; the integration's plugin supplies both.
+      delivery_id_selector: integrationSlug
+        ? null
+        : deliveryIdSelector.trim() || null,
       description: description.trim() || null,
       event_type_selector: eventTypeSelector.trim() || null,
       icon: icon.trim() || null,
@@ -161,13 +182,20 @@ export function WebhookForm({
         handler: r.handler.trim(),
         handler_config: r.handler_config,
       })),
+      signature: integrationSlug ? null : signature,
       user_subject_selector: userSubjectSelector.trim() || null,
       user_type_selector: userTypeSelector.trim() || null,
       // Omit the secret when the field is blank. The field always starts
       // empty, so a blank value means "keep the current secret" -- sending
       // an explicit null makes the PATCH diff emit `/secret: null`, which
-      // the API reads as an intentional clear.
-      ...(secret.trim() ? { secret: secret.trim() } : {}),
+      // the API reads as an intentional clear. A webhook with no
+      // integration and no signature has no use for a secret, so the
+      // form clears it; the API rejects a secret without a signature.
+      ...(!integrationSlug && !signature
+        ? { secret: null }
+        : secret.trim()
+          ? { secret: secret.trim() }
+          : {}),
       // Include slug only when editing so the PATCH can update it.
       ...(isEditing ? { slug: slug.trim() } : {}),
     }
@@ -378,7 +406,11 @@ export function WebhookForm({
                 )}
               </Label>
               <Input
-                className=""
+                aria-describedby={
+                  errors.secret ? 'webhook-secret-error' : undefined
+                }
+                aria-invalid={errors.secret ? true : undefined}
+                className={errors.secret ? 'border-red-500' : ''}
                 disabled={isLoading}
                 onChange={(e) => setSecret(e.target.value)}
                 placeholder={
@@ -387,6 +419,15 @@ export function WebhookForm({
                 type="password"
                 value={secret}
               />
+              {errors.secret && (
+                <div
+                  className={'text-danger mt-1 flex items-center gap-1 text-xs'}
+                  id="webhook-secret-error"
+                >
+                  <AlertCircle className="size-3" />
+                  {errors.secret}
+                </div>
+              )}
             </div>
 
             <div>
@@ -615,6 +656,16 @@ export function WebhookForm({
                     </p>
                   </div>
                 </>
+              )}
+
+              {!integrationSlug && (
+                <OrgWebhookFields
+                  deliveryIdSelector={deliveryIdSelector}
+                  disabled={isLoading}
+                  onDeliveryIdSelectorChange={setDeliveryIdSelector}
+                  onSignatureChange={setSignature}
+                  signature={signature}
+                />
               )}
             </div>
           </CardContent>

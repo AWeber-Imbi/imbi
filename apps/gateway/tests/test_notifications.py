@@ -31,6 +31,9 @@ if typing.TYPE_CHECKING:
 
 _TOKEN = 'test-token'
 
+#: A stub action that needs no project, for webhooks with no integration.
+_ORG_THING = 'stub-nocreds#org_thing'
+
 #: Captures ``run_action`` invocations across tests.
 ACTION_CALLS: list[dict[str, object]] = []
 
@@ -82,7 +85,9 @@ class StubActionConfig(pydantic.BaseModel):
     label: str = 'default'
 
 
-def _descriptor(name: str, callable_path: str) -> plugin_base.ActionDescriptor:
+def _descriptor(
+    name: str, callable_path: str, *, project_scoped: bool = True
+) -> plugin_base.ActionDescriptor:
     return plugin_base.ActionDescriptor(
         name=name,
         label=name,
@@ -91,6 +96,7 @@ def _descriptor(name: str, callable_path: str) -> plugin_base.ActionDescriptor:
             'typing.Any',
             'apps.gateway.tests.test_notifications:StubActionConfig',
         ),
+        project_scoped=project_scoped,
     )
 
 
@@ -102,6 +108,11 @@ class StubWebhookActions(plugin_base.WebhookActionsCapability):
         return [
             _descriptor(
                 'do_thing', 'apps.gateway.tests.test_notifications:stub_action'
+            ),
+            _descriptor(
+                'org_thing',
+                'apps.gateway.tests.test_notifications:stub_action',
+                project_scoped=False,
             ),
             _descriptor(
                 'boom', 'apps.gateway.tests.test_notifications:raising_action'
@@ -622,43 +633,182 @@ class ProcessNotificationTests(helpers.TestCase):
         self.assertEqual(204, response.status_code)
         self.assertEqual([], ACTION_CALLS)
 
-    async def test_no_integration_global_webhook_not_implemented(self) -> None:
-        no_intg_webhook_id = nanoid.generate()
-        ts = '2024-01-01T00:00:00+00:00'
+    _FRONT_SIGNATURE: typing.ClassVar[dict[str, str]] = {
+        'header': 'x-front-signature',
+        'prefix': '',
+        'scheme': 'hmac-hex',
+        'algorithm': 'sha1',
+        'encoding': 'base64',
+        'secret': 'webhook',
+    }
+
+    async def _post_org(
+        self,
+        raw: bytes,
+        headers: abc.Mapping[str, str | bytes],
+        *,
+        secret: str | None = None,
+        signature: dict[str, str] | None = None,
+        delivery_id_selector: str | None = None,
+    ) -> httpx.Response:
+        """Post ``raw`` to the webhook after its integration is removed."""
         await self.g.execute(
-            'CREATE (n:Webhook {{id: {id}, slug: {slug},'
-            ' name: {name}, created_at: {ts}}}) RETURN n',
-            {
-                'id': no_intg_webhook_id,
-                'slug': f'wh-{no_intg_webhook_id[:8]}',
-                'name': 'No-Integration Webhook',
-                'ts': ts,
-            },
-            ['n'],
+            'MATCH (w:Webhook {{id: {wid}}})-[i:IMPLEMENTED_BY]->()'
+            ' DELETE i RETURN 1 AS r',
+            {'wid': self.webhook_id},
+            ['r'],
         )
-        await self.g.execute(
-            'MATCH (w:Webhook {{id: {wid}}}),'
-            ' (o:Organization {{id: {oid}}})'
-            ' CREATE (w)-[:BELONGS_TO]->(o) RETURN w',
-            {'wid': no_intg_webhook_id, 'oid': self.org_id},
-            ['w'],
+        with self.override_environment(
+            IMBI_AUTH_ENCRYPTION_KEY=fernet.Fernet.generate_key().decode()
+        ):
+            TokenEncryption.reset_instance()
+            try:
+                await self.g.execute(
+                    'MATCH (w:Webhook {{id: {wid}}})'
+                    ' SET w.secret = {enc}, w.signature = {sig},'
+                    ' w.delivery_id_selector = {sel} RETURN 1 AS r',
+                    {
+                        'wid': self.webhook_id,
+                        'enc': None
+                        if secret is None
+                        else TokenEncryption.get_instance().encrypt(secret),
+                        'sig': signature,
+                        'sel': delivery_id_selector,
+                    },
+                    ['r'],
+                )
+                return await self._post_raw(raw, headers)
+            finally:
+                TokenEncryption.reset_instance()
+
+    @staticmethod
+    def _sign_front(secret: str, raw: bytes) -> dict[str, str]:
+        digest = hmac.new(secret.encode(), raw, hashlib.sha1).digest()
+        return {'X-Front-Signature': base64.b64encode(digest).decode()}
+
+    async def test_org_webhook_runs_rules_once_without_project(self) -> None:
+        await self._add_rule(handler=_ORG_THING)
+        resp = await self._post_org(b'{"type": "tag"}', {})
+        self.assertEqual(202, resp.status_code)
+        self.assertEqual(1, len(ACTION_CALLS))
+        ctx = typing.cast('plugin_base.PluginContext', ACTION_CALLS[0]['ctx'])
+        self.assertEqual(
+            ('', '', self.org_slug),
+            (ctx.project_id, ctx.project_slug, ctx.org_slug),
         )
-        try:
-            with self.assertLogs(
-                'imbi.gateway.notifications', level='WARNING'
-            ) as cm:
-                response = await self._post(no_intg_webhook_id, {})
-            self.assertEqual(204, response.status_code)
-            self.assertEqual([], ACTION_CALLS)
-            self.assertTrue(
-                any('Global webhooks' in line for line in cm.output)
+        event = typing.cast('dict[str, typing.Any]', ACTION_CALLS[0]['event'])
+        self.assertIs(False, event['signature_verified'])
+        self.assertEqual({'type': 'tag'}, event['payload'])
+
+    async def test_org_webhook_verified_with_delivery_id(self) -> None:
+        await self._add_rule(
+            handler=_ORG_THING, filter_expression='payload.type == "tag"'
+        )
+        raw = json.dumps({'type': 'tag', 'id': 'evt_1'}).encode()
+        resp = await self._post_org(
+            raw,
+            self._sign_front('frontsec', raw),
+            secret='frontsec',
+            signature=self._FRONT_SIGNATURE,
+            delivery_id_selector='/id',
+        )
+        self.assertEqual(202, resp.status_code)
+        event = typing.cast('dict[str, typing.Any]', ACTION_CALLS[0]['event'])
+        self.assertIs(True, event['signature_verified'])
+        self.assertEqual('evt_1', event['metadata']['delivery_id'])
+        self.assertEqual(
+            '[redacted]', event['metadata']['headers']['x-front-signature']
+        )
+
+    async def test_org_webhook_delivery_id_from_header(self) -> None:
+        await self._add_rule(handler=_ORG_THING)
+        resp = await self._post_org(
+            b'{}', {'X-Request-Id': 'r-1'}, delivery_id_selector='x-request-id'
+        )
+        self.assertEqual(202, resp.status_code)
+        event = typing.cast('dict[str, typing.Any]', ACTION_CALLS[0]['event'])
+        self.assertEqual('r-1', event['metadata']['delivery_id'])
+
+    async def test_org_webhook_delivery_id_skips_sensitive_header(
+        self,
+    ) -> None:
+        await self._add_rule(handler=_ORG_THING)
+        resp = await self._post_org(
+            b'{}',
+            {'Authorization': 'Bearer tok'},
+            delivery_id_selector='Authorization',
+        )
+        self.assertEqual(202, resp.status_code)
+        event = typing.cast('dict[str, typing.Any]', ACTION_CALLS[0]['event'])
+        self.assertIsNone(event['metadata'].get('delivery_id'))
+
+    async def test_org_webhook_wrong_signature_dropped(self) -> None:
+        await self._add_rule(handler=_ORG_THING)
+        raw = b'{"type": "tag"}'
+        resp = await self._post_org(
+            raw,
+            self._sign_front('other', raw),
+            secret='frontsec',
+            signature=self._FRONT_SIGNATURE,
+        )
+        self.assertEqual(204, resp.status_code)
+        self.assertEqual([], ACTION_CALLS)
+
+    async def test_org_webhook_secret_without_signature_dropped(self) -> None:
+        await self._add_rule(handler=_ORG_THING)
+        with self.assertLogs(
+            'imbi.gateway.notifications', level='WARNING'
+        ) as cm:
+            resp = await self._post_org(b'{}', {}, secret='frontsec')
+        self.assertEqual(204, resp.status_code)
+        self.assertEqual([], ACTION_CALLS)
+        self.assertTrue(
+            any('both a signature and a secret' in line for line in cm.output)
+        )
+
+    async def test_org_webhook_skips_project_scoped_action(self) -> None:
+        await self._add_rule()  # do_thing needs a project
+        resp = await self._post_org(b'{}', {})
+        self.assertEqual(202, resp.status_code)
+        self.assertEqual([], ACTION_CALLS)
+
+    async def test_org_webhook_creates_ticket_without_project(self) -> None:
+        await self._add_rule(
+            handler='gateway-actions#create_ticket',
+            handler_config=json.dumps(
+                {
+                    'agent_slug': 'triage',
+                    'title_expression': '"Look"',
+                    'description_expression': 'payload.type',
+                }
+            ),
+        )
+        raw = json.dumps({'type': 'tag', 'id': 'evt_1'}).encode()
+        with (
+            self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN),
+            unittest.mock.patch.object(
+                actions.ImbiClient,
+                'create_ticket',
+                new_callable=unittest.mock.AsyncMock,
+                return_value=httpx.Response(201),
+            ) as mock_create,
+        ):
+            resp = await self._post_org(
+                raw,
+                self._sign_front('frontsec', raw),
+                secret='frontsec',
+                signature=self._FRONT_SIGNATURE,
+                delivery_id_selector='/id',
             )
-        finally:
-            await self.g.execute(
-                'MATCH (n:Webhook {{id: {id}}}) DETACH DELETE n RETURN 1 AS r',
-                {'id': no_intg_webhook_id},
-                ['r'],
-            )
+        self.assertEqual(202, resp.status_code)
+        mock_create.assert_awaited_once()
+        org_slug, webhook_id, delivery_id, body = mock_create.call_args.args
+        self.assertEqual(
+            (self.org_slug, self.webhook_id, 'evt_1'),
+            (org_slug, webhook_id, delivery_id),
+        )
+        self.assertEqual([], body['project_ids'])
+        self.assertEqual('evt_1:triage', body['idempotency_key'])
 
     async def test_all_conditions_false_no_handler_called(self) -> None:
         await self._add_rule(filter_expression='false')

@@ -19,6 +19,7 @@ import pydantic
 
 from imbi.api import settings
 from imbi.common import graph, models
+from imbi.common.plugins import base as plugin_base
 
 __all__ = [
     'SECRET_FIELDS',
@@ -54,6 +55,7 @@ __all__ = [
     'OAuthIdentity',
     'OrgMembership',
     'OrgServiceAccountCreate',
+    'OrgWebhookFields',
     'OrganizationEdge',
     'PasswordChangeRequest',
     'Permission',
@@ -1017,22 +1019,75 @@ class WebhookRuleCreate(pydantic.BaseModel):
     )
 
 
+class OrgWebhookFields(pydantic.BaseModel):
+    """How the gateway reads a webhook that has no integration.
+
+    A webhook with an integration gets both from the plugin of the
+    integration, so they are refused there.
+    """
+
+    signature: plugin_base.WebhookSignature | None = pydantic.Field(
+        default=None,
+        description=(
+            'How the sender signs a delivery. The gateway verifies it '
+            'with the secret of the webhook. Only without an integration.'
+        ),
+    )
+    delivery_id_selector: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description=(
+            'Where the id of a delivery is. Values that start with "/" '
+            'are JSON pointers into the request body; other values are '
+            'HTTP header names. Only without an integration.'
+        ),
+    )
+
+    @pydantic.field_validator('signature')
+    @classmethod
+    def _webhook_secret(
+        cls, value: plugin_base.WebhookSignature | None
+    ) -> plugin_base.WebhookSignature | None:
+        if value is not None and value.secret != 'webhook':
+            raise ValueError("signature.secret must be 'webhook'")
+        return value
+
+
 def _require_integration_slug(
-    edge: models.WebhookIntegrationEdge, integration_slug: str | None
+    webhook: WebhookCreate | WebhookUpdate,
 ) -> None:
-    """Reject ``IMPLEMENTED_BY`` properties without an integration, and
-    an integration without an ``identifier_selector``: the gateway
-    cannot match a delivery to a project without one."""
-    if integration_slug:
-        if not edge.identifier_selector:
+    """Reject ``IMPLEMENTED_BY`` properties without an integration, an
+    integration without an ``identifier_selector`` (the gateway cannot
+    match a delivery to a project without one), and the
+    :class:`OrgWebhookFields` with an integration."""
+    if webhook.integration_slug:
+        if not webhook.identifier_selector:
             raise ValueError('integration_slug requires identifier_selector')
+        for field in OrgWebhookFields.model_fields:
+            if getattr(webhook, field):
+                raise ValueError(f'{field} requires no integration_slug')
         return
     for field in models.WebhookIntegrationEdge.model_fields:
-        if getattr(edge, field):
+        if getattr(webhook, field):
             raise ValueError(f'{field} requires integration_slug')
 
 
-class WebhookCreate(models.WebhookIntegrationEdge):
+def require_signature_with_secret(
+    integration_slug: str | None,
+    signature: plugin_base.WebhookSignature | None,
+    has_secret: bool,
+) -> None:
+    """Reject a webhook with no integration that has only one of a
+    ``signature`` and a secret. The gateway drops each delivery to
+    such a webhook."""
+    if not integration_slug and (signature is not None) != has_secret:
+        raise ValueError(
+            'signature and secret must be set together without an'
+            ' integration_slug'
+        )
+
+
+class WebhookCreate(models.WebhookIntegrationEdge, OrgWebhookFields):
     """Request model for creating a webhook.
 
     The slug, id, and notification_path are system-generated.
@@ -1041,7 +1096,7 @@ class WebhookCreate(models.WebhookIntegrationEdge):
     name: str = pydantic.Field(min_length=1, max_length=128)
     description: str | None = None
     icon: str | None = None
-    secret: str | None = None
+    secret: str | None = pydantic.Field(default=None, min_length=1)
     integration_slug: str | None = None
     rules: list[WebhookRuleCreate] = pydantic.Field(
         default_factory=list,
@@ -1050,11 +1105,14 @@ class WebhookCreate(models.WebhookIntegrationEdge):
     @pydantic.model_validator(mode='after')
     def validate_identifier_selector(self) -> typing.Self:
         """The edge properties require an integration."""
-        _require_integration_slug(self, self.integration_slug)
+        _require_integration_slug(self)
+        require_signature_with_secret(
+            self.integration_slug, self.signature, self.secret is not None
+        )
         return self
 
 
-class WebhookUpdate(models.WebhookIntegrationEdge):
+class WebhookUpdate(models.WebhookIntegrationEdge, OrgWebhookFields):
     """Patchable fields for a webhook (JSON Patch target document).
 
     The slug is editable. The id and notification_path are
@@ -1070,7 +1128,7 @@ class WebhookUpdate(models.WebhookIntegrationEdge):
     )
     description: str | None = None
     icon: str | None = None
-    secret: str | None = None
+    secret: str | None = pydantic.Field(default=None, min_length=1)
     integration_slug: str | None = None
     rules: list[WebhookRuleCreate] = pydantic.Field(
         default_factory=list,
@@ -1079,7 +1137,7 @@ class WebhookUpdate(models.WebhookIntegrationEdge):
     @pydantic.model_validator(mode='after')
     def validate_identifier_selector(self) -> typing.Self:
         """The edge properties require an integration."""
-        _require_integration_slug(self, self.integration_slug)
+        _require_integration_slug(self)
         return self
 
 
@@ -1122,7 +1180,7 @@ class WebhookRuleResponse(pydantic.BaseModel):
     )
 
 
-class WebhookResponse(models.WebhookIntegrationEdge):
+class WebhookResponse(models.WebhookIntegrationEdge, OrgWebhookFields):
     """Response model for a webhook."""
 
     model_config = pydantic.ConfigDict(extra='ignore')
@@ -1175,6 +1233,8 @@ class WebhookResponse(models.WebhookIntegrationEdge):
             icon=webhook.get('icon'),
             notification_path=webhook['notification_path'],
             integration=tps,
+            signature=graph.parse_agtype(webhook.get('signature')),
+            delivery_id_selector=webhook.get('delivery_id_selector'),
             **{
                 field: graph.parse_agtype(record.get(field))
                 for field in models.WebhookIntegrationEdge.model_fields
