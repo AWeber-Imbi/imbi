@@ -7568,7 +7568,17 @@ export interface paths {
         delete: operations["delete_agent_marketplace_api_organizations__org_slug__agent_marketplaces__slug__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Agent Marketplace
+         * @description Set the GitHub App binding that runners clone the marketplace
+         *     with. An agent still needs a ``marketplace_fetch`` grant on it.
+         *
+         *     Raises:
+         *         404: The marketplace is not found.
+         *         422: The binding is not an enabled ``github_app`` binding of the
+         *             organization on the host of the marketplace URL.
+         */
+        patch: operations["update_agent_marketplace_api_organizations__org_slug__agent_marketplaces__slug__patch"];
         trace?: never;
     };
     "/api/organizations/{org_slug}/agent-usage/": {
@@ -19415,6 +19425,13 @@ export interface components {
             /** Github Host */
             github_host?: string | null;
             /**
+             * Marketplace Bindings
+             * @default {}
+             */
+            marketplace_bindings: {
+                [key: string]: string;
+            };
+            /**
              * Subagents
              * @default []
              */
@@ -20865,6 +20882,8 @@ export interface components {
             synced_at?: string | null;
             /** Sync Error */
             sync_error?: string | null;
+            /** Github App Binding */
+            github_app_binding?: string | null;
             /** Created By */
             created_by: string;
             /**
@@ -20877,6 +20896,14 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** MarketplaceUpdate */
+        MarketplaceUpdate: {
+            /**
+             * Github App Binding
+             * @description The secret:// reference of the github_app binding that runners clone the marketplace with, on the host of the marketplace URL. Null: the agent's own binding.
+             */
+            github_app_binding: string | null;
         };
         /**
          * MatchedNeighbour
@@ -42106,6 +42133,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_agent_marketplace_api_organizations__org_slug__agent_marketplaces__slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarketplaceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

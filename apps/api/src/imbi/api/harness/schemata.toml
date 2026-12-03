@@ -218,6 +218,9 @@ head_sha = "TEXT"
 plugins = "JSONB NOT NULL DEFAULT '[]'"
 synced_at = "TIMESTAMP WITH TIME ZONE"
 sync_error = "TEXT"
+# The `secret://` reference of the GitHub App binding that a runner
+# clones the marketplace with. NULL: the agent's own binding.
+github_app_binding = "TEXT"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"

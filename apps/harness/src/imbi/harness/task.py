@@ -1619,6 +1619,9 @@ class TaskRun:
         reuse or overwrite the parent's.
         """
         binding = self.config.get('github_app_binding')
+        marketplace_bindings: Body = (
+            self.bundle.get('marketplace_bindings') or {}
+        )
         cloned: set[pathlib.Path] = set()
         plugin: Body
         for plugin in api.items(self.config, 'plugins'):
@@ -1633,7 +1636,13 @@ class TaskRun:
                 f'{self.task["short_id"]}-{plugin["marketplace"]}-{key}'
             )
             if dest not in cloned:
-                await self._marketplace(plugin, dest, binding)
+                # A marketplace binding is for another host, such as a
+                # GHE marketplace for an agent on github.com.
+                await self._marketplace(
+                    plugin,
+                    dest,
+                    marketplace_bindings.get(plugin['marketplace'], binding),
+                )
                 cloned.add(dest)
             path = self._manifest(
                 str(plugin['plugin']),

@@ -286,6 +286,51 @@ class MarketplaceTests(PlatformTestCase):
         response = await self.client.delete(path)
         self.assertEqual(response.status_code, 204, response.text)
 
+    async def test_github_app_binding(self) -> None:
+        await self.add_marketplace()
+        await self.add_binding('secret://gh/fake', provider_type='fake')
+        await self.add_binding('secret://gh/ghe', host='acme.ghe.com')
+        await self.add_binding('secret://gh/bot')
+        path = self.org_url('agent-marketplaces/claude-code')
+        for reference, error in (
+            ('not-a-ref', 'Invalid secret reference'),
+            ('secret://gh/none', 'not found'),
+            ('secret://gh/fake', 'not a github_app binding'),
+            ('secret://gh/ghe', 'not for the host'),
+        ):
+            with self.subTest(reference=reference):
+                response = await self.client.patch(
+                    path, json={'github_app_binding': reference}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertIn(error, response.text)
+        response = await self.client.patch(
+            path, json={'github_app_binding': 'secret://gh/bot'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['github_app_binding'], 'secret://gh/bot'
+        )
+
+        self.act_as(self.account)
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(
+            claim['bundle']['marketplace_bindings'],
+            {'claude-code': 'secret://gh/bot'},
+        )
+
+        self.act_as_user()
+        response = await self.client.patch(
+            path, json={'github_app_binding': None}
+        )
+        self.assertIsNone(response.json()['github_app_binding'])
+        response = await self.client.patch(
+            self.org_url('agent-marketplaces/nope'),
+            json={'github_app_binding': None},
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+
 
 class AgentFieldTests(PlatformTestCase):
     async def test_widening_is_refused(self) -> None:

@@ -2,6 +2,7 @@ import {
   type SecretBinding,
   type SecretGrant,
   type SecretGrantCreate,
+  type SecretProvider,
   SETUP_PURPOSES,
 } from '@/components/admin/secrets/types'
 
@@ -9,6 +10,14 @@ import {
 // agent, and the grant that gives it one GitHub App purpose.
 
 type DeliveryMode = SecretGrantCreate['delivery_modes'][number]
+
+/** A binding of an enabled github_app provider: a GitHub App. */
+export function isGitHubAppBinding(
+  _binding: SecretBinding,
+  provider?: SecretProvider,
+): boolean {
+  return provider?.type === 'github_app' && provider.enabled
+}
 
 /** What the agent's GitHub App binding is for, and how it is delivered. */
 export const GITHUB_PURPOSES: {

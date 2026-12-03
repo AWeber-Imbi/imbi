@@ -1453,6 +1453,23 @@ class WorkspaceTestCase(TaskTestCase):
         body = self.client.create_resolution.call_args.args[1]
         self.assertEqual(body['repository'], 'acme/tools')
 
+    async def test_marketplace_binding_replaces_the_agent_binding(
+        self,
+    ) -> None:
+        # A GHE marketplace for an agent whose binding is on github.com.
+        subject = self.make(
+            plugins=[self.plugin(url='https://ghe.example.com/acme/tools')],
+            github_app_binding=BINDING,
+        )
+        subject.bundle['repositories'] = []
+        subject.bundle['marketplace_bindings'] = {'tools': 'secret://ghe/app'}
+        self.call.return_value = {'exit_code': 0, 'output': ''}
+        await subject.build_workspace()
+        (request,) = self.clone_calls()
+        self.assertEqual(request['secret']['purpose'], 'marketplace_fetch')
+        body = self.client.create_resolution.call_args.args[1]
+        self.assertEqual(body['reference'], 'secret://ghe/app')
+
     async def test_no_token_without_a_repository(self) -> None:
         # A URL with no owner/name would get a token for every
         # repository of the binding (#441).

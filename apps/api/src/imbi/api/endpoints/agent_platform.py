@@ -21,6 +21,7 @@ import pydantic
 from imbi.api import harness
 from imbi.api.auth import organizations, permissions
 from imbi.api.harness import marketplaces, platform
+from imbi.api.secret_broker import providers
 from imbi.common import graph
 
 OrgId = organizations.MemberOrgId
@@ -55,6 +56,14 @@ class MarketplaceCreate(pydantic.BaseModel):
     )
 
 
+class MarketplaceUpdate(pydantic.BaseModel):
+    github_app_binding: str | None = pydantic.Field(
+        description='The secret:// reference of the github_app binding '
+        'that runners clone the marketplace with, on the host of the '
+        "marketplace URL. Null: the agent's own binding."
+    )
+
+
 class MarketplaceResponse(pydantic.BaseModel):
     id: uuid.UUID
     slug: str
@@ -67,6 +76,7 @@ class MarketplaceResponse(pydantic.BaseModel):
     plugins: list[marketplaces.CatalogPlugin] = []
     synced_at: datetime.datetime | None = None
     sync_error: str | None = None
+    github_app_binding: str | None = None
     created_by: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -255,6 +265,52 @@ async def sync_agent_marketplace(
     """
     row = await _marketplace(store, org_id, slug)
     return await marketplaces.sync(db, store, org_slug, row)
+
+
+@agent_marketplaces_router.patch('/{slug}', response_model=MarketplaceResponse)
+async def update_agent_marketplace(
+    org_id: OrgId,
+    slug: str,
+    data: MarketplaceUpdate,
+    store: harness.Store,
+    _: Write,
+) -> dict[str, typing.Any]:
+    """Set the GitHub App binding that runners clone the marketplace
+    with. An agent still needs a ``marketplace_fetch`` grant on it.
+
+    Raises:
+        404: The marketplace is not found.
+        422: The binding is not an enabled ``github_app`` binding of the
+            organization on the host of the marketplace URL.
+
+    """
+    row = await _marketplace(store, org_id, slug)
+    binding = data.github_app_binding
+    if binding is not None:
+        try:
+            platform.check_reference(binding, field=False)
+            config = await platform.github_app_config(store, org_id, binding)
+        except ValueError as err:
+            raise _unprocessable(str(err)) from err
+        try:
+            repository = providers.get('github_app').repository(
+                config, row['url']
+            )
+        except providers.BrokerError:
+            repository = None
+        if repository is None:
+            raise _unprocessable(
+                f'Secret binding {binding!r} is not for the host of '
+                f'{row["url"]}'
+            )
+    updated = await store.set_marketplace_sync(
+        row['id'], {'github_app_binding': binding}
+    )
+    if updated is None:  # deleted after the read
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Marketplace {slug!r} not found'
+        )
+    return updated
 
 
 @agent_marketplaces_router.delete('/{slug}', status_code=204)

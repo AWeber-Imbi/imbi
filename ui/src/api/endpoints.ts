@@ -4139,6 +4139,16 @@ export const createAgentMarketplace = (
     body,
   )
 
+export const setAgentMarketplaceBinding = (
+  orgSlug: string,
+  slug: string,
+  githubAppBinding: null | string,
+) =>
+  apiClient.patch<AgentMarketplace>(
+    `${agentPlatformPath(orgSlug, 'agent-marketplaces')}/${encodeURIComponent(slug)}`,
+    { github_app_binding: githubAppBinding },
+  )
+
 export const syncAgentMarketplace = (orgSlug: string, slug: string) =>
   apiClient.post<AgentMarketplace>(
     `${agentPlatformPath(orgSlug, 'agent-marketplaces')}/${encodeURIComponent(slug)}/sync`,
