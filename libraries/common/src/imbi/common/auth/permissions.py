@@ -161,6 +161,15 @@ class AuthContext(pydantic.BaseModel):
         return 'unknown'
 
     @property
+    def accountable_principal(self) -> str:
+        """Return the name of the principal that the request acts for:
+        for a scheduler request, the principal accountable for the task
+        (``on_behalf_of``), else :attr:`principal_name`."""
+        if self.on_behalf_of:
+            return self.on_behalf_of[2]
+        return self.principal_name
+
+    @property
     def is_admin(self) -> bool:
         """Return whether the principal is an admin."""
         return self.user.is_admin if self.user else False

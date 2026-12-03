@@ -1238,7 +1238,7 @@ async def start_run(
                 db,
                 trigger,
                 workflow['owner_team_id'],
-                auth.principal_name,
+                auth.accountable_principal,
                 auth.is_admin,
             )
             payload: dict[str, typing.Any] = manual.check_inputs(
@@ -1246,7 +1246,7 @@ async def start_run(
             )
         except manual.Refused as error:
             raise _refused(error) from error
-        origin_id = auth.principal_name
+        origin_id = auth.accountable_principal
     else:
         trigger = await _service_trigger(
             store, workflow, wf_graph, data, origin

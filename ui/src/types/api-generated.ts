@@ -8926,9 +8926,9 @@ export interface paths {
          *     needs ``swarm:push_default_branch`` too (D6).
          *
          *     Raises:
-         *         403: ``owner_team_forbidden``, or the version pushes to the
-         *             default branch and the caller lacks
-         *             ``swarm:push_default_branch``.
+         *         403: ``owner_team_forbidden``; ``internal_accountable`` (see
+         *             :func:`_refuse_internal`); or the version pushes to the default
+         *             branch and the caller lacks ``swarm:push_default_branch``.
          *         404: No such swarm or version.
          *         409: ``not_draft``: the version is not the draft, or a save
          *             changed it while the gates ran. ``draft_changed``: a save
@@ -9026,9 +9026,11 @@ export interface paths {
          *     act for the starter.
          *
          *     Raises:
-         *         403: The caller cannot read projects.
+         *         403: The caller cannot read projects; ``internal_accountable``
+         *             (see :func:`start_run`).
          *         404: No such swarm or version.
-         *         409: ``no_active_version``; ``version_not_active`` (only a dry
+         *         409: ``draft_changed``: ``updated_at`` does not match the
+         *             version; ``no_active_version``; ``version_not_active`` (only a dry
          *             run can name the draft; no run can name a retired version);
          *             ``unsupported_driver`` or another model error (see
          *             :func:`_check_model`); or the agent is disabled.
@@ -27094,6 +27096,11 @@ export interface components {
              * @description Defaults to the active version. A dry run can name the draft.
              */
             version?: number | null;
+            /**
+             * Updated At
+             * @description The ``updated_at`` of the version that the caller checked: of the version read, or of the save response for the draft (a save writes both in one transaction). A save after that makes the start fail with 409. Optional: omit it to start the version as it is.
+             */
+            updated_at?: string | null;
         };
         /**
          * SwarmRunTarget
