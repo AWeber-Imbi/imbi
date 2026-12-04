@@ -18911,6 +18911,74 @@ export interface components {
             target: string;
         };
         /**
+         * EdgeAttributePolicy
+         * @description Score an attribute on the project's ``DEPLOYED_IN`` edges.
+         *
+         *     v1 reads only ``Project -[:DEPLOYED_IN]-> Environment`` edges, the
+         *     edges that relationship blueprints add attributes to. The value of
+         *     ``attribute_name`` on each edge is scored as an
+         *     :class:`AttributePolicy` scores a project value. With no map, a set
+         *     value scores ``present_score``. An unset value, or no edge to the
+         *     environment, scores ``missing_score``.
+         *
+         *     ``environment_slug`` selects one environment. With no environment
+         *     slug, every environment of the project is scored and the policy
+         *     takes the lowest score. A project with no environment scores
+         *     ``missing_score``.
+         */
+        EdgeAttributePolicy: {
+            /** Id */
+            id?: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Description */
+            description?: string | null;
+            /** Weight */
+            weight: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Priority
+             * @default 0
+             */
+            priority: number;
+            /** Targets */
+            targets?: string[];
+            /**
+             * Category
+             * @default edge_attribute
+             * @constant
+             */
+            category: "edge_attribute";
+            /** Attribute Name */
+            attribute_name: string;
+            /** Value Score Map */
+            value_score_map?: {
+                [key: string]: number;
+            } | null;
+            /** Range Score Map */
+            range_score_map?: {
+                [key: string]: number;
+            } | null;
+            /** Environment Slug */
+            environment_slug?: string | null;
+            /**
+             * Present Score
+             * @default 100
+             */
+            present_score: number;
+            /**
+             * Missing Score
+             * @default 0
+             */
+            missing_score: number;
+        };
+        /**
          * EdgePutBody
          * @description Request body for the PUT-edge endpoint.
          *
@@ -22187,7 +22255,7 @@ export interface components {
              * @default attribute
              * @enum {string}
              */
-            category: "attribute" | "presence" | "link_presence" | "age" | "analysis_result" | "deployment_status" | "condition";
+            category: "attribute" | "presence" | "link_presence" | "age" | "analysis_result" | "deployment_status" | "condition" | "edge_attribute";
             /** Attribute Name */
             attribute_name?: string | null;
             /** Link Slug */
@@ -22233,7 +22301,7 @@ export interface components {
              * @default attribute
              * @enum {string}
              */
-            category: "attribute" | "presence" | "link_presence" | "age" | "analysis_result" | "deployment_status" | "condition";
+            category: "attribute" | "presence" | "link_presence" | "age" | "analysis_result" | "deployment_status" | "condition" | "edge_attribute";
             /** Weight */
             weight: number;
             /**
@@ -50974,7 +51042,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["ConditionPolicy"])[];
+                    "application/json": (components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["EdgeAttributePolicy"] | components["schemas"]["ConditionPolicy"])[];
                 };
             };
             /** @description Validation Error */
@@ -51007,7 +51075,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["ConditionPolicy"];
+                    "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["EdgeAttributePolicy"] | components["schemas"]["ConditionPolicy"];
                 };
             };
             /** @description Validation Error */
@@ -51038,7 +51106,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["ConditionPolicy"];
+                    "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["EdgeAttributePolicy"] | components["schemas"]["ConditionPolicy"];
                 };
             };
             /** @description Validation Error */
@@ -51102,7 +51170,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["ConditionPolicy"];
+                    "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["EdgeAttributePolicy"] | components["schemas"]["ConditionPolicy"];
                 };
             };
             /** @description Validation Error */

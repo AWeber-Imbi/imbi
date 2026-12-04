@@ -11,6 +11,7 @@ from imbi.common.scoring.models import (
     AttributePolicy,
     ConditionPolicy,
     DeploymentStatusPolicy,
+    EdgeAttributePolicy,
     LinkPresencePolicy,
     PolicyContribution,
     PresencePolicy,
@@ -24,6 +25,7 @@ Policy = (
     | AgePolicy
     | AnalysisResultPolicy
     | DeploymentStatusPolicy
+    | EdgeAttributePolicy
     | ConditionPolicy
 )
 
@@ -34,6 +36,7 @@ def compute_base_score(
     analysis_results: dict[str, str] | None = None,
     deployment_statuses: dict[str, str] | None = None,
     neighbours: list[typing.Any] | None = None,
+    environment_edges: dict[str, dict[str, typing.Any]] | None = None,
 ) -> tuple[float, list[PolicyContribution]]:
     """Compute base score and per-policy contributions.
 
@@ -52,6 +55,10 @@ def compute_base_score(
     ``neighbours`` is the list of outgoing ``DEPENDS_ON`` neighbour
     property maps. Required for ``ConditionPolicy`` evaluation; an empty
     list is resolved through the relationship quantifier semantics.
+
+    ``environment_edges`` is a ``{environment_slug: edge_properties}``
+    mapping of the project's ``DEPLOYED_IN`` edges. Required for
+    ``EdgeAttributePolicy`` evaluation.
     """
     if not policies:
         return 100.0, []
@@ -59,11 +66,14 @@ def compute_base_score(
     results = analysis_results or {}
     deployments = deployment_statuses or {}
     deps = neighbours or []
+    edges = environment_edges or {}
     total_weight = sum(p.weight for p in policies)
     contributions: list[PolicyContribution] = []
     weighted_sum = 0.0
     for policy in policies:
-        value, mapped = _evaluate(project, policy, results, deployments, deps)
+        value, mapped = _evaluate(
+            project, policy, results, deployments, deps, edges
+        )
         score = 0.0 if mapped is None else mapped
         weighted_sum += score * policy.weight
         if total_weight > 0:
@@ -103,6 +113,7 @@ def _evaluate(
     analysis_results: dict[str, str],
     deployment_statuses: dict[str, str],
     neighbours: list[typing.Any],
+    environment_edges: dict[str, dict[str, typing.Any]],
 ) -> tuple[typing.Any, float | None]:
     if isinstance(policy, ConditionPolicy):
         result = policy.matches(project, neighbours)
@@ -131,6 +142,8 @@ def _evaluate(
     if isinstance(policy, DeploymentStatusPolicy):
         status = deployment_statuses.get(policy.environment_slug)
         return status, policy.evaluate(status)
+    if isinstance(policy, EdgeAttributePolicy):
+        return policy.evaluate_edges(environment_edges)
     value = _get_value(project, policy.attribute_name)
     if isinstance(policy, PresencePolicy):
         return value, policy.evaluate(value)

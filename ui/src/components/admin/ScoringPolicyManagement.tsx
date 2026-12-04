@@ -38,6 +38,7 @@ import { useClipboard } from '@/hooks/useClipboard'
 import { buildDiffPatch } from '@/lib/json-patch'
 import type {
   AttributeScoringPolicy,
+  EdgeAttributeScoringPolicy,
   PatchOperation,
   ScoringPolicy,
   ScoringPolicyCategory,
@@ -54,6 +55,7 @@ const CATEGORY_LABELS: Record<ScoringPolicyCategory, string> = {
   attribute: 'Attribute',
   condition: 'Condition',
   deployment_status: 'Deployment Status',
+  edge_attribute: 'Environment Attribute',
   link_presence: 'Link Presence',
   presence: 'Presence',
 }
@@ -357,7 +359,7 @@ export function ScoringPolicyManagement() {
 }
 
 function attributeExport(
-  policy: AttributeScoringPolicy,
+  policy: AttributeScoringPolicy | EdgeAttributeScoringPolicy,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { attribute_name: policy.attribute_name }
   if (policy.value_score_map) out.value_score_map = policy.value_score_map
@@ -396,6 +398,17 @@ function categorySpecificExport(
         ...(policy.status_score_map
           ? { status_score_map: policy.status_score_map }
           : {}),
+      }
+    case 'edge_attribute':
+      return {
+        ...attributeExport(policy),
+        ...presenceExport({
+          missing_score: policy.missing_score,
+          present_score: policy.present_score,
+          subject: policy.environment_slug
+            ? { environment_slug: policy.environment_slug }
+            : {},
+        }),
       }
     case 'link_presence':
       return presenceExport({

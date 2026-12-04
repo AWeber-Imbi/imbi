@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Plus, Trash2 } from 'lucide-react'
 
 import {
+  listBlueprints,
   listEnvironments,
   listLinkDefinitions,
   listProjectTypes,
@@ -34,13 +35,19 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { queryKeys } from '@/lib/queryKeys'
 import { slugify } from '@/lib/utils'
 import type {
+  Blueprint,
   Condition,
   ScoringPolicy,
   ScoringPolicyCategory,
   ScoringPolicyCreate,
 } from '@/types'
 
-type AttributeMapType = 'range' | 'value'
+// 'presence' is only for edge_attribute: a set value scores present_score.
+type AttributeMapType = 'presence' | 'range' | 'value'
+
+// Radix Select cannot hold an empty value; this one stands for an
+// empty environment slug, so every environment is scored.
+const ALL_ENVIRONMENTS = '__all__'
 
 interface MapRow {
   id: string
@@ -54,6 +61,7 @@ const CATEGORY_LABELS: Record<ScoringPolicyCategory, string> = {
   attribute: 'Attribute',
   condition: 'Condition',
   deployment_status: 'Deployment Status',
+  edge_attribute: 'Environment Attribute',
   link_presence: 'Link Presence',
   presence: 'Presence',
 }
@@ -80,10 +88,30 @@ const CATEGORY_DESCRIPTIONS: Record<ScoringPolicyCategory, string> = {
     'Combine attribute and relationship predicates with boolean logic, then map the result to a score (e.g. penalize projects that depend on a deprecated service).',
   deployment_status:
     "Score by the status of the project's latest deployment in one environment (e.g. penalize a failed production deploy).",
+  edge_attribute:
+    'Score a Project → Environment relationship blueprint attribute (e.g. an unset URL or a failing acceptance test status). With all environments, the lowest score counts.',
   link_presence:
     'Penalize projects that do not have a link of a specific type (e.g. missing source-code link).',
   presence:
     'Penalize projects whose attribute is null, empty, or whitespace (e.g. empty description).',
+}
+
+const MAP_TYPE_LABELS: Record<AttributeMapType, string> = {
+  presence: 'Set or unset',
+  range: 'Range map',
+  value: 'Value map',
+}
+
+const MAP_TYPE_HELP: Record<AttributeMapType, string> = {
+  presence: 'Scores whether the attribute has a value',
+  range: 'Maps numeric ranges like "0..70" to scores',
+  value: 'Maps exact attribute values (strings) to scores',
+}
+
+interface EdgeAttribute {
+  blueprint: string
+  key: string
+  title: string
 }
 
 interface MapEditorProps {
@@ -135,24 +163,23 @@ export function ScoringPolicyForm({
     policy && policy.category === 'link_presence' ? policy.link_slug : '',
   )
   const [presentScore, setPresentScore] = useState(
-    policy &&
-      (policy.category === 'presence' || policy.category === 'link_presence')
+    policy && 'present_score' in policy
       ? String(policy.present_score ?? 100)
       : '100',
   )
   const [missingScore, setMissingScore] = useState(
-    policy &&
-      (policy.category === 'presence' || policy.category === 'link_presence')
+    policy && 'missing_score' in policy
       ? String(policy.missing_score ?? 0)
       : '0',
   )
   const [attributeMapType, setAttributeMapType] = useState<AttributeMapType>(
-    policy?.category === 'attribute' && policy.range_score_map != null
-      ? 'range'
-      : 'value',
+    initialMapType(policy),
   )
   const [attributeMapRows, setAttributeMapRows] = useState<MapRow[]>(() => {
-    if (policy?.category === 'attribute') {
+    if (
+      policy?.category === 'attribute' ||
+      policy?.category === 'edge_attribute'
+    ) {
       return attributeMapType === 'range'
         ? parseMapToRows(policy.range_score_map)
         : parseMapToRows(policy.value_score_map)
@@ -188,7 +215,11 @@ export function ScoringPolicyForm({
       : '0',
   )
   const [environmentSlug, setEnvironmentSlug] = useState(
-    policy?.category === 'deployment_status' ? policy.environment_slug : '',
+    policy?.category === 'deployment_status'
+      ? policy.environment_slug
+      : policy?.category === 'edge_attribute'
+        ? (policy.environment_slug ?? '')
+        : '',
   )
   const [deploymentScores, setDeploymentScores] = useState<
     Record<string, string>
@@ -241,11 +272,25 @@ export function ScoringPolicyForm({
   })
 
   const { data: environments = [] } = useQuery({
-    enabled: !!orgSlug && category === 'deployment_status',
+    enabled:
+      !!orgSlug &&
+      (category === 'deployment_status' || category === 'edge_attribute'),
     queryFn: ({ signal }) => listEnvironments(orgSlug!, signal),
     queryKey: queryKeys.environments(orgSlug ?? ''),
     staleTime: 5 * 60 * 1000,
   })
+
+  const { data: blueprints = [] } = useQuery({
+    enabled: category === 'edge_attribute',
+    queryFn: ({ signal }) => listBlueprints({ enabled: true }, signal),
+    queryKey: ['blueprints', 'enabled'],
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const edgeAttributes = useMemo(
+    () => environmentEdgeAttributes(blueprints),
+    [blueprints],
+  )
 
   const sortedLinkDefinitions = useMemo(
     () => [...linkDefinitions].sort((a, b) => a.name.localeCompare(b.name)),
@@ -281,6 +326,7 @@ export function ScoringPolicyForm({
             analysisPassScore,
             analysisWarnScore,
             attributeMapRows,
+            attributeMapType,
             category,
             deploymentScores,
             missingScore,
@@ -314,13 +360,31 @@ export function ScoringPolicyForm({
       })
       return
     }
+    if (category === 'edge_attribute') {
+      const map =
+        attributeMapType === 'presence' ? null : rowsToMap(attributeMapRows)
+      onSave({
+        ...base,
+        attribute_name: attributeName,
+        category: 'edge_attribute',
+        environment_slug: environmentSlug || null,
+        missing_score: Number(missingScore),
+        // A map mode hides the present score and does not validate it.
+        present_score: isScoreInRange(presentScore)
+          ? Number(presentScore)
+          : 100,
+        range_score_map: attributeMapType === 'range' ? map : null,
+        value_score_map: attributeMapType === 'value' ? map : null,
+      })
+      return
+    }
     if (category === 'presence') {
       onSave({
         ...base,
         attribute_name: attributeName.trim(),
         category: 'presence',
-        missing_score: parseInt(missingScore, 10),
-        present_score: parseInt(presentScore, 10),
+        missing_score: Number(missingScore),
+        present_score: Number(presentScore),
       })
       return
     }
@@ -329,8 +393,8 @@ export function ScoringPolicyForm({
         ...base,
         category: 'link_presence',
         link_slug: linkSlug.trim(),
-        missing_score: parseInt(missingScore, 10),
-        present_score: parseInt(presentScore, 10),
+        missing_score: Number(missingScore),
+        present_score: Number(presentScore),
       })
       return
     }
@@ -340,9 +404,9 @@ export function ScoringPolicyForm({
         category: 'analysis_result',
         result_slug: resultSlug.trim(),
         status_score_map: {
-          fail: parseInt(analysisFailScore, 10),
-          pass: parseInt(analysisPassScore, 10),
-          warn: parseInt(analysisWarnScore, 10),
+          fail: Number(analysisFailScore),
+          pass: Number(analysisPassScore),
+          warn: Number(analysisWarnScore),
         },
       })
       return
@@ -365,8 +429,8 @@ export function ScoringPolicyForm({
         ...base,
         category: 'condition',
         condition,
-        false_score: parseInt(falseScore, 10),
-        true_score: parseInt(trueScore, 10),
+        false_score: Number(falseScore),
+        true_score: Number(trueScore),
       })
       return
     }
@@ -429,6 +493,7 @@ export function ScoringPolicyForm({
                   'age',
                   'analysis_result',
                   'deployment_status',
+                  'edge_attribute',
                   'condition',
                 ] as ScoringPolicyCategory[]
               ).map((c) => (
@@ -440,7 +505,15 @@ export function ScoringPolicyForm({
                   }`}
                   disabled={isEditing || isLoading}
                   key={c}
-                  onClick={() => setCategory(c)}
+                  onClick={() => {
+                    setCategory(c)
+                    // Only edge_attribute has a presence mapping.
+                    if (
+                      c !== 'edge_attribute' &&
+                      attributeMapType === 'presence'
+                    )
+                      setAttributeMapType('value')
+                  }}
                   type="button"
                 >
                   {CATEGORY_LABELS[c]}
@@ -594,6 +667,18 @@ export function ScoringPolicyForm({
                 </p>
                 {fieldError('environment_slug')}
               </div>
+            ) : category === 'edge_attribute' ? (
+              <EdgeAttributeSubject
+                attributeError={fieldError('attribute_name')}
+                attributeName={attributeName}
+                attributes={edgeAttributes}
+                disabled={isLoading}
+                environments={environments}
+                environmentSlug={environmentSlug}
+                hasAttributeError={!!errors.attribute_name}
+                onAttributeName={setAttributeName}
+                onEnvironmentSlug={setEnvironmentSlug}
+              />
             ) : category === 'analysis_result' ? (
               <div>
                 <Label
@@ -698,7 +783,7 @@ export function ScoringPolicyForm({
         </Card>
 
         {/* Score mapping — category-specific */}
-        {category === 'attribute' && (
+        {(category === 'attribute' || category === 'edge_attribute') && (
           <Card>
             <CardHeader>
               <CardTitle>Score Mapping</CardTitle>
@@ -709,7 +794,10 @@ export function ScoringPolicyForm({
                   Mapping type
                 </Label>
                 <div className="flex gap-3">
-                  {(['value', 'range'] as const).map((t) => (
+                  {(category === 'edge_attribute'
+                    ? (['presence', 'value', 'range'] as const)
+                    : (['value', 'range'] as const)
+                  ).map((t) => (
                     <button
                       className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
                         attributeMapType === t
@@ -721,35 +809,35 @@ export function ScoringPolicyForm({
                       onClick={() => handleAttributeMapTypeChange(t)}
                       type="button"
                     >
-                      {t === 'value' ? 'Value map' : 'Range map'}
+                      {MAP_TYPE_LABELS[t]}
                     </button>
                   ))}
                 </div>
                 <p className="text-tertiary mt-1.5 text-xs">
-                  {attributeMapType === 'value'
-                    ? 'Maps exact attribute values (strings) to scores'
-                    : 'Maps numeric ranges like "0..70" to scores'}
+                  {MAP_TYPE_HELP[attributeMapType]}
                 </p>
               </div>
 
-              <MapEditor
-                addLabel="Add entry"
-                disabled={isLoading}
-                error={errors.map}
-                keyHeader={
-                  attributeMapType === 'value'
-                    ? 'Value (string)'
-                    : 'Range (lo..hi)'
-                }
-                keyPlaceholder={
-                  attributeMapType === 'value'
-                    ? 'e.g., passing'
-                    : 'e.g., 80..100'
-                }
-                onChange={setAttributeMapRows}
-                rows={attributeMapRows}
-                scoreHeader="Score (0–100)"
-              />
+              {attributeMapType !== 'presence' && (
+                <MapEditor
+                  addLabel="Add entry"
+                  disabled={isLoading}
+                  error={errors.map}
+                  keyHeader={
+                    attributeMapType === 'value'
+                      ? 'Value (string)'
+                      : 'Range (lo..hi)'
+                  }
+                  keyPlaceholder={
+                    attributeMapType === 'value'
+                      ? 'e.g., passing'
+                      : 'e.g., 80..100'
+                  }
+                  onChange={setAttributeMapRows}
+                  rows={attributeMapRows}
+                  scoreHeader="Score (0–100)"
+                />
+              )}
             </CardContent>
           </Card>
         )}
@@ -984,37 +1072,42 @@ export function ScoringPolicyForm({
           </>
         )}
 
-        {(category === 'presence' || category === 'link_presence') && (
+        {(category === 'presence' ||
+          category === 'link_presence' ||
+          category === 'edge_attribute') && (
           <Card>
             <CardHeader>
               <CardTitle>Scores</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <Label
-                    className="text-secondary mb-1.5 block text-sm"
-                    htmlFor="sp-present-score"
-                  >
-                    Present score (0–100)
-                  </Label>
-                  <Input
-                    className={errors.present_score ? 'border-danger' : ''}
-                    disabled={isLoading}
-                    id="sp-present-score"
-                    max={100}
-                    min={0}
-                    onChange={(e) => setPresentScore(e.target.value)}
-                    type="number"
-                    value={presentScore}
-                  />
-                  <p className="text-tertiary mt-1 text-xs">
-                    {category === 'link_presence'
-                      ? 'Score when the project has this link type'
-                      : 'Score when the attribute has a non-empty value'}
-                  </p>
-                  {fieldError('present_score')}
-                </div>
+                {(category !== 'edge_attribute' ||
+                  attributeMapType === 'presence') && (
+                  <div>
+                    <Label
+                      className="text-secondary mb-1.5 block text-sm"
+                      htmlFor="sp-present-score"
+                    >
+                      Present score (0–100)
+                    </Label>
+                    <Input
+                      className={errors.present_score ? 'border-danger' : ''}
+                      disabled={isLoading}
+                      id="sp-present-score"
+                      max={100}
+                      min={0}
+                      onChange={(e) => setPresentScore(e.target.value)}
+                      type="number"
+                      value={presentScore}
+                    />
+                    <p className="text-tertiary mt-1 text-xs">
+                      {category === 'link_presence'
+                        ? 'Score when the project has this link type'
+                        : 'Score when the attribute has a non-empty value'}
+                    </p>
+                    {fieldError('present_score')}
+                  </div>
+                )}
                 <div>
                   <Label
                     className="text-secondary mb-1.5 block text-sm"
@@ -1035,7 +1128,9 @@ export function ScoringPolicyForm({
                   <p className="text-tertiary mt-1 text-xs">
                     {category === 'link_presence'
                       ? 'Score when the project does not have this link type'
-                      : 'Score when the attribute is null, empty, or whitespace'}
+                      : category === 'edge_attribute'
+                        ? 'Score when the value is unset, or the project is not in the environment'
+                        : 'Score when the attribute is null, empty, or whitespace'}
                   </p>
                   {fieldError('missing_score')}
                 </div>
@@ -1096,6 +1191,145 @@ export function ScoringPolicyForm({
       </form>
     </div>
   )
+}
+
+function EdgeAttributeSubject({
+  attributeError,
+  attributeName,
+  attributes,
+  disabled,
+  environments,
+  environmentSlug,
+  hasAttributeError,
+  onAttributeName,
+  onEnvironmentSlug,
+}: {
+  attributeError: React.ReactNode
+  attributeName: string
+  attributes: EdgeAttribute[]
+  disabled: boolean
+  environments: { name: string; slug: string }[]
+  environmentSlug: string
+  hasAttributeError: boolean
+  onAttributeName: (value: string) => void
+  onEnvironmentSlug: (value: string) => void
+}) {
+  // Keep a saved attribute selectable when its blueprint is gone.
+  const known = attributes.some((a) => a.key === attributeName)
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div>
+        <Label
+          className="text-secondary mb-1.5 block text-sm"
+          htmlFor="sp-edge-attribute"
+        >
+          Attribute <RequiredAsterisk />
+        </Label>
+        <Select
+          disabled={disabled}
+          onValueChange={onAttributeName}
+          value={attributeName}
+        >
+          <SelectTrigger
+            className={hasAttributeError ? 'border-danger' : ''}
+            id="sp-edge-attribute"
+          >
+            <SelectValue placeholder="Pick an attribute" />
+          </SelectTrigger>
+          <SelectContent>
+            {attributeName && !known && (
+              <SelectItem value={attributeName}>{attributeName}</SelectItem>
+            )}
+            {attributes.length === 0 && !attributeName ? (
+              <div className="text-tertiary px-2 py-1.5 text-xs">
+                No Project → Environment relationship blueprints
+              </div>
+            ) : (
+              attributes.map((a) => (
+                <SelectItem key={`${a.blueprint}:${a.key}`} value={a.key}>
+                  {a.title}{' '}
+                  <span className="text-tertiary">({a.blueprint})</span>
+                </SelectItem>
+              ))
+            )}
+          </SelectContent>
+        </Select>
+        <p className="text-tertiary mt-1 text-xs">
+          An attribute of a Project → Environment (DEPLOYED_IN) relationship
+          blueprint
+        </p>
+        {attributeError}
+      </div>
+      <div>
+        <Label
+          className="text-secondary mb-1.5 block text-sm"
+          htmlFor="sp-edge-environment"
+        >
+          Environment
+        </Label>
+        <Select
+          disabled={disabled}
+          onValueChange={(v) =>
+            onEnvironmentSlug(v === ALL_ENVIRONMENTS ? '' : v)
+          }
+          value={environmentSlug || ALL_ENVIRONMENTS}
+        >
+          <SelectTrigger id="sp-edge-environment">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_ENVIRONMENTS}>All environments</SelectItem>
+            {environments.map((env) => (
+              <SelectItem key={env.slug} value={env.slug}>
+                {env.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-tertiary mt-1 text-xs">
+          With all environments, the lowest score counts
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// The attributes of the enabled Project -[DEPLOYED_IN]-> Environment
+// relationship blueprints: the edge attributes that edge_attribute
+// policies score.
+function environmentEdgeAttributes(blueprints: Blueprint[]): EdgeAttribute[] {
+  return blueprints
+    .filter(
+      (bp) =>
+        bp.kind === 'relationship' &&
+        bp.source === 'Project' &&
+        bp.target === 'Environment' &&
+        bp.edge === 'DEPLOYED_IN',
+    )
+    .flatMap((bp) => {
+      // As BlueprintManagement does: the schema can arrive parsed.
+      const schema = (
+        typeof bp.json_schema === 'string'
+          ? JSON.parse(bp.json_schema)
+          : bp.json_schema
+      ) as { properties?: Record<string, { title?: string }> }
+      return Object.entries(schema.properties ?? {}).map(([key, prop]) => ({
+        blueprint: bp.name,
+        key,
+        title: prop.title || key,
+      }))
+    })
+}
+
+function initialMapType(policy: null | ScoringPolicy): AttributeMapType {
+  if (policy?.category === 'attribute') {
+    return policy.range_score_map != null ? 'range' : 'value'
+  }
+  if (policy?.category === 'edge_attribute') {
+    if (policy.range_score_map != null) return 'range'
+    return policy.value_score_map != null ? 'value' : 'presence'
+  }
+  return 'value'
 }
 
 function MapEditor({
@@ -1196,8 +1430,8 @@ function rowsToMap(rows: MapRow[]): null | Record<string, number> {
   const out: Record<string, number> = {}
   for (const row of rows) {
     const trimmed = row.key.trim()
-    const val = parseInt(row.score, 10)
-    if (trimmed && !isNaN(val)) {
+    const val = Number(row.score)
+    if (trimmed && row.score.trim() !== '' && !isNaN(val)) {
       out[trimmed] = val
     }
   }
@@ -1234,9 +1468,10 @@ function isAgeThreshold(value: string): boolean {
   return AGE_THRESHOLD_RE.test(value.trim())
 }
 
+// Check the value that handleSave stores (Number), so "1e2" is 100, not 1.
 function isScoreInRange(value: string): boolean {
-  const n = parseInt(value, 10)
-  return !isNaN(n) && n >= 0 && n <= 100
+  const n = Number(value)
+  return value.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= 100
 }
 
 function validateAgeMap(rows: MapRow[]): null | string {
@@ -1266,6 +1501,7 @@ function validateCategoryFields(args: {
   analysisPassScore: string
   analysisWarnScore: string
   attributeMapRows: MapRow[]
+  attributeMapType: AttributeMapType
   category: ScoringPolicyCategory
   deploymentScores: Record<string, string>
   missingScore: string
@@ -1294,6 +1530,15 @@ function validateCategoryFields(args: {
   if (args.category === 'attribute') {
     const err = validateAttributeMap(args.attributeMapRows)
     return err ? { map: err } : {}
+  }
+  if (args.category === 'edge_attribute') {
+    const errors = validatePresenceScores(args.presentScore, args.missingScore)
+    if (args.attributeMapType === 'presence') return errors
+    // A map mode hides the present score input, so its error must not
+    // block the save.
+    delete errors.present_score
+    const err = validateAttributeMap(args.attributeMapRows)
+    return err ? { ...errors, map: err } : errors
   }
   if (args.category === 'analysis_result') {
     const errors: Record<string, string> = {}

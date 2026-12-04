@@ -32,6 +32,7 @@ PolicyType = (
     | scoring_common.AgePolicy
     | scoring_common.AnalysisResultPolicy
     | scoring_common.DeploymentStatusPolicy
+    | scoring_common.EdgeAttributePolicy
     | scoring_common.ConditionPolicy
 )
 

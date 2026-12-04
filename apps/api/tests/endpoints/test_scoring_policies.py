@@ -149,6 +149,55 @@ class ScoringPolicyEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(data['environment_slug'], 'production')
         self.assertEqual(data['status_score_map']['failed'], 0)
 
+    def test_create_edge_attribute_policy(self) -> None:
+        props = {
+            'id': 'e1id',
+            'name': 'Production URL',
+            'slug': 'production-url',
+            'category': 'edge_attribute',
+            'attribute_name': 'url',
+            'environment_slug': 'production',
+            'weight': 20,
+            'enabled': True,
+            'priority': 0,
+            'description': None,
+            'present_score': 100,
+            'missing_score': 0,
+        }
+        self.mock_db.execute = mock.AsyncMock(
+            side_effect=[
+                [{'sp': props}],
+                [{'sp': props, 'targets': []}],
+                [],
+            ]
+        )
+        with mock.patch(
+            'imbi.api.endpoints.scoring_policies.score_queue.'
+            'affected_projects',
+            mock.AsyncMock(return_value=['p1']),
+        ):
+            response = self.client.post(
+                '/scoring/policies/',
+                json={
+                    'name': 'Production URL',
+                    'slug': 'production-url',
+                    'category': 'edge_attribute',
+                    'attribute_name': 'url',
+                    'environment_slug': 'production',
+                    'weight': 20,
+                    'missing_score': 0,
+                },
+            )
+        self.assertEqual(response.status_code, 201, response.text)
+        stored = self.mock_db.execute.await_args_list[0].args[1]
+        self.assertEqual(stored['category'], 'edge_attribute')
+        self.assertEqual(stored['attribute_name'], 'url')
+        self.assertEqual(stored['environment_slug'], 'production')
+        self.assertEqual(stored['missing_score'], 0)
+        data = response.json()
+        self.assertEqual(data['category'], 'edge_attribute')
+        self.assertEqual(data['environment_slug'], 'production')
+
     def test_create_condition_policy(self) -> None:
         condition = {
             'relationship': {

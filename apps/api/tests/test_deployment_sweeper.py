@@ -56,7 +56,14 @@ class SweeperTestCase(unittest.IsolatedAsyncioTestCase):
             return_value=deployments.UpsertResult('dep-1', 'updated')
         )
         self.attach = mock.AsyncMock(return_value=True)
+        self.enqueue = mock.AsyncMock(return_value=True)
+        self.valkey = mock.Mock()
         for target, replacement in (
+            ('imbi.api.scoring.queue.enqueue_recompute', self.enqueue),
+            (
+                'imbi.common.valkey.get_client',
+                mock.Mock(return_value=self.valkey),
+            ),
             ('imbi.common.deployments.stuck_deployments', self.stuck),
             ('imbi.common.deployments.attach_release', self.attach),
             ('imbi.common.deployments.upsert_deployment', self.upsert),
@@ -307,6 +314,30 @@ class SweeperTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, summary.attached)
         self.append.assert_not_awaited()
         self.assertEqual('success', self.upsert.await_args.kwargs['status'])
+
+    async def test_recorded_outcome_enqueues_a_rescore(self) -> None:
+        """Both write paths enqueue a recompute for the project.
+
+        The direct upsert can create the DEPLOYED_IN edge, which an
+        all-environments edge_attribute policy scores.
+        """
+        self.stuck.return_value = [_stuck(release_id=None)]
+        await self._sweep()
+        self.upsert.assert_awaited_once()
+        self.enqueue.assert_awaited_once_with(
+            self.valkey, 'p1', 'deployment_status_change'
+        )
+        self.enqueue.reset_mock()
+        self.stuck.return_value = [_stuck()]
+        await self._sweep()
+        self.enqueue.assert_awaited_once_with(
+            self.valkey, 'p1', 'deployment_status_change'
+        )
+
+    async def test_failed_release_write_does_not_enqueue(self) -> None:
+        self.append.return_value = 'release not found'
+        await self._sweep()
+        self.enqueue.assert_not_awaited()
 
     async def test_project_without_a_deployment_plugin_is_skipped(
         self,

@@ -157,6 +157,28 @@ class ComputeScoreTests(unittest.IsolatedAsyncioTestCase):
         load_mock.assert_awaited_once()
         self.assertEqual(0.0, score)
 
+    async def test_edge_attribute_policy_triggers_edge_load(self) -> None:
+        project = _project()
+        graph = mock.AsyncMock()
+        graph.match.side_effect = [[project], [project]]
+        policy = scoring_models.EdgeAttributePolicy(
+            name='url',
+            slug='url',
+            attribute_name='url',
+            weight=50,
+        )
+        with mock.patch(
+            'imbi.common.scoring.engine.policies.applicable_policies',
+            new=mock.AsyncMock(return_value=([policy], models.Project)),
+        ):
+            with mock.patch(
+                'imbi.common.scoring.engine._load_environment_edges',
+                new=mock.AsyncMock(return_value={'production': {}}),
+            ) as load_mock:
+                score, _ = await engine.compute_score(graph, 'proj-id')
+        load_mock.assert_awaited_once()
+        self.assertEqual(0.0, score)
+
     async def test_extended_model_used_for_attribute_lookup(self) -> None:
         """Reload project with extended model so blueprint attrs are set."""
 
@@ -176,11 +198,9 @@ class ComputeScoreTests(unittest.IsolatedAsyncioTestCase):
             captured: list[object] = []
             orig = engine.attribute.compute_base_score
 
-            def _capture(
-                proj, pols, results=None, deployments=None, neighbours=None
-            ):
+            def _capture(proj, pols, *args):
                 captured.append(proj)
-                return orig(proj, pols, results, deployments, neighbours)
+                return orig(proj, pols, *args)
 
             with mock.patch(
                 'imbi.common.scoring.engine.attribute.compute_base_score',
@@ -246,3 +266,16 @@ class LoadDependencyNeighboursTests(unittest.IsolatedAsyncioTestCase):
         graph.execute.return_value = [{'n': None}]
         result = await engine._load_dependency_neighbours(graph, 'proj-id')
         self.assertEqual([], result)
+
+
+class LoadEnvironmentEdgesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_returns_edge_properties_by_slug(self) -> None:
+        graph = mock.AsyncMock()
+        graph.execute.return_value = [
+            {'slug': '"production"', 'props': '{"url": "https://x"}'},
+            {'slug': '"staging"', 'props': None},
+        ]
+        result = await engine._load_environment_edges(graph, 'proj-id')
+        self.assertEqual(
+            {'production': {'url': 'https://x'}, 'staging': {}}, result
+        )

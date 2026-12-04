@@ -34,7 +34,9 @@ import typing
 
 import fastapi
 
+from imbi.api.scoring import queue as score_queue
 from imbi.common import deployments, graph
+from imbi.common import valkey as common_valkey
 from imbi.common.plugins import errors as plugin_errors
 
 LOGGER = logging.getLogger(__name__)
@@ -164,29 +166,41 @@ async def _record(
             timestamp=timestamp,
             source=_SOURCE,
         )
-        return
-    from imbi.api.endpoints.releases import append_deployment_event
+    else:
+        from imbi.api.endpoints.releases import append_deployment_event
 
-    result = await append_deployment_event(
-        db,
-        org_slug=item.org_slug,
-        project_id=item.project_id,
-        release_id=release_id,
-        env_slug=item.env_slug,
-        status=status,
-        note=note,
-        external_run_id=item.external_run_id,
-        external_run_url=run_url,
-        timestamp=timestamp,
-        source=_SOURCE,
-    )
-    if isinstance(result, str):
-        LOGGER.warning(
-            'sweeper could not record deployment %s for project %s: %s',
-            item.id,
-            item.project_id,
-            result,
+        result = await append_deployment_event(
+            db,
+            org_slug=item.org_slug,
+            project_id=item.project_id,
+            release_id=release_id,
+            env_slug=item.env_slug,
+            status=status,
+            note=note,
+            external_run_id=item.external_run_id,
+            external_run_url=run_url,
+            timestamp=timestamp,
+            source=_SOURCE,
         )
+        if isinstance(result, str):
+            LOGGER.warning(
+                'sweeper could not record deployment %s for project %s: %s',
+                item.id,
+                item.project_id,
+                result,
+            )
+            return
+    # The write can change the project's deployment status, or create
+    # its DEPLOYED_IN edge, so a scoring policy can change.  The
+    # deployment endpoints enqueue after their writes for the same
+    # reason.
+    try:
+        client = common_valkey.get_client()
+    except RuntimeError:
+        client = None
+    await score_queue.enqueue_recompute(
+        client, item.project_id, 'deployment_status_change'
+    )
 
 
 def _close_out_at(

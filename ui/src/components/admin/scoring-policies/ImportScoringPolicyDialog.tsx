@@ -19,6 +19,7 @@ import type {
   Condition,
   ConditionScoringPolicyCreate,
   DeploymentStatusScoringPolicyCreate,
+  EdgeAttributeScoringPolicyCreate,
   LinkPresenceScoringPolicyCreate,
   PresenceScoringPolicyCreate,
   ScoringPolicyCategory,
@@ -64,6 +65,7 @@ const VALID_CATEGORIES: ScoringPolicyCategory[] = [
   'age',
   'analysis_result',
   'deployment_status',
+  'edge_attribute',
   'condition',
 ]
 
@@ -73,6 +75,7 @@ const CATEGORY_LABELS: Record<ScoringPolicyCategory, string> = {
   attribute: 'Attribute',
   condition: 'Condition',
   deployment_status: 'Deployment Status',
+  edge_attribute: 'Environment Attribute',
   link_presence: 'Link Presence',
   presence: 'Presence',
 }
@@ -813,6 +816,49 @@ function validateDeploymentStatusPolicy(
   }
 }
 
+// fallow-ignore-next-line complexity
+function validateEdgeAttributePolicy(
+  obj: Record<string, unknown>,
+  base: PolicyBase,
+): PolicyResult<EdgeAttributeScoringPolicyCreate> {
+  const attrCheck = requireString(obj, 'attribute_name')
+  if (!attrCheck.ok) return { error: attrCheck.error, valid: false }
+  // No map is valid: the policy then scores presence.
+  const valueMap = readScoreMap(obj.value_score_map, 'value_score_map')
+  if (!valueMap.ok) return { error: valueMap.error, valid: false }
+  const rangeMap = readScoreMap(obj.range_score_map, 'range_score_map')
+  if (!rangeMap.ok) return { error: rangeMap.error, valid: false }
+  // The API rejects a policy with both maps.
+  if (valueMap.value && rangeMap.value) {
+    return {
+      error: 'Use "value_score_map" or "range_score_map", not both.',
+      valid: false,
+    }
+  }
+  const scores = readScorePair(obj)
+  if (!scores.ok) return { error: scores.error, valid: false }
+  const env = obj.environment_slug
+  if (env != null && (typeof env !== 'string' || !env.trim())) {
+    return {
+      error: '"environment_slug" must be a non-empty string.',
+      valid: false,
+    }
+  }
+  return {
+    policy: {
+      ...base,
+      attribute_name: attrCheck.value,
+      category: 'edge_attribute',
+      environment_slug: typeof env === 'string' ? env.trim() : null,
+      missing_score: scores.missing,
+      present_score: scores.present,
+      range_score_map: rangeMap.value,
+      value_score_map: valueMap.value,
+    },
+    valid: true,
+  }
+}
+
 function validateLinkPresencePolicy(
   obj: Record<string, unknown>,
   base: PolicyBase,
@@ -845,6 +891,7 @@ const CATEGORY_VALIDATORS: Record<
   attribute: validateAttributePolicy,
   condition: validateConditionPolicy,
   deployment_status: validateDeploymentStatusPolicy,
+  edge_attribute: validateEdgeAttributePolicy,
   link_presence: validateLinkPresencePolicy,
   presence: validatePresencePolicy,
 }

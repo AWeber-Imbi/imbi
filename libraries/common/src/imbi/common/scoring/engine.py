@@ -10,6 +10,7 @@ from imbi.common.scoring.models import (
     AnalysisResultPolicy,
     ConditionPolicy,
     DeploymentStatusPolicy,
+    EdgeAttributePolicy,
     ScoreBreakdown,
 )
 
@@ -60,12 +61,16 @@ async def _compute(
     neighbours: list[dict[str, typing.Any]] = []
     if any(isinstance(p, ConditionPolicy) for p in applicable):
         neighbours = await _load_dependency_neighbours(database, project.id)
+    environment_edges: dict[str, dict[str, typing.Any]] = {}
+    if any(isinstance(p, EdgeAttributePolicy) for p in applicable):
+        environment_edges = await _load_environment_edges(database, project.id)
     base_score, contributions = attribute.compute_base_score(
         extended_project,
         applicable,
         analysis_results,
         deployment_statuses,
         neighbours,
+        environment_edges,
     )
     floored = max(0.0, base_score)
     breakdown = ScoreBreakdown(
@@ -157,3 +162,33 @@ async def _load_dependency_neighbours(
         if isinstance(props, dict):
             neighbours.append(props)
     return neighbours
+
+
+_ENVIRONMENT_EDGES_QUERY: typing.LiteralString = (
+    'MATCH (p:Project {{id: {project_id}}})'
+    '-[r:DEPLOYED_IN]->(e:Environment)'
+    ' RETURN e.slug AS slug, properties(r) AS props'
+)
+
+
+async def _load_environment_edges(
+    database: graph.Graph,
+    project_id: str,
+) -> dict[str, dict[str, typing.Any]]:
+    """Fetch ``{environment_slug: edge_properties}`` for *project_id*.
+
+    One entry for each ``DEPLOYED_IN`` edge of the project. The edge
+    properties hold the attributes that relationship blueprints define.
+    """
+    rows = await database.execute(
+        _ENVIRONMENT_EDGES_QUERY,
+        {'project_id': project_id},
+        columns=['slug', 'props'],
+    )
+    edges: dict[str, dict[str, typing.Any]] = {}
+    for row in rows:
+        slug = graph.parse_agtype(row['slug'])
+        props = graph.parse_agtype(row['props'])
+        if isinstance(slug, str):
+            edges[slug] = props if isinstance(props, dict) else {}
+    return edges

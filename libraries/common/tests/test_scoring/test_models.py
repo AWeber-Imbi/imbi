@@ -771,3 +771,45 @@ class DeploymentStatusPolicyTests(unittest.TestCase):
     def test_invalid_score_rejected(self) -> None:
         with self.assertRaises(pydantic.ValidationError):
             self._policy(status_score_map={'success': 101, 'failed': 0})
+
+
+class EdgeAttributePolicyTests(unittest.TestCase):
+    def _validate(self, **overrides: object) -> object:
+        data: dict[str, object] = {
+            'category': 'edge_attribute',
+            'name': 'URL set',
+            'slug': 'url-set',
+            'attribute_name': 'url',
+            'weight': 10,
+        }
+        data.update(overrides)
+        return pydantic.TypeAdapter(models.ScoringPolicy).validate_python(data)
+
+    def test_discriminator_selects_edge_attribute(self) -> None:
+        policy = self._validate()
+        self.assertIsInstance(policy, models.EdgeAttributePolicy)
+
+    def test_no_map_is_valid(self) -> None:
+        policy = self._validate()
+        assert isinstance(policy, models.EdgeAttributePolicy)
+        self.assertEqual(100.0, policy.evaluate('https://x'))
+        self.assertEqual(0.0, policy.evaluate('  '))
+
+    def test_both_maps_rejected(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            self._validate(
+                value_score_map={'a': 1}, range_score_map={'0..1': 1}
+            )
+
+    def test_overlapping_ranges_rejected(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            self._validate(range_score_map={'0..10': 1, '5..20': 2})
+
+    def test_value_map_accepts_json_string(self) -> None:
+        policy = self._validate(value_score_map='{"passing": 100}')
+        assert isinstance(policy, models.EdgeAttributePolicy)
+        self.assertEqual(100.0, policy.evaluate('passing'))
+
+    def test_attribute_policy_still_needs_a_map(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            self._validate(category='attribute')

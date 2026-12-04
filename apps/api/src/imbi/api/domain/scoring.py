@@ -70,6 +70,7 @@ class PolicyCreate(pydantic.BaseModel):
         'analysis_result',
         'deployment_status',
         'condition',
+        'edge_attribute',
     ] = 'attribute'
     weight: int = pydantic.Field(ge=0, le=100)
     enabled: bool = True

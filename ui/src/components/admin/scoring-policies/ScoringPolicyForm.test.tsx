@@ -6,6 +6,18 @@ import { ScoringPolicyForm } from './ScoringPolicyForm'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
+  listBlueprints: vi.fn().mockResolvedValue([
+    {
+      edge: 'DEPLOYED_IN',
+      json_schema: JSON.stringify({
+        properties: { url: { title: 'URL', type: 'string' } },
+      }),
+      kind: 'relationship',
+      name: 'Environment URLs',
+      source: 'Project',
+      target: 'Environment',
+    },
+  ]),
   listEnvironments: vi
     .fn()
     .mockResolvedValue([{ name: 'Production', slug: 'production' }]),
@@ -115,6 +127,135 @@ describe('ScoringPolicyForm deployment_status', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
     expect(screen.getByText('Enter at least one score')).toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('ScoringPolicyForm edge_attribute', () => {
+  it('saves an unset-URL policy for all environments', async () => {
+    const onSave = vi.fn()
+    render(
+      <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Environment Attribute' }),
+    )
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: 'Env URL' },
+    })
+    fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+    fireEvent.change(screen.getByLabelText(/Missing score/), {
+      target: { value: '10' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attribute_name: 'url',
+          category: 'edge_attribute',
+          environment_slug: null,
+          missing_score: 10,
+          present_score: 100,
+          range_score_map: null,
+          value_score_map: null,
+        }),
+      ),
+    )
+  })
+
+  it('saves a present score in exponent form as its value', async () => {
+    const onSave = vi.fn()
+    render(
+      <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Environment Attribute' }),
+    )
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: 'Env URL' },
+    })
+    fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+    fireEvent.change(screen.getByLabelText(/Present score/), {
+      target: { value: '1e2' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ present_score: 100 }),
+      ),
+    )
+  })
+
+  it.each([
+    ['mapping change', false],
+    ['category change', true],
+  ])(
+    'ignores a hidden invalid present score after a %s',
+    async (_, viaCategory) => {
+      const onSave = vi.fn()
+      render(
+        <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+      )
+      if (viaCategory) {
+        fireEvent.click(screen.getByRole('button', { name: 'Presence' }))
+        fireEvent.change(screen.getByLabelText(/Present score/), {
+          target: { value: '' },
+        })
+      }
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Environment Attribute' }),
+      )
+      fireEvent.change(screen.getByLabelText(/^Name/), {
+        target: { value: 'Env URL' },
+      })
+      fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
+      fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
+      if (!viaCategory) {
+        fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+        fireEvent.change(screen.getByLabelText(/Present score/), {
+          target: { value: '' },
+        })
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Value map' }))
+      expect(screen.queryByLabelText(/Present score/)).not.toBeInTheDocument()
+      fireEvent.change(screen.getByPlaceholderText('e.g., passing'), {
+        target: { value: 'https://x' },
+      })
+      fireEvent.change(screen.getByPlaceholderText('100'), {
+        target: { value: '90' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
+
+      await waitFor(() =>
+        expect(onSave).toHaveBeenCalledWith(
+          expect.objectContaining({
+            present_score: 100,
+            value_score_map: { 'https://x': 90 },
+          }),
+        ),
+      )
+    },
+  )
+
+  it('requires an attribute', () => {
+    const onSave = vi.fn()
+    render(
+      <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Environment Attribute' }),
+    )
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: 'Env URL' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
+    expect(screen.getByText('Attribute name is required')).toBeInTheDocument()
     expect(onSave).not.toHaveBeenCalled()
   })
 })
