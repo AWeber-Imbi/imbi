@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "service": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "all",
+            "api",
+            "assistant",
+            "gateway",
+            "mcp",
+            "scheduler",
+            "slackbot",
+            "ui",
+            "workflows"
+          ]
+        }
+      }
+    }
+  }
+}
