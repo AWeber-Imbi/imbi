@@ -85,9 +85,9 @@ class UpsertResult(typing.NamedTuple):
 # than left alongside the new one -- ``MERGE`` only ever adds.
 #
 # The whole upsert is one statement so concurrent writers cannot
-# interleave a check with an act.  As with the Release upsert this
-# narrows the race rather than closing it -- AGE has no unique
-# constraint -- but the window is a single MERGE wide.
+# interleave a check with an act.  AGE has no unique constraint, so
+# every upsert also takes a lock on the project: 2 MERGEs of one run
+# then run one at a time and converge on one node.
 #
 # AGE has no ``ON CREATE SET`` / ``ON MATCH SET``, so the pre-write
 # state is captured in ``WITH`` and the ``SET`` reads it from there:
@@ -439,7 +439,13 @@ async def upsert_deployment(
             ),
         )
     else:
-        rows = await db.execute(query, params, _UPSERT_COLUMNS)
+        # The same lock as the announced write: AGE has no unique
+        # constraint, so 2 writers that MERGE one run at the same time
+        # each create a node unless they run one at a time (SYN-9).
+        rows = await db.locked(
+            f'deployment-announce:{project_id}',
+            lambda execute: execute(query, params, _UPSERT_COLUMNS),
+        )
     if not rows:
         return None
     node_id = str(graph.parse_agtype(rows[0]['id']))

@@ -293,6 +293,34 @@ class StatusOrderTests(DeploymentNodeTestCase):
         self.assertEqual(['success', 'failed'], self.announcer.statuses)
 
 
+class UpsertLockTests(DeploymentNodeTestCase):
+    async def test_unannounced_upsert_waits_for_the_project_lock(
+        self,
+    ) -> None:
+        # SYN-9: a resync or sweeper write takes the same lock as the
+        # webhook write, so 2 MERGEs of one run cannot both create.
+        held = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(execute: typing.Any) -> None:
+            del execute
+            held.set()
+            await release.wait()
+
+        holder = asyncio.create_task(
+            self.graph.locked(f'deployment-announce:{PROJECT_ID}', hold)
+        )
+        await held.wait()
+        writer = asyncio.create_task(self.upsert(status='success'))
+        await asyncio.sleep(0.5)
+        self.assertFalse(writer.done())
+        release.set()
+        await holder
+        await writer
+        await self.upsert(status='success', announce=True)
+        self.assertEqual(1, len(await self.nodes()))
+
+
 class ReadTests(DeploymentNodeTestCase):
     async def test_node_renders_as_an_event(self) -> None:
         await self.upsert(
