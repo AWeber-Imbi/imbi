@@ -15610,7 +15610,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "deployment_recorded" | "service_account" | "workflow" | "swarm_run";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "deployment_recorded" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
             /** User */
             user?: string | null;
         } & {

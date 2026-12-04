@@ -103,8 +103,12 @@ export const TRIGGERS = {
   service_account: { icon: Play, label: 'Service account' },
   swarm_run: { icon: Boxes, label: 'Swarm run' },
   task: { icon: CornerDownRight, label: 'Delegation' },
+  // The retired closed-ticket trigger; old tickets keep the kind.
+  task_completed: { icon: CircleCheck, label: 'Ticket closed' },
   // The ADR 0028 name of `task`.
   ticket: { icon: CornerDownRight, label: 'Delegation' },
+  // The ADR 0028 name of `task_completed`.
+  ticket_closed: { icon: CircleCheck, label: 'Ticket closed' },
   ticket_commented: { icon: MessageSquare, label: 'Ticket commented' },
   ticket_fields_changed: { icon: PencilLine, label: 'Ticket fields changed' },
   ticket_state_changed: { icon: CircleCheck, label: 'Ticket state changed' },

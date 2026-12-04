@@ -3697,6 +3697,14 @@ class RunForTestCase(unittest.TestCase):
         assert failure is not None
         self.assertEqual(failure['error'], self.QUOTED)
 
+    def test_retired_closed_ticket_runs_hide_task_content(self) -> None:
+        hidden = mock.Mock(is_admin=False, permissions=set())
+        for kind in ('task_completed', 'ticket_closed'):
+            run = {**self.RUN, 'origin_kind': kind}
+            found = workflow_runs._run_for(hidden, run, self.STEPS[1:])
+            self.assertIsNone(found['dedupe_key'], kind)
+            self.assertIsNone(found['steps'][0]['input'], kind)
+
     def test_error_code_needs_a_code_shape(self) -> None:
         self.assertIsNone(workflow_runs._error_code('Secret title failed'))
         self.assertIsNone(workflow_runs._error_code(None))
