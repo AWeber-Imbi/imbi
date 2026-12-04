@@ -1026,7 +1026,6 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         # role validation, CREATE edge, load final orgs (empty)
         self.mock_db.execute.side_effect = [
             [],  # _load_user_memberships (existing)
-            [],  # SET of the user fields
             [{'found': ['org1']}],  # org validation in _reconcile
             [{'found': ['dev']}],  # role validation in _reconcile
             [],  # CREATE edge
@@ -1106,8 +1105,10 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         self.mock_db.merge.assert_not_called()
         query, params = self.mock_db.execute.await_args_list[1].args
-        self.assertIn('u.password_hash = CASE WHEN', query)
-        self.assertTrue(params['is_service_account'])
+        self.assertIn('u.password_hash = null', query)
+        self.assertEqual(
+            params, {'email': 'svc@example.com', 'is_service_account': True}
+        )
 
     def test_reset_mfa_success(self) -> None:
         """Admin reset deletes the user's TOTP secret."""

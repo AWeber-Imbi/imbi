@@ -774,16 +774,13 @@ async def get_user(
     )
 
 
-_PATCH_USER: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})
-SET u.display_name = {display_name},
-    u.is_active = {is_active},
-    u.is_admin = {is_admin},
-    u.is_service_account = {is_service_account},
-    u.email_notifications = {email_notifications},
-    u.password_hash = CASE WHEN {is_service_account} THEN null
-                           ELSE u.password_hash END
-"""
+_PATCHABLE_USER_FIELDS: tuple[typing.LiteralString, ...] = (
+    'display_name',
+    'is_active',
+    'is_admin',
+    'is_service_account',
+    'email_notifications',
+)
 
 
 @users_router.patch('/{email}', response_model=models.UserResponse)
@@ -899,21 +896,26 @@ async def patch_user(
         (o['organization_slug'], o['role']) for o in new_orgs
     } != {(o['organization_slug'], o['role']) for o in existing_orgs}
 
-    # Set only the fields of the patch document. A write of the full
-    # user would put back the password hash and other values read
-    # above, and undo a change made since (SEC-2). A service account
-    # has no password, so its hash is removed.
-    await db.execute(
-        _PATCH_USER,
-        {
-            'email': email,
-            'display_name': updated_user.display_name,
-            'is_active': updated_user.is_active,
-            'is_admin': updated_user.is_admin,
-            'is_service_account': updated_user.is_service_account,
-            'email_notifications': updated_user.email_notifications,
-        },
-    )
+    # Set only the fields that this patch changes. A write of the full
+    # user, or of fields that the patch did not change, would put back
+    # values read above and undo a change made since, for example a
+    # deactivation by another admin (SEC-2). A service account has no
+    # password, so its hash is removed.
+    changes: dict[typing.LiteralString, typing.Any] = {
+        field: getattr(updated_user, field)
+        for field in _PATCHABLE_USER_FIELDS
+        if getattr(updated_user, field) != getattr(existing_user, field)
+    }
+    assignments: list[typing.LiteralString] = [
+        f'u.{field} = {{{field}}}' for field in changes
+    ]
+    if changes.get('is_service_account'):
+        assignments.append('u.password_hash = null')
+    if assignments:
+        await db.execute(
+            'MATCH (u:User {{email: {email}}}) SET ' + ', '.join(assignments),
+            {'email': email, **changes},
+        )
 
     # Reconcile organization memberships if the patch changed them
     if memberships_changed:

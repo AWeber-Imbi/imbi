@@ -596,9 +596,6 @@ class LoginPasswordRehashTestCase(support.SharedAppTestCase):
 
         # db.match returns user
         self.mock_db.match.return_value = [test_user]
-        # db.execute is called for the MFA/TOTP check (no TOTP -> [])
-        # and for the atomic MATCH/CREATE inside issue_token_pair that
-        # both persists token metadata and returns principal_count.
         # db.execute: the rehash, the TOTP fetch (none), the
         # issue_token_pair MATCH/CREATE, its membership check, and the
         # last_login update.

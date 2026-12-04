@@ -23,6 +23,7 @@ from imbi.api.auth import password as password_auth
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import auth as auth_endpoints
 from imbi.api.endpoints import mfa as mfa_endpoints
+from imbi.api.endpoints import service_accounts as sa_endpoints
 from imbi.api.endpoints import users as users_endpoints
 from imbi.common import graph
 from imbi.common import patch as json_patch
@@ -182,7 +183,7 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         self.assertFalse(user['is_active'])
         self.assertEqual(user['password_hash'], 'new-hash')
 
-    async def test_patch_user_does_not_restore_old_password(self) -> None:
+    async def test_patch_user_does_not_undo_other_changes(self) -> None:
         admin = models.User(
             email='admin@example.com',
             display_name='Admin',
@@ -219,12 +220,17 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
                 )
             )
             await entered.wait()
-            await self._set("u.password_hash = 'reset-hash'")
+            # Another admin deactivates the user; a reset sets a new
+            # password.
+            await self._set(
+                "u.password_hash = 'reset-hash', u.is_active = false"
+            )
             release.set()
             await patch
         user = await self._user()
         self.assertEqual(user['display_name'], 'Renamed')
         self.assertEqual(user['password_hash'], 'reset-hash')
+        self.assertFalse(user['is_active'])
 
     async def test_patch_to_service_account_removes_password(self) -> None:
         admin = models.User(
@@ -458,3 +464,70 @@ class MfaVerifyRaceTestCase(_LiveUserTestCase):
             ['e'],
         )
         self.assertFalse(graph.parse_agtype(rows[0]['e']))
+
+
+class ServiceAccountPatchTestCase(unittest.IsolatedAsyncioTestCase):
+    """A PATCH does not undo a deactivation made after its read
+    (SEC-2)."""
+
+    async def asyncSetUp(self) -> None:
+        await graph.initialize()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        self.addAsyncCleanup(self.graph.close)
+        self.slug = f'sa-{uuid.uuid4().hex[:8]}'
+        await self.graph.execute(
+            'CREATE (:ServiceAccount {{id: {slug}, slug: {slug}, '
+            "display_name: 'Bot', is_active: true, created_at: {now}}})",
+            {
+                'slug': self.slug,
+                'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            },
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) DETACH DELETE s',
+            {'slug': self.slug},
+        )
+
+    async def test_patch_does_not_reactivate(self) -> None:
+        match = self.graph.match
+
+        async def match_then_deactivate(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> typing.Any:
+            result = await match(*args, **kwargs)
+            await self.graph.execute(
+                'MATCH (s:ServiceAccount {{slug: {slug}}}) '
+                'SET s.is_active = false',
+                {'slug': self.slug},
+            )
+            return result
+
+        with mock.patch.object(self.graph, 'match', new=match_then_deactivate):
+            await sa_endpoints.patch_service_account(
+                self.slug,
+                [
+                    json_patch.PatchOperation(
+                        op='replace', path='/display_name', value='Renamed'
+                    )
+                ],
+                self.graph,
+                permissions.AuthContext(
+                    user=models.User(
+                        email='admin@example.com',
+                        display_name='Admin',
+                        is_admin=True,
+                        created_at=datetime.datetime.now(datetime.UTC),
+                    ),
+                    auth_method='jwt',
+                ),
+            )
+        rows = await self.graph.execute(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) '
+            'RETURN s.is_active AS a, s.display_name AS d',
+            {'slug': self.slug},
+            ['a', 'd'],
+        )
+        self.assertFalse(graph.parse_agtype(rows[0]['a']))
+        self.assertEqual(graph.parse_agtype(rows[0]['d']), 'Renamed')
