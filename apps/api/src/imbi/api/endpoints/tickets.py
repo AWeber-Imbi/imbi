@@ -2588,7 +2588,10 @@ async def cancel_agent_task(
         fastapi.Depends(permissions.require_permission('ticket:manage')),
     ],
 ) -> dict[str, typing.Any]:
-    """Set the control value of a task to ``cancel``.
+    """Set the control value of a task, and of each of its open agent
+    descendants, to ``cancel``. The descendants run in their own
+    sessions, so they go on when only the task gets the cancel. See
+    :meth:`tickets.TicketStore.cancel_tree`.
 
     Raises:
         403: The caller is not a member of the org.
@@ -2596,7 +2599,9 @@ async def cancel_agent_task(
         409: The task is closed.
 
     """
-    return await _set_control(store, org_id, short_id, 'cancel', auth)
+    task = await _set_control(store, org_id, short_id, 'cancel', auth)
+    await store.cancel_tree(task, _actor(auth))
+    return task
 
 
 @tickets_router.delete('/{short_id}', status_code=204)

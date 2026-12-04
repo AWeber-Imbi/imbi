@@ -5,6 +5,7 @@ engine is not running: a started run stays ``queued``.
 """
 
 import asyncio
+import collections.abc
 import datetime
 import typing
 import unittest
@@ -28,7 +29,7 @@ from imbi.api import (
 )
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
-from imbi.api.workflows import manual
+from imbi.api.workflows import manual, sweeper
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, slack_threads
 from imbi.common import settings as imbi_settings
@@ -1956,6 +1957,297 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert task is not None
         self.assertEqual(task['control'], 'run')
 
+    async def test_reconcile_cancels_the_descendants(self) -> None:
+        """The reconcile cancels the open children of an orphan task,
+        as the cancel of the engine does (#1367)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        # Only the orphans of this test: other tests share the database.
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 2
+        )
+        for short_id in (root, child):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], 'cancel', short_id)
+
+    async def test_reconcile_finds_a_closed_task_with_open_children(
+        self,
+    ) -> None:
+        """A task that closed while its child was open is still an
+        orphan, but the task of a running step is not (#1367)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        await self.tasks.set_outcome(
+            self.org,
+            root,
+            'cancelled_by_human',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+
+        async def orphans() -> set[str]:
+            return {
+                row['short_id']
+                for row in await self.runs.orphan_agent_tasks()
+                if row['organization_id'] == self.org
+            }
+
+        self.assertEqual(await orphans(), set())
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        self.assertEqual(await orphans(), {root})
+        await self.tasks.set_control(
+            self.org, child, 'cancel', tickets.Actor('system', 'x', 'api')
+        )
+        self.assertEqual(await orphans(), set())
+
+    async def test_reconcile_finds_a_task_above_a_running_same_run_step(
+        self,
+    ) -> None:
+        """An open child that is the task of a running step of the same
+        run does not hide its ended parent step task: the reconcile
+        cancels the child (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
+                " node_key, node_type, title, status) VALUES (%s, 'ask2',"
+                " 'ask2', 'agent', 'Ask 2', 'running')",
+                (self.run_id,),
+            )
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin = origin || %s,'
+                ' idempotency_key = %s'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {'workflow_run_id': self.run_id, 'node_key': 'ask2'}
+                    ),
+                    f'{self.run_id}:ask2',
+                    self.org,
+                    child,
+                ),
+            )
+        await self.tasks.set_control(
+            self.org, root, 'cancel', tickets.Actor('system', 'x', 'api')
+        )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(
+            [row['short_id'] for row in store.orphan_agent_tasks.return_value],
+            [root],
+        )
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 1
+        )
+        task = await self.tasks.get(self.org, child)
+        assert task is not None
+        self.assertEqual(task['control'], 'cancel')
+
+    async def test_reconcile_skips_a_reopened_task_after_archive(
+        self,
+    ) -> None:
+        """A step task that a person reopened is not the step's work,
+        also after its log is archived and its ``reopened`` event is
+        gone: the reconcile leaves its open child alone (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.set_outcome(self.org, root, 'done_acted', None, actor)
+        await self.tasks.reopen(
+            self.org,
+            root,
+            'More to do.',
+            tickets.Actor('human', self.admin, 'web'),
+            tickets.HandOff('person', assignee=self.admin),
+        )
+        child = await self._child(root, 'Writer')
+        await self.tasks.set_outcome(self.org, root, 'done_acted', None, actor)
+        found = await self.tasks.get(self.org, root)
+        assert found is not None
+        self.assertTrue(
+            await self.tasks.archive(found['id'], found['last_seq'])
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(store.orphan_agent_tasks.return_value, [])
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 0
+        )
+        task = await self.tasks.get(self.org, child)
+        assert task is not None
+        self.assertEqual(task['control'], 'run')
+
+    async def test_reconcile_skips_a_reopened_descendant(self) -> None:
+        """The reconcile cancels an orphan task and its open children,
+        but not a descendant step task that a person reopened, nor the
+        open work below it (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        mine = await self._child(root, 'Writer')
+        reopened = await self._child(root, 'Ask 2')
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin = origin || %s'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {'workflow_run_id': self.run_id, 'node_key': 'ask2'}
+                    ),
+                    self.org,
+                    reopened,
+                ),
+            )
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.set_outcome(
+            self.org, reopened, 'done_acted', None, actor
+        )
+        await self.tasks.reopen(
+            self.org,
+            reopened,
+            'More to do.',
+            tickets.Actor('human', self.admin, 'web'),
+            tickets.HandOff('person', assignee=self.admin),
+        )
+        theirs = await self._child(reopened, 'Person writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 2
+        )
+        for short_id, control in (
+            (root, 'cancel'),
+            (mine, 'cancel'),
+            (reopened, 'run'),
+            (theirs, 'run'),
+        ):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], control, short_id)
+
+    async def test_reconcile_skips_a_task_reopened_after_the_query(
+        self,
+    ) -> None:
+        """A person reopens an orphan step task after the reconcile read
+        it: the reconcile cancels nothing in its tree (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = now()'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, root),
+            )
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 0
+        )
+        for short_id in (root, child):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], 'run', short_id)
+
+    async def test_orphan_walk_stops_at_a_reopened_ordinary_ticket(
+        self,
+    ) -> None:
+        """An ended step with a reopened ordinary child and an open
+        agent grandchild is not an orphan: the cancel walk stops at the
+        child, so the sweep would find the step again each pass (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = now()'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, child),
+            )
+        await self._child(child, 'Plan')
+        await self.tasks.set_outcome(
+            self.org,
+            root,
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        self.assertEqual(
+            [
+                row
+                for row in await self.runs.orphan_agent_tasks()
+                if row['organization_id'] == self.org
+            ],
+            [],
+        )
+
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,
     ) -> None:
@@ -1985,8 +2277,10 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         made: list[str] = []
         read = self.tasks._uncancelled_tree
 
-        async def read_then_make(task: dict[str, typing.Any]) -> list[str]:
-            found = await read(task)
+        async def read_then_make(
+            task: dict[str, typing.Any], *args: typing.Any
+        ) -> list[str]:
+            found = await read(task, *args)
             if not made:
                 made.append(await self._child(root, 'Late'))
             return found
@@ -2002,6 +2296,27 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         task = await self.tasks.get(self.org, made[0])
         assert task is not None
         self.assertEqual(task['outcome'], 'cancelled_by_human')
+
+    async def test_cancel_cancels_a_reopened_descendant(self) -> None:
+        """The cancel of a step walks the full subtree: a descendant
+        that a person reopened, and its child, get the cancel too. Only
+        the reconcile skips them (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        reopened = await self._child(root, 'Plan')
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = now()'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, reopened),
+            )
+        theirs = await self._child(reopened, 'Person writer')
+        response = await self.client.post(self.step_url + '/cancel')
+        self.assertEqual(response.status_code, 204, response.text)
+        for short_id in (root, reopened, theirs):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], 'cancel', short_id)
 
     async def test_parent_with_a_cancel_makes_no_child(self) -> None:
         response = await self.client.post(self.step_url)
@@ -2022,22 +2337,61 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         root = response.json()['task_id']
         handed = await self._child(root, 'Writer')
         later = await self._child(root, 'Plan')
-        set_control = self.tasks.set_control
-
-        async def refuse(
-            org: str, short_id: str, *args: typing.Any
-        ) -> dict[str, typing.Any]:
-            if short_id == handed:
-                raise tickets.WrongAssigneeKind(short_id)
-            return await set_control(org, short_id, *args)
-
-        with mock.patch.object(self.tasks, 'set_control', side_effect=refuse):
+        with mock.patch.object(
+            self.tasks, 'set_control', side_effect=self._hand_off_first(handed)
+        ):
             cancelled = await self.tasks.cancel_tree(
                 await self.tasks.get(self.org, root),
                 tickets.Actor('human', 'ops@example.com', 'web'),
             )
         self.assertIn(later, cancelled)
         self.assertNotIn(handed, cancelled)
+
+    async def test_reconcile_skips_the_subtree_of_a_late_hand_off(
+        self,
+    ) -> None:
+        """A child that goes to a person after the reconcile walk read
+        the tree: the next walk reads the tree again, so the child's
+        open work is not cancelled (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        handed = await self._child(root, 'Writer')
+        below = await self._child(handed, 'Plan')
+        with mock.patch.object(
+            self.tasks, 'set_control', side_effect=self._hand_off_first(handed)
+        ):
+            cancelled = await self.tasks.cancel_tree(
+                await self.tasks.get(self.org, root),
+                tickets.Actor('system', 'reconcile', 'api'),
+                skip_reopened=True,
+            )
+        self.assertEqual(cancelled, [root])
+        task = await self.tasks.get(self.org, below)
+        assert task is not None
+        self.assertEqual(task['control'], 'run')
+
+    def _hand_off_first(
+        self, handed: str
+    ) -> collections.abc.Callable[
+        ..., collections.abc.Awaitable[dict[str, typing.Any]]
+    ]:
+        """Return a ``set_control`` that first gives ``handed`` to a
+        person, as a person does between the walk's read and write."""
+        set_control = self.tasks.set_control
+
+        async def hand_off_then_set(
+            org: str, short_id: str, *args: typing.Any
+        ) -> dict[str, typing.Any]:
+            if short_id == handed:
+                await self.tasks.hand_off(
+                    org,
+                    short_id,
+                    tickets.HandOff('person', assignee=self.admin),
+                    tickets.Actor('human', self.admin, 'web'),
+                )
+            return await set_control(org, short_id, *args)
+
+        return hand_off_then_set
 
     async def test_summary_keeps_an_empty_text_turn(self) -> None:
         response = await self.client.post(self.step_url)

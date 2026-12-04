@@ -8129,7 +8129,10 @@ export interface paths {
         put?: never;
         /**
          * Cancel Agent Task
-         * @description Set the control value of a task to ``cancel``.
+         * @description Set the control value of a task, and of each of its open agent
+         *     descendants, to ``cancel``. The descendants run in their own
+         *     sessions, so they go on when only the task gets the cancel. See
+         *     :meth:`tickets.TicketStore.cancel_tree`.
          *
          *     Raises:
          *         403: The caller is not a member of the org.

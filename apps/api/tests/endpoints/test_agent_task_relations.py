@@ -326,6 +326,36 @@ class DependencyTests(RelationTestCase):
         ).json()
         self.assertEqual(relations['parent']['short_id'], 'T-2')
 
+    async def test_cancel_cancels_the_children(self) -> None:
+        """The children run in their own sessions: a cancel of only the
+        parent leaves them running (#1367)."""
+        child = await self.delegate(self.tickets['T-2'])
+        response = await self.client.post(self.url('T-2/cancel'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['short_id'], 'T-2')
+        task = await self.store.get(self.org, child['short_id'])
+        assert task is not None
+        self.assertEqual(task['control'], 'cancel')
+
+    async def test_cancel_cancels_a_reopened_child(self) -> None:
+        """An explicit cancel of a parent walks the full subtree: a
+        child that a person reopened back to an agent, and its child,
+        get the cancel too (#1372)."""
+        child = await self.delegate(self.tickets['T-2'])
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = NOW()'
+                ' WHERE id = %s',
+                (uuid.UUID(str(child['id'])),),
+            )
+        grandchild = await self.delegate({**child, 'id': str(child['id'])})
+        response = await self.client.post(self.url('T-2/cancel'))
+        self.assertEqual(response.status_code, 200, response.text)
+        for short_id in (child['short_id'], grandchild['short_id']):
+            task = await self.store.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], 'cancel', short_id)
+
     async def test_delegation_from_closed_parent_is_refused(self) -> None:
         parent = self.tickets['T-2']
         response = await self.client.post(self.url('T-2/cancel'))

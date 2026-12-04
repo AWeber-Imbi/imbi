@@ -161,36 +161,29 @@ async def _sweep_batch(
 async def cancel_orphan_agent_tasks(
     store: run_store.RunStore, tasks: tickets.TicketStore
 ) -> int:
-    """Cancel the open tasks of agent steps that ended. Return how many.
+    """Cancel the open tasks of agent steps that ended, and their open
+    descendants, as the cancel of the engine does. A descendant that a
+    person reopened, and its subtree, is left alone: it is not the
+    step's work. Return how many tickets got the cancel.
 
-    See :meth:`run_store.RunStore.orphan_agent_tasks`. A task that
-    closed or got a cancel since the query is not an error.
+    See :meth:`run_store.RunStore.orphan_agent_tasks` and
+    :meth:`tickets.TicketStore.cancel_tree`.
     """
     actor = tickets.Actor('system', 'imbi-workflows-reconciler', 'api')
     cancelled = 0
     for task in await store.orphan_agent_tasks():
         try:
-            await tasks.set_control(
-                task['organization_id'],
-                task['short_id'],
-                'cancel',
-                actor,
-                task_store.STEP_ENDED,
+            cancelled += len(
+                await tasks.cancel_tree(
+                    task, actor, task_store.STEP_ENDED, skip_reopened=True
+                )
             )
-        except (
-            tickets.TaskNotFound,
-            tickets.TaskClosed,
-            tickets.CancelPending,
-        ):
-            continue
         except Exception:  # noqa: BLE001
             LOGGER.warning(
                 'Failed to cancel agent task %s of an ended step',
                 task['short_id'],
                 exc_info=True,
             )
-            continue
-        cancelled += 1
     if cancelled:
         LOGGER.info('Cancelled %d agent tasks of ended steps', cancelled)
     return cancelled

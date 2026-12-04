@@ -575,7 +575,9 @@ class RunStore:
         )
 
     async def orphan_agent_tasks(self) -> list[store.Row]:
-        """Return the open agent tasks whose agent step has ended.
+        """Return the agent tasks whose agent step has ended, and that
+        have open agent work: the task or a descendant that the task
+        owns is open and has no cancel.
 
         An agent step writes its run id and node key in the origin of
         its task (ADR 0021). A task is an orphan when its run is closed
@@ -583,28 +585,54 @@ class RunStore:
         earlier attempt of the step: an operator retry gives the step a
         new task key, so a task whose cancel failed before the retry is
         still found. The engine cancels the task when the step ends, but
-        only as best effort. A task that
-        waits for a cancel already is left out, and so is a task that a
-        person reopened (ADR 0028): it is no longer the step's work. An
-        open task keeps its events, so its ``reopened`` event is there.
+        only as best effort.
+
+        The walk goes up from each open agent ticket without a cancel,
+        through the tickets of the same run, and stops before a ticket
+        of another run: the boundary of
+        :meth:`tickets.TicketStore.cancel_tree`. Each step task on the
+        walk is a candidate. Thus a task that closed or got a cancel
+        while its children were open is still found, also when a child
+        is the task of a running step of the same run.
+
+        A ticket that a person reopened, or handed off to the other
+        assignee kind, is not the step's work (ADR 0028). It is not a
+        candidate, and the walk does not go above it, also when it is
+        not a step task: the cancel walk of the reconcile stops at it
+        too. Such a ticket has ``period_started_at``: no other write
+        sets it, and archiving does not clear it.
         """
         return await self._all(
-            'SELECT t.organization_id, t.short_id'
-            ' FROM tickets.tickets AS t'
+            'WITH RECURSIVE up (organization_id, id, parent_id, run_id,'
+            ' stop) AS ('
+            ' SELECT organization_id, id, parent_id,'
+            " origin->>'workflow_run_id', period_started_at IS NOT NULL"
+            " FROM tickets.tickets WHERE status <> 'closed'"
+            " AND control <> 'cancel' AND assignee_kind <> 'person'"
+            ' UNION SELECT p.organization_id, p.id, p.parent_id,'
+            " COALESCE(up.run_id, p.origin->>'workflow_run_id'),"
+            ' p.period_started_at IS NOT NULL'
+            ' FROM tickets.tickets AS p JOIN up'
+            ' ON p.organization_id = up.organization_id'
+            ' AND p.id = up.parent_id'
+            ' WHERE NOT up.stop'
+            " AND (up.run_id IS NULL OR p.origin->>'workflow_run_id'"
+            " IS NULL OR p.origin->>'workflow_run_id' = up.run_id))"
+            ' SELECT t.id, t.organization_id, t.short_id, t.origin,'
+            ' t.period_started_at FROM tickets.tickets AS t'
             ' LEFT JOIN workflow_runtime.runs AS r'
             " ON r.id::text = t.origin->>'workflow_run_id'"
             ' AND r.organization_id = t.organization_id'
             ' LEFT JOIN workflow_runtime.step_runs AS s'
             " ON s.run_id = r.id AND s.node_key = t.origin->>'node_key'"
-            " WHERE t.status <> 'closed' AND t.control <> 'cancel'"
+            ' WHERE t.id IN (SELECT id FROM up)'
             " AND t.origin ? 'workflow_run_id'"
             ' AND (r.id IS NULL OR r.status = ANY(%s)'
             " OR s.status IS DISTINCT FROM 'running'"
             " OR t.idempotency_key IS DISTINCT FROM s.run_id::text || ':'"
             ' || s.node_key || CASE WHEN s.task_attempt > 0'
             " THEN ':r' || s.task_attempt ELSE '' END)"
-            ' AND NOT EXISTS (SELECT 1 FROM tickets.events AS e'
-            " WHERE e.ticket_id = t.id AND e.type = 'reopened')",
+            ' AND t.period_started_at IS NULL',
             (list(runtime.CLOSED),),
         )
 

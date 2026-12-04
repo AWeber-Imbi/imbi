@@ -13,14 +13,15 @@ class CancelOrphanAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
             {'organization_id': 'org', 'short_id': 'T-2'},
         ]
         tasks = mock.AsyncMock()
-        tasks.set_control.side_effect = [RuntimeError('db down'), None]
+        tasks.cancel_tree.side_effect = [RuntimeError('db down'), ['T-2']]
         self.assertEqual(
             await sweeper.cancel_orphan_agent_tasks(store, tasks), 1
         )
-        self.assertEqual(tasks.set_control.await_count, 2)
+        self.assertEqual(tasks.cancel_tree.await_count, 2)
         self.assertEqual(
-            tasks.set_control.await_args.args[-1], task_store.STEP_ENDED
+            tasks.cancel_tree.await_args.args[-1], task_store.STEP_ENDED
         )
+        self.assertTrue(tasks.cancel_tree.await_args.kwargs['skip_reopened'])
 
 
 class CancelOrphanChildRunsTestCase(unittest.IsolatedAsyncioTestCase):
