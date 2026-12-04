@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { patchProject } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { applyJsonPatch } from '@/lib/json-patch'
+import { applyJsonPatch, buildDiffPatch } from '@/lib/json-patch'
 import type {
   LifecycleInvocation,
   PatchOperation,
@@ -36,6 +36,9 @@ export function useProjectPatch(
   const [pendingPaths, setPendingPaths] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
+  // PATCHes in flight per path; a path stays pending until its last one
+  // settles.
+  const inFlight = useRef(new Map<string, number>())
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
 
@@ -90,7 +93,9 @@ export function useProjectPatch(
       const key = ['project', orgSlug, projectId] as const
       const op = buildOp(path, value)
       const snapshot = qc.getQueryData<Project>(key)
+      let optimistic: Project | undefined
 
+      inFlight.current.set(path, (inFlight.current.get(path) ?? 0) + 1)
       setPendingPaths((paths) => new Set(paths).add(path))
 
       try {
@@ -98,12 +103,11 @@ export function useProjectPatch(
         // cannot be applied locally so the network PATCH still runs).
         if (snapshot) {
           try {
-            qc.setQueryData<Project>(
-              key,
-              applyJsonPatch(snapshot as unknown as Record<string, unknown>, [
-                op,
-              ]) as unknown as Project,
-            )
+            optimistic = applyJsonPatch(
+              snapshot as unknown as Record<string, unknown>,
+              [op],
+            ) as unknown as Project
+            qc.setQueryData<Project>(key, optimistic)
           } catch {
             // Unsupported local patch shape — let the server be the source of truth.
           }
@@ -137,20 +141,46 @@ export function useProjectPatch(
         })
         scheduleScoreRefresh()
       } catch (error) {
-        // Read the project again instead of a rollback to the snapshot.
-        // Other patches can be in flight or can have completed since the
-        // snapshot, so a restore would erase their values. Cancel first:
-        // a read in flight can predate this failure.
+        // Cancel first: a read in flight can predate this failure.
         await qc.cancelQueries({ queryKey: key })
-        void qc.invalidateQueries({ queryKey: key })
+        // Undo only this field, and only while it still holds the
+        // optimistic value. A restore of the whole snapshot would erase
+        // the values of other patches.
+        const current = qc.getQueryData<Project>(key)
+        if (snapshot && optimistic && current) {
+          const revert = buildDiffPatch(
+            optimistic as unknown as Record<string, unknown>,
+            snapshot as unknown as Record<string, unknown>,
+          )
+          const changed = buildDiffPatch(
+            optimistic as unknown as Record<string, unknown>,
+            current as unknown as Record<string, unknown>,
+          )
+          if (!changed.some((c) => revert.some((r) => r.path === c.path)))
+            qc.setQueryData<Project>(
+              key,
+              applyJsonPatch(
+                current as unknown as Record<string, unknown>,
+                revert,
+              ) as unknown as Project,
+            )
+        }
         toast.error(`Save failed: ${extractApiErrorDetail(error)}`)
+        // Then read the project again, before the caller resets an editor
+        // from it. A failed read keeps the undone field.
+        await qc.invalidateQueries({ queryKey: key })
         throw error
       } finally {
-        setPendingPaths((paths) => {
-          const next = new Set(paths)
-          next.delete(path)
-          return next
-        })
+        const left = (inFlight.current.get(path) ?? 1) - 1
+        if (left > 0) inFlight.current.set(path, left)
+        else {
+          inFlight.current.delete(path)
+          setPendingPaths((paths) => {
+            const next = new Set(paths)
+            next.delete(path)
+            return next
+          })
+        }
       }
     },
     [qc, orgSlug, projectId, scheduleScoreRefresh],

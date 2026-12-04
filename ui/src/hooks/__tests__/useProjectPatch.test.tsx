@@ -309,10 +309,55 @@ describe('useProjectPatch', () => {
       await act(() => calls.get('/description')!.resolve(baseProject))
       expect([...result.current.pendingPaths]).toEqual(['/name'])
     })
+
+    it('keeps a path pending until its last PATCH settles', async () => {
+      const calls = deferPatches()
+      const { patch, result } = setup()
+      act(() => {
+        patch('/name', 'Beta')
+      })
+      const first = calls.get('/name')!
+      act(() => {
+        patch('/name', 'Gamma')
+      })
+      await act(() => first.resolve(baseProject))
+      expect([...result.current.pendingPaths]).toEqual(['/name'])
+      await act(() => calls.get('/name')!.resolve(baseProject))
+      expect(result.current.pendingPaths.size).toBe(0)
+    })
+  })
+
+  it('undoes the failed field when the read also fails', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    // A cancel of the first read would restore the data it started from.
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+      patch('/description', 'new desc')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual({ ...baseProject, description: 'new desc' })
+  })
+
+  it('reads the project again before the failure reaches the caller', async () => {
+    vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
+    const { result } = setup()
+    server = { ...baseProject, description: 'server desc' }
+    await act(() =>
+      result.current.patch('/name', 'Beta').catch(() => {
+        // The caller resets its editors from the cache here.
+        expect(cached()).toEqual(server)
+      }),
+    )
+    expect.assertions(1)
   })
 
   // The server project, as the project query reads it.
   let server: typeof baseProject
+  // Set to make that read fail.
+  let readFails = false
 
   // Shorter than the 3 s score refresh, which also reads the project.
   const FAST = { timeout: 1000 }
@@ -342,10 +387,12 @@ describe('useProjectPatch', () => {
    */
   function setup() {
     server = baseProject
+    readFails = false
     const { result } = renderHook(
       () => {
         useQuery({
-          queryFn: () => server,
+          queryFn: () =>
+            readFails ? Promise.reject(new Error('down')) : server,
           queryKey: ['project', 'o', 'p1'],
         })
         return useProjectPatch('o', 'p1')

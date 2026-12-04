@@ -7,6 +7,7 @@ import { render, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as assistant from '@/api/assistant'
+import { ApiError } from '@/api/client'
 import { queryClient } from '@/lib/queryClient'
 import { selectPageContext, useAssistantStore } from '@/stores/assistantStore'
 
@@ -445,6 +446,83 @@ describe('useCurrentConversationSync', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(useAssistantStore.getState().currentConversationId).toBe('c-1')
+  })
+
+  it('does not write a failed switch over a newer one', async () => {
+    let fail: (err: Error) => void = () => {}
+    vi.mocked(assistant.setCurrentConversation).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        fail = reject
+      }),
+    )
+    vi.mocked(assistant.getCurrentConversation).mockResolvedValue(null)
+    vi.mocked(assistant.getConversation).mockResolvedValue(stored('c-1', 't1'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    void openAssistantConversation('acme', 'c-1')
+    // The poll waits for the first write.
+    renderHook(() => useCurrentConversationSync(false), {
+      wrapper: syncWrapper,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // A newer switch cancels the poll, then the first write fails.
+    void openAssistantConversation('acme', 'c-2')
+    fail(new Error('network down'))
+    await waitFor(() =>
+      expect(assistant.setCurrentConversation).toHaveBeenCalledTimes(2),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(vi.mocked(assistant.setCurrentConversation).mock.calls).toEqual([
+      ['acme', 'c-1'],
+      ['acme', 'c-2'],
+    ])
+  })
+
+  it('keeps a failed switch of another organization', async () => {
+    vi.mocked(assistant.setCurrentConversation).mockRejectedValueOnce(
+      new Error('network down'),
+    )
+    vi.mocked(assistant.getCurrentConversation).mockResolvedValue(null)
+    vi.mocked(assistant.getConversation).mockResolvedValue(stored('c-1', 't1'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await openAssistantConversation('other', 'x-1')
+    await openAssistantConversation('acme', 'c-1')
+    org.slug = 'other'
+    try {
+      renderHook(() => useCurrentConversationSync(false), {
+        wrapper: syncWrapper,
+      })
+      await waitFor(() =>
+        expect(assistant.getCurrentConversation).toHaveBeenCalled(),
+      )
+    } finally {
+      org.slug = 'acme'
+    }
+    expect(vi.mocked(assistant.setCurrentConversation).mock.calls).toEqual([
+      ['other', 'x-1'],
+      ['acme', 'c-1'],
+      ['other', 'x-1'],
+    ])
+  })
+
+  it('follows the server after it rejects a switch', async () => {
+    vi.mocked(assistant.setCurrentConversation).mockRejectedValue(
+      new ApiError(404, 'Not Found'),
+    )
+    vi.mocked(assistant.getCurrentConversation).mockResolvedValue(
+      stored('c-0', 't1'),
+    )
+    vi.mocked(assistant.getConversation).mockImplementation(async (_org, id) =>
+      stored(id, 't1'),
+    )
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await openAssistantConversation('acme', 'gone')
+    renderHook(() => useCurrentConversationSync(false), {
+      wrapper: syncWrapper,
+    })
+    await waitFor(() =>
+      expect(useAssistantStore.getState().currentConversationId).toBe('c-0'),
+    )
+    expect(assistant.setCurrentConversation).toHaveBeenCalledOnce()
   })
 
   it('shares a reselect of the open conversation without a reload', async () => {

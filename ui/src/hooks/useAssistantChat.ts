@@ -12,6 +12,7 @@ import {
   sendMessageSSE,
   setCurrentConversation,
 } from '@/api/assistant'
+import { ApiError } from '@/api/client'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { queryClient } from '@/lib/queryClient'
@@ -298,15 +299,17 @@ export function useCurrentConversationSync(poll: boolean) {
       if (!orgSlug) return null
       // Read only after this browser's own switch has been written.
       await pendingShare
-      // Write again a switch whose write failed, before the read.
-      if (unwritten) {
-        writeShare(unwritten.orgSlug, unwritten.id)
+      // Write again a switch whose write failed, before the read. A
+      // cancelled poll means a newer local switch is queued after this
+      // one; a retry now would write over it.
+      if (unwritten.has(orgSlug) && !signal.aborted) {
+        writeShare(orgSlug, unwritten.get(orgSlug) ?? null)
         await pendingShare
       }
       const conv = await getCurrentConversation(orgSlug, signal)
       // A local switch cancels this poll; its answer is out of date. While
       // a switch is not written, the server pointer is out of date too.
-      if (!signal.aborted && unwritten?.orgSlug !== orgSlug)
+      if (!signal.aborted && !unwritten.has(orgSlug))
         followCurrentConversation(orgSlug, conv)
       return conv
     },
@@ -333,15 +336,16 @@ let syncedUpdatedAt: null | string = null
 // Switch writes run in order, so the last one the reader made wins.
 let pendingShare: Promise<unknown> = Promise.resolve()
 
-// The last local switch, while its write failed. The poll writes it again.
-let unwritten: null | { id: null | string; orgSlug: string } = null
+// The last local switch of each organization, while its write failed.
+// The poll writes it again.
+const unwritten = new Map<string, null | string>()
 
 /** Test only: forget the sync state of the module between tests. */
 export function resetConversationSync() {
   syncedOrg = undefined
   syncedUpdatedAt = null
   pendingShare = Promise.resolve()
-  unwritten = null
+  unwritten.clear()
 }
 
 function followCurrentConversation(orgSlug: string, conv: Conversation | null) {
@@ -395,9 +399,13 @@ function writeShare(orgSlug: string, id: null | string) {
   pendingShare = pendingShare.then(async () => {
     try {
       await setCurrentConversation(orgSlug, id)
-      unwritten = null
+      unwritten.delete(orgSlug)
     } catch (err) {
-      unwritten = { id, orgSlug }
+      // The server rejects an unknown conversation; a retry cannot
+      // succeed, so follow the server pointer again.
+      if (err instanceof ApiError && err.status === 404)
+        unwritten.delete(orgSlug)
+      else unwritten.set(orgSlug, id)
       console.error('[Assistant] Failed to share conversation:', err)
     }
   })
