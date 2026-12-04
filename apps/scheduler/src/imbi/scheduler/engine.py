@@ -595,6 +595,7 @@ class Engine:
                     if ready is not None:
                         ready.set()
                     if on_live is not None:
+                        # Intended: a failure drops LISTEN; the retry reruns.
                         await on_live()
                     async for notice in conn.notifies():
                         handler(notice.payload)
