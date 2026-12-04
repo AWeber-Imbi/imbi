@@ -1041,19 +1041,24 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
             self.executor,  # type: ignore[arg-type]
             settings.Scheduler(max_concurrent_runs=1),
         )
-        self.executor.delay = 2
+        # `holder` keeps the only slot until the cancel commits, so `queued`
+        # cannot get the slot first.
+        release = self.executor.release = asyncio.Event()
         holder = await self.tasks.create(helpers.build_task(slug='holder'))
         queued = await self.tasks.create(helpers.build_task(slug='queued'))
         async with queue_engine.listening():
             first = asyncio.create_task(queue_engine.run_now(holder))
-            # The slot, not just the lease: the lease is taken before the
-            # semaphore is requested, so waiting on it alone leaves the
-            # ceiling up for grabs and `queued` could win it and fire.
-            await self._wait_for_slot('holder')
-            second = asyncio.create_task(queue_engine.run_now(queued))
-            await self._wait_for_lease(queued.id)
-            queued_run_id = await self._lease_run_id(queued.id)
-            await queue_engine.cancel(str(queued_run_id))
+            try:
+                # The slot, not just the lease: the lease is taken before the
+                # semaphore is requested, so waiting on it alone leaves the
+                # ceiling up for grabs and `queued` could win it and fire.
+                await self._wait_for_slot('holder')
+                second = asyncio.create_task(queue_engine.run_now(queued))
+                await self._wait_for_lease(queued.id)
+                queued_run_id = await self._lease_run_id(queued.id)
+                await queue_engine.cancel(str(queued_run_id))
+            finally:
+                release.set()
             run = await asyncio.wait_for(second, timeout=15)
         self.assertEqual('cancelled', run.state)
         self.assertIn('before the request was sent', run.error_message)
@@ -1071,7 +1076,8 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
             self.executor,  # type: ignore[arg-type]
             settings.Scheduler(max_concurrent_runs=1),
         )
-        self.executor.delay = 2
+        # `holder` keeps the only slot until the cancel commits.
+        release = self.executor.release = asyncio.Event()
         checked: set[uuid.UUID] = set()
         cancel_requested = self.tasks.cancel_requested
 
@@ -1084,17 +1090,20 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         queued = await self.tasks.create(helpers.build_task(slug='queued'))
         with mock.patch.object(self.tasks, 'cancel_requested', recording):
             first = asyncio.create_task(queue_engine.run_now(holder))
-            await self._wait_for_slot('holder')
-            second = asyncio.create_task(queue_engine.run_now(queued))
-            await self._wait_for_lease(queued.id)
-            queued_run_id = await self._lease_run_id(queued.id)
-            for _ in range(500):
-                if queued_run_id in checked:
-                    break
-                await asyncio.sleep(0.01)
-            else:
-                self.fail('the first flag check did not run')
-            await self.tasks.request_cancel(str(queued_run_id))
+            try:
+                await self._wait_for_slot('holder')
+                second = asyncio.create_task(queue_engine.run_now(queued))
+                await self._wait_for_lease(queued.id)
+                queued_run_id = await self._lease_run_id(queued.id)
+                for _ in range(500):
+                    if queued_run_id in checked:
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    self.fail('the first flag check did not run')
+                await self.tasks.request_cancel(str(queued_run_id))
+            finally:
+                release.set()
             run = await asyncio.wait_for(second, timeout=15)
             await asyncio.wait_for(first, timeout=15)
         self.assertEqual('cancelled', run.state)
