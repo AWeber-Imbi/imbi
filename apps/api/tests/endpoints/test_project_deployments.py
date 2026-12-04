@@ -3327,6 +3327,17 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         self.assertEqual([['building']], seen)
         self.assertEqual(1, self.set_status.await_count)
 
+    def test_the_building_write_is_owner_scoped(self) -> None:
+        """A newer promote can take over a stale claim of the tag.
+
+        The 'building' write after the dispatch must not replace it.
+        """
+        self._enable_dispatch()
+        self._promote()
+        building = self.set_status.await_args_list[0].kwargs
+        self.assertEqual('building', building['status'])
+        self.assertTrue(building['owner'])
+
     def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
         """A ClickHouse error leaves the dispatch gate the short sha."""
         self._enable_dispatch()

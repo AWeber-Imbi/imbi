@@ -1408,6 +1408,18 @@ async def _existing_tag_for_committish(
     return None
 
 
+# Cypher SET items: clear the promote claim and record on Release ``r``.
+# A Release that gets or loses a tag must not keep the owner or the state
+# of an earlier promote into a new claim.
+_CLEAR_PROMOTE_OF_R: typing.LiteralString = (
+    'r.promote_owner = NULL, r.promote_status = NULL,'
+    ' r.promote_at = NULL, r.promote_by = NULL, r.promote_tag = NULL,'
+    ' r.promote_committish = NULL, r.promote_environment = NULL,'
+    ' r.promote_from_environment = NULL, r.promote_run_id = NULL,'
+    ' r.promote_run_url = NULL, r.promote_error = NULL'
+)
+
+
 async def _adopt_untagged_release(
     db: graph.Graph,
     *,
@@ -1478,13 +1490,13 @@ async def _adopt_untagged_release(
     # the two apart.  Standing down is safe: the caller's upsert then
     # creates the tagged node, which is what happened before adoption
     # existed at all.
-    adopt: typing.LiteralString = """
-    MATCH (r:Release {{id: {release_id}}})
-    WHERE r.tag IS NULL
-    SET r.tag = {tag},
-        r.updated_at = {now}
-    RETURN r.id AS rid
-    """
+    adopt: typing.LiteralString = (
+        'MATCH (r:Release {{id: {release_id}}})'
+        ' WHERE r.tag IS NULL'
+        ' SET r.tag = {tag}, r.updated_at = {now}, '
+        + _CLEAR_PROMOTE_OF_R
+        + ' RETURN r.id AS rid'
+    )
     adopted = await db.execute(
         adopt,
         {
@@ -4117,23 +4129,23 @@ async def _untag_release_node(
     ``IS NOT NULL`` or ``COALESCE``, which cannot tell an absent
     property from a null one.
 
-    The same statement ends the claim of *owner* on the node.  After
-    the tag comes off, a status write by tag does not find the node, so
-    a retry would get a 409 for a build that never started.  A node that
-    another promote owns is left alone.
+    The same statement clears the promote owner and state of the node.
+    After the tag comes off, a status write by tag does not find the
+    node, so a retry would get a 409 for a build that never started,
+    and a stale owner would block a later adoption of the node.  The
+    failed state stays on the Project slot and on any other Release of
+    the tag (``_abandon`` writes it first).  A node that another promote
+    owns is left alone.
 
     Best-effort, for the same reason the delete is: a promote that
     already has an error to report should report *that*.
     """
-    query: typing.LiteralString = """
-    MATCH (:Project {{id: {project_id}}})
-          -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
-    WHERE COALESCE(r.promote_owner, {owner}) = {owner}
-    SET r.tag = NULL,
-        r.updated_at = {now},
-        r.promote_status = 'failed',
-        r.promote_at = {now}
-    """
+    query: typing.LiteralString = (
+        'MATCH (:Project {{id: {project_id}}})'
+        '-[:HAS_RELEASE]->(r:Release {{id: {release_id}}})'
+        ' WHERE COALESCE(r.promote_owner, {owner}) = {owner}'
+        ' SET r.tag = NULL, r.updated_at = {now}, ' + _CLEAR_PROMOTE_OF_R
+    )
     try:
         await db.execute(
             query,
@@ -4462,7 +4474,11 @@ async def _dispatch_release_build(
     if artifact.run_id:
         # Write the run before the enqueue: the watcher can finish
         # first, and a later 'building' would write over its result.
-        await set_run_status(status='building')
+        # Only while this promote owns the tag: a newer promote can
+        # have taken over a stale claim.
+        await _owned_status_write(
+            set_run_status, status='building', owner=requested_at
+        )
     watched = bool(artifact.run_id) and (
         await release_promote_queue.enqueue_release_promote(valkey_client, job)
     )

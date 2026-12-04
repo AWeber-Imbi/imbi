@@ -1260,6 +1260,70 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([], await self._release_states())
 
+    async def test_a_status_less_release_does_not_stop_a_failed_write(
+        self,
+    ) -> None:
+        """A Release got the tag after the claim, so it has no status.
+
+        The owner-scoped 'failed' write with while_status still applies.
+        """
+        self.assertTrue(await self._claim(owner='a'))
+        await self._add_release_of_tag()
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                owner='a',
+                while_status='building',
+            )
+        )
+        self.assertEqual(
+            ['failed', 'failed'],
+            sorted(s for s, _owner in await self._release_states()),
+        )
+
+    async def test_untag_and_adoption_clear_the_promote_owner(self) -> None:
+        """A stale owner must not go with a Release into a new claim."""
+        await self._set_release_id('1.0.0', 'adopted')
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await project_deployments._untag_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='adopted',
+            owner='a',
+        )
+        owner_status = (
+            "MATCH (r:Release {{id: 'adopted'}})"
+            ' RETURN r.promote_owner AS owner, r.promote_status AS status'
+        )
+        rows = await self.graph.execute(owner_status, {}, ['owner', 'status'])
+        self.assertEqual(
+            [None, None],
+            [graph.parse_agtype(rows[0][k]) for k in ('owner', 'status')],
+        )
+        # An untagged Release that still has an owner (written before
+        # this fix): adoption clears it.
+        await self.graph.execute(
+            "MATCH (r:Release {{id: 'adopted'}})"
+            " SET r.promote_owner = 'stale', r.committish = 'abc1234'"
+            ' RETURN r.id AS id',
+            {},
+            ['id'],
+        )
+        self.assertEqual(
+            'adopted',
+            await project_deployments._adopt_untagged_release(
+                self.graph,
+                project_id=self._PROJECT,
+                committish='abc1234',
+                tag='1.0.0',
+            ),
+        )
+        rows = await self.graph.execute(owner_status, {}, ['owner', 'status'])
+        self.assertIsNone(graph.parse_agtype(rows[0]['owner']))
+
     async def test_an_untag_leaves_the_claim_of_another_owner(self) -> None:
         await self._set_release_id('1.0.0', 'adopted')
         self.assertTrue(await self._claim('1.0.0', owner='b'))

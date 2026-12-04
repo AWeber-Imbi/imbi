@@ -246,7 +246,8 @@ async def set_status(
     and the result is ``False``: there is no claim to own.
 
     *while_status* (with *owner* only) adds a check in the same
-    statement: every ``Release`` of *tag* still has that status.  Else
+    statement: every ``Release`` of *tag* still has that status, or no
+    status (a ``Release`` that got the tag after the claim).  Else
     nothing is written and the result is ``False``.
 
     Returns ``False`` only when *owner* does not own the ``Release`` of
@@ -278,7 +279,8 @@ async def set_status(
             _RELEASES_OF_TAG + ' WHERE all(x IN rs WHERE'
             ' COALESCE(x.promote_owner, {owner}) = {owner}'
             " AND ({while_status} = ''"
-            " OR COALESCE(x.promote_status, '') = {while_status}))"
+            ' OR COALESCE(x.promote_status, {while_status})'
+            ' = {while_status}))'
             + _set_status_of('p')
             + ' WITH p, rs UNWIND rs AS r'
             + _set_status_of('r')
