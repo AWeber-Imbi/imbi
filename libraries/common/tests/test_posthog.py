@@ -204,6 +204,8 @@ class PostHogTestCase(unittest.TestCase):
             'bearer_token: "a\nb"': 'bearer_token: [redacted]',
             'BearerToken="a\nb"': 'BearerToken= [redacted]',
             'Bearer xyz': 'Bearer [redacted]',
+            'bearerAuth: x': 'bearerAuth: [redacted]',
+            'bearer_auth="a\nb"': 'bearer_auth= [redacted]',
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),

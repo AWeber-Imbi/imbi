@@ -67,7 +67,7 @@ _TEXT_REDACTIONS = (
     ),
     (
         re.compile(
-            r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
+            r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key|bearer)\w*'
             r'["\']?\s*[:=])\s*(?:["\'][\s\S]*|[^\n]*)',
             re.IGNORECASE,
         ),
