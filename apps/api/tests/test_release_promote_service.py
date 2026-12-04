@@ -570,6 +570,34 @@ class MarkAbandonedTests(unittest.IsolatedAsyncioTestCase):
             await queue._mark_abandoned(mock.AsyncMock(), _job())
         close.assert_not_awaited()
 
+    async def test_a_failed_status_write_leaves_the_message_pending(
+        self,
+    ) -> None:
+        # The owner's status write raises after its retries: do not
+        # dead-letter or ack, so a reclaim tries the abandonment again.
+        from imbi.api.release_promote import queue
+
+        client = mock.AsyncMock()
+        fields = {'job': _job().model_dump_json()}
+        with (
+            mock.patch.object(
+                queue.streams,
+                'delivery_count',
+                mock.AsyncMock(return_value=queue.MAX_DELIVERIES),
+            ),
+            mock.patch.object(
+                queue,
+                'set_status',
+                mock.AsyncMock(side_effect=RuntimeError('graph down')),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await queue._maybe_dead_letter(
+                client, mock.AsyncMock(), b'1-0', fields
+            )
+        client.xadd.assert_not_awaited()
+        client.xack.assert_not_awaited()
+
 
 class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_project_is_idle(self) -> None:

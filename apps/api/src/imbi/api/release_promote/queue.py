@@ -172,6 +172,13 @@ async def _maybe_dead_letter(
 ) -> bool:
     delivered = await streams.delivery_count(client, STREAM, GROUP, msg_id)
     if delivered is not None and delivered >= MAX_DELIVERIES:
+        # The promote will never be watched now, so say so on the project
+        # rather than leaving the panel spinning on ``building`` forever.
+        # Do this before the ack: if the status write raises, the message
+        # stays pending and a reclaim tries again.
+        job = _parse_job(fields)
+        if job is not None:
+            await _mark_abandoned(db, job)
         await client.xadd(DLQ, fields)
         await client.xack(STREAM, GROUP, msg_id)
         LOGGER.warning(
@@ -179,11 +186,6 @@ async def _maybe_dead_letter(
             msg_id,
             delivered,
         )
-        # The promote will never be watched now, so say so on the project
-        # rather than leaving the panel spinning on ``building`` forever.
-        job = _parse_job(fields)
-        if job is not None:
-            await _mark_abandoned(db, job)
         return True
     return False
 
