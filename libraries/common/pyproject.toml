@@ -72,7 +72,7 @@ otel = [
   "opentelemetry-sdk==1.45.2",
 ]
 posthog = [
-  "posthog==7.84.0",
+  "posthog==8.12.3",
 ]
 script = [
   "jsonschema[format-nongpl]>=4.26",

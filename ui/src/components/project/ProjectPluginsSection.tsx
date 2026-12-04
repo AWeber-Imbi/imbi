@@ -19,6 +19,7 @@ import {
   OverrideCountChevron,
   RemoveRowButton,
 } from '@/components/plugin-options/ExpandableRowControls'
+import { IdentityIntegrationSelect } from '@/components/plugin-options/IdentityIntegrationSelect'
 import { OptionRow } from '@/components/plugin-options/OptionRow'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -75,12 +76,15 @@ interface ProjectIntegrationRowProps {
   draft: ProjectIntegrationAssignment
   idx: number
   integrationName: string
+  integrations: Integration[]
   isExpanded: boolean
   onRemove: (idx: number) => void
   onToggle: (idx: number) => void
   onUpdateEnvPayloads: (idx: number, next: EnvPayloads) => void
+  onUpdateIdentity: (idx: number, slug: null | string) => void
   onUpdateOption: (idx: number, name: string, next: unknown) => void
   pluginSlug: null | string
+  saving: boolean
 }
 
 interface ProjectPluginsSectionProps {
@@ -148,6 +152,14 @@ export function ProjectPluginsSection({
     )
   }
 
+  const updateIdentity = (idx: number, slug: null | string) => {
+    setDrafts((prev) =>
+      prev.map((d, i) =>
+        i === idx ? { ...d, identity_integration_slug: slug } : d,
+      ),
+    )
+  }
+
   const saveMutation = useMutation({
     mutationFn: () =>
       replaceProjectIntegrations(orgSlug, projectId, { assignments: drafts }),
@@ -156,9 +168,12 @@ export function ProjectPluginsSection({
         extractApiErrorDetail(err) ?? 'Failed to save integration overrides',
       )
     },
+    // Return the refetch so the mutation stays pending until the new
+    // snapshot arrives; the identity pickers stay disabled until then, so
+    // the reseed cannot discard a selection made during the save.
     onSuccess: () => {
       toast.success('Integration overrides saved')
-      void queryClient.invalidateQueries({
+      return queryClient.invalidateQueries({
         queryKey: ['project-integrations', orgSlug, projectId],
       })
     },
@@ -266,16 +281,19 @@ export function ProjectPluginsSection({
                         integrationsBySlug.get(draft.integration_slug)?.name ??
                         draft.integration_slug
                       }
+                      integrations={integrations ?? []}
                       isExpanded={expanded.has(idx)}
                       key={idx}
                       onRemove={handleRemove}
                       onToggle={toggleExpanded}
                       onUpdateEnvPayloads={updateEnvPayloads}
+                      onUpdateIdentity={updateIdentity}
                       onUpdateOption={updateOption}
                       pluginSlug={
                         integrationsBySlug.get(draft.integration_slug)
                           ?.plugin ?? null
                       }
+                      saving={saveMutation.isPending}
                     />
                   ))}
                 </TableBody>
@@ -466,12 +484,15 @@ function ProjectIntegrationRow({
   draft,
   idx,
   integrationName,
+  integrations,
   isExpanded,
   onRemove,
   onToggle,
   onUpdateEnvPayloads,
+  onUpdateIdentity,
   onUpdateOption,
   pluginSlug,
+  saving,
 }: ProjectIntegrationRowProps) {
   const overrideCount = Object.keys(draft.options).length
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTableRowElement>) => {
@@ -516,6 +537,27 @@ function ProjectIntegrationRow({
               onChange={onUpdateOption}
               pluginSlug={pluginSlug}
             />
+            <div className="space-y-1 px-6 pb-4">
+              <Label
+                className="text-xs"
+                htmlFor={`identity-${draft.integration_slug}-${draft.capability}`}
+              >
+                Identity integration
+              </Label>
+              <IdentityIntegrationSelect
+                disabled={saving}
+                excludeSlug={draft.integration_slug}
+                id={`identity-${draft.integration_slug}-${draft.capability}`}
+                integrations={integrations}
+                label="Identity integration"
+                onChange={(next) => onUpdateIdentity(idx, next)}
+                value={draft.identity_integration_slug}
+              />
+              <p className="text-secondary text-xs">
+                Whose per-user connection powers this capability for this
+                project.
+              </p>
+            </div>
             <div className="space-y-1 px-6 pb-4">
               <Label
                 className="text-xs"

@@ -1033,6 +1033,12 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             {p['state'] for p in project_runs}, {'cancelled'}, project_runs
         )
+        # The ticket names the swarm cancel as the cause.
+        for p in project_runs:
+            if p['short_id']:
+                ticket = await self.store.get(self.org, p['short_id'])
+                assert ticket is not None
+                self.assertEqual(ticket['outcome_reason'], 'swarm_cancelled')
         # A repeat on a cancelled run cancels again; an ended run is 409.
         response = await self.client.post(
             f'{self.base}/bump/runs/{run["id"]}/cancel'

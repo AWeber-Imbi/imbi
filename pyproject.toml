@@ -919,6 +919,8 @@ apache-iggy = false
 # CA bundle updates are security fixes: take them without the 7-day wait.
 certifi = false
 clickhouse-connect = false
+# MCP model capture (capture_model) needs the 8.x posthog.mcp SDK.
+posthog = false
 # First-party (gmr/slackwright): releases ship together with slackbot changes.
 slackwright = false
 # slackwright needs slack-sdk>=3.47 (chat streaming, task cards). This

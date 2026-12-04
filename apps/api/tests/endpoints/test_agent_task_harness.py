@@ -385,6 +385,39 @@ class SessionTests(HarnessTestCase):
             {'from': 'paused', 'to': 'running', 'reason': 'control_changed'},
         )
 
+    async def test_cancel_reason_tells_if_a_session_was_open(self) -> None:
+        session = (await self.open_session())['session']
+        await self.as_user('POST', 'T-1/cancel')
+        path = f'sessions/{session["id"]}/close'
+        response = await self.post(path, {'reason': 'cancelled'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['outcome'], 'cancelled_by_human')
+        self.assertEqual(
+            response.json()['outcome_reason'],
+            tickets.store.CANCELLED_WITH_SESSION,
+        )
+
+    async def test_cancel_with_a_reason_keeps_it(self) -> None:
+        """A system cancel (an ended step) names its cause, with and
+        without an open session."""
+        actor = tickets.Actor('system', 'imbi-workflows-reconciler', 'api')
+        session = (await self.open_session())['session']
+        await self.store.set_control(
+            self.org, 'T-1', 'cancel', actor, tickets.store.STEP_ENDED
+        )
+        path = f'sessions/{session["id"]}/close'
+        response = await self.post(path, {'reason': 'cancelled'})
+        self.assertEqual(
+            response.json()['outcome_reason'], tickets.store.STEP_ENDED
+        )
+        self.act_as_user()
+        await self.create_task()
+        task = await self.store.set_control(
+            self.org, 'T-2', 'cancel', actor, tickets.store.STEP_ENDED
+        )
+        self.assertEqual(task['status'], 'closed')
+        self.assertEqual(task['outcome_reason'], tickets.store.STEP_ENDED)
+
     async def test_heartbeat_needs_an_open_session(self) -> None:
         session = (await self.open_session())['session']
         response = await self.post(f'sessions/{uuid.uuid4()}/heartbeat')

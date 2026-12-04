@@ -3,6 +3,7 @@
 import json
 import logging
 import typing
+from collections import abc
 
 import fastapi
 import nanoid
@@ -12,7 +13,10 @@ from imbi.api.domain import models
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import escape_prop, props_template, set_clause
 from imbi.api.plugins import parse_options
-from imbi.api.plugins.assignments import hydrate_integration
+from imbi.api.plugins.assignments import (
+    capability_enabled,
+    hydrate_integration,
+)
 from imbi.api.plugins.credentials import patch_integration_credentials
 from imbi.common import graph
 from imbi.common.auth.encryption import TokenEncryption
@@ -374,7 +378,9 @@ async def _identity_integration_ids(
     db: graph.Graph,
     org_slug: str,
     plugin_slug: str,
-    capabilities: dict[str, models.CapabilityToggle],
+    capabilities: abc.Mapping[
+        str, models.CapabilityToggle | models.CapabilityToggleUpdate
+    ],
 ) -> dict[str, str | None]:
     """Return the identity Integration id of each capability that sends
     ``identity_integration_slug``, by kind. ``None`` clears it.
@@ -397,7 +403,7 @@ async def _identity_integration_ids(
                     'capability that requires an identity'
                 ),
             )
-        out[kind] = await _resolve_identity_integration_id(db, org_slug, slug)
+        out[kind] = await resolve_identity_integration_id(db, org_slug, slug)
     return out
 
 
@@ -453,7 +459,9 @@ def merged_update_props(
         for kind, toggle in (data.capabilities or {}).items():
             current: dict[str, typing.Any] = merged_caps.get(kind) or {}
             merged_caps[kind] = {
-                'enabled': toggle.enabled,
+                'enabled': bool(current.get('enabled'))
+                if toggle.enabled is None
+                else toggle.enabled,
                 'options': {
                     **(current.get('options') or {}),
                     **toggle.options,
@@ -792,7 +800,7 @@ ORDER BY pt.slug
 """
 
 
-async def _resolve_identity_integration_id(
+async def resolve_identity_integration_id(
     db: graph.Graph,
     org_slug: str,
     identity_integration_slug: str | None,
@@ -808,12 +816,12 @@ async def _resolve_identity_integration_id(
     query: typing.LiteralString = """
     MATCH (i:Integration {{slug: {slug}}})
           -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-    RETURN i.id AS id
+    RETURN i.id AS id, i.capabilities AS capabilities
     """
     records = await db.execute(
         query,
         {'slug': identity_integration_slug, 'org_slug': org_slug},
-        ['id'],
+        ['id', 'capabilities'],
     )
     if not records:
         raise fastapi.HTTPException(
@@ -821,6 +829,17 @@ async def _resolve_identity_integration_id(
             detail=(
                 'Identity integration with slug '
                 f'{identity_integration_slug!r} not found'
+            ),
+        )
+    capabilities = parse_options(
+        graph.parse_agtype(records[0]['capabilities'])
+    )
+    if not capability_enabled({'capabilities': capabilities}, 'identity'):
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=(
+                f'Integration {identity_integration_slug!r} does not have '
+                'the identity capability enabled'
             ),
         )
     return str(graph.parse_agtype(records[0]['id']))
@@ -973,7 +992,7 @@ async def replace_capability_assignments_endpoint(
 
     rows: list[_TypeAssignmentRow] = []
     for assignment in data.assignments:
-        identity_integration_id = await _resolve_identity_integration_id(
+        identity_integration_id = await resolve_identity_integration_id(
             db, org_slug, assignment.identity_integration_slug
         )
         rows.append(

@@ -162,3 +162,45 @@ class ProjectIntegrationsEndpointTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn('does not have capability', response.json()['detail'])
+
+    def _put_with_identity(self, identity_caps: object) -> typing.Any:
+        self.mock_db.execute.side_effect = [
+            [],  # existing USES edges
+            [{'i': _inode(enabled=True)}],  # org integrations by slug
+            [{'id': 'idp-id', 'capabilities': identity_caps}],  # identity
+            [_LISTED],  # final re-list
+        ]
+        with mock.patch(
+            'imbi.api.endpoints.project_integrations'
+            '.replace_capability_assignments',
+            new=mock.AsyncMock(),
+        ) as patched:
+            response = self.client.put(
+                '/organizations/myorg/projects/proj1/integrations/',
+                json={
+                    'assignments': [
+                        {
+                            'integration_slug': 'logzio-prod',
+                            'capability': 'logs',
+                            'identity_integration_slug': 'aws-idc',
+                        }
+                    ]
+                },
+            )
+        return response, patched
+
+    def test_replace_project_integrations_identity_enabled(self) -> None:
+        response, patched = self._put_with_identity(
+            '{"identity": {"enabled": true}}'
+        )
+        self.assertEqual(response.status_code, 200)
+        rows = patched.await_args.kwargs['rows']
+        self.assertEqual(rows[0]['identity_integration_id'], 'idp-id')
+
+    def test_replace_project_integrations_identity_not_enabled(self) -> None:
+        response, patched = self._put_with_identity(
+            {'identity': {'enabled': False}}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('identity capability', response.json()['detail'])
+        patched.assert_not_awaited()

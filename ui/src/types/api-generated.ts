@@ -16989,6 +16989,23 @@ export interface components {
             identity_integration_slug?: string | null;
         };
         /**
+         * CapabilityToggleUpdate
+         * @description Per-capability patch on an Integration.
+         *
+         *     When ``enabled`` is not in the request, the stored value stays. Thus
+         *     a change to the identity only can not enable a capability again.
+         */
+        CapabilityToggleUpdate: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Options */
+            options?: {
+                [key: string]: unknown;
+            };
+            /** Identity Integration Slug */
+            identity_integration_slug?: string | null;
+        };
+        /**
          * CatalogPlugin
          * @description One plugin entry of a marketplace.
          */
@@ -20137,7 +20154,7 @@ export interface components {
             } | null;
             /** Capabilities */
             capabilities?: {
-                [key: string]: components["schemas"]["CapabilityToggle"];
+                [key: string]: components["schemas"]["CapabilityToggleUpdate"];
             } | null;
             /** Links */
             links?: {

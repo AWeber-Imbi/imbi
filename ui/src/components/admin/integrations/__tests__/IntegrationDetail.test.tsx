@@ -1,8 +1,10 @@
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getIntegration,
   listCapabilityAssignments,
+  listIntegrations,
   listPluginPackages,
   listProjectTypes,
   replaceCapabilityAssignments,
@@ -18,6 +20,7 @@ vi.mock('@/api/endpoints', () => ({
   deleteIntegration: vi.fn(),
   getIntegration: vi.fn(),
   listCapabilityAssignments: vi.fn(),
+  listIntegrations: vi.fn().mockResolvedValue([]),
   listPluginPackages: vi.fn(),
   listProjectTypes: vi.fn(),
   listWebhooks: vi.fn().mockResolvedValue([]),
@@ -118,6 +121,12 @@ const existing: CapabilityAssignment = {
   project_type_slug: 'api',
 }
 
+const identityIntegration = {
+  capabilities: { identity: { enabled: true, options: {} } },
+  name: 'GitHub Identity',
+  slug: 'github-identity',
+} as unknown as Integration
+
 describe('IntegrationDetail assignments', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -129,6 +138,129 @@ describe('IntegrationDetail assignments', () => {
     ] as never)
     vi.mocked(listCapabilityAssignments).mockResolvedValue([existing])
     vi.mocked(replaceCapabilityAssignments).mockResolvedValue([])
+    vi.mocked(listIntegrations).mockResolvedValue([identityIntegration])
+    // jsdom has no pointer capture or scrollIntoView; Radix Select needs them.
+    Element.prototype.hasPointerCapture = vi.fn(() => false) as never
+    Element.prototype.setPointerCapture = vi.fn() as never
+    Element.prototype.releasePointerCapture = vi.fn() as never
+    Element.prototype.scrollIntoView = vi.fn() as never
+  })
+
+  it('saves the identity integration of one project type', async () => {
+    render(
+      <IntegrationDetail onBack={vi.fn()} seed={integration} slug="github" />,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('combobox', {
+        name: 'API identity integration',
+      }),
+    )
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Same Integration (default)' }),
+    )
+
+    await waitFor(() =>
+      expect(replaceCapabilityAssignments).toHaveBeenCalledWith(
+        'acme',
+        'github',
+        'deployment',
+        { assignments: [{ ...existing, identity_integration_slug: null }] },
+      ),
+    )
+  })
+
+  it('saves only the identity integration of a capability that requires one', async () => {
+    const withLogs = {
+      ...integration,
+      capabilities: { logs: { enabled: true, options: {} } },
+    } as unknown as Integration
+    vi.mocked(getIntegration).mockResolvedValue(withLogs)
+    vi.mocked(listPluginPackages).mockResolvedValue([
+      {
+        ...plugin,
+        capabilities: [
+          {
+            kind: 'logs',
+            label: 'Logs',
+            options: [],
+            project_scoped: false,
+            requires_identity: true,
+          },
+        ],
+      } as unknown as PluginPackage,
+    ])
+    vi.mocked(updateIntegration).mockResolvedValue({} as never)
+    render(<IntegrationDetail onBack={vi.fn()} seed={withLogs} slug="github" />)
+
+    await userEvent.click(
+      await screen.findByRole('combobox', {
+        name: 'Logs identity integration',
+      }),
+    )
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'GitHub Identity' }),
+    )
+
+    // No ``enabled``: a stale cached value can not re-enable the capability.
+    await waitFor(() =>
+      expect(vi.mocked(updateIntegration).mock.calls).toStrictEqual([
+        [
+          'acme',
+          'github',
+          {
+            capabilities: {
+              logs: { identity_integration_slug: 'github-identity' },
+            },
+          },
+        ],
+      ]),
+    )
+  })
+
+  it('disables the identity picker until a capability disable refetches', async () => {
+    const withLogs = {
+      ...integration,
+      capabilities: { logs: { enabled: true, options: {} } },
+    } as unknown as Integration
+    vi.mocked(getIntegration).mockResolvedValue(withLogs)
+    vi.mocked(listPluginPackages).mockResolvedValue([
+      {
+        ...plugin,
+        capabilities: [
+          {
+            kind: 'logs',
+            label: 'Logs',
+            options: [],
+            project_scoped: false,
+            requires_identity: true,
+          },
+        ],
+      } as unknown as PluginPackage,
+    ])
+    vi.mocked(updateIntegration).mockResolvedValue({} as never)
+    render(<IntegrationDetail onBack={vi.fn()} seed={withLogs} slug="github" />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Logs identity integration' }),
+      ).toBeEnabled(),
+    )
+
+    // The refetch after the disable does not finish, so the cache keeps
+    // the stale enabled=true value.
+    vi.mocked(getIntegration).mockReturnValue(new Promise(() => {}))
+    await userEvent.click(screen.getByRole('switch', { name: 'Toggle Logs' }))
+    await waitFor(() =>
+      expect(updateIntegration).toHaveBeenCalledWith('acme', 'github', {
+        capabilities: { logs: { enabled: false, options: {} } },
+      }),
+    )
+    await waitFor(() => expect(getIntegration).toHaveBeenCalledTimes(2))
+    await userEvent.click(screen.getByRole('button', { name: 'Logs settings' }))
+
+    expect(
+      screen.getByRole('combobox', { name: 'Logs identity integration' }),
+    ).toBeDisabled()
   })
 
   it('keeps existing assignment values when a project type is added', async () => {

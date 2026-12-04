@@ -196,6 +196,15 @@ Status = typing.Literal[
     'closed',
 ]
 Control = typing.Literal['run', 'pause', 'cancel']
+#: The ``outcome_reason`` that a caller gives a cancel that no person
+#: started: an agent step ended, a swarm planner was not linked, a swarm
+#: run was cancelled, or a swarm run stopped on an error.
+CancelReason = typing.Literal[
+    'step_ended',
+    'planner_not_linked',
+    'swarm_cancelled',
+    'swarm_exit_on_error',
+]
 Priority = typing.Literal['low', 'normal', 'high', 'urgent']
 ActorKind = typing.Literal['human', 'agent', 'subagent', 'system']
 Channel = typing.Literal['web', 'slack', 'mcp', 'api', 'harness']
@@ -603,6 +612,14 @@ _IDLE_STATUS: dict[Control, Status] = {
 #: ``outcome_reason`` of a task that a person cancels while no harness
 #: session is open.
 CANCELLED_WITHOUT_SESSION = 'cancelled_without_session'
+
+#: ``outcome_reason`` of a task that a person cancels while a harness
+#: session is open.
+CANCELLED_WITH_SESSION = 'cancelled'
+
+#: ``outcome_reason`` of a task that the workflow reconciler cancels
+#: because its agent step ended.
+STEP_ENDED: CancelReason = 'step_ended'
 
 
 class TaskNotFound(LookupError):
@@ -2199,6 +2216,7 @@ class TicketStore:
         short_id: str,
         control: Control,
         actor: Actor,
+        reason: CancelReason | None = None,
     ) -> Row:
         """Set the control value of a task and write its events.
 
@@ -2211,6 +2229,11 @@ class TicketStore:
         when a request is open), and ``cancel`` closes it with the
         outcome ``cancelled_by_human``.
 
+        A cancel closes the task with ``reason`` as its
+        ``outcome_reason``. Without one, the reason tells if a session
+        was open: :data:`CANCELLED_WITHOUT_SESSION` or
+        :data:`CANCELLED_WITH_SESSION`.
+
         Raises:
             TaskNotFound: No such task.
             TaskClosed: The task is closed.
@@ -2219,11 +2242,14 @@ class TicketStore:
 
         """
         async with self._write(organization_id, short_id) as write:
-            await _apply_control(write, control, actor, short_id)
+            await _apply_control(write, control, actor, short_id, reason)
         return write.task
 
-    async def cancel_tree(self, task: Row, actor: Actor) -> list[str]:
-        """Cancel ``task`` and each of its open agent descendants.
+    async def cancel_tree(
+        self, task: Row, actor: Actor, reason: CancelReason | None = None
+    ) -> list[str]:
+        """Cancel ``task`` and each of its open agent descendants, with
+        ``reason`` for each cancel (see :meth:`set_control`).
 
         The task goes first, then its descendants, parents before their
         children, so that a parent cannot wait on a child that it then
@@ -2258,7 +2284,11 @@ class TicketStore:
                 found = True
                 try:
                     await self.set_control(
-                        task['organization_id'], short_id, 'cancel', actor
+                        task['organization_id'],
+                        short_id,
+                        'cancel',
+                        actor,
+                        reason,
                     )
                 except (
                     TaskNotFound,
@@ -3450,7 +3480,7 @@ class TicketStore:
                     await _close(
                         write,
                         'cancelled_by_human',
-                        CANCELLED_WITHOUT_SESSION,
+                        await _cancel_reason(write.conn, task['id']),
                         actor,
                     )
                 elif (
@@ -4367,7 +4397,10 @@ async def requeue_chain(
             status = 'blocked'
         if task['control'] == 'cancel':
             await _close(
-                write, 'cancelled_by_human', CANCELLED_WITHOUT_SESSION, actor
+                write,
+                'cancelled_by_human',
+                await _cancel_reason(conn, task['id']),
+                actor,
             )
         elif task['external_write_at'] is not None:
             # A new attempt could repeat the write: a person decides.
@@ -4413,7 +4446,11 @@ async def append_event(
 
 
 async def _apply_control(
-    write: _Write, control: Control, actor: Actor, short_id: str
+    write: _Write,
+    control: Control,
+    actor: Actor,
+    short_id: str,
+    reason: CancelReason | None = None,
 ) -> None:
     """Set the control value; see :meth:`TicketStore.set_control`."""
     task = write.task
@@ -4423,11 +4460,10 @@ async def _apply_control(
         return
     if task['control'] == 'cancel':
         raise CancelPending(short_id)
-    await write.event(
-        'control.changed',
-        {'from': task['control'], 'to': control, 'actor': actor.id},
-        actor,
-    )
+    payload: Row = {'from': task['control'], 'to': control, 'actor': actor.id}
+    if reason is not None:
+        payload['reason'] = reason
+    await write.event('control.changed', payload, actor)
     changes: Row = {'control': control}
     status = task['status']
     if not await _session_open(write.conn, task['id']):
@@ -4456,7 +4492,7 @@ async def _apply_control(
         )
     if status == 'closed':
         changes['outcome'] = 'cancelled_by_human'
-        changes['outcome_reason'] = CANCELLED_WITHOUT_SESSION
+        changes['outcome_reason'] = reason or CANCELLED_WITHOUT_SESSION
         changes['closed_at'] = datetime.datetime.now(datetime.UTC)
         await write.event(
             'outcome.set',
@@ -5283,6 +5319,22 @@ async def _has_comment(conn: Conn, task_id: uuid.UUID, key: str) -> bool:
     )
     row = await cursor.fetchone()
     return bool(row and row[0])
+
+
+async def _cancel_reason(conn: Conn, task_id: uuid.UUID) -> str:
+    """Return the ``outcome_reason`` of a cancel that waited on a session.
+
+    It is the reason of the last ``control.changed`` event (the cancel),
+    else :data:`CANCELLED_WITH_SESSION`.
+    """
+    cursor = await conn.execute(
+        "SELECT payload ->> 'reason' FROM tickets.events"
+        " WHERE ticket_id = %s AND type = 'control.changed'"
+        ' ORDER BY seq DESC LIMIT 1',
+        (task_id,),
+    )
+    row = await cursor.fetchone()
+    return (row and row[0]) or CANCELLED_WITH_SESSION
 
 
 async def _session_open(

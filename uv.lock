@@ -14,6 +14,7 @@ exclude-newer-span = "P7D"
 apache-iggy = false
 certifi = false
 clickhouse-connect = false
+posthog = false
 slack-sdk = "2026-11-20T06:00:00Z"
 slackwright = false
 
@@ -329,15 +330,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a9/7c/e1963d10d1d7203ca913a20e377893ec27489db27f5115f25ff50ef7b5bd/authlib-1.9.10.tar.gz", hash = "sha256:f7453c4a3f5975f94cc55223c4d48ff9c7d8d3b4e3d727ed2549edaeb9b85d50", size = 184323, upload-time = "2026-11-20T09:31:59.097Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b9/93/a93953ac475b32552eed564d40632ff0ce1db4241a52d9cdcb16ae0480b7/authlib-1.9.10-py2.py3-none-any.whl", hash = "sha256:c62d10e1b23945c6d4c578a16170bfefe4879bd23d4be62edea494993dce70aa", size = 267693, upload-time = "2026-11-20T09:31:57.716Z" },
-]
-
-[[package]]
-name = "backoff"
-version = "2.2.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/47/d7/5bbeb12c44d7c4f2fb5b56abce497eb5ed9f34d85701de869acedd602619/backoff-2.2.1.tar.gz", hash = "sha256:03f829f5bb1923180821643f8753b0502c3b682293992485b0eef2807afa5cba", size = 17001, upload-time = "2022-10-05T19:19:32.061Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/73/b6e24bd22e6720ca8ee9a85a0c4a2971af8497d8f3193fa05390cbd46e09/backoff-2.2.1-py3-none-any.whl", hash = "sha256:63579f9a0628e06278f7e47b7d7d5b6ce20dc65c5e96a6f3ca99a6adca0396e8", size = 15148, upload-time = "2022-10-05T19:19:30.546Z" },
 ]
 
 [[package]]
@@ -1713,7 +1705,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = "==1.45.2" },
     { name = "orjson" },
     { name = "pgvector", marker = "extra == 'databases'", specifier = ">=0.3" },
-    { name = "posthog", marker = "extra == 'posthog'", specifier = "==7.84.0" },
+    { name = "posthog", marker = "extra == 'posthog'", specifier = "==8.12.3" },
     { name = "prometheus-client", specifier = ">=0.21" },
     { name = "psycopg", extras = ["binary", "pool"], marker = "extra == 'databases'", specifier = ">=3.3" },
     { name = "psycopg-pool", marker = "extra == 'databases'", specifier = ">=3.3.3" },
@@ -3428,17 +3420,16 @@ wheels = [
 
 [[package]]
 name = "posthog"
-version = "7.84.0"
+version = "8.12.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "backoff" },
     { name = "distro" },
     { name = "requests" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/88/a7/9821638098644f4124fb025aa508e7b24a31fa702575d6c53bd4f5bc57a3/posthog-7.84.0.tar.gz", hash = "sha256:20b539c5a47d62893c1477ca5c1f1632d0dec29fb930f0376d2cf15f05c76cc5", size = 904240, upload-time = "2026-11-05T12:23:29.695Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/17/2e/819cab10e7ecb3a0c619ba0e20bc60f56219b8740aaa4eeb56e1d44585b0/posthog-8.12.3.tar.gz", hash = "sha256:390886b7315fb899d9cc1402f1c7cb6c22df74e05129f4c5fef60adab1e1274f", size = 580857, upload-time = "2026-12-04T13:35:49.707Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/5a/01b9d0a5542fbfdafdb19b0fa904c925b8c82e3f29dbd84ceaea16d58dfa/posthog-7.84.0-py3-none-any.whl", hash = "sha256:53a4c643877f9312f785eca93c8171019352ed5e2b1eb20242ffd680c9244cfd", size = 1047036, upload-time = "2026-11-05T12:23:27.796Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/2c/43e0eb3bbd296d7591154a20bdbee66a0ebd3a2b318eaf2ce54e585c0739/posthog-8.12.3-py3-none-any.whl", hash = "sha256:ede5ea36a016db42a77def7c18dfa70ee44ced8b45084ad61cfd9466c93b3cce", size = 662778, upload-time = "2026-12-04T13:35:47.811Z" },
 ]
 
 [[package]]
