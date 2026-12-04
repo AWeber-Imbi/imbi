@@ -580,6 +580,24 @@ class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('idle', status.status)
 
 
+class SetStatusFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_write_without_owner_is_best_effort(self) -> None:
+        db = mock.AsyncMock()
+        db.execute.side_effect = RuntimeError('boom')
+        self.assertTrue(
+            await service.set_status(db, 'p1', status='building', retry=False)
+        )
+
+    async def test_failed_write_with_owner_raises(self) -> None:
+        """A watcher must not continue when its ownership is not known."""
+        db = mock.AsyncMock()
+        db.execute.side_effect = RuntimeError('boom')
+        with self.assertRaises(RuntimeError):
+            await service.set_status(
+                db, 'p1', status='success', retry=False, owner='a'
+            )
+
+
 class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_job_queued_before_approved_sha_still_runs(self) -> None:
         """A job already in the stream at deploy time has no approved_sha.
@@ -734,6 +752,32 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, job_a, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+        self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual('build_failed', a.status)
+        b = await service.read_status(self.graph, self._PROJECT, '1.0.1')
+        self.assertEqual('building', b.status)
+
+    async def test_a_claim_for_another_tag_does_not_unblock_a_failed_build(
+        self,
+    ) -> None:
+        """A claim for another tag occurs mid-watch.
+
+        The watcher must still block its own tag when the build fails,
+        and the Release of the other tag keeps its own record.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        job = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        with _Harness('in_progress', 'failure', patch_status=False) as harness:
+
+            async def claim_other_tag(_seconds: float) -> None:
+                self.assertTrue(await self._claim('1.0.1', owner='b'))
+
+            state = await service.run_watch(
+                self.graph, job, sleep=claim_other_tag
             )
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()

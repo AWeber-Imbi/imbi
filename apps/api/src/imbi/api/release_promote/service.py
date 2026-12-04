@@ -231,8 +231,13 @@ async def set_status(
     existed) matches.  With *owner* and no ``Release`` of *tag*, nothing
     is written and the result is ``False``: there is no claim to own.
 
-    Returns ``False`` only when *owner* did not match.  A failed write
-    is logged and returns ``True``: it is not a lost ownership.
+    Returns ``False`` only when *owner* does not own the ``Release`` of
+    *tag*.
+
+    Without *owner*, a failed write is logged and returns ``True``.
+    With *owner*, a failed write raises: the ownership is not known, so
+    the watcher must stop before it finishes the release.  The queue
+    then retries the job.
     """
     params = _status_params(
         project_id,
@@ -274,11 +279,13 @@ async def set_status(
     for attempt in range(attempts):
         try:
             return bool(await db.execute(query, params, ['id'])) or not owner
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
                 await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
                 continue
+            if owner:
+                raise
             if conflict:
                 LOGGER.debug(
                     'release-promote status write for %s lost a concurrent '
@@ -462,7 +469,7 @@ class WatchJob(pydantic.BaseModel):
 
 
 class Superseded(Exception):
-    """A newer promote took over the status this watcher wrote (#1393)."""
+    """A newer promote of the same tag took over the status (#1393)."""
 
 
 async def run_watch(
@@ -493,7 +500,8 @@ async def run_watch(
     the status.  Each status write checks this before the watcher
     finishes the release, so the watcher stops without effect on the
     newer one.  A failed build blocks its release before the check: the
-    build failed for this tag, whoever owns the status.
+    build failed for this tag, whoever owns the status.  A status write
+    that fails (not a lost ownership) raises, and the queue retries.
     """
     from imbi.api.endpoints import project_deployments
 
