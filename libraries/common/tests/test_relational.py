@@ -11,7 +11,7 @@ import dotenv
 import psycopg
 from psycopg import sql
 
-from imbi.common import relational, settings
+from imbi.common import graph, relational, settings
 
 dotenv.load_dotenv()
 
@@ -268,3 +268,44 @@ class InitializeTestCase(unittest.IsolatedAsyncioTestCase):
             (index,),
         )
         self.assertEqual(await cursor.fetchone(), (True,))
+
+
+class CreatePoolTestCase(unittest.IsolatedAsyncioTestCase):
+    """A deploy changes a table while the earlier release is connected."""
+
+    async def asyncSetUp(self) -> None:
+        self.conn = await psycopg.AsyncConnection.connect(
+            str(settings.Postgres().url), autocommit=True
+        )
+        self.addAsyncCleanup(self.conn.close)
+        self.table = sql.Identifier('public', f'pool_{uuid.uuid4().hex}')
+        await self.conn.execute(
+            sql.SQL('CREATE TABLE {} (id INTEGER)').format(self.table)
+        )
+        self.addAsyncCleanup(
+            self.conn.execute,
+            sql.SQL('DROP TABLE IF EXISTS {}').format(self.table),
+        )
+
+    async def test_select_star_after_alter_table(self) -> None:
+        query = sql.SQL('SELECT * FROM {}').format(self.table)
+        async with relational.create_pool() as pool, pool.connection() as conn:
+            # More than psycopg's default prepare_threshold of 5.
+            for _ in range(6):
+                await conn.execute(query)
+            await conn.commit()  # ALTER TABLE waits for this lock.
+            await self.conn.execute(
+                sql.SQL('ALTER TABLE {} ADD COLUMN name TEXT').format(
+                    self.table
+                )
+            )
+            cursor = await conn.execute(query)
+            self.assertEqual(
+                [column.name for column in cursor.description or []],
+                ['id', 'name'],
+            )
+
+    def test_graph_pool_does_not_prepare(self) -> None:
+        self.assertEqual(
+            graph.Graph().pool.kwargs, {'prepare_threshold': None}
+        )

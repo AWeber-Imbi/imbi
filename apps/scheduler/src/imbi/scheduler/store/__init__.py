@@ -8,8 +8,7 @@ import fastapi
 import psycopg
 import psycopg_pool
 
-from imbi.common import lifespan
-from imbi.common import settings as common_settings
+from imbi.common import lifespan, relational
 from imbi.scheduler.store.initializer import initialize, load_schemata
 from imbi.scheduler.store.tasks import (
     NOTIFY_CHANNEL,
@@ -25,14 +24,7 @@ type Pool = psycopg_pool.AsyncConnectionPool[
 
 def create_pool() -> Pool:
     """Return an unopened connection pool for the scheduler schema."""
-    postgres = common_settings.Postgres()
-    return psycopg_pool.AsyncConnectionPool(
-        conninfo=str(postgres.url),
-        min_size=postgres.min_pool_size,
-        max_size=postgres.max_pool_size,
-        check=psycopg_pool.AsyncConnectionPool.check_connection,
-        open=False,
-    )
+    return relational.create_pool()
 
 
 _pool: Pool | None = None

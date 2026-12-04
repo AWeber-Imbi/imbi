@@ -12,13 +12,19 @@ from collections import abc
 
 import fastapi
 import httpx
-import psycopg_pool
 import pydantic
 import typer
 
 import imbi.workflows
-from imbi.common import graph, iggy, lifespan, posthog, sentry, server
-from imbi.common import settings as common_settings
+from imbi.common import (
+    graph,
+    iggy,
+    lifespan,
+    posthog,
+    relational,
+    sentry,
+    server,
+)
 from imbi.common.plugins import registry as plugin_registry
 from imbi.common.prompts import pool as prompt_pool
 from imbi.common.workflows import script_runner
@@ -44,14 +50,7 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
     plugin_registry.load_plugins()
     db = graph.Graph()
     await db.open()
-    postgres = common_settings.Postgres()
-    pool: store.Pool = psycopg_pool.AsyncConnectionPool(
-        conninfo=str(postgres.url),
-        min_size=postgres.min_pool_size,
-        max_size=postgres.max_pool_size,
-        check=psycopg_pool.AsyncConnectionPool.check_connection,
-        open=False,
-    )
+    pool: store.Pool = relational.create_pool()
     await pool.open()
     stop = asyncio.Event()
     worker_id = f'{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}'
