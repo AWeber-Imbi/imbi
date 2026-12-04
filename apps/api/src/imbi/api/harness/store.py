@@ -578,8 +578,8 @@ class HarnessStore:
             await conn.execute(
                 'UPDATE harness.chains SET state = %s, runner_id = NULL,'
                 ' updated_at = NOW() WHERE root_ticket_id = %s'
-                ' AND runner_id = %s',
-                (state, chain['root_ticket_id'], runner_id),
+                " AND runner_id = %s AND attempt = %s AND state = 'running'",
+                (state, chain['root_ticket_id'], runner_id, chain['attempt']),
             )
 
     async def pin_model(
@@ -605,22 +605,23 @@ class HarnessStore:
             (ai_model_id, ai_provider_id, task_id, attempt),
         )
 
-    async def finish(self, runner: Row) -> Row | None:
+    async def finish(self, runner_id: uuid.UUID) -> Row | None:
         """End the work of a runner; return its chain, if it had one.
 
         A chain with no open task is ``done``. A chain with an open
         task goes to ``fencing``, as if the lease expired, so it goes
         back to the queue only after the fencers succeed.
 
-        The runner row is read again under a lock: a claim can pin a
-        chain to the runner after ``runner`` was read (HAR-1).
+        The runner row is read under a lock, not taken from the caller:
+        a claim can pin a chain to the runner after authentication read
+        it (HAR-1).
         """
         async with self._pool.connection() as conn, conn.transaction():
             live = await _fetch_one(
                 conn,
                 'SELECT chain_id FROM harness.runners WHERE id = %s'
                 " AND state IN ('idle', 'busy') FOR UPDATE",
-                (runner['id'],),
+                (runner_id,),
             )
             if live is None:
                 return None
@@ -631,7 +632,7 @@ class HarnessStore:
                     conn,
                     'SELECT * FROM harness.chains WHERE root_ticket_id = %s'
                     " AND runner_id = %s AND state = 'running' FOR UPDATE",
-                    (live['chain_id'], runner['id']),
+                    (live['chain_id'], runner_id),
                 )
             if chain is not None:
                 if await _chain_open(conn, chain['root_ticket_id']):
@@ -655,7 +656,7 @@ class HarnessStore:
             await conn.execute(
                 'UPDATE harness.runners SET state = %s, offline_at = NOW()'
                 ' WHERE id = %s',
-                (state, runner['id']),
+                (state, runner_id),
             )
         return chain
 
@@ -1149,19 +1150,19 @@ class HarnessStore:
         another API replica recorded (HAR-3).
         """
         return await self._fetch_one(
-            'UPDATE harness.chains SET state = %s, fence_error = %s,'
-            ' fencers_ok_at = CASE WHEN %s THEN NOW() END,'
-            ' updated_at = NOW() WHERE root_ticket_id = %s AND attempt = %s'
-            " AND state IN ('fencing', 'stuck')"
-            ' AND (%s OR fencers_ok_at IS NULL) RETURNING *',
-            (
-                'stuck' if error else 'fencing',
-                error,
-                error is None,
-                chain['root_ticket_id'],
-                chain['attempt'],
-                error is None,
-            ),
+            'UPDATE harness.chains SET state = %(state)s,'
+            ' fence_error = %(error)s,'
+            ' fencers_ok_at = CASE WHEN %(ok)s THEN NOW() END,'
+            ' updated_at = NOW() WHERE root_ticket_id = %(chain)s'
+            " AND attempt = %(attempt)s AND state IN ('fencing', 'stuck')"
+            ' AND (%(ok)s OR fencers_ok_at IS NULL) RETURNING *',
+            {
+                'state': 'stuck' if error else 'fencing',
+                'error': error,
+                'ok': error is None,
+                'chain': chain['root_ticket_id'],
+                'attempt': chain['attempt'],
+            },
         )
 
     async def requeue(self, chain_id: uuid.UUID) -> bool:

@@ -1666,13 +1666,20 @@ class FencingTests(RunnerTestCase):
         await self.create_task()
         self.act_as(self.account)
         runner = await self.register()
-        stale = await self.harness.runner_by_credential(
-            uuid.UUID(runner['runner_id']), runner['runner_token']
-        )
-        assert stale is not None
-        claim = await self.claim(runner)
+        real = self.harness.finish
+        claims: list[dict[str, typing.Any] | None] = []
+
+        async def claim_first(runner_id: uuid.UUID) -> typing.Any:
+            claims.append(await self.claim(runner))
+            return await real(runner_id)
+
+        with mock.patch.object(
+            self.harness, 'finish', side_effect=claim_first
+        ):
+            response = await self.runner_post(runner, 'finish')
+        self.assertEqual(response.status_code, 200, response.text)
+        (claim,) = claims
         assert claim is not None
-        await self.harness.finish(stale)
         chain = await self.harness.chain(uuid.UUID(claim['chain_id']))
         assert chain is not None
         self.assertEqual(chain['state'], 'fencing')

@@ -2003,7 +2003,7 @@ async def finish_harness_runner(
         401: ``invalid_runner_credential``.
 
     """
-    chain = await store.finish(runner)
+    chain = await store.finish(runner['id'])
     return RunnerFinished(chain_state=chain['state'] if chain else None)
 
 
