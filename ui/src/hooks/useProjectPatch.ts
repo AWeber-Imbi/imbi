@@ -90,7 +90,6 @@ export function useProjectPatch(
       const key = ['project', orgSlug, projectId] as const
       const op = buildOp(path, value)
       const snapshot = qc.getQueryData<Project>(key)
-      let optimisticApplied = false
 
       setPendingPaths((paths) => new Set(paths).add(path))
 
@@ -105,7 +104,6 @@ export function useProjectPatch(
                 op,
               ]) as unknown as Project,
             )
-            optimisticApplied = true
           } catch {
             // Unsupported local patch shape — let the server be the source of truth.
           }
@@ -139,24 +137,11 @@ export function useProjectPatch(
         })
         scheduleScoreRefresh()
       } catch (error) {
-        // Roll back only this path. Other patches can be in flight or can
-        // have completed since the snapshot, so a whole-object restore
-        // would erase their values. Then refetch to get the server value.
-        if (optimisticApplied && snapshot !== undefined) {
-          const prior = (snapshot as unknown as Record<string, unknown>)[
-            path.slice(1)
-          ]
-          qc.setQueryData<Project>(
-            key,
-            (current) =>
-              current &&
-              (applyJsonPatch(current as unknown as Record<string, unknown>, [
-                prior === undefined
-                  ? { op: 'remove', path }
-                  : { op: 'add', path, value: prior },
-              ]) as unknown as Project),
-          )
-        }
+        // Read the project again instead of a rollback to the snapshot.
+        // Other patches can be in flight or can have completed since the
+        // snapshot, so a restore would erase their values. Cancel first:
+        // a read in flight can predate this failure.
+        await qc.cancelQueries({ queryKey: key })
         void qc.invalidateQueries({ queryKey: key })
         toast.error(`Save failed: ${extractApiErrorDetail(error)}`)
         throw error
