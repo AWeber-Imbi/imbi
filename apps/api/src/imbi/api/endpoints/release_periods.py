@@ -576,16 +576,13 @@ async def patch_release_period(
         )
     if 'environments' in changed:
         await require_org_environments(db, org_slug, updated.environments)
-    # The WHERE repeats the read: a change by another request between
-    # the read and this write refuses the write, so it cannot undo that
-    # change or act on a state that is no longer true (SYN-11).
+    # Each write sets updated_at, so a write by another request between
+    # the read and this write refuses this write (SYN-11).  Only this
+    # handler writes updated_at, as the JSON form of the model, so the
+    # stored string and the dump of the read value are the same.
     query: typing.LiteralString = """
     MATCH (rp:ReleasePeriod {{id: {id}}})
-    WHERE rp.name = {prev_name} AND rp.slug = {prev_slug}
-      AND COALESCE(rp.description, '') = {prev_description}
-      AND rp.start_date = {prev_start_date}
-      AND rp.end_date = {prev_end_date}
-      AND rp.environments = {prev_environments}
+    WHERE COALESCE(rp.updated_at, '') = {prev_updated_at}
     SET rp.name = {name}, rp.slug = {slug},
         rp.description = {description},
         rp.start_date = {start_date}, rp.end_date = {end_date},
@@ -600,9 +597,8 @@ async def patch_release_period(
         }
     )
     params = updated.model_dump(mode='json', exclude={'organization'})
-    params.update(
-        {f'prev_{key}': value for key, value in current.items()},
-        prev_description=current['description'] or '',
+    params['prev_updated_at'] = (
+        existing.model_dump(mode='json')['updated_at'] or ''
     )
     with conflict_on_unique_violation(
         f'Release period with slug {updated.slug!r} already exists'
@@ -627,15 +623,7 @@ async def delete_release_period(
     """
     org = await periods_core.load(db, org_slug)
     period = _find_period(org, slug)
-    if org.state(period) != 'upcoming':
-        raise fastapi.HTTPException(
-            status_code=409,
-            detail=(
-                'The period has started; end it early by editing '
-                'end_date instead'
-            ),
-        )
-    # The WHERE repeats the check: a period that another request moved
+    # The check is in the WHERE, so a period that another request moved
     # to start today since the read is not deleted (SYN-11).
     query: typing.LiteralString = """
     MATCH (rp:ReleasePeriod {{id: {id}}})
