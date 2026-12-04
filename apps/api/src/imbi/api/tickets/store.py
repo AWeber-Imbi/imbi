@@ -2222,9 +2222,7 @@ class TicketStore:
             await _apply_control(write, control, actor, short_id)
         return write.task
 
-    async def cancel_tree(
-        self, task: Row, actor: Actor, *, skip_reopened: bool = False
-    ) -> list[str]:
+    async def cancel_tree(self, task: Row, actor: Actor) -> list[str]:
         """Cancel ``task`` and each of its open agent descendants.
 
         The task goes first, then its descendants, parents before their
@@ -2238,9 +2236,11 @@ class TicketStore:
         subtree: that run owns it (``parent_ticket``), and only its own
         cancel stops it.
 
-        With ``skip_reopened``, the walk also skips a descendant step
-        task that a person reopened or handed off (``period_started_at``
-        is set), and its subtree: it is not the step's work (ADR 0028).
+        The walk also skips a descendant that a person reopened or
+        handed off (``period_started_at`` is set), and its subtree: it
+        is no longer the work of ``task`` (ADR 0028). ``task`` itself is
+        not skipped, so an explicit cancel of a reopened ticket still
+        cancels it.
 
         A ticket with a cancel makes no more children (:meth:`create`).
         A child that an agent made after a walk read the tree, before
@@ -2254,7 +2254,7 @@ class TicketStore:
         cancelled: list[str] = []
         for _ in range(_CANCEL_TREE_WALKS):
             found = False
-            for short_id in await self._uncancelled_tree(task, skip_reopened):
+            for short_id in await self._uncancelled_tree(task):
                 found = True
                 try:
                     await self.set_control(
@@ -2277,16 +2277,13 @@ class TicketStore:
         )
         return cancelled
 
-    async def _uncancelled_tree(
-        self, task: Row, skip_reopened: bool = False
-    ) -> list[str]:
+    async def _uncancelled_tree(self, task: Row) -> list[str]:
         """Return the short ids of ``task`` and its descendants that
         are open agent tickets without a cancel, parents first.
 
         The descendants that another workflow run owns, and theirs, are
-        left out when ``task`` is the ticket of a workflow step. With
-        ``skip_reopened``, so are the reopened or handed-off descendant
-        step tasks, and theirs.
+        left out when ``task`` is the ticket of a workflow step. So are
+        the reopened or handed-off descendants, and theirs.
         """
         step = workflow_step_origin(task)
         run_id = step[0] if step else None
@@ -2301,14 +2298,13 @@ class TicketStore:
                 ' AND t.parent_id = down.id'
                 " AND (%s::text IS NULL OR t.origin->>'workflow_run_id'"
                 " IS NULL OR t.origin->>'workflow_run_id' = %s)"
-                ' AND NOT (%s AND t.period_started_at IS NOT NULL'
-                " AND t.origin ? 'workflow_run_id'))"
+                ' AND t.period_started_at IS NULL)'
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
                 " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
                 " AND t.control <> 'cancel'"
                 ' ORDER BY down.depth, t.created_at, t.id',
-                (task['id'], run_id, run_id, skip_reopened),
+                (task['id'], run_id, run_id),
             )
             return [str(row[0]) for row in await cursor.fetchall()]
 
