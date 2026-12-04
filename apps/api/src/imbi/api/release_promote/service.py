@@ -223,10 +223,13 @@ async def set_status(
     :func:`imbi.api.deployment_sync.service.set_status` does.
 
     With *owner* (the ``requested_at`` of the promote that wrote it), the
-    write occurs only while that promote owns the status.  A newer
-    promote can take over a stale claim (:func:`claim_build`), and the
-    watcher of the old one must then not overwrite it (#1393).  A node
-    that has no owner yet (claimed before the owner existed) matches.
+    write occurs only while that promote owns the ``Release`` of *tag*.
+    A newer promote of the same tag can take over a stale claim
+    (:func:`claim_build`), and the watcher of the old one must then not
+    overwrite it (#1393).  A promote of another tag does not change the
+    owner.  A ``Release`` that has no owner yet (claimed before the owner
+    existed) matches.  With *owner* and no ``Release`` of *tag*, nothing
+    is written and the result is ``False``: there is no claim to own.
 
     Returns ``False`` only when *owner* did not match.  A failed write
     is logged and returns ``True``: it is not a lost ownership.
@@ -243,22 +246,30 @@ async def set_status(
         requested_by=requested_by,
         error=error,
     ) | {'owner': owner}
-    # The Release MATCH is OPTIONAL: with no Release of the tag, the
-    # Project still gets the state and the row comes back, so the
-    # caller does not read it as a lost ownership.
-    query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}})'
-        + (
-            ' WHERE COALESCE(p.promote_owner, {owner}) = {owner}'
-            if owner
-            else ''
+    query: typing.LiteralString
+    if owner:
+        # The owner is on the Release of the tag (claim_build), so
+        # check it there.  The Project slot is written only after the
+        # check holds.
+        query = (
+            'MATCH (p:Project {{id: {project_id}}})'
+            '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            ' WHERE COALESCE(r.promote_owner, {owner}) = {owner}'
+            + _set_status_of('r')
+            + _set_status_of('p')
+            + ' RETURN p.id AS id'
         )
-        + _set_status_of('p')
-        + ' WITH p OPTIONAL MATCH'
-        ' (p)-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
-        + _set_status_of('r')
-        + ' RETURN p.id AS id'
-    )
+    else:
+        # The Release MATCH is OPTIONAL: with no Release of the tag, the
+        # Project still gets the state.
+        query = (
+            'MATCH (p:Project {{id: {project_id}}})'
+            + _set_status_of('p')
+            + ' WITH p OPTIONAL MATCH'
+            ' (p)-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            + _set_status_of('r')
+            + ' RETURN p.id AS id'
+        )
     attempts = _STATUS_WRITE_RETRIES if retry else 1
     for attempt in range(attempts):
         try:
@@ -303,14 +314,14 @@ async def claim_build(
     reads the record of the tag on its ``Release``, so a promote of
     another tag in between does not hide it.  The ``Release`` must
     exist: the promote writes it first.  The winner stores *owner* (its
-    ``requested_at``), so the watcher of a promote it took over stops
-    (#1393, :func:`set_status`).
+    ``requested_at``) on that ``Release``, so the watcher of a promote of
+    this tag that it took over stops (#1393, :func:`set_status`).
     """
     query: typing.LiteralString = (
         'MATCH (p:Project {{id: {project_id}}})'
         '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}}) WHERE NOT '
         + promote_in_flight('r')
-        + ' SET p.promote_owner = {owner}'
+        + ' SET r.promote_owner = {owner}'
         + _set_status_of('r')
         + _set_status_of('p')
         + ' RETURN r.id AS id'
@@ -478,9 +489,11 @@ async def run_watch(
     blocked: the state goes ``failed`` with an explanation and the tag is
     left shippable, because the build may well have succeeded.
 
-    Raises :class:`Superseded` when a newer promote owns the status.
-    Each status write checks this before the watcher blocks or finishes
-    the release, so the watcher stops without effect on the newer one.
+    Raises :class:`Superseded` when a newer promote of the same tag owns
+    the status.  Each status write checks this before the watcher
+    finishes the release, so the watcher stops without effect on the
+    newer one.  A failed build blocks its release before the check: the
+    build failed for this tag, whoever owns the status.
     """
     from imbi.api.endpoints import project_deployments
 
@@ -551,15 +564,8 @@ async def run_watch(
                 status,
             )
             minutes = int(timeout_seconds // 60)
-            # Mark first: it stops a superseded watcher before the block.
-            await mark(
-                'build_failed',
-                error=(
-                    f'Release build did not finish within {minutes} minutes. '
-                    f'The release is blocked; unblock it to retry.'
-                ),
-                run_url=run_url or '',
-            )
+            # Block first: this build failed for this tag, so its release
+            # is blocked also when a newer promote owns the status.
             await project_deployments.fail_promote_build(
                 db,
                 org_slug=job.org_slug,
@@ -570,6 +576,14 @@ async def run_watch(
                     f'(last seen {status})'
                 ),
                 requested_by=job.requested_by,
+            )
+            await mark(
+                'build_failed',
+                error=(
+                    f'Release build did not finish within {minutes} minutes. '
+                    f'The release is blocked; unblock it to retry.'
+                ),
+                run_url=run_url or '',
             )
             return 'build_failed'
         await mark('building', run_url=run_url or '')
@@ -583,6 +597,15 @@ async def run_watch(
             job.tag,
             status,
         )
+        # Block first, as for the timeout above.
+        await project_deployments.fail_promote_build(
+            db,
+            org_slug=job.org_slug,
+            project_id=job.project_id,
+            tag=job.tag,
+            reason=f'Release build reported {status}',
+            requested_by=job.requested_by,
+        )
         await mark(
             'build_failed',
             error=(
@@ -591,14 +614,6 @@ async def run_watch(
                 f'to retry it.'
             ),
             run_url=run_url or '',
-        )
-        await project_deployments.fail_promote_build(
-            db,
-            org_slug=job.org_slug,
-            project_id=job.project_id,
-            tag=job.tag,
-            reason=f'Release build reported {status}',
-            requested_by=job.requested_by,
         )
         return 'build_failed'
 

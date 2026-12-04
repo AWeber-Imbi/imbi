@@ -549,6 +549,22 @@ class MarkAbandonedTests(unittest.IsolatedAsyncioTestCase):
             await queue._mark_abandoned(db, _job())
         set_status.assert_awaited_once()
 
+    async def test_a_superseded_promote_does_not_close(self) -> None:
+        # #1393: a newer promote of the tag owns the status and its
+        # deployment.
+        from imbi.api.release_promote import queue
+
+        with (
+            mock.patch(
+                'imbi.common.deployments.close_in_flight', mock.AsyncMock()
+            ) as close,
+            mock.patch.object(
+                queue, 'set_status', mock.AsyncMock(return_value=False)
+            ),
+        ):
+            await queue._mark_abandoned(mock.AsyncMock(), _job())
+        close.assert_not_awaited()
+
 
 class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_project_is_idle(self) -> None:
@@ -692,6 +708,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, old, sleep=harness.sleep)
         harness.complete.assert_not_awaited()
+        harness.fail.assert_not_awaited()
         for tag in (None, '1.2.3'):
             status = await service.read_status(self.graph, self._PROJECT, tag)
             self.assertEqual('building', status.status)
@@ -704,6 +721,27 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
+
+    async def test_a_claim_of_another_tag_does_not_supersede(self) -> None:
+        """The owner is per tag: claim B does not take over A.
+
+        A's build then fails: A blocks its release and records the
+        result, and B keeps its own record.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        self.assertTrue(await self._claim('1.0.1', owner='b'))
+        job_a = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, job_a, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+        self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual('build_failed', a.status)
+        b = await service.read_status(self.graph, self._PROJECT, '1.0.1')
+        self.assertEqual('building', b.status)
 
 
 class TagStatusTests(unittest.IsolatedAsyncioTestCase):
@@ -757,8 +795,17 @@ class TagStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(('building', '1.0.1'), (last.status, last.tag))
 
     async def test_a_tag_with_no_release_still_writes_the_slot(self) -> None:
-        # With an owner too: no Release is not a lost ownership.
         self.assertTrue(
+            await service.set_status(
+                self.graph, self._PROJECT, status='building', tag='2.0.0'
+            )
+        )
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual(('building', '2.0.0'), (last.status, last.tag))
+
+    async def test_an_owner_needs_the_release_of_the_tag(self) -> None:
+        # The owner is on the Release: with no Release, nothing is owned.
+        self.assertFalse(
             await service.set_status(
                 self.graph,
                 self._PROJECT,
@@ -768,7 +815,7 @@ class TagStatusTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         last = await service.read_status(self.graph, self._PROJECT)
-        self.assertEqual(('building', '2.0.0'), (last.status, last.tag))
+        self.assertEqual('idle', last.status)
 
     async def test_a_tag_with_no_promote_is_idle(self) -> None:
         status = await service.read_status(self.graph, self._PROJECT, '9.9.9')

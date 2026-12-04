@@ -196,7 +196,29 @@ async def _mark_abandoned(db: graph.Graph, job: WatchJob) -> None:
     would add to the stuck backlog this queue's own docstring warns
     about.  The ``history`` on the node keeps the trail if a late
     webhook lands afterwards.
+
+    A newer promote of the tag that owns the status (#1393) keeps its
+    status and its deployment: this writes nothing then.
     """
+    if not await set_status(
+        db,
+        job.project_id,
+        status='failed',
+        tag=job.tag,
+        committish=job.committish,
+        environment=job.to_environment,
+        from_environment=job.from_environment,
+        artifact_run_id=job.run_id,
+        artifact_run_url=job.run_url,
+        requested_by=job.requested_by,
+        error=(
+            'Imbi gave up watching this release build after repeated '
+            'failures. Check the workflow run on the remote; the tag was '
+            'not blocked, so it can still be deployed once green.'
+        ),
+        owner=job.requested_at,
+    ):
+        return
     try:
         await deployments.close_in_flight(
             db,
@@ -214,24 +236,6 @@ async def _mark_abandoned(db: graph.Graph, job: WatchJob) -> None:
             job.project_id,
             job.tag,
         )
-    await set_status(
-        db,
-        job.project_id,
-        status='failed',
-        tag=job.tag,
-        committish=job.committish,
-        environment=job.to_environment,
-        from_environment=job.from_environment,
-        artifact_run_id=job.run_id,
-        artifact_run_url=job.run_url,
-        requested_by=job.requested_by,
-        error=(
-            'Imbi gave up watching this release build after repeated '
-            'failures. Check the workflow run on the remote; the tag was '
-            'not blocked, so it can still be deployed once green.'
-        ),
-        owner=job.requested_at,
-    )
 
 
 async def _run_job(
