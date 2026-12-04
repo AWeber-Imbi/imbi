@@ -19,6 +19,7 @@ import {
   OverrideCountChevron,
   RemoveRowButton,
 } from '@/components/plugin-options/ExpandableRowControls'
+import { IdentityIntegrationSelect } from '@/components/plugin-options/IdentityIntegrationSelect'
 import { OptionRow } from '@/components/plugin-options/OptionRow'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -75,10 +76,12 @@ interface ProjectIntegrationRowProps {
   draft: ProjectIntegrationAssignment
   idx: number
   integrationName: string
+  integrations: Integration[]
   isExpanded: boolean
   onRemove: (idx: number) => void
   onToggle: (idx: number) => void
   onUpdateEnvPayloads: (idx: number, next: EnvPayloads) => void
+  onUpdateIdentity: (idx: number, slug: null | string) => void
   onUpdateOption: (idx: number, name: string, next: unknown) => void
   pluginSlug: null | string
 }
@@ -145,6 +148,14 @@ export function ProjectPluginsSection({
   const updateEnvPayloads = (idx: number, next: EnvPayloads) => {
     setDrafts((prev) =>
       prev.map((d, i) => (i === idx ? { ...d, env_payloads: next } : d)),
+    )
+  }
+
+  const updateIdentity = (idx: number, slug: null | string) => {
+    setDrafts((prev) =>
+      prev.map((d, i) =>
+        i === idx ? { ...d, identity_integration_slug: slug } : d,
+      ),
     )
   }
 
@@ -266,11 +277,13 @@ export function ProjectPluginsSection({
                         integrationsBySlug.get(draft.integration_slug)?.name ??
                         draft.integration_slug
                       }
+                      integrations={integrations ?? []}
                       isExpanded={expanded.has(idx)}
                       key={idx}
                       onRemove={handleRemove}
                       onToggle={toggleExpanded}
                       onUpdateEnvPayloads={updateEnvPayloads}
+                      onUpdateIdentity={updateIdentity}
                       onUpdateOption={updateOption}
                       pluginSlug={
                         integrationsBySlug.get(draft.integration_slug)
@@ -466,10 +479,12 @@ function ProjectIntegrationRow({
   draft,
   idx,
   integrationName,
+  integrations,
   isExpanded,
   onRemove,
   onToggle,
   onUpdateEnvPayloads,
+  onUpdateIdentity,
   onUpdateOption,
   pluginSlug,
 }: ProjectIntegrationRowProps) {
@@ -516,6 +531,26 @@ function ProjectIntegrationRow({
               onChange={onUpdateOption}
               pluginSlug={pluginSlug}
             />
+            <div className="space-y-1 px-6 pb-4">
+              <Label
+                className="text-xs"
+                htmlFor={`identity-${draft.integration_slug}-${draft.capability}`}
+              >
+                Identity integration
+              </Label>
+              <IdentityIntegrationSelect
+                excludeSlug={draft.integration_slug}
+                id={`identity-${draft.integration_slug}-${draft.capability}`}
+                integrations={integrations}
+                label="Identity integration"
+                onChange={(next) => onUpdateIdentity(idx, next)}
+                value={draft.identity_integration_slug}
+              />
+              <p className="text-secondary text-xs">
+                Whose per-user connection powers this capability for this
+                project.
+              </p>
+            </div>
             <div className="space-y-1 px-6 pb-4">
               <Label
                 className="text-xs"

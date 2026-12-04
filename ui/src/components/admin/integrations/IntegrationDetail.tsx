@@ -14,6 +14,7 @@ import {
   deleteIntegration,
   getIntegration,
   listCapabilityAssignments,
+  listIntegrations,
   listPluginPackages,
   listProjectTypes,
   listWebhooks,
@@ -21,6 +22,7 @@ import {
   updateIntegration,
   updateIntegrationCredentials,
 } from '@/api/endpoints'
+import { IdentityIntegrationSelect } from '@/components/plugin-options/IdentityIntegrationSelect'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -95,6 +97,13 @@ export function IntegrationDetail({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listProjectTypes(orgSlug!, signal),
     queryKey: orgSlug ? queryKeys.projectTypes(orgSlug) : ['projectTypes'],
+  })
+
+  // Candidates for the identity Integration pickers.
+  const { data: orgIntegrations = [] } = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listIntegrations(orgSlug!, signal),
+    queryKey: orgSlug ? queryKeys.integrations(orgSlug) : ['integrations'],
   })
 
   const plugin = plugins.find((p) => p.slug === integration?.plugin) ?? null
@@ -252,6 +261,22 @@ export function IntegrationDetail({
   ) => {
     patchMutation.mutate({ capabilities: { [kind]: { enabled, options } } })
   }
+
+  const identitySelect = (
+    label: string,
+    value: null | string | undefined,
+    onChange: (next: null | string) => void,
+    disabled = false,
+  ) => (
+    <IdentityIntegrationSelect
+      disabled={!editable || disabled}
+      excludeSlug={slug}
+      integrations={orgIntegrations}
+      label={label}
+      onChange={onChange}
+      value={value}
+    />
+  )
 
   // Integration-level options (host, flavor, …) are merged server-side, so
   // a single-field patch leaves the rest untouched.
@@ -428,6 +453,26 @@ export function IntegrationDetail({
                               a.env_payloads,
                             ]),
                           )}
+                          identityField={
+                            cap.requires_identity
+                              ? identitySelect(
+                                  `${cap.label} identity integration`,
+                                  toggle?.identity_integration_slug,
+                                  (identitySlug) =>
+                                    patchMutation.mutate({
+                                      capabilities: {
+                                        [cap.kind]: {
+                                          enabled,
+                                          identity_integration_slug:
+                                            identitySlug,
+                                          options,
+                                        },
+                                      },
+                                    }),
+                                  patchMutation.isPending,
+                                )
+                              : undefined
+                          }
                           key={cap.kind}
                           kind={cap.kind}
                           label={cap.label}
@@ -470,6 +515,31 @@ export function IntegrationDetail({
                           optionValues={options}
                           projectScoped={cap.project_scoped}
                           projectTypes={projectTypes}
+                          typeIdentityField={(t) =>
+                            identitySelect(
+                              `${t.name} identity integration`,
+                              (assignmentsByKind[cap.kind] ?? []).find(
+                                (a) => a.project_type_slug === t.slug,
+                              )?.identity_integration_slug,
+                              (identitySlug) =>
+                                assignmentMutation.mutate({
+                                  assignments: (
+                                    assignmentsByKind[cap.kind] ?? []
+                                  ).map((a) =>
+                                    a.project_type_slug === t.slug
+                                      ? {
+                                          ...a,
+                                          identity_integration_slug:
+                                            identitySlug,
+                                        }
+                                      : a,
+                                  ),
+                                  kind: cap.kind,
+                                }),
+                              !assignmentsLoaded[cap.kind] ||
+                                assignmentMutation.isPending,
+                            )
+                          }
                           webhookUrls={
                             cap.kind === 'webhook-actions'
                               ? webhookUrls

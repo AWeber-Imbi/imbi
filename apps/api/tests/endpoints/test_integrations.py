@@ -473,7 +473,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
             raise fastapi.HTTPException(status_code=404, detail='not found')
 
         return mock.patch(
-            'imbi.api.endpoints.integrations._resolve_identity_integration_id',
+            'imbi.api.endpoints.integrations.resolve_identity_integration_id',
             side_effect=resolve,
         )
 
@@ -939,6 +939,29 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 404)
         self.assertIn('Identity integration', response.json()['detail'])
+
+    def test_replace_capability_assignments_identity_not_enabled(
+        self,
+    ) -> None:
+        self.mock_db.execute.side_effect = [
+            [{'integration': _node()}],
+            [{'found': 1}],
+            [{'id': 'idp-id', 'capabilities': {'logs': {'enabled': True}}}],
+        ]
+        response = self.client.put(
+            '/organizations/myorg/integrations/logzio-prod'
+            '/capabilities/logs/assignments',
+            json={
+                'assignments': [
+                    {
+                        'project_type_slug': 'api',
+                        'identity_integration_slug': 'logzio-prod',
+                    }
+                ]
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('identity capability', response.json()['detail'])
 
     def test_replace_capability_assignments_empty(self) -> None:
         self.mock_db.execute.side_effect = [
