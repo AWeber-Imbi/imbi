@@ -10,6 +10,7 @@ from imbi.common import (
     lifespan,
     metrics,
     posthog,
+    relational,
     sentry,
     server,
 )
@@ -28,6 +29,14 @@ async def _duplicate_slug(
 ) -> fastapi.responses.JSONResponse:
     return fastapi.responses.JSONResponse(
         status_code=409, content={'detail': str(err)}
+    )
+
+
+async def _organization_deleted(
+    _request: fastapi.Request, err: Exception
+) -> fastapi.responses.JSONResponse:
+    return fastapi.responses.JSONResponse(
+        status_code=404, content={'detail': str(err)}
     )
 
 
@@ -72,6 +81,10 @@ def create_app() -> fastapi.FastAPI:
     # 409: the slug is taken in the organization, or names more than one
     # task the caller can see. The document is valid; the slug conflicts.
     app.add_exception_handler(store.DuplicateSlug, _duplicate_slug)
+    # 404: a delete of the organization committed before the write.
+    app.add_exception_handler(
+        relational.OrganizationDeleted, _organization_deleted
+    )
     app.add_middleware(
         access_log.AccessLogMiddleware,
         quiet_paths={'/status', metrics.PATH},

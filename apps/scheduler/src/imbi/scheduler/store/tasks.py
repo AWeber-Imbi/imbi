@@ -20,7 +20,7 @@ import psycopg_pool
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
-from imbi.common import pauses
+from imbi.common import pauses, relational
 from imbi.scheduler import identity, models, settings
 
 LOGGER = logging.getLogger(__name__)
@@ -150,6 +150,10 @@ class Tasks:
         skips every firing. Not a model validator: the same check would then
         run on every read, and a change to the check would make
         already-stored tasks unloadable instead of merely unrunnable.
+
+        Raises `relational.OrganizationDeleted` when a delete of the
+        organization committed first: an organization delete counts the
+        tasks of the organization, so it must not miss one (SCH-3).
         """
         reason = identity.unresolvable(task.identity)
         if reason is not None:
@@ -163,7 +167,8 @@ class Tasks:
             values=sql.SQL(', ').join(sql.Placeholder() * len(COLUMNS)),
         )
         try:
-            async with self._pool.connection() as conn:
+            async with self._pool.connection() as conn, conn.transaction():
+                await _lock_organization(conn, task.organization_id)
                 row = await self._fetch_one(conn, statement, _as_params(task))
                 await self._notify(conn)
         except psycopg.errors.UniqueViolation as err:
@@ -325,10 +330,48 @@ class Tasks:
             before.model_dump(mode='json'),
         )
         written = [col for col in COLUMNS if new[col] != old[col]]
-        assignments = sql.SQL(', ').join(
-            sql.SQL('{col} = %s').format(col=sql.Identifier(col))
-            for col in written
+        values: dict[str, typing.Any] = dict(
+            zip(COLUMNS, _as_params(updated), strict=True)
         )
+        # The firing time of the caller follows from the ``enabled`` that
+        # it read. A pause or resume between the read and this write
+        # changes that, so the firing time then follows from the stored
+        # ``enabled``: a resumed task with no firing time never fires.
+        rescheduled = 'enabled' not in written and bool(
+            {'next_run_at', 'trigger', 'timezone'}.intersection(written)
+        )
+        assigned = [
+            (
+                sql.SQL('{col} = %s').format(col=sql.Identifier(col)),
+                [values[col]],
+            )
+            for col in written
+            if col != 'next_run_at' or not rescheduled
+        ]
+        if rescheduled:
+            # When `enabled` did not change, what the caller wrote, else
+            # the stored value (which the engine can have advanced).
+            same, same_params = (
+                (sql.SQL('%s'), [values['next_run_at']])
+                if 'next_run_at' in written
+                else (sql.SQL('next_run_at'), [])
+            )
+            assigned.append(
+                (
+                    sql.SQL(
+                        'next_run_at = CASE WHEN enabled = %s THEN {same}'
+                        ' WHEN enabled THEN %s END'
+                    ).format(same=same),
+                    [
+                        before.enabled,
+                        *same_params,
+                        updated.next_fire_time(
+                            datetime.datetime.now(datetime.UTC)
+                        ),
+                    ],
+                )
+            )
+        assignments = sql.SQL(', ').join(part for part, _ in assigned)
         statement = sql.SQL(
             'UPDATE {table} SET {assignments} WHERE id = %s'
             ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
@@ -339,15 +382,18 @@ class Tasks:
             columns=self._columns(),
         )
         any_org = organization_id is ...
-        values = dict(zip(COLUMNS, _as_params(updated), strict=True))
         params = [
-            *(values[col] for col in written),
+            *(param for _, part_params in assigned for param in part_params),
             updated.id,
             any_org,
             None if any_org else organization_id,
         ]
         try:
-            async with self._pool.connection() as conn:
+            async with self._pool.connection() as conn, conn.transaction():
+                # A move: as in create, the delete of the new organization
+                # must not miss the task.
+                if 'organization_id' in written:
+                    await _lock_organization(conn, updated.organization_id)
                 row = await self._fetch_one(conn, statement, params)
                 await self._notify(conn)
         except psycopg.errors.UniqueViolation as err:
@@ -830,6 +876,17 @@ class Tasks:
                 channel=sql.Identifier(NOTIFY_CHANNEL)
             )
         )
+
+
+async def _lock_organization(
+    conn: psycopg.AsyncConnection[typing.Any], organization_id: str | None
+) -> None:
+    """Take the shared organization lock for a task of an organization.
+
+    A system task (no organization) takes none.
+    """
+    if organization_id is not None:
+        await relational.lock_organization_shared(conn, organization_id)
 
 
 def _as_task(row: dict[str, typing.Any]) -> models.Task:

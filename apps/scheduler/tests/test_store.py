@@ -15,7 +15,7 @@ import psycopg
 from psycopg import rows, sql
 
 from apps.scheduler.tests import helpers
-from imbi.common import pauses
+from imbi.common import pauses, relational
 from imbi.scheduler import models, store, system_tasks, triggers
 from imbi.scheduler.store import initializer
 from imbi.scheduler.store import tasks as tasks_repo
@@ -1034,11 +1034,66 @@ class UpdateInvariantTests(StoreTestCase):
         # A column that the caller changed is written.
         later = utc(2031, 1, 1)
         await self.tasks.update(
-            task.model_copy(update={'next_run_at': later}), before=task
+            stored.model_copy(update={'next_run_at': later}), before=stored
         )
         stored = await self.tasks.get(task.slug)
         assert stored is not None
         self.assertEqual(later, stored.next_run_at)
+
+    async def test_no_task_is_written_to_a_deleted_organization(
+        self,
+    ) -> None:
+        # SCH-3: an organization delete counts the tasks of the
+        # organization, so a create or a move after it must fail.
+        deleted = f'org-deleted-{uuid.uuid4().hex}'
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO organizations.deleted (organization_id)'
+                ' VALUES (%s)',
+                (deleted,),
+            )
+        with self.assertRaises(relational.OrganizationDeleted):
+            await self.tasks.create(
+                helpers.build_task(
+                    organization='gone', organization_id=deleted
+                )
+            )
+        task = await self.tasks.create(helpers.build_task())
+        with self.assertRaises(relational.OrganizationDeleted):
+            await self.tasks.update(
+                task.model_copy(
+                    update={'organization': 'gone', 'organization_id': deleted}
+                ),
+                before=task,
+            )
+        stored = await self.tasks.get_by_id(task.id)
+        assert stored is not None
+        self.assertEqual(task.organization_id, stored.organization_id)
+
+    async def test_update_from_a_stale_read_keeps_a_resume_firing(
+        self,
+    ) -> None:
+        # A patch reads a paused task, a resume commits, then the patch
+        # changes the trigger. The firing time follows from the stored
+        # enabled, so the resumed task still fires.
+        task = await self.tasks.create(helpers.build_task())
+        paused = await self.tasks.set_enabled(task.id, enabled=False)
+        assert paused is not None
+        await self.tasks.set_enabled(task.id, enabled=True)
+        changed = paused.model_copy(
+            update={
+                'trigger': triggers.CronTrigger(expression='0 7 * * *'),
+                'next_run_at': None,
+            }
+        )
+        await self.tasks.update(changed, before=paused)
+        stored = await self.tasks.get(task.slug)
+        assert stored is not None
+        self.assertTrue(stored.enabled)
+        self.assertEqual(
+            changed.next_fire_time(datetime.datetime.now(datetime.UTC)),
+            stored.next_run_at,
+        )
 
 
 class SystemTaskSeedTests(StoreTestCase):

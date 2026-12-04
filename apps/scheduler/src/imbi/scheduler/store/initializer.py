@@ -38,4 +38,6 @@ async def initialize() -> None:
         schema, schemata, f'imbi.scheduler.initialize.{schema}'
     )
     await pauses.initialize()
+    # The writes of a task take the organization lock (Tasks.create).
+    await relational.initialize_deleted_organizations()
     LOGGER.info('Scheduler schema %r initialized', schema)
