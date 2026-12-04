@@ -159,7 +159,7 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
          COALESCE(d.status, '') AS prior_status,
          CASE
            WHEN COALESCE(d.status, '') IN ['success', 'failed', 'rolled_back']
-                AND {status} IN ['pending', 'in_progress'] THEN d.status
+                AND {status} IN {in_flight} THEN d.status
            WHEN COALESCE(d.status, '') = 'in_progress'
                 AND {status} = 'pending' THEN d.status
            ELSE {status}
@@ -265,12 +265,16 @@ async def _upsert_locked(
     """Run the upsert and the announcer's outbox write in one
     transaction, then call the announcer when it wrote a row.
 
-    The transaction holds a lock on the run (on the project for a write
-    with no run id).  AGE has no unique constraint, so 2 writers that
-    MERGE one run at the same time each create a node unless they run
-    one at a time (SYN-9).  Also, 2 writes of one deployment cannot both
-    see the old status and both announce it.
+    The transaction holds a lock on the run.  AGE has no unique
+    constraint, so 2 writers that MERGE one run at the same time each
+    create a node unless they run one at a time (SYN-9).  Also, 2 writes
+    of one deployment cannot both see the old status and both announce
+    it.  A write with no run id CREATEs a node, so it needs no lock; it
+    takes the project lock only for the announcer's transaction.
     """
+    run = params['external_run_id']
+    if not run and announcer is None:
+        return await db.execute(query, params, _UPSERT_COLUMNS)
 
     async def work(
         execute: graph.CypherExecute,
@@ -290,7 +294,6 @@ async def _upsert_locked(
             return rows, None
         return rows, written
 
-    run = params['external_run_id']
     key = f'{event.project_id}:{run}' if run else event.project_id
     rows, written = await db.locked_with_connection(
         f'deployment-upsert:{key}', work
@@ -425,6 +428,7 @@ async def upsert_deployment(
         'source': source,
         'id': nanoid.generate(),
         'timestamp': ts.isoformat(),
+        'in_flight': list(IN_FLIGHT_STATUSES),
     }
     rows = await _upsert_locked(
         db,

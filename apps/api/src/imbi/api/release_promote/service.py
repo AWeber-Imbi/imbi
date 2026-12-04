@@ -310,16 +310,9 @@ async def claim_build(
         from_environment=from_environment,
         requested_by=requested_by,
     ) | {'stale_before': stale_before()}
-    for attempt in range(_STATUS_WRITE_RETRIES):
-        try:
-            return bool(await db.execute(query, params, ['id']))
-        except Exception as exc:
-            # Another write to the project, such as the other claim:
-            # run the check again on what it committed.
-            if not _is_write_conflict(exc):
-                raise
-            await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
-    return False
+    # db.execute runs the statement again after a write conflict (for
+    # example, with the other claim), so the check sees what it wrote.
+    return bool(await db.execute(query, params, ['id']))
 
 
 def _opt_str(value: object) -> str | None:
