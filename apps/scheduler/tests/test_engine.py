@@ -336,10 +336,8 @@ class InstanceLimitTests(EngineTestCase):
                 ),
             )
         )
-        ttl = datetime.timedelta(seconds=0.6)
-        with unittest.mock.patch.object(
-            self.engine, '_lease_ttl', return_value=ttl
-        ):
+        ttl = datetime.timedelta(seconds=1.5)
+        with unittest.mock.patch.object(engine, 'LEASE_TTL', ttl):
             first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
             await asyncio.wait_for(self.executor.started.wait(), timeout=10)
             await asyncio.sleep(3 * ttl.total_seconds())

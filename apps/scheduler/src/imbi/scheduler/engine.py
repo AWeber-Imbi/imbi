@@ -34,6 +34,11 @@ LOGGER = logging.getLogger(__name__)
 LISTEN_RETRY_MIN_DELAY = 1.0
 LISTEN_RETRY_MAX_DELAY = 30.0
 
+#: How long a run lease holds without a renewal. `Engine._renew` renews
+#: it three times in each TTL while the run continues, so only a replica
+#: that dies lets it expire, and its task can run again after this time.
+LEASE_TTL = datetime.timedelta(seconds=60)
+
 #: How long `listening()` waits for its `LISTEN`s to be live before it gives
 #: up waiting. Bounded so a replica still starts while Postgres is down.
 LISTEN_READY_TIMEOUT = 5.0
@@ -156,7 +161,7 @@ class Engine:
         be able to name a firing before that firing has written anything.
         """
         run_id = run_id or uuid.uuid4()
-        ttl = self._lease_ttl(task)
+        ttl = LEASE_TTL
         lease = await self._tasks.acquire_lease(
             task.id,
             run_id=run_id,
@@ -196,8 +201,8 @@ class Engine:
     async def _renew(self, run_id: uuid.UUID, ttl: datetime.timedelta) -> None:
         """Keep the lease of `run_id` live while the run continues (SCH-4).
 
-        The TTL is not a bound on one firing: the backoff between attempts,
-        a re-authentication, and the wait for a slot are all outside it.
+        No fixed TTL is a bound on one firing: the backoff between
+        attempts, a re-authentication, and the wait for a slot add to it.
         Without a renewal, a long run lost its lease, and a second firing
         started while it ran. Only a replica that dies stops renewing.
         """
@@ -338,17 +343,6 @@ class Engine:
         for run_id in list(self._owned):
             if await self._tasks.cancel_requested(uuid.UUID(run_id)):
                 self._cancel_local(run_id)
-
-    def _lease_ttl(self, task: models.Task) -> datetime.timedelta:
-        """Return how long a slot stays reserved without a renewal.
-
-        :meth:`_renew` moves the expiry while the run continues, so only a
-        replica that dies mid-run ever reaches it.
-        """
-        attempts = task.execution.retries + 1
-        return datetime.timedelta(
-            seconds=task.execution.timeout * (2 * attempts) + 60
-        )
 
     async def _decline(
         self, task: models.Task, moment: datetime.datetime, reason: str
