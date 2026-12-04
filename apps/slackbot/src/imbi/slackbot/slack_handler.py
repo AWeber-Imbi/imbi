@@ -198,8 +198,9 @@ async def handle_event(
         await followups.mark_active(channel, thread_ts)
 
     async with inflight.track():
+        succeeded = False
         try:
-            await _process(
+            succeeded = await _process(
                 event,
                 slack_client,
                 bot_user_id=bot_user_id,
@@ -208,12 +209,10 @@ async def handle_event(
                 thread_ts=thread_ts,
                 slack_user_id=slack_user_id,
             )
-        except Exception:
-            # A turn that fails before its answer does not keep the
-            # thread active.
-            if in_channel:
+        finally:
+            # A failed turn does not keep the thread active.
+            if in_channel and not succeeded:
                 await followups.clear_active(channel, thread_ts)
-            raise
 
 
 async def _process(
@@ -226,10 +225,12 @@ async def _process(
     thread_ts: str,
     slack_user_id: str,
     turn_id: str | None = None,
-) -> None:
+) -> bool:
     """Resolve the user, run the turn, and post the rendered reply.
 
     ``turn_id`` replaces ``ts`` in the idempotency keys of the turn.
+    Returns ``False`` when the turn fails and the user gets an error
+    message in place of an answer.
 
     """
     user = await identity.resolve(slack_client, slack_user_id)
@@ -237,7 +238,7 @@ async def _process(
         await slack_client.chat_postMessage(
             channel=channel, text=_NO_USER_MESSAGE, thread_ts=thread_ts
         )
-        return
+        return True
 
     slackbot_settings = settings.get_slackbot_settings()
     replies = await _load_thread(slack_client, channel, thread_ts, event)
@@ -255,7 +256,7 @@ async def _process(
         await slack_client.chat_postMessage(
             channel=channel, text=_EMPTY_MESSAGE, thread_ts=thread_ts
         )
-        return
+        return True
 
     reporter = _StatusReporter(
         slack_client, channel, thread_ts, ts, slackbot_settings
@@ -351,16 +352,20 @@ async def _process(
         # and do not use another model (ADR 0018).
         LOGGER.warning('Cannot use the AI model in %s/%s: %s', channel, ts, e)
         answer = f'Sorry — I cannot use the AI model: {e.message}'
+        succeeded = False
     except Exception:
         LOGGER.exception('Failed to handle event in %s/%s', channel, ts)
         answer = _ERROR_MESSAGE
+        succeeded = False
+    else:
+        succeeded = True
     finally:
         await reporter.finish()
 
     # An empty answer is correct when the agent posted its reply with a
     # slackwright tool, such as slack_post_blocks.
     if not answer:
-        return
+        return succeeded
     # The answer can quote tool output, so a broadcast mention in it must
     # not notify the whole channel.
     await render.post_markdown(
@@ -369,6 +374,7 @@ async def _process(
         thread_ts,
         render.neutralize_broadcasts(answer),
     )
+    return succeeded
 
 
 async def _on_submit(submission: forms.Submission) -> None:
