@@ -84,6 +84,7 @@ interface ProjectIntegrationRowProps {
   onUpdateIdentity: (idx: number, slug: null | string) => void
   onUpdateOption: (idx: number, name: string, next: unknown) => void
   pluginSlug: null | string
+  saving: boolean
 }
 
 interface ProjectPluginsSectionProps {
@@ -167,9 +168,12 @@ export function ProjectPluginsSection({
         extractApiErrorDetail(err) ?? 'Failed to save integration overrides',
       )
     },
+    // Return the refetch so the mutation stays pending until the new
+    // snapshot arrives; the identity pickers stay disabled until then, so
+    // the reseed cannot discard a selection made during the save.
     onSuccess: () => {
       toast.success('Integration overrides saved')
-      void queryClient.invalidateQueries({
+      return queryClient.invalidateQueries({
         queryKey: ['project-integrations', orgSlug, projectId],
       })
     },
@@ -289,6 +293,7 @@ export function ProjectPluginsSection({
                         integrationsBySlug.get(draft.integration_slug)
                           ?.plugin ?? null
                       }
+                      saving={saveMutation.isPending}
                     />
                   ))}
                 </TableBody>
@@ -487,6 +492,7 @@ function ProjectIntegrationRow({
   onUpdateIdentity,
   onUpdateOption,
   pluginSlug,
+  saving,
 }: ProjectIntegrationRowProps) {
   const overrideCount = Object.keys(draft.options).length
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTableRowElement>) => {
@@ -539,6 +545,7 @@ function ProjectIntegrationRow({
                 Identity integration
               </Label>
               <IdentityIntegrationSelect
+                disabled={saving}
                 excludeSlug={draft.integration_slug}
                 id={`identity-${draft.integration_slug}-${draft.capability}`}
                 integrations={integrations}

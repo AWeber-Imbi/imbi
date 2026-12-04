@@ -465,7 +465,10 @@ export function IntegrationDetail({
                                           enabled,
                                           identity_integration_slug:
                                             identitySlug,
-                                          options,
+                                          // Empty: the server keeps stored
+                                          // options, so a stale cache can
+                                          // not revert a recent option save.
+                                          options: {},
                                         },
                                       },
                                     }),
