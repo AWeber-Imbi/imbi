@@ -227,6 +227,23 @@ class PostHogTestCase(unittest.TestCase):
             'x' * 2048,
         )
 
+    def test_scrub_redacts_value_that_truncation_cut_mid_quote(self) -> None:
+        padding = 'x ' * 1000
+        for prefix, quote in (
+            ('Authorization: Bearer ', '"'),
+            ('Authorization: Bearer ', "'"),
+            ('{"password": ', '"'),
+            ("{'password': ", "'"),
+        ):
+            intent = padding + prefix + quote + 'abc def ' * 20 + quote
+            self.assertGreater(len(intent), 2048)
+            message = {'properties': {'$mcp_intent': intent}}
+            self.assertEqual(
+                posthog._scrub(message)['properties']['$mcp_intent'],
+                padding + prefix + '[redacted]',
+                intent,
+            )
+
     def test_scrub_redacts_emails_in_paths(self) -> None:
         message = {
             'event': '$exception',

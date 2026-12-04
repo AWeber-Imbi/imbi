@@ -55,10 +55,11 @@ _CREDENTIAL_KEY = r'[\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
 #: redacted separately.
 _ESCAPE = r'\\(?!["\']\W*(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=])[\s\S]'
 
-#: A quoted value with escapes, then the same value without escapes.
+#: A quoted value with escapes, then the same value without escapes,
+#: then a value that truncation cut before its closing quote.
 _QUOTED = (
     r'"(?:' + _ESCAPE + r'|[^"\\])*"|\'(?:' + _ESCAPE + r'|[^\'\\])*\''
-    r'|"[^"]*"|\'[^\']*\''
+    r'|"[^"]*"|\'[^\']*\'|"[^"]*$|\'[^\']*$'
 )
 
 #: Text the SDK does not redact in ``_REDACTED_PROPERTIES``: short
