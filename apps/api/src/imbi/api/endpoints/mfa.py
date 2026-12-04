@@ -241,7 +241,9 @@ async def verify_and_enable_mfa(
         auth: Current authenticated user context
 
     Raises:
-        HTTPException: 404 if MFA not setup, 401 if code is invalid
+        HTTPException: 404 if MFA not setup, 401 if code is invalid,
+            409 if a new setup replaced the secret, or MFA was turned
+            on, after a TOTP code was checked
 
     """
     auth_settings = settings.get_auth_settings()
@@ -263,6 +265,19 @@ async def verify_and_enable_mfa(
         raise fastapi.HTTPException(status_code=401, detail='Invalid MFA code')
 
     now_str = datetime.datetime.now(datetime.UTC).isoformat()
+    # Each SET below matches only the secret that the code was checked
+    # against, while it is still pending. A setup that replaced it
+    # after the read must not get enabled with a code for the old
+    # secret: that would lock the user out.
+    changed = fastapi.HTTPException(
+        status_code=409,
+        detail='MFA setup changed; scan the new code and verify again',
+    )
+    params = {
+        'email': auth.require_user.email,
+        'id': totp_data.get('id'),
+        'now': now_str,
+    }
 
     # Enable MFA and atomically remove the used backup code. The
     # ``WHERE {used_hash} IN t.backup_codes`` + list-comprehension
@@ -274,8 +289,9 @@ async def verify_and_enable_mfa(
     if matched_backup_hash is not None:
         update_query: typing.LiteralString = """
         MATCH (u:User {{email: {email}}})
-              <-[:MFA_FOR]-(t:TOTPSecret)
+              <-[:MFA_FOR]-(t:TOTPSecret {{id: {id}}})
         WHERE {used_hash} IN t.backup_codes
+          AND NOT coalesce(t.enabled, false)
         SET t.enabled = true,
             t.last_used = {now},
             t.backup_codes = [c IN t.backup_codes WHERE c <> {used_hash}]
@@ -283,14 +299,12 @@ async def verify_and_enable_mfa(
         """
         records = await db.execute(
             update_query,
-            {
-                'email': auth.require_user.email,
-                'used_hash': matched_backup_hash,
-                'now': now_str,
-            },
+            params | {'used_hash': matched_backup_hash},
             columns=['remaining'],
         )
         if not records:
+            # A parallel verify used the code, or a new setup replaced
+            # the secret (its backup codes are new too).
             LOGGER.warning(
                 'MFA backup code already consumed for user %s (race)',
                 auth.require_user.email,
@@ -305,16 +319,17 @@ async def verify_and_enable_mfa(
     else:
         update_query2: typing.LiteralString = """
         MATCH (u:User {{email: {email}}})
-              <-[:MFA_FOR]-(t:TOTPSecret)
+              <-[:MFA_FOR]-(t:TOTPSecret {{id: {id}}})
+        WHERE NOT coalesce(t.enabled, false)
         SET t.enabled = true, t.last_used = {now}
+        RETURN t.id AS id
         """
-        await db.execute(
-            update_query2,
-            {
-                'email': auth.require_user.email,
-                'now': now_str,
-            },
-        )
+        if not await db.execute(update_query2, params, columns=['id']):
+            LOGGER.warning(
+                'MFA secret changed during verify for user %s (race)',
+                auth.require_user.email,
+            )
+            raise changed
         LOGGER.info(
             'MFA enabled for user %s',
             auth.require_user.email,

@@ -22,6 +22,7 @@ from imbi.api.auth import local_auth, tokens
 from imbi.api.auth import password as password_auth
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import auth as auth_endpoints
+from imbi.api.endpoints import mfa as mfa_endpoints
 from imbi.api.endpoints import users as users_endpoints
 from imbi.common import graph
 from imbi.common import patch as json_patch
@@ -353,3 +354,81 @@ class RefreshRotationTestCase(_LiveUserTestCase):
 
     async def test_logout_after_successor_is_created(self) -> None:
         await self._rotate_with_logout(before_mint=False)
+
+
+class MfaVerifyRaceTestCase(_LiveUserTestCase):
+    """Verify enables only the secret that it checked the code against
+    (SEC-6 related)."""
+
+    async def _create_secret(self, secret_id: str, secret: str) -> None:
+        await self.graph.execute(
+            """
+            MATCH (u:User {{email: {email}}})
+            CREATE (:TOTPSecret {{id: {id}, secret: {secret},
+                                  enabled: false, backup_codes: []}})
+                   -[:MFA_FOR]->(u)
+            """,
+            {
+                'email': self.email,
+                'id': secret_id,
+                'secret': encryption.TokenEncryption.get_instance().encrypt(
+                    secret
+                ),
+            },
+        )
+
+    async def test_setup_during_verify_is_not_enabled(self) -> None:
+        old_secret = pyotp.random_base32()
+        await self._create_secret(f'old-{self.email}', old_secret)
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (t:TOTPSecret)-[:MFA_FOR]->(:User {{email: {email}}}) '
+            'DETACH DELETE t',
+            {'email': self.email},
+        )
+        auth = settings.get_auth_settings()
+        code = pyotp.TOTP(
+            old_secret,
+            interval=auth.mfa_totp_period,
+            digits=auth.mfa_totp_digits,
+        ).now()
+        check = mfa_endpoints.verify_totp_code
+
+        async def check_then_setup(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> tuple[bool, str | None]:
+            result = await check(*args, **kwargs)
+            # A new setup replaces the pending secret after the check.
+            await self.graph.execute(
+                'MATCH (t:TOTPSecret {{id: {id}}}) DETACH DELETE t',
+                {'id': f'old-{self.email}'},
+            )
+            await self._create_secret(
+                f'new-{self.email}', pyotp.random_base32()
+            )
+            return result
+
+        user = models.User(
+            email=self.email,
+            display_name='Stale',
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        with (
+            mock.patch.object(
+                mfa_endpoints, 'verify_totp_code', new=check_then_setup
+            ),
+            self.assertRaises(fastapi.HTTPException) as ctx,
+        ):
+            await inspect.unwrap(mfa_endpoints.verify_and_enable_mfa)(
+                request=mock.MagicMock(spec=fastapi.Request),
+                verify_request=mfa_endpoints.MFAVerifyRequest(code=code),
+                db=self.graph,
+                auth=permissions.AuthContext(user=user, auth_method='jwt'),
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        rows = await self.graph.execute(
+            'MATCH (t:TOTPSecret {{id: {id}}}) RETURN t.enabled AS e',
+            {'id': f'new-{self.email}'},
+            ['e'],
+        )
+        self.assertFalse(graph.parse_agtype(rows[0]['e']))
