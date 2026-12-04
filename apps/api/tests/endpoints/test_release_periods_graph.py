@@ -234,8 +234,14 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         plain = await self.approve(FULL)
-        with self.assertRaises(fastapi.HTTPException):
+        with (
+            mock.patch.object(
+                core, 'approvals', wraps=core.approvals
+            ) as read_approvals,
+            self.assertRaises(fastapi.HTTPException),
+        ):
             await ship('v3.0.0')  # the sha approval names no Release
+        read_approvals.assert_awaited_once()
         release = await self.approve(FULL, ' v3.0.0 ')
         self.assertNotEqual(release.id, plain.id)
         self.assertEqual(release.tag, 'v3.0.0')

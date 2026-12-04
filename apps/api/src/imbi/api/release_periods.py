@@ -270,16 +270,13 @@ async def assert_promote_can_ship(
                 ),
             },
         )
-    sha = await resolve_sha(project_id, approved)
-    if sha is not None and covers(
-        await approvals(db, org.org_id, project_id=project_id),
-        environment,
-        sha,
-        tag,
-    ):
-        return
+    found = await approvals(db, org.org_id, project_id=project_id)
+    if any(a.environment == environment and a.tag == tag for a in found):
+        sha = await resolve_sha(project_id, approved)
+        if sha is not None and covers(found, environment, sha, tag):
+            return
     await _assert_approved(
-        db, org, project_id, environment, [tagged_sha, tag], None
+        db, org, project_id, environment, [tagged_sha, tag], None, found
     )
 
 
@@ -290,8 +287,13 @@ async def _assert_approved(
     environment: str,
     refs: collections.abc.Sequence[str],
     new_tag: str | None,
+    found: list[models.ReleaseApproval] | None = None,
 ) -> str | None:
-    """The gate of :func:`assert_not_in_release_period` on ``org``."""
+    """The gate of :func:`assert_not_in_release_period` on ``org``.
+
+    ``found`` are the approvals of the project, when the caller has
+    read them already.
+    """
     periods = org.active(environment)
     if not periods:
         return None
@@ -310,11 +312,9 @@ async def _assert_approved(
         if len(tagged) > 1:
             shas.add(None)
     sha = shas.pop() if len(shas) == 1 else None
-    if sha is not None and covers(
-        await approvals(db, org.org_id, project_id=project_id),
-        environment,
-        sha,
-    ):
+    if found is None and sha is not None:
+        found = await approvals(db, org.org_id, project_id=project_id)
+    if sha is not None and covers(found or [], environment, sha):
         return sha
     names = ', '.join(
         f'{p.name}, ends {p.end_date.isoformat()}' for p in periods
