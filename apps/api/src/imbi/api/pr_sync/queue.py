@@ -262,7 +262,9 @@ async def consume_pr_sync(
                 continue
         if await _paused_remaining(client) > 0:
             continue
-        entries = await streams.read_new(client, STREAM, GROUP, consumer)
+        entries = await streams.read_new(
+            client, STREAM, GROUP, consumer, block=not stale
+        )
         if not entries:
             continue
         try:

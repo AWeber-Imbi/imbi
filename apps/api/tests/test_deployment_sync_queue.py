@@ -407,6 +407,7 @@ class LiveRateLimitTests(unittest.IsolatedAsyncioTestCase):
         for name, value in (
             ('STREAM', self.stream),
             ('DLQ', f'{self.stream}:dlq'),
+            ('PAUSE_KEY', f'{self.stream}:paused-until'),
             ('CLAIM_IDLE_MS', 0),
         ):
             patcher = mock.patch.object(queue, name, value)
@@ -414,7 +415,9 @@ class LiveRateLimitTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patcher.stop)
 
     async def asyncTearDown(self) -> None:
-        await self.client.delete(self.stream, f'{self.stream}:dlq')
+        await self.client.delete(
+            self.stream, f'{self.stream}:dlq', f'{self.stream}:paused-until'
+        )
         await self.client.aclose()
 
     async def test_three_rate_limits_do_not_dead_letter(self) -> None:

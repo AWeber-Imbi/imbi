@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import unittest
 import uuid
@@ -79,6 +78,14 @@ class ReadNewTests(unittest.IsolatedAsyncioTestCase):
         entries = await streams.read_new(client, 's', 'g', 'w')
         self.assertEqual([(b'1-0', {b'a': b'1'})], entries)
         self.assertEqual(1, client.xreadgroup.await_args.kwargs['count'])
+        self.assertEqual(2000, client.xreadgroup.await_args.kwargs['block'])
+
+    async def test_does_not_wait_when_block_is_false(self) -> None:
+        # After a stale entry, a read must not wait 2 seconds.
+        client = mock.AsyncMock()
+        client.xreadgroup = mock.AsyncMock(return_value=[])
+        await streams.read_new(client, 's', 'g', 'w', block=False)
+        self.assertIsNone(client.xreadgroup.await_args.kwargs['block'])
 
 
 class LiveClaimStaleTests(unittest.IsolatedAsyncioTestCase):
@@ -107,14 +114,16 @@ class LiveClaimStaleTests(unittest.IsolatedAsyncioTestCase):
             'g', 'a', {self.stream: '>'}, count=13
         )
         ids = [msg_id for msg_id, _fields in read[0][1]]
-        await asyncio.sleep(0.2)
-        # Renew the first 12, as running jobs do; the last stays stale.
+        # Age only the last entry.  The first 12 stay live, as running
+        # jobs do: their idle time is far below the 60-second limit, so
+        # the test does not depend on timing.
         await self.client.xclaim(
             self.stream,
             'g',
             'a',
             min_idle_time=0,
-            message_ids=ids[:12],
+            message_ids=[ids[12]],
+            idle=120_000,
             justid=True,
         )
         claimed: list[bytes] = []
@@ -122,7 +131,7 @@ class LiveClaimStaleTests(unittest.IsolatedAsyncioTestCase):
             claimed += [
                 msg_id
                 for msg_id, _fields in await streams.claim_stale(
-                    self.client, self.stream, 'g', 'b', 100
+                    self.client, self.stream, 'g', 'b', 60_000
                 )
             ]
         self.assertEqual([ids[12]], claimed)

@@ -1598,20 +1598,23 @@ async def append_deployment_event(
     # The node the upsert just wrote replaces whatever entry described
     # it before, so the response reflects the write without paying for
     # a second read of the history.
-    written = models.DeploymentEvent(
-        timestamp=timestamp or datetime.datetime.now(datetime.UTC),
-        status=status,
-        note=note,
-        external_run_id=external_run_id,
-        external_run_url=external_run_url,
-        performed_by=performed_by,
-        credential=credential,
-    )
     superseded = [
         event
         for event in existing
         if external_run_id and event.external_run_id == external_run_id
     ]
+    # A late in-flight report does not move a deployment back: the
+    # node keeps its status and its note, so the response does too.
+    kept = bool(superseded) and result.status not in (None, status)
+    written = models.DeploymentEvent(
+        timestamp=timestamp or datetime.datetime.now(datetime.UTC),
+        status=superseded[-1].status if kept else status,
+        note=superseded[-1].note if kept else note,
+        external_run_id=external_run_id,
+        external_run_url=external_run_url,
+        performed_by=performed_by,
+        credential=credential,
+    )
     written = _carry_forward(written, superseded)
     deployments = deployment_nodes.merge_events(
         [event for event in existing if event not in superseded], [written]

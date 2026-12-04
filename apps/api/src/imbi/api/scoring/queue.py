@@ -455,7 +455,9 @@ async def consume_recompute(
         )
         if stale:
             await _handle_entries(client, stale, db, consumer, check_dlq=True)
-        entries = await streams.read_new(client, STREAM, GROUP, consumer)
+        entries = await streams.read_new(
+            client, STREAM, GROUP, consumer, block=not stale
+        )
         if entries:
             await _handle_entries(client, entries, db, consumer)
 

@@ -48,11 +48,21 @@ async def read_new(
     group: str,
     consumer: str,
     count: int = 1,
+    block: bool = True,
 ) -> list[Entry]:
-    """Read up to *count* new entries; ``[]`` after a failed read."""
+    """Read up to *count* new entries; ``[]`` after a failed read.
+
+    With *block*, wait up to 2 seconds for an entry.  A caller that
+    just reclaimed a stale entry reads without a wait, so a backlog of
+    stale entries does not pay 2 seconds for each entry.
+    """
     try:
         response = await client.xreadgroup(
-            group, consumer, {stream: '>'}, count=count, block=2000
+            group,
+            consumer,
+            {stream: '>'},
+            count=count,
+            block=2000 if block else None,
         )
     except Exception as err:
         LOGGER.exception('xreadgroup of %s failed', stream)

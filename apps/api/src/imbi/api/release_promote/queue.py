@@ -331,7 +331,7 @@ async def consume_release_promote(
                 await asyncio.sleep(IDLE_SLEEP_SECONDS)
                 continue
             for msg_id, raw_fields in await streams.read_new(
-                client, STREAM, GROUP, consumer, free
+                client, STREAM, GROUP, consumer, free, block=not stale
             ):
                 _spawn(msg_id, raw_fields)
     finally:
