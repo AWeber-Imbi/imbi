@@ -2454,6 +2454,19 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             '(p.framework <> {f0_0} AND p.framework <> {f0_1})', query
         )
 
+    def test_filter_core_fields(self) -> None:
+        """``slug`` and ``name`` are filterable without a blueprint."""
+        response = self._list_with_filter(
+            'filter=slug:eq:my-api&filter=name:in:My API,Other'
+        )
+        self.assertEqual(response.status_code, 200)
+        query = self.mock_db.execute.call_args.args[0]
+        params = self.mock_db.execute.call_args.args[1]
+        self.assertIn('p.slug = {f0_0}', query)
+        self.assertIn('(p.name = {f1_0} OR p.name = {f1_1})', query)
+        self.assertEqual(params['f0_0'], 'my-api')
+        self.assertEqual(params['f1_1'], 'Other')
+
     def test_filter_unknown_field_rejected(self) -> None:
         response = self._list_with_filter('filter=bogus:eq:x')
         self.assertEqual(response.status_code, 400)

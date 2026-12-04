@@ -136,7 +136,7 @@ class PostHogTestCase(unittest.TestCase):
                 '$mcp_tool_name': 'list_projects',
                 '$mcp_parameters': {'token': 'secret'},
                 '$mcp_response': 'secret',
-                '$mcp_error_message': 'secret',
+                '$mcp_error_message': 'HTTP 404: token=abc123 not found',
                 '$mcp_intent': 'List the team projects',
             },
         }
@@ -144,6 +144,7 @@ class PostHogTestCase(unittest.TestCase):
             posthog._scrub(message)['properties'],
             {
                 '$mcp_tool_name': 'list_projects',
+                '$mcp_error_message': 'HTTP 404: token=[redacted] not found',
                 '$mcp_intent': 'List the team projects',
             },
         )

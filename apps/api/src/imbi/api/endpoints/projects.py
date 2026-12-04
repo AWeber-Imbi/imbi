@@ -2085,6 +2085,14 @@ def _list_where_clause(
     return 'WHERE ' + ' AND '.join(conditions) if conditions else ''
 
 
+#: Core project fields that ``filter`` accepts beside blueprint
+#: attributes, so an agent can look a project up by slug or name.
+_CORE_FILTERS = {
+    name: blueprint_attributes.FilterableAttribute(field=name, type='string')
+    for name in ('slug', 'name')
+}
+
+
 async def _type_and_attribute_filter(
     db: graph.Graph, project_type: str | None, filters: list[str] | None
 ) -> tuple[str, dict[str, typing.Any]]:
@@ -2100,6 +2108,7 @@ async def _type_and_attribute_filter(
     whitelist = blueprint_attributes.resolve(
         await blueprint_attributes.project_blueprints(db), project_type
     )
+    whitelist.update(_CORE_FILTERS)
     fragment, params = _build_attribute_filter(filters, whitelist)
     return query + ('\n    ' + fragment + '\n' if fragment else ''), params
 
@@ -2217,7 +2226,8 @@ async def list_projects(
         fastapi.Query(
             alias='filter',
             description=(
-                'Filter projects by blueprint attribute, as '
+                'Filter projects by ``slug``, ``name``, or blueprint '
+                'attribute, as '
                 '``field:op[:value]`` (repeatable; combined with AND). '
                 'Operators: eq, ne, in, not_in (comma-separated values), '
                 'exists, not_exists. ne/not_in exclude projects where the '

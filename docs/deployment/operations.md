@@ -319,8 +319,11 @@ has a request body, cookies, request headers, the client IP address, or
 the values of local variables.
 
 An MCP event has the tool name, the names of the arguments, the duration,
-whether the call failed, and the intent (`$mcp_intent`). It never has
-argument values, results, or error text.
+whether the call failed, the intent (`$mcp_intent`), and the error text
+of a failed call (`$mcp_error_message`). The error text can name a
+project or another value from the request; credentials in it are
+replaced with `[redacted]`. An MCP event never has argument values or
+results.
 
 The switch changes the tool list. Each tool gets a `context` argument,
 where the agent writes in one sentence why it calls the tool. The schema
