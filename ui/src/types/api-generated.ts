@@ -8355,8 +8355,8 @@ export interface paths {
          *         404: No such task.
          *         409: The task is not closed (``not_closed``), a runner holds its
          *             chain (``chain_pinned``), the workflow runs of its last
-         *             close have not all started (``triggers_pending``), or the
-         *             agent is disabled.
+         *             close have not all started (``triggers_pending``), a swarm
+         *             run made it (``swarm_ticket``), or the agent is disabled.
          *         422: The assignee is not in the org.
          */
         post: operations["reopen_ticket_api_organizations__org_slug__tickets__short_id__reopen_post"];
@@ -10568,11 +10568,13 @@ export interface paths {
          * Cancel Swarm Run
          * @description Cancel the planner and the project runs that are not finished.
          *     A repeat on a cancelled run cancels what an earlier cancel left
-         *     open, for example after an error.
+         *     open, for example after an error. On a failed run, cancel the
+         *     tickets that still run; the run stays ``failed``.
          *
          *     Raises:
          *         404: No such swarm or run.
-         *         409: ``run_ended``: the run finished or failed.
+         *         409: ``run_ended``: the run finished, or it failed and has no
+         *             open ticket.
          */
         post: operations["cancel_swarm_run_api_organizations__org_slug__swarms__slug__runs__run_id__cancel_post"];
         delete?: never;
@@ -12547,7 +12549,8 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller is not the service account of the ticket's agent.
-         *         404: No such ticket, or it is not of a swarm run.
+         *         404: No such ticket, it is not of a swarm run, or its swarm was
+         *             deleted during the upload.
          *         409: ``task_closed``, ``not_project_run``,
          *             ``workspace_not_kept``: the run option
          *             ``keep_workspace_on_failure`` is off, or
@@ -15412,6 +15415,11 @@ export interface components {
             } | null;
             /** Agent Activity */
             agent_activity?: ("working" | "subagent" | "approval" | "person" | "stalled") | null;
+            /**
+             * Can Reopen
+             * @description ``False``: the ticket never reopens (a swarm run ticket).
+             */
+            readonly can_reopen: boolean;
         };
         /** AgentTaskEventResponse */
         AgentTaskEventResponse: {
@@ -15597,6 +15605,11 @@ export interface components {
                 [key: string]: string;
             };
             unit?: components["schemas"]["TicketUnit"] | null;
+            /**
+             * Can Reopen
+             * @description ``False``: the ticket never reopens (a swarm run ticket).
+             */
+            readonly can_reopen: boolean;
         };
         /**
          * AgentTaskOrigin
@@ -15859,6 +15872,11 @@ export interface components {
             structured_output?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Can Reopen
+             * @description ``False``: the ticket never reopens (a swarm run ticket).
+             */
+            readonly can_reopen: boolean;
         };
         /** AgentTaskRetry */
         AgentTaskRetry: {

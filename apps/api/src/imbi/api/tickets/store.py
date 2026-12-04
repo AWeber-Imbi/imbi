@@ -69,6 +69,14 @@ CHILD_ORIGIN_KINDS = ('task', 'ticket')
 #: project runs (ADR 0029). The ticket lists hide them unless asked.
 SWARM_RUN_ORIGIN = 'swarm_run'
 
+
+def reopens(origin_kind: str) -> bool:
+    """Return ``False`` for a ticket that never reopens: a ticket of a
+    swarm run. Its project run ends at the first close; Retry, Resume,
+    and Re-run make a new ticket."""
+    return origin_kind != SWARM_RUN_ORIGIN
+
+
 #: The outcome reason of a ticket that a lost runner stopped after the
 #: runner reported an external write (``external_write_at``, ADR 0029).
 EXTERNAL_WRITE_REPORTED = 'external_write_reported'
@@ -750,8 +758,9 @@ class ReopenRefused(ValueError):
     """The closed ticket cannot reopen now (ADR 0028).
 
     ``reason`` is ``chain_pinned`` (a runner holds the chain of the
-    ticket) or ``triggers_pending`` (the workflow runs of an earlier
-    change have not all started).
+    ticket), ``triggers_pending`` (the workflow runs of an earlier
+    change have not all started), or ``swarm_ticket`` (a swarm run made
+    the ticket; it never reopens).
     """
 
     def __init__(self, short_id: str, reason: str) -> None:
@@ -4243,9 +4252,10 @@ class TicketStore:
         Raises:
             TaskNotFound: No such task.
             TaskOpen: The task is not closed.
-            ReopenRefused: The chain of the ticket is pinned, or the
-                workflow runs of an earlier change, comment, or custom
-                field change have not all started.
+            ReopenRefused: A swarm run made the ticket, the chain of the
+                ticket is pinned, or the workflow runs of an earlier
+                change, comment, or custom field change have not all
+                started.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
             TaskChanged: ``check`` returns false for the locked row.
@@ -4259,6 +4269,8 @@ class TicketStore:
                 raise RolesChanged(short_id)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
+            if not reopens(task['origin_kind']):
+                raise ReopenRefused(short_id, 'swarm_ticket')
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
                 ' WHERE ticket_id = %s'

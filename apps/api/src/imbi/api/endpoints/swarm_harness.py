@@ -353,7 +353,7 @@ async def record_swarm_selections(
             status_code=422, detail='A project is not a candidate'
         )
     slugs = dict(await tickets_api.project_slugs(db, org_slug, ids))
-    await store.record_selections(
+    if not await store.record_selections(
         run,
         [
             swarms.Selection(
@@ -366,7 +366,8 @@ async def record_swarm_selections(
             for row in data.rows
         ],
         data.done,
-    )
+    ):
+        raise conflict('run_ended', 'The run ended')
     await service.reconcile(
         db, store, tasks, run['id'], run['organization_id']
     )
@@ -459,7 +460,8 @@ async def upload_swarm_workspace(
 
     Raises:
         403: The caller is not the service account of the ticket's agent.
-        404: No such ticket, or it is not of a swarm run.
+        404: No such ticket, it is not of a swarm run, or its swarm was
+            deleted during the upload.
         409: ``task_closed``, ``not_project_run``,
             ``workspace_not_kept``: the run option
             ``keep_workspace_on_failure`` is off, or
@@ -516,6 +518,10 @@ async def upload_swarm_workspace(
                 )
             except Exception:
                 LOGGER.exception('Could not record orphaned archive %s', key)
+        if isinstance(error, swarm_store.ProjectRunGone):
+            raise fastapi.HTTPException(
+                status_code=404, detail='The swarm was deleted'
+            ) from error
         if isinstance(error, LookupError):
             raise conflict(
                 'attempt_superseded', 'A later attempt replaced this attempt'

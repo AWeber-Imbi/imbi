@@ -145,6 +145,15 @@ export function hasFollowup(definition: Record<string, unknown>): boolean {
   )
 }
 
+/** An open run, or a failed run with project runs that run or wait:
+ * Cancel can still end them, so the page keeps the counts current. */
+export function isRunLive(run: SwarmRun): boolean {
+  return (
+    isRunOpen(run.state) ||
+    (run.state === 'failed' && countOf(run.counts, ['active', 'pending']) > 0)
+  )
+}
+
 export function isRunOpen(state: SwarmRunState): boolean {
   return state === 'selecting' || state === 'running' || state === 'paused'
 }

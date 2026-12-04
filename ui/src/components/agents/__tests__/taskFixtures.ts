@@ -36,6 +36,7 @@ export function task(overrides: Partial<TicketListItem> = {}): TicketListItem {
     budget: '5.000000',
     cache_read_tokens: 5000,
     cache_write_tokens: 800,
+    can_reopen: true,
     closed_at: null,
     control: 'run',
     cost_total: '0.120000',

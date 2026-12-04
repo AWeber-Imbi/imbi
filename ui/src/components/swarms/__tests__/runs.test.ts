@@ -4,12 +4,13 @@ import {
   attemptActions,
   capabilities,
   hasFollowup,
+  isRunLive,
   lastAttempts,
   noticeText,
   resultText,
   targetLabel,
 } from '../runs'
-import type { ProjectRun } from '../types'
+import type { ProjectRun, SwarmRun } from '../types'
 
 describe('swarm run helpers', () => {
   it('shows the last notice, else the outcome and its reason', () => {
@@ -30,6 +31,15 @@ describe('swarm run helpers', () => {
         outcome_reason: 'selection_failed',
       }),
     ).toBe('FileNotFoundError: workflow/Analyze this project')
+  })
+
+  it('keeps a failed run live while a project run runs', () => {
+    const run = { counts: { active: 1 }, state: 'failed' } as SwarmRun
+    expect(isRunLive(run)).toBe(true)
+    expect(isRunLive({ ...run, counts: { pending: 2 } })).toBe(true)
+    expect(isRunLive({ ...run, counts: { failed: 1 } })).toBe(false)
+    expect(isRunLive({ ...run, state: 'cancelled' })).toBe(false)
+    expect(isRunLive({ ...run, counts: {}, state: 'running' })).toBe(true)
   })
 
   it('names each target', () => {

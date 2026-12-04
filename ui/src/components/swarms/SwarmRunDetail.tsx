@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 import { Crumbs, PageState, PullRequestLink, StateBadge } from './parts'
 import {
   countOf,
-  isRunOpen,
+  isRunLive,
   lastAttempts,
   noticeText,
   PROJECT_STATE,
@@ -131,7 +131,7 @@ export function SwarmRunDetail({
     {
       label: 'Cancel',
       on: () => setAsking('cancel'),
-      show: isRunOpen(r.state),
+      show: isRunLive(r),
     },
   ]
   const ask: Record<

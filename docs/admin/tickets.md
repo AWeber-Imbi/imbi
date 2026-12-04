@@ -746,6 +746,29 @@ The API is `POST /organizations/{org}/tickets/{short_id}/reopen` with
 - The request fails with 409 while a runner holds the chain of the
   ticket (`chain_pinned`), or while the workflow runs of its earlier
   changes have not all started (`triggers_pending`). Try again later.
+- A ticket of a swarm run does not reopen (409 `swarm_ticket`), and its
+  page shows no **Reopen**. Each action below makes a new ticket:
+  - **Retry failed** on the run page, while the run is `running` or
+    `finished` and has failed project runs. The API also accepts it
+    while the run is `selecting`, but the page does not show it then.
+  - **Resume** and **Re-run followup** on the page of one project run,
+    while the run is `running` or `finished`. **Resume** needs a failed
+    project run with a kept workspace that has not expired. **Re-run
+    followup** needs a pull request and a followup stage.
+  - **Resume** on the run page, while the run is `paused`. When the
+    planner ticket closed on `spend_cap` or `model_not_configured`
+    before the selection ended, the run paused. Fix the cause (raise
+    the budget or configure the model), then resume the run: it makes a
+    new planner ticket.
+  - When a project ticket closed on `spend_cap` or
+    `model_not_configured`, its project run ended and the run paused.
+    Fix the cause, then **Resume** the run. The resume does not make a
+    new ticket for that project. When the planner had not ended the
+    selection, the resume sets the run to `selecting` and the page shows
+    no **Retry failed**. Wait until the selection ends. When the run is
+    `running` or `finished`, use **Retry failed** on the run page, or
+    **Resume** on the page of the project run if its workspace is kept.
+  - A `failed` or `cancelled` run has no such action; start a new run.
 - The reopen is a status change (`closed` to `open` or `queued`), and
   a ticket that closes again is another close. Each one starts its own
   `ticket_state_changed` workflow runs.

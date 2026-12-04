@@ -13,7 +13,7 @@ import {
 import { useRefetchWhenClosed } from '@/hooks/useRefetchWhenClosed'
 import { queryKeys } from '@/lib/queryKeys'
 
-import { isRunOpen } from './runs'
+import { isRunLive, isRunOpen } from './runs'
 import type { SwarmRun } from './types'
 
 /** How often an open run refreshes. */
@@ -28,7 +28,7 @@ export function useProjectRuns(
   slug: string,
   run: SwarmRun | undefined,
 ) {
-  const open = !!run && isRunOpen(run.state)
+  const open = !!run && isRunLive(run)
   const queryKey = [
     ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
     'project-runs',
@@ -80,7 +80,7 @@ export function useSwarmRun(orgSlug: string, slug: string, runId: string) {
     queryFn: ({ signal }) => getSwarmRun(orgSlug, slug, runId, signal),
     queryKey: queryKeys.swarms(orgSlug, slug, 'runs', runId),
     refetchInterval: (query) =>
-      query.state.data && isRunOpen(query.state.data.state) ? LIVE_MS : false,
+      query.state.data && isRunLive(query.state.data) ? LIVE_MS : false,
   })
 }
 
