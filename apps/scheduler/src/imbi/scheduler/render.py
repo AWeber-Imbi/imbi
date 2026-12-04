@@ -7,18 +7,17 @@ platform.
 
 The environment is sandboxed: templates come from task definitions, which are
 API-writable by anyone holding `scheduled_task:create`, so they are treated as
-untrusted input rather than as code.
+untrusted input rather than as code. Rendering runs on the event loop, so the
+templates use the prompt CMS sandbox (:func:`rendering.render_text`), whose
+work and size budgets stop a template that would otherwise stall the process.
 """
 
 import datetime
-import functools
 import re
 import typing
 from collections import abc
 
-import jinja2
-from jinja2 import sandbox
-
+from imbi.common.prompts import rendering
 from imbi.scheduler import models
 
 
@@ -30,29 +29,40 @@ class RenderError(Exception):
     """
 
 
-#: Task templates are byte-identical on every firing, so one shared
-#: environment plus a compile cache turns rendering into a dictionary lookup.
-#: `from_string` never consults Jinja2's own cache, so without this every
-#: firing recompiles every template (~143 us each, measured).
-_ENVIRONMENT = sandbox.SandboxedEnvironment(
-    undefined=jinja2.StrictUndefined, autoescape=False
-)
-
 #: Markers that make a string worth compiling at all.
 _MARKERS = ('{{', '{%')
 
-_CACHE_SIZE = 512
+
+def _strings(value: typing.Any) -> abc.Iterator[str]:
+    """Yield every string value in a nested JSON document (not keys)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in typing.cast('dict[str, typing.Any]', value).values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:  # pyright: ignore[reportUnknownVariableType]
+            yield from _strings(item)
 
 
-def environment() -> jinja2.Environment:
-    """Return the sandboxed environment used for every render."""
-    return _ENVIRONMENT
+def template_error(task: models.Task) -> str | None:
+    """Return why a template of `task` cannot compile, or ``None``.
 
-
-@functools.lru_cache(maxsize=_CACHE_SIZE)
-def _compile(template: str) -> jinja2.Template:
-    """Return the compiled form of `template`, cached across firings."""
-    return _ENVIRONMENT.from_string(template)
+    Checked when a task is saved, so a template that the sandbox refuses
+    (an unknown filter, a macro, loops nested too deep) is a 422, not a
+    `failed` run at each firing.
+    """
+    sources = [
+        task.target.model_dump(mode='json'),
+        task.execution.idempotency_key,
+    ]
+    for source in _strings(sources):
+        if any(marker in source for marker in _MARKERS):
+            try:
+                rendering.check_text(source)
+            except rendering.RenderError as err:
+                return f'{source!r}: {err}'
+    return None
 
 
 def context(
@@ -76,6 +86,9 @@ class Renderer:
 
     def __init__(self, values: dict[str, typing.Any]) -> None:
         self._values = values
+        # One budget for all templates of the firing, so a task with many
+        # templated strings cannot multiply the CPU time on the loop.
+        self._work = [rendering.MAX_WORK]
 
     def text(self, template: str) -> str:
         """Render a single template string.
@@ -87,7 +100,7 @@ class Renderer:
         if not any(marker in template for marker in _MARKERS):
             return template
         try:
-            return _compile(template).render(self._values)
+            return rendering.render_text(template, self._values, self._work)
         except Exception as err:
             # `Exception`, not `jinja2.TemplateError`. That class covers a
             # syntax error and a StrictUndefined, but *not* what the rendered

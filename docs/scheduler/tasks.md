@@ -247,6 +247,20 @@ are treated as untrusted input rather than as code. A template that fails to
 render is a `failed` run and no request is made — a broken template is the
 definition's fault, not the target's.
 
+Templates render in the prompt CMS sandbox, with the same
+[render limits](../common/api/prompts.md#render-limits): a work budget,
+`range()` up to 1000 items, loops nested at most 2 deep, a size limit on each
+value, and only the allowed filters and `str` methods. Macros are not allowed.
+The scheduler renders on its event loop, so a template that breaks a limit is a
+`failed` run, not a stalled scheduler. A create or a patch that changes a
+template is refused with a 422 when the template does not compile in the
+sandbox (a syntax error, a macro, loops nested too deep, or an unknown filter
+outside a conditional). Jinja checks a filter inside an `if` branch, a global,
+and a `str` method only at render time. Thus a template with an unsupported use
+of one of these saves, and its run is `failed` only when the render evaluates
+that use: `range()` within its limit is allowed, and an unknown filter in a
+branch that does not run causes no error. Use the dry run to find these errors.
+
 ## Execution policy
 
 | Field | Default | Meaning |

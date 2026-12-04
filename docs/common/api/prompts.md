@@ -92,6 +92,10 @@ variables and the registered providers.
 Macros and recursive loops are not allowed. Only principals with
 `prompt:update` can save a template.
 
+`rendering.render_text()` renders one template synchronously, in the
+caller's process, with the same limits except the wall clock: the work
+budget limits the CPU time. imbi-scheduler uses it for task templates.
+
 ## Render workers
 
 Renders run in separate worker processes. A worker has no database

@@ -360,6 +360,27 @@ class CreateTests(EndpointTestCase):
         self.assertEqual(422, response.status_code)
         self.assertIn('ADR 0002', response.json()['detail'])
 
+    async def test_a_template_the_sandbox_refuses_is_422(self) -> None:
+        # A save-time check, so the task does not fail at each firing.
+        target = {
+            'kind': 'api',
+            'method': 'POST',
+            'path': '/scoring/recompute-all',
+            'body': {'x': '{{ 1 | no_such_filter }}'},
+        }
+        response = await self.client.post(
+            '/api/tasks', json=task_body(target=target)
+        )
+        self.assertEqual(422, response.status_code)
+        self.assertIn('no_such_filter', response.json()['detail'])
+        created = await self.client.post('/api/tasks', json=task_body())
+        self.assertEqual(201, created.status_code)
+        response = await self.client.patch(
+            '/api/tasks/nightly-recompute',
+            json=[{'op': 'replace', 'path': '/target', 'value': target}],
+        )
+        self.assertEqual(422, response.status_code)
+
     async def test_an_unknown_field_is_refused(self) -> None:
         response = await self.client.post(
             '/api/tasks', json=task_body(next_run_at='2026-01-01T00:00:00Z')
