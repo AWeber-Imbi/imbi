@@ -132,12 +132,19 @@ def registry_entry(
 
 
 def lock_on_execute(db: mock.AsyncMock) -> mock.AsyncMock:
-    """Make a mock graph's ``locked`` run its work on ``db.execute``."""
+    """Make a mock graph's ``locked`` and ``locked_with_connection``
+    run their work on ``db.execute``."""
 
     async def locked(_key: str, work: typing.Any) -> typing.Any:
         return await work(db.execute)
 
+    async def locked_with_connection(
+        _key: str, work: typing.Any
+    ) -> typing.Any:
+        return await work(db.execute, mock.AsyncMock())
+
     db.locked.side_effect = locked
+    db.locked_with_connection.side_effect = locked_with_connection
     return db
 
 
