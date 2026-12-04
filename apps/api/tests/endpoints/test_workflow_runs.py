@@ -2019,6 +2019,61 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         )
         self.assertEqual(await orphans(), set())
 
+    async def test_reconcile_finds_a_task_above_a_running_same_run_step(
+        self,
+    ) -> None:
+        """An open child that is the task of a running step of the same
+        run does not hide its ended parent step task: the reconcile
+        cancels the child (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
+                " node_key, node_type, title, status) VALUES (%s, 'ask2',"
+                " 'ask2', 'agent', 'Ask 2', 'running')",
+                (self.run_id,),
+            )
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin = origin || %s,'
+                ' idempotency_key = %s'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {'workflow_run_id': self.run_id, 'node_key': 'ask2'}
+                    ),
+                    f'{self.run_id}:ask2',
+                    self.org,
+                    child,
+                ),
+            )
+        await self.tasks.set_control(
+            self.org, root, 'cancel', tickets.Actor('system', 'x', 'api')
+        )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(
+            [row['short_id'] for row in store.orphan_agent_tasks.return_value],
+            [root],
+        )
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 1
+        )
+        task = await self.tasks.get(self.org, child)
+        assert task is not None
+        self.assertEqual(task['control'], 'cancel')
+
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,
     ) -> None:

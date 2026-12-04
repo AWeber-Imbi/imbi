@@ -587,24 +587,30 @@ class RunStore:
         still found. The engine cancels the task when the step ends, but
         only as best effort.
 
-        The walk goes up from each open agent ticket without a cancel
-        to the nearest ticket with a ``workflow_run_id``: the task that
-        owns it, as in :meth:`tickets.TicketStore.cancel_tree`. Thus a
-        task that closed or got a cancel while its children were open
-        is still found. A task that a person reopened (ADR 0028) is
-        left out: it is no longer the step's work. Its ``reopened``
-        event stays until its log is archived.
+        The walk goes up from each open agent ticket without a cancel,
+        through the tickets of the same run, and stops before a ticket
+        of another run: the boundary of
+        :meth:`tickets.TicketStore.cancel_tree`. Each step task on the
+        walk is a candidate. Thus a task that closed or got a cancel
+        while its children were open is still found, also when a child
+        is the task of a running step of the same run. A task that a
+        person reopened (ADR 0028) is left out: it is no longer the
+        step's work. Its ``reopened`` event stays until its log is
+        archived.
         """
         return await self._all(
-            'WITH RECURSIVE up (organization_id, id, parent_id, origin) AS ('
-            ' SELECT organization_id, id, parent_id, origin'
+            'WITH RECURSIVE up (organization_id, id, parent_id, run_id) AS ('
+            ' SELECT organization_id, id, parent_id,'
+            " origin->>'workflow_run_id'"
             " FROM tickets.tickets WHERE status <> 'closed'"
             " AND control <> 'cancel' AND assignee_kind <> 'person'"
-            ' UNION SELECT p.organization_id, p.id, p.parent_id, p.origin'
+            ' UNION SELECT p.organization_id, p.id, p.parent_id,'
+            " COALESCE(up.run_id, p.origin->>'workflow_run_id')"
             ' FROM tickets.tickets AS p JOIN up'
             ' ON p.organization_id = up.organization_id'
             ' AND p.id = up.parent_id'
-            " WHERE NOT up.origin ? 'workflow_run_id')"
+            " WHERE up.run_id IS NULL OR p.origin->>'workflow_run_id'"
+            " IS NULL OR p.origin->>'workflow_run_id' = up.run_id)"
             ' SELECT t.id, t.organization_id, t.short_id, t.origin'
             ' FROM tickets.tickets AS t'
             ' LEFT JOIN workflow_runtime.runs AS r'
