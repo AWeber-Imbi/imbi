@@ -863,11 +863,13 @@ class Engine:
                 # send the key of that call again; after a known error
                 # it sends a new one. A failed token refresh or an
                 # engine error does not answer for that key, so the key
-                # stays.
+                # stays. ``unreachable_since`` also stays: only a
+                # response from imbi-api (``Outcome.reached_api``) ends
+                # an outage.
                 state = {
                     k: v
                     for k, v in step['state'].items()
-                    if k not in {'key_attempt', 'unreachable_since'}
+                    if k != 'key_attempt'
                 }
                 if (
                     code == 'timeout'

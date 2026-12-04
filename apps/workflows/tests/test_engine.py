@@ -564,6 +564,40 @@ class EngineTestCase(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.05)
         self.fail(f'Run {run_id} did not get there: {await self._run(run_id)}')
 
+    async def _refuse_then(
+        self, run_id: uuid.UUID, node_id: str
+    ) -> dict[str, typing.Any]:
+        """Drive to the first refused call of ``node_id``, move the start
+        of the outage one hour back, then drive the run to its end with
+        no backoff. A refusal that counts from that start fails the
+        step; a refusal that starts a new outage waits."""
+        await self._drive(
+            run_id,
+            until=lambda r: (
+                r['steps'].get(node_id, {}).get('error') == 'ConnectError'
+            ),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.step_runs SET state = state'
+                " || jsonb_build_object('unreachable_since',"
+                " NOW() - INTERVAL '1 hour'),"
+                " started_at = NOW() - INTERVAL '1 second'"
+                ' WHERE run_id = %s AND node_id = %s',
+                (run_id, node_id),
+            )
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                ' WHERE id = %s',
+                (run_id,),
+            )
+        with (
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0),
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+            mock.patch.object(executors, 'LLM_CALL_POLL_SECONDS', 0),
+        ):
+            return await self._drive(run_id)
+
     async def _run(self, run_id: uuid.UUID) -> dict[str, typing.Any]:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -4592,6 +4626,16 @@ class LLMCallStepTestCase(EngineTestCase):
     async def _drive_llm_call(
         self, timeout_seconds: int | None = None
     ) -> dict[str, typing.Any]:
+        run_id = await self._start_llm_call(timeout_seconds)
+        with (
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+            mock.patch.object(executors, 'LLM_CALL_POLL_SECONDS', 0),
+        ):
+            return await self._drive(run_id)
+
+    async def _start_llm_call(
+        self, timeout_seconds: int | None = None
+    ) -> uuid.UUID:
         params = {
             'prompt_ref': f'workflows/{self.org}.wf.sum',
             'prompt_version': 1,
@@ -4617,12 +4661,7 @@ class LLMCallStepTestCase(EngineTestCase):
             [_edge('start', 'sum'), _edge('sum', 'then')],
             {'on_failure': 'none'},
         )
-        run_id = await self._start(workflow_id, {'diff': 'd'})
-        with (
-            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
-            mock.patch.object(executors, 'LLM_CALL_POLL_SECONDS', 0),
-        ):
-            return await self._drive(run_id)
+        return await self._start(workflow_id, {'diff': 'd'})
 
     def _keys(self) -> list[str]:
         return [
@@ -4701,6 +4740,33 @@ class LLMCallStepTestCase(EngineTestCase):
         self.assertEqual(run['status'], 'succeeded', run['error'])
         self.assertEqual(self._keys()[:2], ['sum:1', 'sum:1'])
         self.assertEqual(run['steps']['sum']['attempt'], 1)
+
+    async def test_only_a_response_ends_the_outage(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # asks again. Call 3 is refused. When call 2 got no response,
+        # the outage counts from call 1 and the step fails at call 3.
+        # When imbi-api answered call 2, call 3 starts a new outage and
+        # call 4 succeeds.
+        refused = httpx.ConnectError('connection refused')
+        for second, ended in (
+            (TimeoutError(), False),
+            (httpx.ReadTimeout('lost'), False),
+            (self._error(409, 'call_in_progress', True), True),
+        ):
+            with self.subTest(second=second):
+                self.calls.clear()
+                self.answers = [refused, second, refused, self._answer()]
+                run = await self._refuse_then(
+                    await self._start_llm_call(), 'sum'
+                )
+                step = run['steps']['sum']
+                if ended:
+                    self.assertEqual(step['status'], 'succeeded', run)
+                    self.assertEqual(len(self.calls), 5)
+                else:
+                    self.assertEqual(step['status'], 'failed', run)
+                    self.assertEqual(step['error'], 'ConnectError')
+                    self.assertEqual(len(self.calls), 3)
 
     async def test_error_without_a_code_asks_again_with_the_same_key(
         self,
@@ -5327,12 +5393,16 @@ class HttpStepTestCase(EngineTestCase):
         await super().asyncSetUp()
         #: The requests to the route.
         self.calls: list[httpx.Request] = []
-        #: The answers, in order; the last one repeats.
-        self.answers: list[httpx.Response] = []
+        #: The answers, in order; the last one repeats. An exception
+        #: is raised, as a transport failure.
+        self.answers: list[httpx.Response | Exception] = []
 
         async def send(request: httpx.Request) -> httpx.Response:
             self.calls.append(request)
-            return self.answers[min(len(self.calls), len(self.answers)) - 1]
+            answer = self.answers[min(len(self.calls), len(self.answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
 
         self.api.http_step = send
 
@@ -5548,6 +5618,26 @@ class HttpStepTestCase(EngineTestCase):
         self.assertEqual(run['steps']['fetch']['error'], 'ConnectError')
         self.assertEqual(run['steps']['fetch']['status'], 'failed')
         self.assertEqual(self.calls, [])
+
+    async def test_error_without_a_response_keeps_the_outage_start(
+        self,
+    ) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets no response (an unknown error, retried). Call 3 is
+        # refused: the outage counts from call 1, so the step fails.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [
+            refused,
+            httpx.ReadTimeout('no response'),
+            refused,
+            self._response(),
+        ]
+        run = await self._refuse_then(await self._fetch(), 'fetch')
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'failed', run)
+        self.assertEqual(step['error'], 'ConnectError')
+        self.assertEqual(step['attempt'], 2)
+        self.assertEqual(len(self.calls), 3)
 
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
