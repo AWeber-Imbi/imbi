@@ -1,15 +1,17 @@
 """Organization management endpoints."""
 
+import contextlib
 import datetime
 import logging
 import typing
+from collections import abc
 
 import fastapi
 import psycopg
 import pydantic
 from psycopg import sql
 
-from imbi.api import upload_orgs
+from imbi.api import settings, upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -859,6 +861,25 @@ async def _persist_organization(
                 execute, conn, org_id, original_slug, org.slug
             )
             await upload_orgs.move(execute, org_id, original_slug, org.slug)
+            # A scheduler task calls the API under the slug that it
+            # stores (SCH-3). A legacy task has no organization_id yet,
+            # so the old slug finds it. The table is not there when
+            # imbi-scheduler did not make it.
+            with contextlib.suppress(psycopg.errors.UndefinedTable):
+                async with conn.transaction():
+                    await conn.execute(
+                        sql.SQL(
+                            'UPDATE {} SET organization = %s'
+                            ' WHERE organization_id = %s'
+                            ' OR (organization_id IS NULL'
+                            ' AND organization = %s)'
+                        ).format(
+                            sql.Identifier(
+                                settings.scheduler_schema(), 'tasks'
+                            )
+                        ),
+                        (org.slug, org_id, original_slug),
+                    )
         return renamed
 
     with conflict_on_unique_violation(
@@ -1084,15 +1105,30 @@ async def list_organization_members(
 
 
 # Rows that block an organization delete, by the name the 409 shows,
-# with the condition that makes a row block.
-_ORG_BLOCKING_ROWS: dict[str, tuple[tuple[str, str], typing.LiteralString]] = {
-    'workflows': (('workflows', 'workflows'), 'TRUE'),
-    'workflow trigger bindings': (('workflows', 'trigger_bindings'), 'TRUE'),
-    'secret providers': (('secrets', 'providers'), 'TRUE'),
-    'identity sources': (('secrets', 'identity_sources'), 'TRUE'),
+# with the condition that makes a row block. The condition has the
+# parameters ``org_id`` and ``slug``.
+# A table, by schema and name. A schema that only the environment
+# gives is a function, called for each delete.
+type _Table = tuple[str | abc.Callable[[], str], str]
+
+_OF_ORG: typing.LiteralString = 'organization_id = %(org_id)s'
+
+_ORG_BLOCKING_ROWS: dict[str, tuple[_Table, typing.LiteralString]] = {
+    'workflows': (('workflows', 'workflows'), _OF_ORG),
+    'workflow trigger bindings': (('workflows', 'trigger_bindings'), _OF_ORG),
+    'secret providers': (('secrets', 'providers'), _OF_ORG),
+    'identity sources': (('secrets', 'identity_sources'), _OF_ORG),
     'active secret resolutions or unrevoked provider leases': (
         ('secrets', 'resolutions'),
-        secret_store.UNSETTLED_RESOLUTION,
+        _OF_ORG + ' AND ' + secret_store.UNSETTLED_RESOLUTION,
+    ),
+    # A scheduler task of a deleted organization fires forever (SCH-3).
+    # Its own delete also removes its leases. A task made before the
+    # scheduler-org-backfill has only the slug of its organization.
+    'scheduled jobs': (
+        (settings.scheduler_schema, 'tasks'),
+        '(' + _OF_ORG + ' OR (organization_id IS NULL'
+        ' AND organization = %(slug)s))',
     ),
 }
 
@@ -1164,7 +1200,8 @@ async def delete_organization(
         404: Organization not found.
         409: The organization still has nodes that belong to it (teams,
             agents, integrations, ...), secret providers, an
-            identity source, workflows, or workflow trigger bindings.
+            identity source, workflows, workflow trigger bindings, or
+            scheduler tasks.
             Delete them first, so that each delete does its own
             cleanup. An active secret resolution or a provider lease
             that is not revoked also blocks the delete.
@@ -1202,7 +1239,7 @@ async def delete_organization(
         }
         for name, (table, condition) in _ORG_BLOCKING_ROWS.items():
             in_use[name] = await _count_org_rows(
-                conn, table, condition, org_id
+                conn, table, condition, org_id, slug
             )
         found = ', '.join(
             f'{name} ({n})' for name, n in sorted(in_use.items()) if n
@@ -1254,15 +1291,25 @@ async def delete_organization(
 
 async def _count_org_rows(
     conn: psycopg.AsyncConnection[typing.Any],
-    table: tuple[str, str],
+    table: _Table,
     condition: typing.LiteralString,
     org_id: str,
+    slug: str,
 ) -> int:
-    cursor = await conn.execute(
-        sql.SQL(
-            'SELECT count(*) FROM {} WHERE organization_id = %s AND {}'
-        ).format(sql.Identifier(*table), sql.SQL(condition)),
-        (org_id,),
-    )
-    row = await cursor.fetchone()
+    """Count the rows of the organization. A table that is not there
+    (imbi-scheduler did not make its table) has no rows."""
+    schema, name = table
+    if callable(schema):
+        schema = schema()
+    try:
+        async with conn.transaction():
+            cursor = await conn.execute(
+                sql.SQL('SELECT count(*) FROM {} WHERE {}').format(
+                    sql.Identifier(schema, name), sql.SQL(condition)
+                ),
+                {'org_id': org_id, 'slug': slug},
+            )
+            row = await cursor.fetchone()
+    except psycopg.errors.UndefinedTable:
+        return 0
     return row[0] if row else 0

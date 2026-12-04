@@ -572,6 +572,15 @@ def clear_caches() -> None:
     _workflow_http = None
 
 
+def scheduler_schema() -> str:
+    """Return the schema of the imbi-scheduler tables.
+
+    ``IMBI_SCHEDULER_SCHEMA`` names it, as in imbi-scheduler. Read on
+    each call, so that a test can change it.
+    """
+    return os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler')
+
+
 def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:
     """Build the public OAuth callback URL for a provider slug.
 

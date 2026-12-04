@@ -3,6 +3,7 @@
 import asyncio
 import datetime
 import json
+import os
 import typing
 import uuid
 from collections import abc
@@ -11,6 +12,7 @@ from unittest import mock
 import httpx
 import psycopg.errors
 from fastapi import testclient
+from psycopg import sql
 
 from apps.api.tests import support
 from imbi.api import (
@@ -71,6 +73,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         self.cursor.fetchone.return_value = (0,)
         self.mock_conn = mock.AsyncMock()
         self.mock_conn.execute.return_value = self.cursor
+        self.mock_conn.transaction = mock.MagicMock()
 
         async def locked_with_connection(
             _key: str, work: typing.Any
@@ -387,8 +390,8 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
     def test_delete_organization_not_empty(self) -> None:
         """Nodes or secret providers in the organization block the delete."""
         # workflows, trigger bindings, providers, identity sources,
-        # unsettled resolutions
-        self.cursor.fetchone.side_effect = [(0,), (0,), (2,), (0,), (0,)]
+        # unsettled resolutions, scheduled jobs
+        self.cursor.fetchone.side_effect = [(0,), (0,), (2,), (0,), (0,), (0,)]
         self.mock_db.execute.side_effect = [
             [{'id': 'org-1'}],
             [{'label': 'Team', 'n': 3}, {'label': 'Agent', 'n': 1}],
@@ -408,7 +411,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
 
     def test_delete_organization_with_secrets_only(self) -> None:
         """An identity source alone blocks the delete."""
-        self.cursor.fetchone.side_effect = [(0,), (0,), (0,), (1,), (0,)]
+        self.cursor.fetchone.side_effect = [(0,), (0,), (0,), (1,), (0,), (0,)]
         self.mock_db.execute.side_effect = [[{'id': 'org-1'}], []]
 
         response = self.client.delete(
@@ -1375,6 +1378,84 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         response = await asyncio.wait_for(delete, 10)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn('workflows (1)', response.json()['detail'])
+
+    async def _scheduler_task(self, *, legacy: bool = False) -> sql.Composed:
+        """Make the scheduler tasks table in a schema of this case, as
+        ``IMBI_SCHEDULER_SCHEMA`` names it, with one task of the
+        organization. A `legacy` task has no organization ID, as before
+        the scheduler-org-backfill. Return the query of its organization
+        slug."""
+        schema = f'sched_{uuid.uuid4().hex[:10]}'
+        self.enterContext(
+            mock.patch.dict(os.environ, {'IMBI_SCHEDULER_SCHEMA': schema})
+        )
+        tasks = sql.Identifier(schema, 'tasks')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                sql.SQL(
+                    'CREATE SCHEMA {schema}; CREATE TABLE {tasks}'
+                    ' (id UUID, organization TEXT, organization_id TEXT)'
+                ).format(schema=sql.Identifier(schema), tasks=tasks)
+            )
+            await conn.execute(
+                sql.SQL('INSERT INTO {} VALUES (%s, %s, %s)').format(tasks),
+                (uuid.uuid4(), self.org, None if legacy else self.org),
+            )
+
+        async def drop() -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    sql.SQL('DROP SCHEMA {} CASCADE').format(
+                        sql.Identifier(schema)
+                    )
+                )
+
+        self.addAsyncCleanup(drop)
+        return sql.SQL('SELECT organization FROM {}').format(tasks)
+
+    async def test_a_scheduled_job_blocks_the_delete(self) -> None:
+        """SCH-3: a task of the organization would fire forever."""
+        await self._scheduler_task()
+        response = await self.client.delete(f'/organizations/{self.org}')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('scheduled jobs (1)', response.json()['detail'])
+
+    async def test_a_scheduled_job_before_the_backfill_blocks(self) -> None:
+        """SCH-3: a task with no organization ID (made before the
+        scheduler-org-backfill) blocks the delete by its slug."""
+        await self._scheduler_task(legacy=True)
+        response = await self.client.delete(f'/organizations/{self.org}')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('scheduled jobs (1)', response.json()['detail'])
+
+    async def test_rename_moves_the_scheduled_jobs(self) -> None:
+        """SCH-3: a task fires under the slug that it stores."""
+        query = await self._scheduler_task()
+        new = f'{self.org}-new'
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[{'op': 'replace', 'path': '/slug', 'value': new}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(query)
+            self.assertEqual([(new,)], await cursor.fetchall())
+
+    async def test_rename_moves_the_scheduled_jobs_before_the_backfill(
+        self,
+    ) -> None:
+        """SCH-3: a task with no organization ID moves by its slug, so
+        the backfill and the delete blocker find it under the new slug."""
+        query = await self._scheduler_task(legacy=True)
+        new = f'{self.org}-new'
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[{'op': 'replace', 'path': '/slug', 'value': new}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(query)
+            self.assertEqual([(new,)], await cursor.fetchall())
 
     async def test_writers_after_a_delete_do_not_write(self) -> None:
         response = await self.client.delete(f'/organizations/{self.org}')

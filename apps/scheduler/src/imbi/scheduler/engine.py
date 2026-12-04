@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import datetime
 import logging
+import time
 import uuid
 from collections import abc
 
@@ -33,6 +34,11 @@ LOGGER = logging.getLogger(__name__)
 #: sitting cancel-deaf for minutes after Postgres comes back.
 LISTEN_RETRY_MIN_DELAY = 1.0
 LISTEN_RETRY_MAX_DELAY = 30.0
+
+#: How long a run lease holds without a renewal. `Engine._renew` renews
+#: it three times in each TTL while the run continues, so only a replica
+#: that dies lets it expire, and its task can run again after this time.
+LEASE_TTL = datetime.timedelta(seconds=60)
 
 #: How long `listening()` waits for its `LISTEN`s to be live before it gives
 #: up waiting. Bounded so a replica still starts while Postgres is down.
@@ -65,6 +71,9 @@ class Engine:
         # they end. A cancel for one that is not yet in `_in_flight` has no
         # task to cancel, so `_cancel_local` marks it in `_cancelling`.
         self._owned: set[str] = set()
+        # Runs whose lease this replica could not keep. Another firing can
+        # take the slot once the lease expires, so `_renew` stops the run.
+        self._lost: set[str] = set()
 
     async def tick(
         self, now: datetime.datetime | None = None
@@ -98,11 +107,18 @@ class Engine:
     async def _fire(
         self, task: models.Task, moment: datetime.datetime
     ) -> runs.Run | None:
-        """Fire one claimed task, recording whatever happens."""
+        """Fire one claimed task, recording whatever happens.
+
+        The claim took a lease for this run ID (SCH-5): the firing takes it
+        over, and a misfire releases it.
+        """
+        run_id = tasks_repo.claim_run_id(task)
         misfire = self._misfire_reason(task, moment)
         if misfire is not None:
-            return await self._decline(task, moment, misfire)
-        return await self._fire_under_lease(task, moment)
+            run = await self._decline(task, moment, misfire, run_id)
+            await self._release(run_id)
+            return run
+        return await self._fire_under_lease(task, moment, run_id=run_id)
 
     async def run_now(
         self, task: models.Task, *, accountable: str | None = None
@@ -140,19 +156,24 @@ class Engine:
         task: models.Task,
         moment: datetime.datetime,
         accountable: str | None = None,
+        run_id: uuid.UUID | None = None,
     ) -> runs.Run | None:
         """Take a slot, execute, and record, whatever the outcome.
 
-        The run_id is minted here rather than inside the executor because the
-        lease row carries it: a cancel request has to be able to name a
-        firing before that firing has written anything.
+        The run_id is minted here, or by the claim, rather than inside the
+        executor because the lease row carries it: a cancel request has to
+        be able to name a firing before that firing has written anything.
         """
-        run_id = uuid.uuid4()
+        run_id = run_id or uuid.uuid4()
+        ttl = LEASE_TTL
+        # Taken before the acquire: the lease expires no earlier than this
+        # plus the TTL, so the renewal never assumes more time than it has.
+        leased_at = time.monotonic()
         lease = await self._tasks.acquire_lease(
             task.id,
             run_id=run_id,
             limit=task.execution.max_running_instances,
-            ttl=self._lease_ttl(task),
+            ttl=ttl,
         )
         if lease is None:
             # Two causes since the existence check landed, and they send an
@@ -164,12 +185,99 @@ class Engine:
                 if await self._tasks.get_by_id(task.id) is not None
                 else 'the task was deleted before the firing could start'
             )
-            return await self._decline(task, moment, reason)
+            return await self._decline(task, moment, reason, run_id)
+        # Record before the release, and do not let a failed release stop
+        # the record: the run would stay `running` in the history (SCH-2).
+        # A lease that is not released expires at its TTL.
+        if time.monotonic() - leased_at >= ttl.total_seconds():
+            # The wait for the lock used the whole lease: a second firing
+            # can already hold the slot, so this one must not start.
+            LOGGER.error(
+                'The lease of run %s expired before it started', run_id
+            )
+            try:
+                return await self._record(
+                    task,
+                    runs.finish(
+                        runs.start(task, moment, run_id=run_id),
+                        'failed',
+                        runs.Outcome(
+                            error_type='lease_lost',
+                            error_message='stopped (lease lost) before the '
+                            'request was sent',
+                        ),
+                    ),
+                )
+            finally:
+                await self._release(run_id)
+        renewing = asyncio.create_task(self._renew(run_id, ttl, leased_at))
         try:
             run = await self._execute(task, moment, run_id, accountable)
+            return await self._record(task, run)
         finally:
-            await self._tasks.release_lease(lease)
-        return await self._record(task, run)
+            renewing.cancel()
+            await self._release(run_id)
+
+    async def _release(self, run_id: uuid.UUID) -> None:
+        """Release the lease of `run_id`, and only log a failure: the
+        lease expires at its TTL."""
+        try:
+            await self._tasks.release_lease(run_id)
+        except Exception:
+            LOGGER.exception('Failed to release the lease of run %s', run_id)
+
+    async def _renew(
+        self, run_id: uuid.UUID, ttl: datetime.timedelta, leased_at: float
+    ) -> None:
+        """Keep the lease of `run_id` live while the run continues (SCH-4).
+
+        No fixed TTL is a bound on one firing: the backoff between
+        attempts, a re-authentication, and the wait for a slot add to it.
+        Without a renewal, a long run lost its lease, and a second firing
+        started while it ran.
+
+        When the lease is gone, or no renewal can land before it expires,
+        the run stops: a second firing can take the slot after the expiry,
+        and the two must not overlap beyond ``max_running_instances``.
+        A renewal that stalls (pool checkout, a locked row) is cut off when
+        the lease expires, and counts as a failure.
+
+        ``leased_at`` is the monotonic time taken before the lease was set.
+        """
+        ttl_seconds = ttl.total_seconds()
+        interval = ttl_seconds / 3
+        # The first interval counts from the lease, not from now: a slow
+        # acquire leaves less of the TTL, so the first renewal comes sooner.
+        delay = max(0.0, leased_at + interval - time.monotonic())
+        while True:
+            await asyncio.sleep(delay)
+            delay = interval
+            attempt_at = time.monotonic()
+            try:
+                async with asyncio.timeout(
+                    ttl_seconds - attempt_at + leased_at
+                ):
+                    renewed = await self._tasks.renew_lease(run_id, ttl)
+                if renewed:
+                    leased_at = attempt_at
+                    continue
+                LOGGER.error('The lease of run %s is gone', run_id)
+            except Exception:
+                LOGGER.exception('Failed to renew the lease of run %s', run_id)
+                if time.monotonic() + interval - leased_at < ttl_seconds:
+                    continue
+            self._lose(str(run_id))
+            return
+
+    def _lose(self, run_id: str) -> None:
+        """Stop `run_id`, whose lease this replica cannot keep."""
+        if run_id not in self._owned:
+            return
+        self._lost.add(run_id)
+        pending = self._in_flight.get(run_id)
+        if pending is not None:
+            LOGGER.warning('Stopping run %s: its lease is lost', run_id)
+            pending.cancel()
 
     async def _execute(
         self,
@@ -194,8 +302,11 @@ class Engine:
             if await self._tasks.cancel_requested(run_id):
                 return self._cancelled_run(task, moment, run_id, started=False)
             async with self._semaphore:
+                # `_lost` is read after the await: the lease can be lost
+                # while the read is pending, before any executor exists.
                 if (
                     await self._tasks.cancel_requested(run_id)
+                    or key in self._lost
                     or key in self._cancelling
                 ):
                     return self._cancelled_run(
@@ -210,7 +321,7 @@ class Engine:
                 try:
                     return await pending
                 except asyncio.CancelledError:
-                    if key not in self._cancelling:
+                    if key not in self._cancelling and key not in self._lost:
                         # Not a cancel request: the loop is being torn down, or
                         # whoever awaited this went away. Swallowing it would
                         # report a phantom cancellation and break the caller's
@@ -239,6 +350,7 @@ class Engine:
         finally:
             self._owned.discard(key)
             self._cancelling.discard(key)
+            self._lost.discard(key)
 
     def _cancelled_run(
         self,
@@ -255,17 +367,25 @@ class Engine:
         nothing happened. Cancelling during it means the request was already
         on the wire: the target may have acted and the response was simply
         never read, so claiming nothing happened would be a lie.
+
+        A run stopped by a lost lease is a failure, not a cancel: nobody
+        asked for it.
         """
+        lost = str(run_id) in self._lost
+        verb = 'stopped (lease lost)' if lost else 'cancelled'
         message = (
-            'cancelled after the request was sent; the target may have '
+            f'{verb} after the request was sent; the target may have '
             'already acted on it'
             if started
-            else 'cancelled before the request was sent'
+            else f'{verb} before the request was sent'
         )
         return runs.finish(
             runs.start(task, moment, run_id=run_id),
-            'cancelled',
-            runs.Outcome(error_type='cancelled', error_message=message),
+            'failed' if lost else 'cancelled',
+            runs.Outcome(
+                error_type='lease_lost' if lost else 'cancelled',
+                error_message=message,
+            ),
         )
 
     async def cancel(self, run_id: str) -> bool:
@@ -302,20 +422,12 @@ class Engine:
             if await self._tasks.cancel_requested(uuid.UUID(run_id)):
                 self._cancel_local(run_id)
 
-    def _lease_ttl(self, task: models.Task) -> datetime.timedelta:
-        """Return how long a slot stays reserved without being released.
-
-        An upper bound on one firing rather than a guess: every attempt can
-        spend the full timeout, and the backoff between them is bounded by the
-        same. Only a replica that dies mid-run ever reaches it.
-        """
-        attempts = task.execution.retries + 1
-        return datetime.timedelta(
-            seconds=task.execution.timeout * (2 * attempts) + 60
-        )
-
     async def _decline(
-        self, task: models.Task, moment: datetime.datetime, reason: str
+        self,
+        task: models.Task,
+        moment: datetime.datetime,
+        reason: str,
+        run_id: uuid.UUID,
     ) -> runs.Run:
         """Record a firing the engine itself declined to make.
 
@@ -336,7 +448,7 @@ class Engine:
         what is really a successful — if negative — outcome.
         """
         LOGGER.info('Skipping %s: %s', task.slug, reason)
-        run = runs.skipped(task, moment, reason)
+        run = runs.skipped(task, moment, reason, run_id=run_id)
         try:
             await runs.record(run)
         except Exception:

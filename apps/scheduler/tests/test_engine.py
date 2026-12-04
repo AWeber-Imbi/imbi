@@ -7,6 +7,7 @@ claiming, misfire, instance limits, counter streaks — rather than HTTP.
 import asyncio
 import contextlib
 import datetime
+import typing
 import unittest.mock
 import uuid
 
@@ -152,6 +153,28 @@ class TickTests(EngineTestCase):
         self.assertEqual(1, len(history))
         self.assertEqual('succeeded', history[0].state)
 
+    async def test_a_lease_release_failure_still_records(self) -> None:
+        # SCH-2: a failed release must not skip the terminal record, else
+        # the run stays `running` in the history.
+        await self.tasks.create(
+            helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
+        )
+        record = unittest.mock.AsyncMock()
+        with (
+            unittest.mock.patch.object(
+                self.tasks,
+                'release_lease',
+                unittest.mock.AsyncMock(side_effect=RuntimeError('db blip')),
+            ),
+            unittest.mock.patch.object(runs, 'record', record),
+        ):
+            fired = await self.engine.tick(utc(2026, 7, 28, 6, 0, 5))
+        self.assertEqual(['succeeded'], [run.state for run in fired])
+        self.assertEqual(
+            ['succeeded'],
+            [call.args[0].state for call in record.await_args_list],
+        )
+
     async def test_a_recording_failure_does_not_cancel_siblings(self) -> None:
         # `_execute` catches its own failures, but `_record` — the ClickHouse
         # write — does not. Propagating that out of the tick's `gather` would
@@ -267,13 +290,17 @@ class MisfireTests(EngineTestCase):
         self.assertEqual(['succeeded'], [run.state for run in fired])
 
     async def test_beyond_grace_is_skipped(self) -> None:
-        await self.tasks.create(
+        task = await self.tasks.create(
             helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
         )
         fired = await self.engine.tick(utc(2026, 7, 28, 7))
         self.assertEqual(['skipped'], [run.state for run in fired])
         self.assertIn('misfired', fired[0].error_message)
+        # The history row carries the run ID of the claimed occurrence.
+        self.assertEqual(str(tasks_repo.claim_run_id(task)), fired[0].run_id)
         self.assertEqual([], self.executor.fired)
+        # The lease of the claim goes with the misfire.
+        self.assertEqual([], await self._lease_rows(task.id))
 
     async def test_disabled_grace_never_misfires(self) -> None:
         await self.tasks.create(
@@ -299,6 +326,224 @@ class MisfireTests(EngineTestCase):
 
 
 class InstanceLimitTests(EngineTestCase):
+    async def test_the_lease_outlives_its_ttl_while_running(self) -> None:
+        # SCH-4: a run that takes longer than the lease TTL (many retries,
+        # a long wait for a slot) keeps its slot, so a second firing does
+        # not start while it runs.
+        release = self.executor.release = asyncio.Event()
+        task = await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(
+                    max_running_instances=1, misfire_grace_time=None
+                ),
+            )
+        )
+        ttl = datetime.timedelta(seconds=1.5)
+        with unittest.mock.patch.object(engine, 'LEASE_TTL', ttl):
+            first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
+            await asyncio.wait_for(self.executor.started.wait(), timeout=10)
+            await asyncio.sleep(3 * ttl.total_seconds())
+            lease = await self.tasks.acquire_lease(
+                task.id, run_id=uuid.uuid4(), limit=1, ttl=ttl
+            )
+            release.set()
+            await first
+        self.assertIsNone(lease)
+
+    async def test_a_run_that_cannot_renew_its_lease_is_stopped(
+        self,
+    ) -> None:
+        # A second firing can take the slot once the lease expires, so
+        # the run stops instead of overlapping it.
+        # The executor holds until cancelled: only the stop ends the tick.
+        self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(
+                    max_running_instances=1, misfire_grace_time=None
+                ),
+            )
+        )
+        # A controlled clock: each failed attempt moves it 0.25s, so the
+        # retry count does not depend on how late the loop wakes. With a
+        # TTL of 0.6s, the first failure leaves time for one more attempt,
+        # and the second does not.
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 0.0
+
+        async def fail(*_args: object) -> bool:
+            clock.monotonic.return_value += 0.25
+            raise RuntimeError('down')
+
+        renew = unittest.mock.AsyncMock(side_effect=fail)
+        ttl = datetime.timedelta(seconds=0.6)
+        with (
+            unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(engine, 'time', clock),
+            unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
+        ):
+            fired = await asyncio.wait_for(
+                self.engine.tick(utc(2026, 7, 28, 6)), timeout=10
+            )
+        self.assertEqual(['failed'], [run.state for run in fired])
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual(2, renew.await_count)
+
+    async def test_a_lease_lost_during_the_cancel_read_stops_the_run(
+        self,
+    ) -> None:
+        # The lease is lost while the second cancel read is pending, before
+        # any executor exists, so nothing else can stop the run.
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        reads = 0
+
+        async def lose_on_second_read(run_id: uuid.UUID) -> bool:
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                self.engine._lose(str(run_id))
+            return False
+
+        with unittest.mock.patch.object(
+            self.tasks, 'cancel_requested', lose_on_second_read
+        ):
+            fired = await self.engine.tick(utc(2026, 7, 28, 6))
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertIn('before the request was sent', fired[0].error_message)
+        self.assertEqual([], self.executor.fired)
+
+    async def test_a_stalled_renewal_stops_the_run_at_expiry(self) -> None:
+        # A renewal that never returns is cut off when the lease expires,
+        # so the run cannot outlive its lease while the call hangs.
+        self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+
+        async def stall(*_args: object) -> bool:
+            await asyncio.Event().wait()
+            return True
+
+        renew = unittest.mock.AsyncMock(side_effect=stall)
+        ttl = datetime.timedelta(seconds=0.6)
+        with (
+            unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
+        ):
+            fired = await asyncio.wait_for(
+                self.engine.tick(utc(2026, 7, 28, 6)), timeout=10
+            )
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual(1, renew.await_count)
+
+    async def test_a_run_whose_lease_is_gone_is_stopped(self) -> None:
+        self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        renew = unittest.mock.AsyncMock(return_value=False)
+        ttl = datetime.timedelta(seconds=0.6)
+        with (
+            unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
+        ):
+            fired = await asyncio.wait_for(
+                self.engine.tick(utc(2026, 7, 28, 6)), timeout=10
+            )
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual(1, renew.await_count)
+
+    def _slow_acquire(
+        self, clock: unittest.mock.Mock, seconds: float
+    ) -> unittest.mock.AsyncMock:
+        """Return an acquire_lease that moves `clock` by `seconds`."""
+        acquire = self.tasks.acquire_lease
+
+        async def slow(*args: object, **kwargs: typing.Any) -> object:
+            clock.monotonic.return_value += seconds
+            return await acquire(*args, **kwargs)
+
+        return unittest.mock.AsyncMock(side_effect=slow)
+
+    async def test_a_lease_that_expires_during_acquire_does_not_run(
+        self,
+    ) -> None:
+        # The wait for the lock used the whole TTL: a second firing can
+        # already hold the slot, so the run must not start.
+        task = await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 0.0
+        with (
+            unittest.mock.patch.object(engine, 'time', clock),
+            unittest.mock.patch.object(
+                self.tasks,
+                'acquire_lease',
+                self._slow_acquire(clock, engine.LEASE_TTL.total_seconds()),
+            ),
+        ):
+            fired = await self.engine.tick(utc(2026, 7, 28, 6))
+        self.assertEqual(['failed'], [run.state for run in fired])
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual([], self.executor.fired)
+        self.assertEqual([], await self._lease_rows(task.id))
+
+    async def test_a_late_acquire_renews_at_once(self) -> None:
+        # Most of the TTL went to the acquire, so the first renewal does
+        # not wait a full interval.
+        release = self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 0.0
+        renewed = asyncio.Event()
+
+        async def renew(*_args: object) -> bool:
+            renewed.set()
+            return True
+
+        with (
+            unittest.mock.patch.object(engine, 'time', clock),
+            unittest.mock.patch.object(
+                self.tasks,
+                'acquire_lease',
+                self._slow_acquire(
+                    clock, engine.LEASE_TTL.total_seconds() * 0.8
+                ),
+            ),
+            unittest.mock.patch.object(
+                self.tasks,
+                'renew_lease',
+                unittest.mock.AsyncMock(side_effect=renew),
+            ),
+        ):
+            first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
+            await asyncio.wait_for(renewed.wait(), timeout=5)
+            release.set()
+            fired = await first
+        self.assertEqual(['succeeded'], [run.state for run in fired])
+
     async def test_the_limit_holds_across_replicas(self) -> None:
         # The reason the limit is a lease in Postgres rather than a counter in
         # the process: a second replica claims the next firing while the first
@@ -330,6 +575,8 @@ class InstanceLimitTests(EngineTestCase):
         await first
         self.assertEqual(['skipped'], [run.state for run in second])
         self.assertEqual([], other._executor.fired)  # type: ignore[attr-defined]
+        # The lease of the declined claim does not stay.
+        self.assertEqual([], await self._lease_rows(task.id))
 
     async def test_second_overlapping_run_is_skipped(self) -> None:
         release = self.executor.release = asyncio.Event()
@@ -347,12 +594,18 @@ class InstanceLimitTests(EngineTestCase):
         stored = await self.tasks.get('nightly-recompute')
         assert stored is not None
         await self.tasks.reschedule(stored)
+        claimed = await self.tasks.get('nightly-recompute')
+        assert claimed is not None
         second = await self.engine.tick(
             datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
         )
         release.set()
         await first
         self.assertEqual(['skipped'], [run.state for run in second])
+        # The history row carries the run ID of the claimed occurrence.
+        self.assertEqual(
+            str(tasks_repo.claim_run_id(claimed)), second[0].run_id
+        )
 
     async def test_the_limit_skip_does_not_count_toward_disabling(
         self,

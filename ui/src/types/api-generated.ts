@@ -12662,7 +12662,8 @@ export interface paths {
          *         404: Organization not found.
          *         409: The organization still has nodes that belong to it (teams,
          *             agents, integrations, ...), secret providers, an
-         *             identity source, workflows, or workflow trigger bindings.
+         *             identity source, workflows, workflow trigger bindings, or
+         *             scheduler tasks.
          *             Delete them first, so that each delete does its own
          *             cleanup. An active secret resolution or a provider lease
          *             that is not revoked also blocks the delete.

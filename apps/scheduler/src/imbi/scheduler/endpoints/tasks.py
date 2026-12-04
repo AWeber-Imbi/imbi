@@ -291,9 +291,12 @@ async def patch_task(  # noqa: PLR0913
         )
     if _reschedules(task, updated):
         updated = _scheduled(updated)
-    # Only while the task is still in the organization where the caller
-    # was authorized: a task that moved since then is not found.
-    stored = await tasks.update(updated, organization_id=task.organization_id)
+    # Only what the patch changed, and only while the task is still in the
+    # organization where the caller was authorized: a task that moved
+    # since then is not found.
+    stored = await tasks.update(
+        updated, before=task, organization_id=task.organization_id
+    )
     if stored is None:
         raise fastapi.HTTPException(status_code=404, detail=slug)
     return stored

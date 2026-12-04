@@ -171,11 +171,12 @@ def finish(
     )
 
 
-def skipped(
+def skipped(  # noqa: PLR0913 -- every field is one column of the run record
     task: models.Task,
     fired_at: datetime.datetime,
     reason: str,
     *,
+    run_id: uuid.UUID | None = None,
     actor_name: str = '',
     trace_id: str = '',
 ) -> Run:
@@ -185,7 +186,13 @@ def skipped(
     should stop quietly, so it neither consumes retries nor reads as an
     outage.
     """
-    run = start(task, fired_at, actor_name=actor_name, trace_id=trace_id)
+    run = start(
+        task,
+        fired_at,
+        run_id=run_id,
+        actor_name=actor_name,
+        trace_id=trace_id,
+    )
     return finish(
         run,
         'skipped',

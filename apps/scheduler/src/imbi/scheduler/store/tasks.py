@@ -20,7 +20,7 @@ import psycopg_pool
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
-from imbi.common import pauses
+from imbi.common import pauses, relational
 from imbi.scheduler import identity, models, settings
 
 LOGGER = logging.getLogger(__name__)
@@ -81,6 +81,20 @@ _JSON_COLUMNS = frozenset({'trigger', 'identity', 'target', 'execution'})
 
 DEFAULT_CLAIM_LIMIT = 100
 
+#: How long the lease that a claim takes holds before the engine takes it
+#: over. Only a replica that dies between the two reaches it.
+CLAIM_LEASE_TTL = datetime.timedelta(minutes=5)
+
+
+def claim_run_id(task: models.Task) -> uuid.UUID:
+    """Return the run ID of the firing that a claim of `task` starts.
+
+    `task` is as :meth:`Tasks.claim_due` returns it: its ``next_run_at``
+    is the occurrence that the claim took. One ID per occurrence, so the
+    engine finds the lease of the claim without one more read.
+    """
+    return uuid.uuid5(task.id, str(task.next_run_at))
+
 
 class Tasks:
     """Repository over ``<schema>.tasks``."""
@@ -136,6 +150,10 @@ class Tasks:
         skips every firing. Not a model validator: the same check would then
         run on every read, and a change to the check would make
         already-stored tasks unloadable instead of merely unrunnable.
+
+        Raises `relational.OrganizationDeleted` when a delete of the
+        organization committed first: an organization delete counts the
+        tasks of the organization, so it must not miss one (SCH-3).
         """
         reason = identity.unresolvable(task.identity)
         if reason is not None:
@@ -149,7 +167,8 @@ class Tasks:
             values=sql.SQL(', ').join(sql.Placeholder() * len(COLUMNS)),
         )
         try:
-            async with self._pool.connection() as conn:
+            async with self._pool.connection() as conn, conn.transaction():
+                await _lock_organization(conn, task.organization_id)
                 row = await self._fetch_one(conn, statement, _as_params(task))
                 await self._notify(conn)
         except psycopg.errors.UniqueViolation as err:
@@ -276,13 +295,21 @@ class Tasks:
         self,
         task: models.Task,
         *,
+        before: models.Task,
         organization_id: str | None | types.EllipsisType = ...,
     ) -> models.Task | None:
-        """Replace the stored task with `task`, refreshing `updated_at`.
+        """Write the columns where `task` differs from `before`, the task
+        as the caller read it, and refresh `updated_at`.
+
+        Only the changed columns: the engine and pause or resume change
+        other columns (the schedule, the run times, the outcome counters,
+        ``enabled``) between the read of the caller and this write. A write
+        of the old values would fire one occurrence again or undo a pause
+        (SCH-1).
 
         Raises `UnresolvableIdentity` on the same terms as :meth:`create`.
         The invariant is that no path into this table can leave a task in a
-        state fire time would refuse, and a full-replace update is such a
+        state fire time would refuse, and an update is such a
         path. `patch_task` checks this too, but that made the guarantee a
         property of one caller rather than of the store -- so a second caller,
         or a future one, would silently not have it.
@@ -295,11 +322,56 @@ class Tasks:
         reason = identity.unresolvable(task.identity)
         if reason is not None:
             raise UnresolvableIdentity(reason)
-        assignments = sql.SQL(', ').join(
-            sql.SQL('{col} = %s').format(col=sql.Identifier(col))
-            for col in COLUMNS
-            if col != 'id'
+        updated = task.model_copy(
+            update={'updated_at': datetime.datetime.now(datetime.UTC)}
         )
+        new, old = (
+            updated.model_dump(mode='json'),
+            before.model_dump(mode='json'),
+        )
+        written = [col for col in COLUMNS if new[col] != old[col]]
+        values: dict[str, typing.Any] = dict(
+            zip(COLUMNS, _as_params(updated), strict=True)
+        )
+        # The firing time of the caller follows from the ``enabled`` that
+        # it read. A pause or resume between the read and this write
+        # changes that, so the firing time then follows from the stored
+        # ``enabled``: a resumed task with no firing time never fires.
+        rescheduled = 'enabled' not in written and bool(
+            {'next_run_at', 'trigger', 'timezone'}.intersection(written)
+        )
+        assigned = [
+            (
+                sql.SQL('{col} = %s').format(col=sql.Identifier(col)),
+                [values[col]],
+            )
+            for col in written
+            if col != 'next_run_at' or not rescheduled
+        ]
+        if rescheduled:
+            # When `enabled` did not change, what the caller wrote, else
+            # the stored value (which the engine can have advanced).
+            same, same_params = (
+                (sql.SQL('%s'), [values['next_run_at']])
+                if 'next_run_at' in written
+                else (sql.SQL('next_run_at'), [])
+            )
+            assigned.append(
+                (
+                    sql.SQL(
+                        'next_run_at = CASE WHEN enabled = %s THEN {same}'
+                        ' WHEN enabled THEN %s END'
+                    ).format(same=same),
+                    [
+                        before.enabled,
+                        *same_params,
+                        updated.next_fire_time(
+                            datetime.datetime.now(datetime.UTC)
+                        ),
+                    ],
+                )
+            )
+        assignments = sql.SQL(', ').join(part for part, _ in assigned)
         statement = sql.SQL(
             'UPDATE {table} SET {assignments} WHERE id = %s'
             ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
@@ -309,18 +381,19 @@ class Tasks:
             assignments=assignments,
             columns=self._columns(),
         )
-        updated = task.model_copy(
-            update={'updated_at': datetime.datetime.now(datetime.UTC)}
-        )
         any_org = organization_id is ...
         params = [
-            *_as_params(updated)[1:],
+            *(param for _, part_params in assigned for param in part_params),
             updated.id,
             any_org,
             None if any_org else organization_id,
         ]
         try:
-            async with self._pool.connection() as conn:
+            async with self._pool.connection() as conn, conn.transaction():
+                # A move: as in create, the delete of the new organization
+                # must not miss the task.
+                if 'organization_id' in written:
+                    await _lock_organization(conn, updated.organization_id)
                 row = await self._fetch_one(conn, statement, params)
                 await self._notify(conn)
         except psycopg.errors.UniqueViolation as err:
@@ -417,6 +490,11 @@ class Tasks:
         same due timestamp. Execution happens after the transaction commits;
         a slow target must never hold a row lock. A paused scheduler
         (ADR 0034) claims nothing.
+
+        Each claim also takes a lease for :func:`claim_run_id` in the same
+        transaction, which :meth:`acquire_lease` then takes over. The drain
+        count of a paused scheduler reads the leases, and a claim that
+        committed before the pause still fires, so it must count (SCH-5).
         """
         statement = sql.SQL(
             'SELECT {columns} FROM {table}'
@@ -438,6 +516,23 @@ class Tasks:
             await cursor.execute(statement, (now, limit))
             claimed = [_as_task(row) for row in await cursor.fetchall()]
             await self._advance(cursor, claimed, now)
+            if not claimed:
+                return claimed
+            await cursor.executemany(
+                sql.SQL(
+                    'INSERT INTO {leases} (id, task_id, run_id, expires_at)'
+                    ' VALUES (%s, %s, %s, NOW() + %s) ON CONFLICT DO NOTHING'
+                ).format(leases=self._leases),
+                [
+                    (
+                        uuid.uuid4(),
+                        task.id,
+                        claim_run_id(task),
+                        CLAIM_LEASE_TTL,
+                    )
+                    for task in claimed
+                ],
+            )
         return claimed
 
     async def _advance(
@@ -556,6 +651,8 @@ class Tasks:
 
         `run_id` is recorded because the row is also the answer to "what is
         running right now" — :meth:`request_cancel` finds a firing by it.
+        A lease that already has `run_id` (the lease of a claim) is taken
+        over, and it is deleted when no slot is free.
 
         Expired leases are cleared here rather than by a sweeper: this is the
         only code that cares whether a slot is free, and the delete is bounded
@@ -597,30 +694,59 @@ class Tasks:
             )
             await cursor.execute(
                 sql.SQL(
-                    'SELECT COUNT(*) FROM {leases} WHERE task_id = %s'
+                    'SELECT COUNT(*) FROM {leases}'
+                    ' WHERE task_id = %s AND run_id <> %s'
                 ).format(leases=self._leases),
-                (task_id,),
+                (task_id, run_id),
             )
             row = await cursor.fetchone()
             if row is not None and row[0] >= limit:
+                await cursor.execute(
+                    sql.SQL('DELETE FROM {leases} WHERE run_id = %s').format(
+                        leases=self._leases
+                    ),
+                    (run_id,),
+                )
                 return None
             await cursor.execute(
                 sql.SQL(
                     'INSERT INTO {leases} (id, task_id, run_id, expires_at)'
-                    ' VALUES (%s, %s, %s, %s)'
+                    ' VALUES (%s, %s, %s, %s) ON CONFLICT (run_id)'
+                    ' DO UPDATE SET expires_at = EXCLUDED.expires_at'
+                    ' RETURNING id'
                 ).format(leases=self._leases),
                 (lease, task_id, run_id, expires_at),
             )
-        return lease
+            row = await cursor.fetchone()
+        # The upsert returns one row: the ID of the lease it took over.
+        return typing.cast('uuid.UUID', row[0]) if row else lease
 
-    async def release_lease(self, lease: uuid.UUID) -> None:
-        """Free the slot `lease` reserved."""
+    async def renew_lease(
+        self, run_id: uuid.UUID, ttl: datetime.timedelta
+    ) -> bool:
+        """Move the expiry of the lease of `run_id` to `ttl` from now.
+
+        Returns False when the lease is gone: it expired and another
+        firing took the slot.
+        """
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                sql.SQL(
+                    'UPDATE {leases} SET expires_at = %s'
+                    ' WHERE run_id = %s AND expires_at > now()'
+                ).format(leases=self._leases),
+                (datetime.datetime.now(datetime.UTC) + ttl, run_id),
+            )
+            return cursor.rowcount > 0
+
+    async def release_lease(self, run_id: uuid.UUID) -> None:
+        """Free the slot that the lease of `run_id` reserved."""
         async with self._pool.connection() as conn:
             await conn.execute(
-                sql.SQL('DELETE FROM {leases} WHERE id = %s').format(
+                sql.SQL('DELETE FROM {leases} WHERE run_id = %s').format(
                     leases=self._leases
                 ),
-                (lease,),
+                (run_id,),
             )
 
     async def request_cancel(self, run_id: str) -> bool:
@@ -756,6 +882,17 @@ class Tasks:
                 channel=sql.Identifier(NOTIFY_CHANNEL)
             )
         )
+
+
+async def _lock_organization(
+    conn: psycopg.AsyncConnection[typing.Any], organization_id: str | None
+) -> None:
+    """Take the shared organization lock for a task of an organization.
+
+    A system task (no organization) takes none.
+    """
+    if organization_id is not None:
+        await relational.lock_organization_shared(conn, organization_id)
 
 
 def _as_task(row: dict[str, typing.Any]) -> models.Task:
