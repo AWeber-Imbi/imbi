@@ -2200,6 +2200,11 @@ export interface paths {
          *     Returns:
          *         MFA setup data including secret, QR code, and backup codes
          *         (shown only once)
+         *
+         *     Raises:
+         *         HTTPException: 409 if MFA is already enabled. Disable MFA
+         *             first (DELETE /mfa/disable), which needs the password or
+         *             an MFA code.
          */
         post: operations["setup_mfa_api_mfa_setup_post"];
         delete?: never;

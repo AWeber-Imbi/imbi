@@ -29,6 +29,19 @@ LOGGER = logging.getLogger(__name__)
 
 mfa_router = fastapi.APIRouter(prefix='/mfa', tags=['MFA'])
 
+_DELETE_PENDING_TOTP_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+      <-[:MFA_FOR]-(t:TOTPSecret)
+WHERE NOT coalesce(t.enabled, false)
+DETACH DELETE t
+"""
+
+_HAS_TOTP_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+      <-[:MFA_FOR]-(t:TOTPSecret)
+RETURN t.id AS id
+"""
+
 
 class MFASetupResponse(pydantic.BaseModel):
     """Response model for MFA setup (includes secret and QR code)."""
@@ -142,6 +155,11 @@ async def setup_mfa(
         MFA setup data including secret, QR code, and backup codes
         (shown only once)
 
+    Raises:
+        HTTPException: 409 if MFA is already enabled. Disable MFA
+            first (DELETE /mfa/disable), which needs the password or
+            an MFA code.
+
     """
     auth_settings = settings.get_auth_settings()
 
@@ -179,17 +197,6 @@ async def setup_mfa(
         )
     )
 
-    # First, delete any existing TOTP secret
-    delete_query: typing.LiteralString = """
-    MATCH (u:User {{email: {email}}})
-          <-[:MFA_FOR]-(t:TOTPSecret)
-    DETACH DELETE t
-    """
-    await db.execute(
-        delete_query,
-        {'email': auth.require_user.email},
-    )
-
     # Encrypt TOTP secret before storage
     encryptor = encryption.TokenEncryption.get_instance()
     totp_secret = models.TOTPSecret(
@@ -201,10 +208,18 @@ async def setup_mfa(
         user=auth.require_user,
     )
     totp_secret.set_encrypted_secret(secret, encryptor)
+    email = auth.require_user.email
 
+    # The delete runs before the check. If a verify enables the pending
+    # secret first, the secret stays and the setup fails. If a verify
+    # comes after the delete, it finds no secret.
+    await db.execute(_DELETE_PENDING_TOTP_QUERY, {'email': email})
+    if await db.execute(_HAS_TOTP_QUERY, {'email': email}, ['id']):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail='MFA is already enabled; disable it first',
+        )
     await db.merge(totp_secret)
-    # Relationship created automatically by merge via model
-    # annotation
 
     LOGGER.info(
         'MFA setup initiated for user %s',
