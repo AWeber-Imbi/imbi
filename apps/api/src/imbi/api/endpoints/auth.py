@@ -1333,6 +1333,9 @@ async def login(
     )
 
 
+_REFRESH_RACE_WINDOW = datetime.timedelta(seconds=10)
+
+
 async def _handle_refresh_reuse(
     db: graph.Graph, *, jti: str, revoked_at_iso: str
 ) -> None:
@@ -1352,10 +1355,11 @@ async def _handle_refresh_reuse(
     """
     lookup: typing.LiteralString = (
         'MATCH (n:TokenMetadata {{jti: {jti}}}) '
-        'RETURN n.revoked AS revoked, n.family_id AS family_id'
+        'RETURN n.revoked AS revoked, n.family_id AS family_id, '
+        'n.revoked_at AS revoked_at'
     )
     rows = await db.execute(
-        lookup, {'jti': jti}, columns=['revoked', 'family_id']
+        lookup, {'jti': jti}, columns=['revoked', 'family_id', 'revoked_at']
     )
     if not rows:
         LOGGER.warning('Token refresh failed: token not found (jti=%s)', jti)
@@ -1410,10 +1414,22 @@ async def _handle_refresh_reuse(
     if cascade_rows:
         raw = graph.parse_agtype(cascade_rows[0].get('revoked_count'))
         cascaded = int(raw or 0)
-    # Zero siblings means the family was already revoked: usually two
-    # tabs that sent the same cookie, not a leaked token.
+    # Zero siblings means the family was already revoked. A token that
+    # was revoked only seconds ago is usually two tabs that sent the
+    # same cookie at once (each rotation creates its pair before the
+    # revoke, so siblings exist then), or a logout during the refresh:
+    # not a leaked token, so not an error.
+    revoked_at_raw = graph.parse_agtype(rows[0].get('revoked_at'))
+    recent = (
+        isinstance(revoked_at_raw, str)
+        and (
+            datetime.datetime.fromisoformat(revoked_at_iso)
+            - datetime.datetime.fromisoformat(revoked_at_raw)
+        )
+        < _REFRESH_RACE_WINDOW
+    )
     LOGGER.log(
-        logging.ERROR if cascaded else logging.WARNING,
+        logging.ERROR if cascaded and not recent else logging.WARNING,
         'Refresh-token reuse detected (jti=%s, family_id=%s); '
         'revoked %d sibling tokens',
         jti,
@@ -1582,14 +1598,17 @@ async def _rotate_refresh_token(
         {'jti': payload['jti'], 'revoked_at': revoked_at_iso},
         columns=['jti'],
     ):
-        await db.execute(
-            'MATCH (t:TokenMetadata) WHERE t.jti IN {jtis} '
-            'SET t.revoked = true, t.revoked_at = {revoked_at}',
-            {
-                'jtis': [meta['access_jti'], meta['refresh_jti']],
-                'revoked_at': revoked_at_iso,
-            },
-        )
+        if parent_family_id is None:
+            # A legacy token: the family revoke below cannot find the
+            # new pair, so revoke it here.
+            await db.execute(
+                'MATCH (t:TokenMetadata) WHERE t.jti IN {jtis} '
+                'SET t.revoked = true, t.revoked_at = {revoked_at}',
+                {
+                    'jtis': [meta['access_jti'], meta['refresh_jti']],
+                    'revoked_at': revoked_at_iso,
+                },
+            )
         await _reject_refresh(db, payload['jti'], revoked_at_iso)
 
     LOGGER.info(

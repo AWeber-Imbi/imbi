@@ -380,6 +380,40 @@ class RefreshRotationTestCase(_LiveUserTestCase):
             )
         self.assertEqual(await self._live_tokens(), 0)
 
+    async def test_two_tab_race_is_not_an_error(self) -> None:
+        auth = settings.get_auth_settings()
+        _, refresh, _ = await tokens.issue_token_pair(
+            self.graph,
+            principal_type='user',
+            principal_id=self.email,
+            auth_settings=auth,
+        )
+        issue = tokens.issue_token_pair
+        calls = 0
+
+        async def other_tab_first(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> tuple[str, str, dict[str, typing.Any]]:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                # The second tab rotates the same token to the end.
+                await auth_endpoints._rotate_refresh_token(
+                    self.graph, refresh, auth
+                )
+            return await issue(*args, **kwargs)
+
+        with (
+            mock.patch.object(tokens, 'issue_token_pair', new=other_tab_first),
+            self.assertLogs(auth_endpoints.LOGGER, 'WARNING') as logs,
+            self.assertRaises(fastapi.HTTPException),
+        ):
+            await auth_endpoints._rotate_refresh_token(
+                self.graph, refresh, auth
+            )
+        reuse = [r for r in logs.records if 'reuse detected' in r.msg]
+        self.assertEqual([r.levelname for r in reuse], ['WARNING'])
+
     async def test_logout_before_successor_is_created(self) -> None:
         await self._rotate_with_logout(before_mint=True)
 
