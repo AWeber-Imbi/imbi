@@ -546,20 +546,26 @@ async def token(
         extra_claims=extra_claims,
     )
 
-    # Update last_used on credential, last_authenticated on SA
-    now_iso = datetime.datetime.now(datetime.UTC).isoformat()
+    # Update last_used on credential, last_authenticated on SA. Skip a
+    # value set in the last minute: a burst of token requests then
+    # writes each vertex once, and a request that lost the update race
+    # matches nothing when the graph client retries it.
+    now = datetime.datetime.now(datetime.UTC)
     update_query: typing.LiteralString = """
     MATCH (c:ClientCredential {{client_id: {client_id}}})
+    WHERE c.last_used IS NULL OR c.last_used < {stale}
     SET c.last_used = {now}
     WITH c
     MATCH (c)-[:OWNED_BY]->(s:ServiceAccount)
+    WHERE s.last_authenticated IS NULL OR s.last_authenticated < {stale}
     SET s.last_authenticated = {now}
     """
     await db.execute(
         update_query,
         {
             'client_id': client_id,
-            'now': now_iso,
+            'now': now.isoformat(),
+            'stale': (now - datetime.timedelta(minutes=1)).isoformat(),
         },
     )
 

@@ -1894,6 +1894,17 @@ class ServiceAccountAuthTestCase(support.SharedAppTestCase):
                 data['scope'],
                 'project:read',
             )
+            # A burst of requests writes last_used once a minute, so a
+            # request that loses the AGE update race matches nothing on
+            # its retry.
+            query, params = self.mock_db.execute.call_args.args
+            self.assertIn('c.last_used < {stale}', query)
+            self.assertIn('s.last_authenticated < {stale}', query)
+            self.assertEqual(
+                datetime.datetime.fromisoformat(params['now'])
+                - datetime.datetime.fromisoformat(params['stale']),
+                datetime.timedelta(minutes=1),
+            )
 
     def test_client_credentials_bad_grant_type(
         self,

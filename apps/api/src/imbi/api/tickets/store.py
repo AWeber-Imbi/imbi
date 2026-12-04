@@ -22,7 +22,9 @@ import dataclasses
 import datetime
 import decimal
 import functools
+import json
 import logging
+import re
 import typing
 import uuid
 from collections import abc
@@ -5309,6 +5311,21 @@ async def _next_short_id(
     return f'T-{row[0]}'
 
 
+#: An escaped backslash (kept) or a JSON ``\u0000`` escape.
+_NUL_ESCAPE = re.compile(r'(\\\\)|\\u0000')
+
+
+def _dumps_without_nul(value: typing.Any) -> str:
+    """Dump ``value`` as JSON with each NUL replaced by U+FFFD.
+
+    PostgreSQL ``jsonb`` cannot hold NUL, and agent output can have it.
+    """
+    text = json.dumps(value)
+    if '\\u0000' not in text:
+        return text
+    return _NUL_ESCAPE.sub(lambda m: m[1] or '\\ufffd', text)
+
+
 async def _append_event(
     conn: Conn,
     task_id: uuid.UUID,
@@ -5353,7 +5370,7 @@ async def _append_event(
             actor.channel,
             session_id,
             at,
-            pg_json.Jsonb(payload),
+            pg_json.Jsonb(payload, dumps=_dumps_without_nul),
         ),
     )
     if event is None:  # pragma: no cover - RETURNING always yields a row
