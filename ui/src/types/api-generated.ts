@@ -8656,6 +8656,8 @@ export interface paths {
          *         409: ``task_archived``: both tasks are archived.
          *             ``ticket_started``: ``gates``, the task is not ``queued``
          *             or ``held``, and the dependency does not gate already.
+         *             ``gate_cycle``: ``gates``, and the prerequisite waits on
+         *             the task through gates.
          *         422: The two tasks are the same.
          */
         put: operations["add_ticket_dependency_api_organizations__org_slug__tickets__short_id__requires__prerequisite__put"];

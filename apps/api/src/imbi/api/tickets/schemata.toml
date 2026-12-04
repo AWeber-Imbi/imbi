@@ -787,7 +787,9 @@ columns = ["organization_id"]
 # task, and the prerequisite blocks the dependent. A dependency is
 # information only, unless `gates` is true (ADR 0028): then the
 # dependent stays `held` until the prerequisite closes with a `done_*`
-# outcome. Cycles longer than one task are allowed.
+# outcome. A plain dependency can make a cycle longer than one task; a
+# cycle of gates is refused (add_dependency), because no ticket in it
+# could start.
 #
 # The foreign keys include the organization, so both tasks are in the
 # organization of the row. RESTRICT, because task rows are never

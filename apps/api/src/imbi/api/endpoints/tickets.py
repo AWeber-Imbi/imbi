@@ -1676,6 +1676,11 @@ def relation_errors() -> abc.Generator[None]:
         raise _conflict(
             'parent_cycle', f'Task {str(e)!r} cannot be its own ancestor'
         ) from e
+    except tickets.GateCycle as e:
+        raise _conflict(
+            'gate_cycle',
+            f'Task {str(e)!r} cannot gate on a ticket that waits on it',
+        ) from e
     except tickets.TicketStarted as e:
         raise _conflict(
             'ticket_started',
@@ -3649,6 +3654,8 @@ async def add_agent_task_dependency(
         409: ``task_archived``: both tasks are archived.
             ``ticket_started``: ``gates``, the task is not ``queued``
             or ``held``, and the dependency does not gate already.
+            ``gate_cycle``: ``gates``, and the prerequisite waits on
+            the task through gates.
         422: The two tasks are the same.
 
     """
