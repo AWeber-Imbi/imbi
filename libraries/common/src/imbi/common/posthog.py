@@ -55,10 +55,12 @@ _CREDENTIAL_KEY = r'[\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
 #: redacted separately.
 _ESCAPE = r'\\(?!["\']\W*(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=])[\s\S]'
 
-#: A quoted value with escapes, then the same value without escapes,
-#: then a value that truncation cut before its closing quote.
+#: A quoted value with escapes, then a value with escapes that
+#: truncation cut before its closing quote, then the same two values
+#: without escapes.
 _QUOTED = (
     r'"(?:' + _ESCAPE + r'|[^"\\])*"|\'(?:' + _ESCAPE + r'|[^\'\\])*\''
+    r'|"(?:' + _ESCAPE + r'|[^"\\])*$|\'(?:' + _ESCAPE + r'|[^\'\\])*$'
     r'|"[^"]*"|\'[^\']*\'|"[^"]*$|\'[^\']*$'
 )
 

@@ -244,6 +244,26 @@ class PostHogTestCase(unittest.TestCase):
                 intent,
             )
 
+    def test_scrub_redacts_cut_value_that_contains_escaped_quote(
+        self,
+    ) -> None:
+        padding = 'x ' * 1000
+        for prefix, quote in (
+            ('Authorization: Bearer ', '"'),
+            ('Authorization: Bearer ', "'"),
+            ('{"password": ', '"'),
+            ("{'password': ", "'"),
+        ):
+            value = quote + ('ab\\' + quote + 'cd ') * 20
+            intent = padding + prefix + value
+            self.assertGreater(len(intent), 2048)
+            message = {'properties': {'$mcp_intent': intent}}
+            self.assertEqual(
+                posthog._scrub(message)['properties']['$mcp_intent'],
+                padding + prefix + '[redacted]',
+                intent,
+            )
+
     def test_scrub_redacts_emails_in_paths(self) -> None:
         message = {
             'event': '$exception',
