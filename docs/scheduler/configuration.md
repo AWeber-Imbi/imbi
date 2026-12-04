@@ -129,4 +129,6 @@ replica is holding the HTTP call open and interrupts it, not just the replica
 that received the request. At startup the engine waits until both `LISTEN`s are
 open before it fires anything, so a cancel is not lost in that window. The wait
 is at most 5 seconds; after that the engine starts and logs a warning, and the
-listeners keep retrying in the background.
+listeners keep retrying in the background. Each time the cancel `LISTEN`
+reconnects, the engine reads the cancel flag of every run it holds, so a cancel
+sent while the listener was down is still enforced.

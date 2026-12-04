@@ -12,6 +12,7 @@ returns 200 and changes nothing.
 
 import asyncio
 import datetime
+import types
 import typing
 import uuid
 from unittest import mock
@@ -23,6 +24,7 @@ import imbi.scheduler.app
 from apps.scheduler.tests import helpers, test_engine, test_store
 from imbi.common import clickhouse, graph
 from imbi.common import models as common_models
+from imbi.common import settings as common_settings
 from imbi.common.auth import permissions
 from imbi.scheduler import engine as engine_module
 from imbi.scheduler import (
@@ -1029,6 +1031,68 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
                 )
                 run = await asyncio.wait_for(firing, timeout=10)
         self.assertEqual('cancelled', run.state)
+
+    async def test_a_cancel_while_the_listener_reconnects_is_enforced(
+        self,
+    ) -> None:
+        # A NOTIFY sent while the `LISTEN` connection is down is lost. Once
+        # the listener is back, the flag must be read again, or the run sits
+        # out its timeout.
+        connect = engine_module.psycopg.AsyncConnection.connect
+        conns: list[typing.Any] = []
+        up = asyncio.Event()
+        up.set()
+        both_down = asyncio.Event()
+        waiting = 0
+
+        async def gated_connect(*args: typing.Any, **kwargs: typing.Any):
+            nonlocal waiting
+            if not up.is_set():
+                waiting += 1
+                if waiting == 2:
+                    both_down.set()
+                await up.wait()
+            conn = await connect(*args, **kwargs)
+            conns.append(conn)
+            return conn
+
+        self.executor.delay = 30
+        task = await self.tasks.create(helpers.build_task())
+        with (
+            mock.patch.object(engine_module, 'LISTEN_RETRY_MIN_DELAY', 0.01),
+            # Only the engine's listeners: the store pool connects through
+            # the real `psycopg`, so it can neither take nor count a slot.
+            mock.patch.object(
+                engine_module,
+                'psycopg',
+                types.SimpleNamespace(
+                    AsyncConnection=types.SimpleNamespace(
+                        connect=gated_connect
+                    )
+                ),
+            ),
+        ):
+            async with self.engine.listening():
+                firing = asyncio.create_task(self.engine.run_now(task))
+                await self._wait_for_slot(task.slug)
+                run_id = await self._lease_run_id(task.id)
+                up.clear()
+                async with await connect(
+                    common_settings.Postgres().session_url, autocommit=True
+                ) as admin:
+                    for conn in conns:
+                        await admin.execute(
+                            'SELECT pg_terminate_backend(%s)',
+                            (conn.info.backend_pid,),
+                        )
+                # Both listeners have seen the drop and wait to reconnect, so
+                # the NOTIFY below reaches no one.
+                await asyncio.wait_for(both_down.wait(), timeout=5)
+                self.assertTrue(await self.engine.cancel(str(run_id)))
+                up.set()
+                run = await asyncio.wait_for(firing, timeout=10)
+        self.assertEqual('cancelled', run.state)
+        self.assertIn('may have already acted', run.error_message)
 
     async def test_a_cancel_while_queued_for_a_slot_is_honoured(self) -> None:
         # With the ceiling saturated, a leased run waits inside the semaphore.
