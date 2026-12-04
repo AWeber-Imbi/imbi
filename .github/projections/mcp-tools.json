@@ -1,0 +1,25 @@
+{
+  "id": "mcp-tools",
+  "title": "MCP tool names",
+  "extractor": {
+    "sources": [
+      ".github/projections/mcp-tools/extract.py"
+    ],
+    "command": [
+      "uv",
+      "run",
+      "--frozen",
+      "--no-sync",
+      "python",
+      ".github/projections/mcp-tools/extract.py"
+    ]
+  },
+  "execution": {
+    "scope": [
+      "apps/api/src",
+      "libraries/common/src",
+      "uv.lock"
+    ]
+  },
+  "renderer": "api"
+}

@@ -1,0 +1,54 @@
+"""Extractor for the "mcp-tools" projection.
+
+Lists the MCP tool name of each imbi-api route, as imbi-mcp names it.
+Agents store tool names (``imbi.<tool>``), so a renamed route function,
+router prefix or operation id breaks every agent that uses the old name;
+this projection shows it as a modified route. It builds the app from the
+examined revision's sources and lists the tools with fastmcp, so it needs
+the workspace's dependencies installed (``uv sync``).
+"""
+
+import asyncio
+import pathlib
+import sys
+
+from projections import request, result
+
+ROOT = pathlib.Path(request.root)
+SOURCES = ('apps/api/src', 'libraries/common/src')
+
+# The examined revision, not the installed checkout, must supply the code.
+sys.path[:0] = [str(ROOT / source) for source in SOURCES]
+
+import fastmcp  # noqa: E402
+import httpx2  # noqa: E402
+
+from imbi.api import app  # noqa: E402
+from imbi.common.mcp import (  # noqa: E402
+    exclude_non_ai_tools,
+    excluded_route_maps,
+)
+
+
+async def tools() -> list[fastmcp.tools.Tool]:
+    spec = app.create_app().openapi()
+    server = fastmcp.FastMCP.from_openapi(
+        openapi_spec=spec,
+        client=httpx2.AsyncClient(base_url='http://localhost'),
+        route_maps=excluded_route_maps(spec),
+        route_map_fn=exclude_non_ai_tools,
+    )
+    return await server.list_tools()
+
+
+entities = {}
+for tool in asyncio.run(tools()):
+    route = tool._route
+    key = f'{route.method.upper()} {route.path}'
+    entities[f'route:{key}'] = {
+        'kind': 'route',
+        'label': key,
+        'data': {'signature': tool.name},
+    }
+
+result(entities=entities, schema='api/v0')

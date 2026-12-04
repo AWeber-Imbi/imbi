@@ -132,6 +132,7 @@ uv run --env-file .env.test pytest apps/slackbot/tests/test_agent.py::TestAgent:
   resolved from the workspace during development (`[tool.uv.sources]`).
 - Console-script names (`imbi-api`, `imbi-gateway`, …) are load-bearing:
   `entrypoint.sh`, the Caddyfile, and the Helm chart dispatch on them.
+- A route's function name (its operationId) is its MCP tool name, and agents store tool names (`imbi.<tool>`), so renaming a route function, a router prefix, or a `generate_unique_id_function` breaks those agents. The `mcp-tools` row of the Projections PR comment lists every tool name a PR changes.
 - Plugins are discovered by scanning `imbi.plugins.*` (first-party) and
   top-level `imbi_plugin_*` modules (third-party) — no entry points.
   `IMBI_PLUGINS_DISABLED` turns individual plugins off by slug.
