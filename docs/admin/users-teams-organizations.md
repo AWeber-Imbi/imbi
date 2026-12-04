@@ -76,7 +76,8 @@ change every organization without a membership.
 
 Imbi deletes only an empty organization. It refuses the delete with `409`
 while the organization has teams, agents, integrations, or other items,
-secret providers, an identity source, or workflows. Delete those first.
+secret providers, an identity source, workflows, or scheduled jobs.
+Delete those first.
 It also refuses while a secret resolution is active or a provider lease
 is not revoked yet: wait for the broker to release or revoke it. The
 memberships, the agent tasks, the workflow runs, the AI model calls, the
@@ -85,7 +86,9 @@ the settled secret resolutions of the organization are deleted with it.
 The delete finds the prompts by the current slug of the organization. A
 rename moves the `workflows/<org>.*` and `agents/<org>.*` prompts to the
 new slug. So the delete removes the prompts that a rename moved, and a
-later organization with the same slug does not get them.
+later organization with the same slug does not get them. A rename also
+moves the scheduled jobs of the organization to the new slug, so that
+they call the API of the organization under its new slug.
 
 The analytics data of the organization (its ClickHouse rows, the
 operations log and the email and secret audit rows included) stays for

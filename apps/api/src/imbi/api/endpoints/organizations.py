@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import os
 import typing
 
 import fastapi
@@ -859,6 +860,14 @@ async def _persist_organization(
                 execute, conn, org_id, original_slug, org.slug
             )
             await upload_orgs.move(execute, org_id, original_slug, org.slug)
+            # A scheduler task calls the API under the slug that it
+            # stores (SCH-3).
+            await _scheduler_tasks(
+                conn,
+                'UPDATE {tasks} SET organization = %s'
+                ' WHERE organization_id = %s',
+                (org.slug, org_id),
+            )
         return renamed
 
     with conflict_on_unique_violation(
@@ -1164,7 +1173,8 @@ async def delete_organization(
         404: Organization not found.
         409: The organization still has nodes that belong to it (teams,
             agents, integrations, ...), secret providers, an
-            identity source, workflows, or workflow trigger bindings.
+            identity source, workflows, workflow trigger bindings, or
+            scheduler tasks.
             Delete them first, so that each delete does its own
             cleanup. An active secret resolution or a provider lease
             that is not revoked also blocks the delete.
@@ -1204,6 +1214,15 @@ async def delete_organization(
             in_use[name] = await _count_org_rows(
                 conn, table, condition, org_id
             )
+        # A scheduler task of a deleted organization fires forever
+        # (SCH-3). Its delete also removes its leases.
+        cursor = await _scheduler_tasks(
+            conn,
+            'SELECT count(*) FROM {tasks} WHERE organization_id = %s',
+            (org_id,),
+        )
+        row = await cursor.fetchone() if cursor is not None else None
+        in_use['scheduled jobs'] = row[0] if row else 0
         found = ', '.join(
             f'{name} ({n})' for name, n in sorted(in_use.items()) if n
         )
@@ -1250,6 +1269,26 @@ async def delete_organization(
         relational.organization_delete_lock_key(org_id), check_and_delete
     )
     await org_auth.forget_member_cache(deleted_slug)
+
+
+async def _scheduler_tasks(
+    conn: psycopg.AsyncConnection[typing.Any],
+    query: typing.LiteralString,
+    params: tuple[str, ...],
+) -> psycopg.AsyncCursor[typing.Any] | None:
+    """Run `query` on the table of scheduler tasks; ``None`` when
+    imbi-scheduler did not make it. The table is in the schema that
+    ``IMBI_SCHEDULER_SCHEMA`` names, as in imbi-scheduler."""
+    tasks = sql.Identifier(
+        os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler'), 'tasks'
+    )
+    try:
+        async with conn.transaction():
+            return await conn.execute(
+                sql.SQL(query).format(tasks=tasks), params
+            )
+    except psycopg.errors.UndefinedTable:
+        return None
 
 
 async def _count_org_rows(
