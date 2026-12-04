@@ -1199,6 +1199,23 @@ class StoreTestCase(EngineTestCase):
             )
             self.assertEqual(await cur.fetchone(), ('worker-a',))
 
+    async def test_release_keeps_a_cancel_due(self) -> None:
+        # WFL-3: a cancel during a tick stays due when the tick releases
+        # the run with a later due time.
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        run_id = await self._start(workflow_id)
+        ttl = datetime.timedelta(seconds=60)
+        claimed = await self.engine.store.claim(ttl)
+        assert claimed is not None
+        self.assertTrue(await self.runs.cancel(run_id))
+        await self.engine.store.release(
+            run_id,
+            datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
+        )
+        claimed = await self.engine.store.claim(ttl)
+        assert claimed is not None
+        self.assertEqual(claimed['id'], run_id)
+
     async def test_a_paused_engine_continues_only_started_runs(self) -> None:
         workflow_id = await self._workflow([_node('start', 'manual')], [])
         queued = await self._start(workflow_id)

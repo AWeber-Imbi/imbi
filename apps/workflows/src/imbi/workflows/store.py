@@ -132,7 +132,9 @@ class Store:
         """Drop the lease. ``due_at`` is when the run is claimable next.
 
         ``due_at`` changes only when this worker still held the lease:
-        a run that another worker took over keeps its schedule.
+        a run that another worker took over keeps its schedule. A run
+        with a cancel request is due now: the request can come after
+        the tick read the run.
         """
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
@@ -142,7 +144,8 @@ class Store:
             )
             if due_at is not None and await cur.fetchone() is not None:
                 await conn.execute(
-                    'UPDATE workflow_runtime.runs SET due_at = %s'
+                    'UPDATE workflow_runtime.runs SET due_at ='
+                    ' CASE WHEN cancel_requested THEN NOW() ELSE %s END'
                     ' WHERE id = %s',
                     (due_at, run_id),
                 )
