@@ -1033,6 +1033,8 @@ def check_text(source: str) -> None:
         _compile_sync(source)
     except jinja2.TemplateSyntaxError as e:
         raise RenderError(f'line {e.lineno}: {e.message}') from e
+    except RecursionError as e:
+        raise RenderError('template nests too deeply') from e
 
 
 def render_text(

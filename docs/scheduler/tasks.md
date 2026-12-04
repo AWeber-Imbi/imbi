@@ -254,7 +254,10 @@ value, and only the allowed filters and `str` methods. Macros are not allowed.
 The scheduler renders on its event loop, so a template that breaks a limit is a
 `failed` run, not a stalled scheduler. A create or a patch that changes a
 template is refused with a 422 when the template does not compile in the
-sandbox (a syntax error, an unknown filter, a macro, loops nested too deep).
+sandbox (a syntax error, a macro, loops nested too deep, or an unknown filter
+outside a conditional). Jinja checks a filter inside an `if` branch, a global,
+and a `str` method only at render time, so such a template saves and its run is
+`failed`. Use the dry run to find these errors.
 
 ## Execution policy
 

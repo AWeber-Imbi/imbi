@@ -291,6 +291,11 @@ class RenderTextTestCase(unittest.TestCase):
         with self.assertRaises(rendering.RenderError):
             rendering.render_text(loop, {}, work)
 
+    def test_check_text_deep_nesting(self) -> None:
+        source = '{{ ' + '(' * 1000 + '1' + ')' * 1000 + ' }}'
+        with self.assertRaisesRegex(rendering.RenderError, 'too deeply'):
+            rendering.check_text(source)
+
 
 class CheckTestCase(unittest.TestCase):
     def test_syntax_error_names_the_field(self) -> None:
