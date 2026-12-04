@@ -51,10 +51,13 @@ class StoreTestCase(helpers.TestCase):
         await super().asyncTearDown()
 
     async def _truncate(self) -> None:
+        # DELETE, not TRUNCATE: the preloaded AGE hook fails a TRUNCATE
+        # with "schema ag_catalog does not exist" until a graph test has
+        # created the extension, so a run without one failed here.
         async with self.pool.connection() as conn:
             for table in ('tasks', 'run_leases'):
                 await conn.execute(
-                    sql.SQL('TRUNCATE {table}').format(
+                    sql.SQL('DELETE FROM {table}').format(
                         table=sql.Identifier(TEST_SCHEMA, table)
                     )
                 )
