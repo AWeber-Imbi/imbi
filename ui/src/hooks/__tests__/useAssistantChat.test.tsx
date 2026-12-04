@@ -395,6 +395,63 @@ describe('useCurrentConversationSync', () => {
     ])
   })
 
+  it('keeps a local switch whose write failed (UI-5)', async () => {
+    // The server pointer changes only when a write succeeds.
+    let pointer: null | string = null
+    vi.mocked(assistant.setCurrentConversation)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockImplementation(async (_org, id) => {
+        pointer = id
+      })
+    vi.mocked(assistant.getCurrentConversation).mockImplementation(async () =>
+      pointer ? stored(pointer, 't1') : null,
+    )
+    vi.mocked(assistant.getConversation).mockResolvedValue(stored('c-1', 't1'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await openAssistantConversation('acme', 'c-1')
+    expect(useAssistantStore.getState().currentConversationId).toBe('c-1')
+
+    // The next poll must not undo the switch.
+    renderHook(() => useCurrentConversationSync(false), {
+      wrapper: syncWrapper,
+    })
+    await waitFor(() =>
+      expect(assistant.getCurrentConversation).toHaveBeenCalled(),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(useAssistantStore.getState().currentConversationId).toBe('c-1')
+    expect(vi.mocked(assistant.setCurrentConversation).mock.calls).toEqual([
+      ['acme', 'c-1'],
+      ['acme', 'c-1'],
+    ])
+  })
+
+  it('does not follow the server while a switch stays unwritten (UI-5)', async () => {
+    vi.mocked(assistant.setCurrentConversation).mockRejectedValue(
+      new Error('network down'),
+    )
+    vi.mocked(assistant.getCurrentConversation).mockResolvedValue(null)
+    vi.mocked(assistant.getConversation).mockResolvedValue(stored('c-1', 't1'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await openAssistantConversation('acme', 'c-1')
+    renderHook(() => useCurrentConversationSync(false), {
+      wrapper: syncWrapper,
+    })
+    await waitFor(() =>
+      expect(assistant.getCurrentConversation).toHaveBeenCalled(),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(useAssistantStore.getState().currentConversationId).toBe('c-1')
+
+    // Let a write succeed, so the next test starts with no unwritten switch.
+    vi.mocked(assistant.setCurrentConversation).mockResolvedValue()
+    await openAssistantConversation('acme', 'c-1')
+    await waitFor(() =>
+      expect(assistant.setCurrentConversation).toHaveBeenCalledTimes(3),
+    )
+  })
+
   it('shares a reselect of the open conversation without a reload', async () => {
     useAssistantStore.getState().setCurrentConversation('c-1')
     await openAssistantConversation('acme', 'c-1')

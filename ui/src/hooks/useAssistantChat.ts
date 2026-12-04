@@ -298,9 +298,16 @@ export function useCurrentConversationSync(poll: boolean) {
       if (!orgSlug) return null
       // Read only after this browser's own switch has been written.
       await pendingShare
+      // Write again a switch whose write failed, before the read.
+      if (unwritten) {
+        writeShare(unwritten.orgSlug, unwritten.id)
+        await pendingShare
+      }
       const conv = await getCurrentConversation(orgSlug, signal)
-      // A local switch cancels this poll; its answer is out of date.
-      if (!signal.aborted) followCurrentConversation(orgSlug, conv)
+      // A local switch cancels this poll; its answer is out of date. While
+      // a switch is not written, the server pointer is out of date too.
+      if (!signal.aborted && unwritten?.orgSlug !== orgSlug)
+        followCurrentConversation(orgSlug, conv)
       return conv
     },
     queryKey: [...CURRENT_KEY, orgSlug],
@@ -325,6 +332,9 @@ let syncedUpdatedAt: null | string = null
 
 // Switch writes run in order, so the last one the reader made wins.
 let pendingShare: Promise<unknown> = Promise.resolve()
+
+// The last local switch, while its write failed. The poll writes it again.
+let unwritten: null | { id: null | string; orgSlug: string } = null
 
 function followCurrentConversation(orgSlug: string, conv: Conversation | null) {
   const store = useAssistantStore.getState()
@@ -370,11 +380,19 @@ function resetConversation() {
 function shareCurrentConversation(orgSlug: string, id: null | string) {
   // Drop a poll already in flight; it can hold the previous conversation.
   void queryClient.cancelQueries({ queryKey: CURRENT_KEY })
-  pendingShare = pendingShare
-    .then(() => setCurrentConversation(orgSlug, id))
-    .catch((err) =>
-      console.error('[Assistant] Failed to share conversation:', err),
-    )
+  writeShare(orgSlug, id)
+}
+
+function writeShare(orgSlug: string, id: null | string) {
+  pendingShare = pendingShare.then(async () => {
+    try {
+      await setCurrentConversation(orgSlug, id)
+      unwritten = null
+    } catch (err) {
+      unwritten = { id, orgSlug }
+      console.error('[Assistant] Failed to share conversation:', err)
+    }
+  })
 }
 
 // Stored user turns carry the context blocks the client prepended; the
