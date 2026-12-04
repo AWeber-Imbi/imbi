@@ -127,14 +127,18 @@ class Store:
             return run if await cur.fetchone() else None
 
     async def release(
-        self, run_id: uuid.UUID, due_at: datetime.datetime | None
+        self,
+        run_id: uuid.UUID,
+        due_at: datetime.datetime | None,
+        claimed_due_at: datetime.datetime,
     ) -> None:
         """Drop the lease. ``due_at`` is when the run is claimable next.
 
         ``due_at`` changes only when this worker still held the lease:
-        a run that another worker took over keeps its schedule. A run
-        with a cancel request is due now: the request can come after
-        the tick read the run.
+        a run that another worker took over keeps its schedule. When the
+        run's due time is no longer ``claimed_due_at``, the due time
+        that the claim read, something woke the run during the tick (a
+        cancel request), and the earlier of the two times stays.
         """
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
@@ -145,9 +149,9 @@ class Store:
             if due_at is not None and await cur.fetchone() is not None:
                 await conn.execute(
                     'UPDATE workflow_runtime.runs SET due_at ='
-                    ' CASE WHEN cancel_requested THEN NOW() ELSE %s END'
-                    ' WHERE id = %s',
-                    (due_at, run_id),
+                    ' CASE WHEN due_at = %(claimed)s THEN %(new)s'
+                    ' ELSE LEAST(due_at, %(new)s) END WHERE id = %(id)s',
+                    {'claimed': claimed_due_at, 'new': due_at, 'id': run_id},
                 )
 
     async def load(self, run: Row) -> tuple[dict[str, Row], Row]:

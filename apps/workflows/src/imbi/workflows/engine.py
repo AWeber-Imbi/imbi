@@ -172,7 +172,7 @@ class Engine:
         except Exception:
             LOGGER.exception('Run %s failed in the engine', run['id'])
             due_at = _now() + datetime.timedelta(seconds=RETRY_BACKOFF)
-        await self.store.release(run['id'], due_at)
+        await self.store.release(run['id'], due_at, run['due_at'])
         return True
 
     # --- One pass ------------------------------------------------------

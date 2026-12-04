@@ -1027,10 +1027,14 @@ async def _child_run(
 async def _cancel(
     conn: psycopg.AsyncConnection[typing.Any], run_id: uuid.UUID
 ) -> bool:
-    """Ask the engine to stop a run (:meth:`RunStore.cancel`)."""
+    """Ask the engine to stop a run (:meth:`RunStore.cancel`).
+
+    ``due_at`` is set to now, also when it is earlier, so an engine
+    tick that holds the run sees the wake when it releases the run.
+    """
     cur = await conn.execute(
         'UPDATE workflow_runtime.runs SET cancel_requested = TRUE,'
-        ' due_at = LEAST(due_at, NOW())'
+        ' due_at = NOW()'
         ' WHERE id = %s AND NOT (status = ANY(%s))',
         (run_id, list(runtime.CLOSED)),
     )

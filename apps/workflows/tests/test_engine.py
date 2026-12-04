@@ -1182,7 +1182,7 @@ class StoreTestCase(EngineTestCase):
             )
             before = await cur.fetchone()
         await store.Store(self.pool, 'a').release(
-            run_id, datetime.datetime.now(datetime.UTC)
+            run_id, datetime.datetime.now(datetime.UTC), before[0]
         )
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -1224,22 +1224,39 @@ class StoreTestCase(EngineTestCase):
             )
             self.assertEqual(await cur.fetchone(), ('worker-a',))
 
-    async def test_release_keeps_a_cancel_due(self) -> None:
-        # WFL-3: a cancel during a tick stays due when the tick releases
-        # the run with a later due time.
+    async def _release_after_wake(
+        self, wake: abc.Callable[[uuid.UUID], abc.Awaitable[object]]
+    ) -> None:
+        """Claim a run, ``wake`` it, and release it with a later due
+        time. The run must be due still (WFL-3)."""
         workflow_id = await self._workflow([_node('start', 'manual')], [])
         run_id = await self._start(workflow_id)
         ttl = datetime.timedelta(seconds=60)
         claimed = await self.engine.store.claim(ttl)
         assert claimed is not None
-        self.assertTrue(await self.runs.cancel(run_id))
+        await wake(run_id)
         await self.engine.store.release(
             run_id,
             datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
+            claimed['due_at'],
         )
         claimed = await self.engine.store.claim(ttl)
         assert claimed is not None
         self.assertEqual(claimed['id'], run_id)
+
+    async def test_release_keeps_a_cancel_due(self) -> None:
+        await self._release_after_wake(self.runs.cancel)
+
+    async def test_release_keeps_a_wake_due(self) -> None:
+        async def wake(run_id: uuid.UUID) -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+
+        await self._release_after_wake(wake)
 
     async def test_a_paused_engine_continues_only_started_runs(self) -> None:
         workflow_id = await self._workflow([_node('start', 'manual')], [])
