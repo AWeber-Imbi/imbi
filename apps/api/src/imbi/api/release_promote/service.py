@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import collections.abc
 import datetime
+import functools
 import logging
 import typing
 
@@ -491,6 +492,14 @@ class Superseded(Exception):
     """A newer promote of the same tag took over the status (#1393)."""
 
 
+class StatusWriteFailed(Exception):
+    """An owner-scoped status write failed after its retries.
+
+    The watcher must not change this into a normal return: the queue
+    then leaves the job pending, and a reclaim retries it.
+    """
+
+
 async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
     """Block the release of *job*'s failed build.
 
@@ -510,6 +519,36 @@ async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
         reason=reason,
         requested_by=job.requested_by,
     )
+
+
+async def _mark(
+    db: graph.Graph,
+    job: WatchJob,
+    state: PromoteState,
+    *,
+    error: str = '',
+    run_url: str | None = None,
+) -> None:
+    """Persist *state*, carrying the job's identity on every write."""
+    try:
+        written = await set_status(
+            db,
+            job.project_id,
+            status=state,
+            tag=job.tag,
+            committish=job.committish,
+            environment=job.to_environment,
+            from_environment=job.from_environment,
+            artifact_run_id=job.run_id,
+            artifact_run_url=run_url if run_url is not None else job.run_url,
+            requested_by=job.requested_by,
+            error=error,
+            owner=job.requested_at,
+        )
+    except Exception as exc:
+        raise StatusWriteFailed from exc
+    if not written:
+        raise Superseded
 
 
 async def run_watch(
@@ -539,34 +578,18 @@ async def run_watch(
     Raises :class:`Superseded` when a newer promote of the same tag owns
     the status.  Each status write checks this before the watcher
     finishes the release, so the watcher stops without effect on the
-    newer one.  A failed build blocks its release only after the owner
-    check: a superseded watcher does not block the tag that the newer
-    promote builds.  A status write that fails (not a lost ownership)
-    raises, and the queue retries.
+    newer one.  A failed build blocks its release only when the job
+    owns the ``Release`` of the tag: a superseded watcher does not block
+    the tag that the newer promote builds.
+
+    Raises :class:`StatusWriteFailed` when a status write fails (not a
+    lost ownership), also in the rollout phase, so the queue leaves the
+    job pending and a reclaim retries it.
     """
     from imbi.api.endpoints import project_deployments
 
     napper = sleep or asyncio.sleep
-
-    async def mark(
-        state: PromoteState, *, error: str = '', run_url: str | None = None
-    ) -> None:
-        """Persist *state*, carrying the job's identity on every write."""
-        if not await set_status(
-            db,
-            job.project_id,
-            status=state,
-            tag=job.tag,
-            committish=job.committish,
-            environment=job.to_environment,
-            from_environment=job.from_environment,
-            artifact_run_id=job.run_id,
-            artifact_run_url=run_url if run_url is not None else job.run_url,
-            requested_by=job.requested_by,
-            error=error,
-            owner=job.requested_at,
-        ):
-            raise Superseded
+    mark = functools.partial(_mark, db, job)
 
     if not job.run_id:
         LOGGER.warning(
@@ -731,7 +754,7 @@ async def run_watch(
             napper=napper,
             timeout_seconds=deploy_timeout_seconds,
         )
-    except Superseded:
+    except (Superseded, StatusWriteFailed):
         raise
     except Exception as exc:
         LOGGER.exception(

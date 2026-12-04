@@ -293,6 +293,28 @@ class RunWatchTests(unittest.IsolatedAsyncioTestCase):
         error = harness.set_status.await_args_list[-1].kwargs['error']
         self.assertIn('ghe exploded', error)
 
+    async def test_failed_rollout_status_write_leaves_the_job_pending(
+        self,
+    ) -> None:
+        """A status write that fails in the rollout is raised, not ``failed``.
+
+        The queue acks a normal return.  The error must reach the queue,
+        so that the job stays pending and a reclaim retries it.
+        """
+        db = mock.AsyncMock()
+        with _Harness('success', rollout=('in_progress',)) as harness:
+            harness.set_status.side_effect = [
+                True,
+                True,
+                RuntimeError('graph down'),
+                True,
+            ]
+            with self.assertRaises(service.StatusWriteFailed):
+                await service.run_watch(
+                    db, _job(requested_at='t1'), sleep=harness.sleep
+                )
+        self.assertNotIn('failed', harness.states())
+
     async def test_failed_build_blocks_the_release(self) -> None:
         db = mock.AsyncMock()
         with _Harness('failure') as harness:
