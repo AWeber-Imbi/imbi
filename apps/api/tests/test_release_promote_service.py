@@ -60,7 +60,13 @@ class _Harness:
     by default, because that is what a deployable promote does.
     """
 
-    def __init__(self, *statuses: str, rollout: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        *statuses: str,
+        rollout: tuple[str, ...] = (),
+        patch_status: bool = True,
+    ) -> None:
+        self.patch_status = patch_status
         self.poll = mock.AsyncMock(
             side_effect=[_run(status) for status in statuses]
         )
@@ -104,8 +110,11 @@ class _Harness:
                 'imbi.api.endpoints.operations_log.complete_opslog_entry',
                 self.complete_opslog,
             ),
-            mock.patch.object(service, 'set_status', self.set_status),
         ]
+        if self.patch_status:
+            self._patches.append(
+                mock.patch.object(service, 'set_status', self.set_status)
+            )
         for patch in self._patches:
             patch.start()
         return self
@@ -617,7 +626,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             ['ok'],
         )
 
-    async def _claim(self, tag: str = '1.0.0') -> bool:
+    async def _claim(self, tag: str = '1.0.0', owner: str = 'a') -> bool:
         return await service.claim_build(
             self.graph,
             self._PROJECT,
@@ -626,6 +635,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             environment='production',
             from_environment='staging',
             requested_by='alice',
+            owner=owner,
         )
 
     async def test_two_concurrent_claims_have_one_winner(self) -> None:
@@ -654,6 +664,46 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             ['id'],
         )
         self.assertTrue(await self._claim())
+
+    async def test_a_superseded_watcher_does_not_touch_the_new_promote(
+        self,
+    ) -> None:
+        """#1393: a newer promote took over a stale claim.
+
+        The old watcher must not write its status or finish its build.
+        """
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) '
+            "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.2.3'}}) "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertTrue(await self._claim('1.2.3', owner='old'))
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+            "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertTrue(await self._claim('1.2.3', owner='new'))
+        old = _job(project_id=self._PROJECT, requested_at='old')
+        with _Harness('success', patch_status=False) as harness:
+            with self.assertRaises(service.Superseded):
+                await service.run_watch(self.graph, old, sleep=harness.sleep)
+        harness.complete.assert_not_awaited()
+        for tag in (None, '1.2.3'):
+            status = await service.read_status(self.graph, self._PROJECT, tag)
+            self.assertEqual('building', status.status)
+            self.assertIsNone(status.artifact_run_id)
+        # The owner's own watcher still writes.
+        new = _job(project_id=self._PROJECT, requested_at='new')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, new, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
 
 
 class TagStatusTests(unittest.IsolatedAsyncioTestCase):
@@ -707,8 +757,15 @@ class TagStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(('building', '1.0.1'), (last.status, last.tag))
 
     async def test_a_tag_with_no_release_still_writes_the_slot(self) -> None:
-        await service.set_status(
-            self.graph, self._PROJECT, status='building', tag='2.0.0'
+        # With an owner too: no Release is not a lost ownership.
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='building',
+                tag='2.0.0',
+                owner='a',
+            )
         )
         last = await service.read_status(self.graph, self._PROJECT)
         self.assertEqual(('building', '2.0.0'), (last.status, last.tag))
