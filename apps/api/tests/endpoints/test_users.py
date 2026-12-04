@@ -874,7 +874,12 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
             is_service_account=False,
             created_at=datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC),
         )
-        self.mock_db.match.return_value = [existing_user]
+        stored_user = existing_user.model_copy(
+            update={'display_name': 'New Name'}
+        )
+        # The first match is the read; the second is the re-read after
+        # the write, which the response is built from.
+        self.mock_db.match.side_effect = [[existing_user], [stored_user]]
         self.mock_db.merge.return_value = None
 
         response = self.client.patch(

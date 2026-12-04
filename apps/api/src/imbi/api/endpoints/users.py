@@ -783,7 +783,18 @@ _PATCHABLE_USER_FIELDS: tuple[typing.LiteralString, ...] = (
 )
 
 
-@users_router.patch('/{email}', response_model=models.UserResponse)
+@users_router.patch(
+    '/{email}',
+    response_model=models.UserResponse,
+    responses={
+        409: {
+            'description': (
+                'An admin grant met a user that became a service account '
+                'after the read.'
+            ),
+        },
+    },
+)
 async def patch_user(
     email: str,
     operations: list[json_patch.PatchOperation],
@@ -943,18 +954,27 @@ async def patch_user(
     if memberships_changed:
         await _reconcile_user_memberships(db, email, existing_orgs, new_orgs)
 
-    # Return the user with the post-reconciliation memberships
+    # Return the stored user, not the values read before the write: a
+    # change made since the read to a field this patch did not set
+    # stays, and the response must show it.
+    stored = await db.match(models.User, {'email': email})
+    if not stored:
+        raise fastapi.HTTPException(
+            status_code=404,
+            detail=f'User with email {email!r} not found',
+        )
+    stored_user = stored[0]
     final_orgs = await _load_user_memberships(db, email)
     return models.UserResponse(
-        email=updated_user.email,
-        display_name=updated_user.display_name,
-        is_active=updated_user.is_active,
-        is_admin=updated_user.is_admin,
-        is_service_account=updated_user.is_service_account,
-        created_at=updated_user.created_at,
-        last_login=updated_user.last_login,
-        avatar_url=updated_user.avatar_url,
-        email_notifications=updated_user.email_notifications,
+        email=stored_user.email,
+        display_name=stored_user.display_name,
+        is_active=stored_user.is_active,
+        is_admin=stored_user.is_admin,
+        is_service_account=stored_user.is_service_account,
+        created_at=stored_user.created_at,
+        last_login=stored_user.last_login,
+        avatar_url=stored_user.avatar_url,
+        email_notifications=stored_user.email_notifications,
         organizations=[
             models.OrgMembership(
                 organization_name=m['organization_name'],
@@ -1019,7 +1039,18 @@ async def delete_user(
     await db.locked_with_connection(preferences.lock_key(email), delete)
 
 
-@users_router.post('/{email}/password', status_code=204)
+@users_router.post(
+    '/{email}/password',
+    status_code=204,
+    responses={
+        409: {
+            'description': (
+                'The password changed after the current password was '
+                'checked, or the user became a service account.'
+            ),
+        },
+    },
+)
 async def change_password(
     email: str,
     password_change: models.PasswordChangeRequest,

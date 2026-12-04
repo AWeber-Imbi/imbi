@@ -282,7 +282,7 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         self,
         op: json_patch.PatchOperation,
         concurrent: typing.LiteralString,
-    ) -> None:
+    ) -> models.UserResponse:
         """Patch the user; run ``concurrent`` after the patch read."""
         admin = models.User(
             email='admin@example.com',
@@ -321,7 +321,8 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
                 await self._set(concurrent)
             finally:
                 release.set()
-                await patch
+                result = await patch
+        return result
 
     async def test_to_service_account_after_admin_grant(self) -> None:
         await self._patch_during(
@@ -349,7 +350,7 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
 
     async def test_patch_user_does_not_undo_other_changes(self) -> None:
         # Another admin deactivates the user; a reset sets a new password.
-        await self._patch_during(
+        response = await self._patch_during(
             json_patch.PatchOperation(
                 op='replace', path='/display_name', value='Renamed'
             ),
@@ -359,6 +360,9 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         self.assertEqual(user['display_name'], 'Renamed')
         self.assertEqual(user['password_hash'], 'reset-hash')
         self.assertFalse(user['is_active'])
+        # The response shows the stored row, not the values read first.
+        self.assertEqual(response.display_name, 'Renamed')
+        self.assertFalse(response.is_active)
 
     async def test_patch_to_service_account_removes_password(self) -> None:
         admin = models.User(
@@ -430,18 +434,26 @@ class TotpReplayTestCase(_LiveUserTestCase):
             interval=auth.mfa_totp_period,
             digits=auth.mfa_totp_digits,
         ).now()
-        barrier = threading.Barrier(2, timeout=10)
+        barrier = asyncio.Barrier(2)
+        real_claim = auth_endpoints.claim_totp_step
 
-        def sync(*_args: typing.Any) -> bool:
-            barrier.wait()
-            return True
+        async def synced_claim(*args: typing.Any) -> bool:
+            # Both logins have read the secret and checked the code;
+            # release them together into the real claim.
+            await asyncio.wait_for(barrier.wait(), 10)
+            return await real_claim(*args)
 
         # One patch around both logins: two patch blocks that exit out
         # of order could leave a patch in place.
         with (
-            mock.patch.object(password_auth, 'verify_password', new=sync),
+            mock.patch.object(
+                password_auth, 'verify_password', return_value=True
+            ),
             mock.patch.object(
                 password_auth, 'needs_rehash', return_value=False
+            ),
+            mock.patch.object(
+                auth_endpoints, 'claim_totp_step', new=synced_claim
             ),
         ):
             results = await asyncio.gather(

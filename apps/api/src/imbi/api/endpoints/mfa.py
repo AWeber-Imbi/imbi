@@ -256,7 +256,18 @@ async def setup_mfa(
     )
 
 
-@mfa_router.post('/verify', status_code=204)
+@mfa_router.post(
+    '/verify',
+    status_code=204,
+    responses={
+        409: {
+            'description': (
+                'A new setup replaced the secret, or MFA was turned on, '
+                'after the TOTP code was checked.'
+            ),
+        },
+    },
+)
 @rate_limit.limiter.limit('5/minute')  # type: ignore[untyped-decorator]
 async def verify_and_enable_mfa(
     request: fastapi.Request,

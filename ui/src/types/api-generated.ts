@@ -33589,6 +33589,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A new setup replaced the secret, or MFA was turned on, after the TOTP code was checked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -51838,6 +51845,13 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
+            /** @description An admin grant met a user that became a service account after the read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -51866,6 +51880,13 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The password changed after the current password was checked, or the user became a service account. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
