@@ -359,6 +359,104 @@ class DeploymentStatusScoreTests(unittest.TestCase):
         self.assertEqual(100.0, score)
 
 
+class EdgeAttributeScoreTests(unittest.TestCase):
+    def _policy(self, **overrides: object) -> models.EdgeAttributePolicy:
+        defaults: dict[str, object] = {
+            'name': 'Acceptance tests',
+            'slug': 'acceptance-tests',
+            'attribute_name': 'acceptance_status',
+            'weight': 50,
+            'value_score_map': {'passing': 100, 'failing': 0},
+        }
+        defaults.update(overrides)
+        return models.EdgeAttributePolicy(**defaults)  # type: ignore[arg-type]
+
+    def test_one_environment(self) -> None:
+        score, contribs = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [self._policy(environment_slug='production')],
+            environment_edges={
+                'production': {'acceptance_status': 'passing'},
+                'staging': {'acceptance_status': 'failing'},
+            },
+        )
+        self.assertEqual(100.0, score)
+        self.assertEqual('edge_attribute', contribs[0].category)
+        self.assertEqual('production', contribs[0].environment_slug)
+        self.assertEqual('passing', contribs[0].value)
+
+    def test_all_environments_take_lowest_score(self) -> None:
+        score, contribs = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [self._policy()],
+            environment_edges={
+                'production': {'acceptance_status': 'passing'},
+                'staging': {'acceptance_status': 'failing'},
+            },
+        )
+        self.assertEqual(0.0, score)
+        self.assertEqual('failing', contribs[0].value)
+
+    def test_unset_url_scores_missing_score(self) -> None:
+        policy = self._policy(
+            attribute_name='url',
+            value_score_map=None,
+            environment_slug='production',
+            missing_score=10,
+        )
+        score, _ = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [policy],
+            environment_edges={'production': {}},
+        )
+        self.assertEqual(10.0, score)
+
+    def test_set_url_scores_present_score(self) -> None:
+        policy = self._policy(attribute_name='url', value_score_map=None)
+        score, _ = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [policy],
+            environment_edges={'production': {'url': 'https://x'}},
+        )
+        self.assertEqual(100.0, score)
+
+    def test_no_edge_to_environment_scores_missing_score(self) -> None:
+        score, _ = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [self._policy(environment_slug='production', missing_score=40)],
+            environment_edges={'staging': {'acceptance_status': 'passing'}},
+        )
+        self.assertEqual(40.0, score)
+
+    def test_no_environments_scores_missing_score(self) -> None:
+        score, _ = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [self._policy(missing_score=30)],
+        )
+        self.assertEqual(30.0, score)
+
+    def test_unmapped_value_scores_zero(self) -> None:
+        score, _ = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [self._policy()],
+            environment_edges={'production': {'acceptance_status': 'odd'}},
+        )
+        self.assertEqual(0.0, score)
+
+    def test_range_map(self) -> None:
+        policy = self._policy(
+            attribute_name='uptime',
+            value_score_map=None,
+            range_score_map={'0..98.9': 0, '99..100': 100},
+        )
+        score, _ = attribute.compute_base_score(
+            types.SimpleNamespace(),
+            [policy],
+            environment_edges={'production': {'uptime': 99.5}},
+        )
+        self.assertEqual(100.0, score)
+
+
 class ConditionScoreTests(unittest.TestCase):
     def _policy(self, **overrides: object) -> models.ConditionPolicy:
         defaults: dict[str, object] = {

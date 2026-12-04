@@ -308,6 +308,28 @@ export interface ConditionScoringPolicyCreate extends ScoringPolicyCreateBase {
 }
 
 // A platform-scoped egress destination of the harness runners.
+// Scores an attribute on the project's DEPLOYED_IN edges. No
+// environment_slug scores every environment and takes the lowest score.
+export interface EdgeAttributeScoringPolicy extends ScoringPolicyBase {
+  attribute_name: string
+  category: 'edge_attribute'
+  environment_slug?: null | string
+  missing_score?: null | number
+  present_score?: null | number
+  range_score_map?: null | Record<string, number>
+  value_score_map?: null | Record<string, number>
+}
+
+export interface EdgeAttributeScoringPolicyCreate extends ScoringPolicyCreateBase {
+  attribute_name: string
+  category: 'edge_attribute'
+  environment_slug?: null | string
+  missing_score?: null | number
+  present_score?: null | number
+  range_score_map?: null | Record<string, number>
+  value_score_map?: null | Record<string, number>
+}
+
 export type EgressDestination = Schemas['EgressDestinationResponse']
 
 export type EgressDestinationChange = Schemas['EgressDestinationChange']
@@ -664,6 +686,7 @@ export type ScoringPolicy =
   | AttributeScoringPolicy
   | ConditionScoringPolicy
   | DeploymentStatusScoringPolicy
+  | EdgeAttributeScoringPolicy
   | LinkPresenceScoringPolicy
   | PresenceScoringPolicy
 
@@ -673,6 +696,7 @@ export type ScoringPolicyCategory =
   | 'attribute'
   | 'condition'
   | 'deployment_status'
+  | 'edge_attribute'
   | 'link_presence'
   | 'presence'
 
@@ -682,6 +706,7 @@ export type ScoringPolicyCreate =
   | AttributeScoringPolicyCreate
   | ConditionScoringPolicyCreate
   | DeploymentStatusScoringPolicyCreate
+  | EdgeAttributeScoringPolicyCreate
   | LinkPresenceScoringPolicyCreate
   | PresenceScoringPolicyCreate
 

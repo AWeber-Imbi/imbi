@@ -80,7 +80,7 @@ definition.
 
 ## Policy types
 
-The form offers seven types.
+The form offers eight types.
 
 | Type | `category` | Scores the project by |
 |---|---|---|
@@ -91,6 +91,7 @@ The form offers seven types.
 | Analysis Result | `analysis_result` | The status of one Project Doctor result |
 | Condition | `condition` | Whether a condition on the project and its dependencies is true |
 | Deployment Status | `deployment_status` | The latest deployment status in one environment |
+| Environment Attribute | `edge_attribute` | The value of an attribute on the project's link to an environment |
 
 ### Attribute
 
@@ -203,6 +204,48 @@ Imbi uses the status of the latest deployment of the project in the
 environment. The `missing` key scores a project that has not deployed to
 the environment. A status that is not in the map uses the `missing`
 score. The map above is the default.
+
+### Environment Attribute
+
+An environment attribute is an attribute of a relationship blueprint on
+the `Project -[DEPLOYED_IN]-> Environment` edge, for example the URL of
+the project in one environment, or its acceptance test status. Only this
+edge is supported.
+
+Select the **Attribute** from the list of these blueprint attributes.
+Select an **Environment**, or **All environments**. With all
+environments, Imbi scores each environment of the project and uses the
+lowest score.
+
+Select a mapping type:
+
+- **Set or unset** gives the **Present score** when the attribute has a
+  value.
+- **Value** and **Range** map the value as the
+  [Attribute](#attribute) type does. A value that is not in the map
+  gives 0.
+
+The **Missing score** (default 0) scores an attribute with no value. It
+also scores a project that is not in the selected environment, or that
+has no environment.
+
+Example: give 0 to a project with no production URL.
+
+```json
+{
+  "category": "edge_attribute",
+  "name": "Production URL",
+  "slug": "production-url",
+  "weight": 20,
+  "attribute_name": "url",
+  "environment_slug": "production",
+  "present_score": 100,
+  "missing_score": 0
+}
+```
+
+A change to the attributes of an environment of the project queues a
+recompute of the project.
 
 ## Rescore
 

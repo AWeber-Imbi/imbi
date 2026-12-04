@@ -1393,6 +1393,30 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             },
         )
 
+    def test_patch_project_environment_enqueues_rescore(self) -> None:
+        """An edge attribute change re-scores the project."""
+        self.mock_db.execute.return_value = [{'props': {'url': 'https://x'}}]
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.api.endpoints.projects.score_queue.enqueue_recompute',
+                new=mock.AsyncMock(return_value=True),
+            ) as enqueue,
+        ):
+            response = self.client.patch(
+                f'/organizations/engineering/projects/{PROJECT_ID}'
+                '/environments/production',
+                json={'url': 'https://x'},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({'url': 'https://x'}, response.json())
+        enqueue.assert_awaited_once()
+        self.assertEqual(
+            (PROJECT_ID, 'attribute_change'), enqueue.await_args.args[1:]
+        )
+
     def test_patch_project_keeps_set_clause_join_free(self) -> None:
         """No statement mixes a property SET with a join.
 

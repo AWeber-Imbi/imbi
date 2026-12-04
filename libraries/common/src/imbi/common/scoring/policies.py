@@ -13,6 +13,7 @@ from imbi.common.scoring.models import (
     AttributePolicy,
     ConditionPolicy,
     DeploymentStatusPolicy,
+    EdgeAttributePolicy,
     LinkPresencePolicy,
     PresencePolicy,
     ScoringPolicy,
@@ -27,6 +28,7 @@ Policy = (
     | AgePolicy
     | AnalysisResultPolicy
     | DeploymentStatusPolicy
+    | EdgeAttributePolicy
     | ConditionPolicy
 )
 

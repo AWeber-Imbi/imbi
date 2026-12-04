@@ -86,6 +86,69 @@ class AttributePolicy(_PolicyBase):
         return None
 
 
+class EdgeAttributePolicy(AttributePolicy):
+    """Score an attribute on the project's ``DEPLOYED_IN`` edges.
+
+    v1 reads only ``Project -[:DEPLOYED_IN]-> Environment`` edges, the
+    edges that relationship blueprints add attributes to. The value of
+    ``attribute_name`` on each edge is scored as an
+    :class:`AttributePolicy` scores a project value. With no map, a set
+    value scores ``present_score``. An unset value, or no edge to the
+    environment, scores ``missing_score``.
+
+    ``environment_slug`` selects one environment. With no environment
+    slug, every environment of the project is scored and the policy
+    takes the lowest score. A project with no environment scores
+    ``missing_score``.
+    """
+
+    # Narrows the AttributePolicy discriminator to its own value.
+    category: typing.Literal['edge_attribute'] = 'edge_attribute'  # type: ignore[assignment]
+    environment_slug: str | None = None
+    present_score: int = pydantic.Field(default=100, ge=0, le=100)
+    missing_score: int = pydantic.Field(default=0, ge=0, le=100)
+
+    # Replaces the AttributePolicy check: with no map, the policy
+    # scores presence.
+    @pydantic.model_validator(mode='after')
+    def _exactly_one_map(self) -> typing.Self:
+        if self.value_score_map is not None and (
+            self.range_score_map is not None
+        ):
+            raise ValueError(
+                'only one of value_score_map or range_score_map is allowed'
+            )
+        if self.range_score_map is not None:
+            _validate_ranges(self.range_score_map)
+        return self
+
+    def evaluate(self, value: typing.Any) -> float | None:
+        """Map one edge value to 0-100; ``None`` if set but unmapped."""
+        if is_missing(value):
+            return float(self.missing_score)
+        if self.value_score_map is None and self.range_score_map is None:
+            return float(self.present_score)
+        return super().evaluate(value)
+
+    def evaluate_edges(
+        self, edges: dict[str, dict[str, typing.Any]]
+    ) -> tuple[typing.Any, float]:
+        """Score the ``{environment_slug: edge_properties}`` map.
+
+        Returns the value and score of the lowest-scoring environment.
+        An unmapped value scores 0, as in the other categories.
+        """
+        if self.environment_slug is not None:
+            edges = {
+                self.environment_slug: edges.get(self.environment_slug, {})
+            }
+        if not edges:
+            return None, float(self.missing_score)
+        values = [props.get(self.attribute_name) for props in edges.values()]
+        value = min(values, key=lambda v: self.evaluate(v) or 0.0)
+        return value, self.evaluate(value) or 0.0
+
+
 class PresencePolicy(_PolicyBase):
     """Score based on whether an attribute is present (non-empty)."""
 
@@ -579,6 +642,7 @@ def _get_attr(source: typing.Any, name: str) -> typing.Any:
 
 ScoringPolicy = typing.Annotated[
     AttributePolicy
+    | EdgeAttributePolicy
     | PresencePolicy
     | LinkPresencePolicy
     | AgePolicy
@@ -713,6 +777,7 @@ class PolicyContribution(pydantic.BaseModel):
         'analysis_result',
         'deployment_status',
         'condition',
+        'edge_attribute',
     ] = 'attribute'
     attribute_name: str | None = None
     link_slug: str | None = None

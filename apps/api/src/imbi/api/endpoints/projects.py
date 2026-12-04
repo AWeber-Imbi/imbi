@@ -2772,6 +2772,7 @@ async def patch_project_environment(
     env_slug: str,
     updates: EnvironmentEdgeUpdate,
     db: graph.Pool,
+    valkey_client: OptionalValkeyClient,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('project:write')),
@@ -2843,6 +2844,10 @@ async def patch_project_environment(
         )
     edge_props: dict[str, typing.Any] = (
         graph.parse_agtype(records[0]['props']) or {}
+    )
+    # Edge attributes feed edge_attribute scoring policies.
+    await score_queue.enqueue_recompute(
+        valkey_client, project_id, 'attribute_change'
     )
     return {
         k: v for k, v in edge_props.items() if k not in _PROTECTED_ENV_KEYS

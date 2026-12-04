@@ -34,6 +34,7 @@ from imbi.common.scoring import (
     AttributePolicy,
     ConditionPolicy,
     DeploymentStatusPolicy,
+    EdgeAttributePolicy,
     LinkPresencePolicy,
     PresencePolicy,
     clear_score,
@@ -48,6 +49,7 @@ Policy = (
     | AgePolicy
     | AnalysisResultPolicy
     | DeploymentStatusPolicy
+    | EdgeAttributePolicy
     | ConditionPolicy
 )
 
@@ -188,11 +190,11 @@ async def affected_projects(
 
     For attribute/presence/age policies, ``policy.attribute_name`` must
     exist on the blueprint-extended Project model. For link_presence,
-    analysis_result, deployment_status, and condition policies, no
-    attribute check is required — they key off project links /
-    analysis-report results / deployment edges / dependency relationships
-    instead. In all cases, the result is intersected with the policy's
-    TARGETS edges when set.
+    analysis_result, deployment_status, edge_attribute, and condition
+    policies, no attribute check is required — they key off project
+    links / analysis-report results / deployment edges / environment
+    edge attributes / dependency relationships instead. In all cases,
+    the result is intersected with the policy's TARGETS edges when set.
     """
     if not isinstance(
         policy,
@@ -200,6 +202,7 @@ async def affected_projects(
             LinkPresencePolicy,
             AnalysisResultPolicy,
             DeploymentStatusPolicy,
+            EdgeAttributePolicy,
             ConditionPolicy,
         ),
     ):
