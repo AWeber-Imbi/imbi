@@ -61,7 +61,8 @@ The change report extends the drift note on `refs/notes/imbi-drift`, so the webh
 
 - The report lists a unit when the commit changes what the unit ships, also through a shared library. Here `button` is listed because it changed, and `app-a` and `app-b` because they use it. For a turbo repository, the list is what `turbo ls --affected` gives for the commit, less the repository's own ignore rules.
 - `checks` names the check runs that belong to the unit. A check run that no unit names applies to every unit, so a check for the whole repository, such as lint, still gates every promote.
-- `"units": {}` means that the commit changes no unit. A note with no `units` key does not attribute the commit.
+- A report can also list a unit that the commit does not change, with `drift_detected: false`, to name its checks. CI names the checks of every unit it runs checks for, so a check of an unchanged unit gates only that unit.
+- A note with a `units` object is a complete report: a unit that it does not list has no drift from the commit, so `"units": {}` means that the commit changes no unit. A note with no `units` key does not attribute the commit.
 - The top-level `drift_detected` and `drift_paths` keep their meaning for projects without a unit.
 - A report on a merge commit covers every commit of its pull request, as the classifier's answer does in ADR 0033. A report on the head commit of a pull request describes the whole pull request against its base.
 - The release workflow also writes a change report for its version-bump commit. Without it, each release of one unit shows as drift on every other unit.
@@ -113,7 +114,7 @@ Projects with the same empty `tag_prefix` share one version line. A repository t
 
 | Feature | Behavior |
 |---|---|
-| Release drift | Commits since the project's latest release that the change report lists for the unit with `drift_detected: true`, plus commits with no unit verdict (see below). |
+| Release drift | Commits since the project's latest release that the change report lists for the unit with `drift_detected: true`, plus commits that no report attributes (see below). |
 | Environment drift | The same rule for the commits between the commits that two adjacent environments run. |
 | Drift on a release's own commit | The unit's verdict for the commit that the release tag points at. |
 | Latest release and suggested version | From tags with the project's `tag_prefix`. The suggested bump uses the project's drift commits only. |
@@ -144,12 +145,14 @@ A project adopts the change when a person sets `repository_unit`, and goes back 
 
 ### A missing report means unknown
 
-A commit can have a verdict but no unit verdicts: its note is older than the adoption, its note has no `units`, or its only verdict comes from the drift classifier, which sees the diff but not the build graph. A commit can also have no verdict, because CI failed or has not run yet.
+A commit is attributed when its note has a `units` object (`units_reported`). Then a unit that the report lists has the verdict the report gives, and a unit that it does not list has no drift from the commit.
+
+A commit can have a verdict but not be attributed: its note is older than the adoption, its note has no `units`, or its only verdict comes from the drift classifier, which sees the diff but not the build graph. A commit can also have no verdict, because CI failed or has not run yet.
 
 - A `drift_detected: false` verdict for the whole commit, from a note or from the classifier, clears the commit for every unit. When nothing in the commit can change the deployed application, no unit can drift.
-- Any other commit without unit verdicts counts as drift for every unit on the repository, and Imbi marks it as not attributed. A project with such commits in its drift range shows a warning next to its suggested version.
+- Any other commit that is not attributed counts as drift for every unit on the repository, and Imbi marks it as not attributed. A project with such commits in its drift range shows a warning next to its suggested version.
 
-Imbi never reads a missing unit verdict as "no drift", because that reading lets a change that was not released look released. ADR 0033 keeps the same rule for verdicts of the whole commit.
+Imbi never reads a missing report as "no drift", because that reading lets a change that was not released look released. ADR 0033 keeps the same rule for verdicts of the whole commit.
 
 When a repository adopts the reports, its CI writes notes for the commits since each unit's latest release. Notes can be added to old commits, and Imbi reads them from the notes push. The commit-sync resync skips a commit that already has a verdict. For a project with a unit it also reads again the note of a commit that has a verdict but no unit verdicts.
 
