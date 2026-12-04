@@ -137,6 +137,9 @@ jobs:
       # api-permissions parses 3.14 syntax; ubuntu-latest has 3.12.
       - run: "uv python install 3.14"
       - run: "uv sync --frozen --no-dev"
+        env:
+          # apache-iggy builds from its sdist on a cold cache; see ci.
+          RUSTFLAGS: "--cap-lints=warn"
       - uses: "githubnext/projections@13b2a085abb4a81e3e1c756c7b50073f1950cb26" # v0.3.1; bump with version and the ref below
         with:
           trust: true

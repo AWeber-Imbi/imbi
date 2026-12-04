@@ -19,6 +19,7 @@
     "scope": [
       "apps/api/src",
       "libraries/common/src",
+      "libraries/swarm/src",
       "uv.lock"
     ]
   },

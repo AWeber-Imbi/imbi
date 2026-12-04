@@ -10,15 +10,23 @@ that the runner names, which can differ from the examined revision.
 """
 
 import asyncio
+import os
 import pathlib
 import site
 import sys
+import tomllib
 
 from projections import request, result
 
 ROOT = pathlib.Path(request.root)
 CHECKOUT = pathlib.Path(request.checkout or request.root)
-SOURCES = ('apps/api/src', 'libraries/common/src')
+SOURCES = ('apps/api/src', 'libraries/common/src', 'libraries/swarm/src')
+#: The packages that name the tools; the installed ones name both
+#: revisions, so a change of version is shown on its own.
+NAMING = ('fastapi', 'fastmcp')
+
+# Deployments mount the API under /api, which is part of every tool name.
+os.environ['IMBI_API_URL'] = 'http://localhost/api'
 
 version = f'python{sys.version_info.major}.{sys.version_info.minor}'
 site.addsitedir(str(CHECKOUT / '.venv' / 'lib' / version / 'site-packages'))
@@ -55,5 +63,14 @@ for tool in asyncio.run(tools()):
         'label': key,
         'data': {'signature': tool.name},
     }
+
+lock = tomllib.loads((ROOT / 'uv.lock').read_text())
+for package in lock['package']:
+    if package['name'] in NAMING:
+        entities[f'package:{package["name"]}'] = {
+            'kind': 'package',
+            'label': package['name'],
+            'data': {'signature': package['version']},
+        }
 
 result(entities=entities, schema='api/v0')
