@@ -24,6 +24,7 @@ from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
 from imbi.api.middleware import rate_limit
 from imbi.common import graph
 from imbi.common.auth import encryption
+from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
 
@@ -210,16 +211,25 @@ async def setup_mfa(
     totp_secret.set_encrypted_secret(secret, encryptor)
     email = auth.require_user.email
 
-    # The delete runs before the check. If a verify enables the pending
-    # secret first, the secret stays and the setup fails. If a verify
-    # comes after the delete, it finds no secret.
-    await db.execute(_DELETE_PENDING_TOTP_QUERY, {'email': email})
-    if await db.execute(_HAS_TOTP_QUERY, {'email': email}, ['id']):
-        raise fastapi.HTTPException(
-            status_code=409,
-            detail='MFA is already enabled; disable it first',
-        )
-    await db.merge(totp_secret)
+    async def replace_pending(execute: graph.CypherExecute) -> None:
+        """Replace the pending secret, but never an enabled one.
+
+        The delete runs before the check. If a verify enables the
+        pending secret first, the secret stays and the setup fails.
+        If a verify comes after the delete, it finds no secret.
+        """
+        await execute(_DELETE_PENDING_TOTP_QUERY, {'email': email})
+        if await execute(_HAS_TOTP_QUERY, {'email': email}, ['id']):
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail='MFA is already enabled; disable it first',
+            )
+        for stmt in graph_cypher.merge(totp_secret):
+            await execute(stmt.cypher, stmt.params)
+
+    # The lock makes concurrent setups for one user run one at a time,
+    # so only one TOTPSecret node stays.
+    await db.locked(f'mfa-setup:{email}', replace_pending)
 
     LOGGER.info(
         'MFA setup initiated for user %s',

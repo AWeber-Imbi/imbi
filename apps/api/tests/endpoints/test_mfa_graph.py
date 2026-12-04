@@ -1,8 +1,10 @@
-"""MFA setup against a real AGE graph (SEC-1)."""
+"""MFA setup against a real AGE graph (SEC-1, SEC-7)."""
 
+import asyncio
 import datetime
 import unittest
 import uuid
+from unittest import mock
 
 import fastapi
 
@@ -81,3 +83,30 @@ class SetupMFAGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(second), 1)
         self.assertNotEqual(first[0]['secret'], second[0]['secret'])
         self.assertFalse(second[0]['enabled'])
+
+    async def test_concurrent_setups_leave_one_secret(self) -> None:
+        """SEC-7: two setups that both delete before either creates.
+
+        The gate holds each create until both setups reach it. With
+        the per-user lock the second setup cannot reach it, so the
+        gate times out and the setups run one after the other.
+        """
+        barrier = asyncio.Barrier(2)
+        execute_on = self.graph._execute_on
+
+        async def gated(conn, query, *args, **kwargs):
+            if query.startswith('MERGE (n:TOTPSecret'):
+                try:
+                    async with asyncio.timeout(2):
+                        await barrier.wait()
+                except (TimeoutError, asyncio.BrokenBarrierError):
+                    pass
+            return await execute_on(conn, query, *args, **kwargs)
+
+        with mock.patch.object(self.graph, '_execute_on', gated):
+            await asyncio.gather(
+                mfa.setup_mfa(self.graph, self.auth),
+                mfa.setup_mfa(self.graph, self.auth),
+            )
+
+        self.assertEqual(len(await self._nodes()), 1)
