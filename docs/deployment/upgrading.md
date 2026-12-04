@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.74.0
 
 1. Release periods: a promote that uses a release workflow no longer
    ships the version-bump commit of its build on an approval of the
@@ -243,6 +243,19 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    new pods run together. If this is not acceptable, run the bot as a
    separate release with `service.mode: slackbot` and deploy it before
    imbi-api.
+1. Swarms and workflows: an internal account (such as `imbi-scheduler`)
+   can no longer be accountable for a swarm or a workflow (#1310,
+   #1335). An activation or a swarm run start with an internal
+   accountable principal gets `403 internal_accountable`, and an active
+   swarm version whose `activated_by` is an internal account cannot
+   start a run. Before you deploy, find the active swarm versions and
+   workflows whose `activated_by` is an internal account, and activate
+   each one again as a person. A scheduled task that activates a
+   workflow or starts a swarm needs an accountable person.
+1. Workflows: a `run_workflow` or `run_swarm` step now checks the
+   person who started the parent run, not only its activator (#1293).
+   A step that starts a workflow or a swarm that this person cannot
+   start directly now fails with `forbidden`. No manual step.
 
 ## 2.73.0
 
