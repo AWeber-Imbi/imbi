@@ -120,6 +120,78 @@ def _is_write_conflict(exc: Exception) -> bool:
     return 'failed to be updated' in str(exc)
 
 
+#: A promote status older than this has no watcher: the watcher writes
+#: the status at each poll and stops after its timeouts (for example,
+#: Valkey lost the job).  Such a promote is not in flight.
+PROMOTE_STALE_AFTER = datetime.timedelta(
+    seconds=TIMEOUT_SECONDS + DEPLOY_TIMEOUT_SECONDS
+)
+
+
+def promote_in_flight(tag: typing.LiteralString) -> typing.LiteralString:
+    """Cypher: the promote of ``p`` for *tag* is building or deploying.
+
+    The query needs the ``{stale_before}`` parameter, from
+    :func:`stale_before`.
+    """
+    return (
+        "(COALESCE(p.promote_status, '') IN ['building', 'deploying']"
+        " AND COALESCE(p.promote_tag, '') = "
+        + tag
+        + " AND COALESCE(p.promote_at, '') >= {stale_before})"
+    )
+
+
+def stale_before() -> str:
+    """The ``{stale_before}`` parameter of :func:`promote_in_flight`."""
+    return (
+        datetime.datetime.now(datetime.UTC) - PROMOTE_STALE_AFTER
+    ).isoformat()
+
+
+_SET_STATUS: typing.LiteralString = """
+    SET p.promote_status = {status},
+        p.promote_at = {at},
+        p.promote_by = {by},
+        p.promote_tag = {tag},
+        p.promote_committish = {committish},
+        p.promote_environment = {environment},
+        p.promote_from_environment = {from_environment},
+        p.promote_run_id = {run_id},
+        p.promote_run_url = {run_url},
+        p.promote_error = {error}
+    RETURN p.id AS id
+"""
+
+
+def _status_params(
+    project_id: str,
+    *,
+    status: PromoteState,
+    tag: str,
+    committish: str,
+    environment: str,
+    from_environment: str,
+    artifact_run_id: str = '',
+    artifact_run_url: str = '',
+    requested_by: str,
+    error: str = '',
+) -> dict[str, typing.Any]:
+    return {
+        'project_id': project_id,
+        'status': status,
+        'at': now_iso(),
+        'by': requested_by,
+        'tag': tag,
+        'committish': committish,
+        'environment': environment,
+        'from_environment': from_environment,
+        'run_id': artifact_run_id,
+        'run_url': artifact_run_url,
+        'error': error[:_MAX_ERROR_LEN],
+    }
+
+
 async def set_status(
     db: graph.Graph,
     project_id: str,
@@ -146,33 +218,21 @@ async def set_status(
     resync, a promote is not coalescable, so every transition in a single
     promote's lifecycle is strictly ordered by the one worker driving it.
     """
-    query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-    SET p.promote_status = {status},
-        p.promote_at = {at},
-        p.promote_by = {by},
-        p.promote_tag = {tag},
-        p.promote_committish = {committish},
-        p.promote_environment = {environment},
-        p.promote_from_environment = {from_environment},
-        p.promote_run_id = {run_id},
-        p.promote_run_url = {run_url},
-        p.promote_error = {error}
-    RETURN p.id AS id
-    """
-    params = {
-        'project_id': project_id,
-        'status': status,
-        'at': now_iso(),
-        'by': requested_by,
-        'tag': tag,
-        'committish': committish,
-        'environment': environment,
-        'from_environment': from_environment,
-        'run_id': artifact_run_id,
-        'run_url': artifact_run_url,
-        'error': error[:_MAX_ERROR_LEN],
-    }
+    query: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}})' + _SET_STATUS
+    )
+    params = _status_params(
+        project_id,
+        status=status,
+        tag=tag,
+        committish=committish,
+        environment=environment,
+        from_environment=from_environment,
+        artifact_run_id=artifact_run_id,
+        artifact_run_url=artifact_run_url,
+        requested_by=requested_by,
+        error=error,
+    )
     attempts = _STATUS_WRITE_RETRIES if retry else 1
     for attempt in range(attempts):
         try:
@@ -212,41 +272,22 @@ async def claim_build(
     """Set the promote to ``building`` for *tag* before its dispatch.
 
     One statement does the check and the write, so of 2 requests for
-    one tag only one gets ``True`` and dispatches (SYN-8).  A promote of
-    *tag* that nobody wrote for longer than a watch can last does not
-    hold the claim, as in ``_assert_no_release_in_flight``.
+    one tag only one gets ``True`` and dispatches (SYN-8).
     """
-    query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-    WHERE NOT (COALESCE(p.promote_status, '') IN ['building', 'deploying']
-               AND COALESCE(p.promote_tag, '') = {tag}
-               AND COALESCE(p.promote_at, '') >= {stale_before})
-    SET p.promote_status = 'building',
-        p.promote_at = {at},
-        p.promote_by = {by},
-        p.promote_tag = {tag},
-        p.promote_committish = {committish},
-        p.promote_environment = {environment},
-        p.promote_from_environment = {from_environment},
-        p.promote_run_id = '',
-        p.promote_run_url = '',
-        p.promote_error = ''
-    RETURN p.id AS id
-    """
-    now = datetime.datetime.now(datetime.UTC)
-    stale_before = now - datetime.timedelta(
-        seconds=TIMEOUT_SECONDS + DEPLOY_TIMEOUT_SECONDS
+    query: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}}) WHERE NOT '
+        + promote_in_flight('{tag}')
+        + _SET_STATUS
     )
-    params = {
-        'project_id': project_id,
-        'tag': tag,
-        'at': now.isoformat(),
-        'stale_before': stale_before.isoformat(),
-        'by': requested_by,
-        'committish': committish,
-        'environment': environment,
-        'from_environment': from_environment,
-    }
+    params = _status_params(
+        project_id,
+        status='building',
+        tag=tag,
+        committish=committish,
+        environment=environment,
+        from_environment=from_environment,
+        requested_by=requested_by,
+    ) | {'stale_before': stale_before()}
     for attempt in range(_STATUS_WRITE_RETRIES):
         try:
             return bool(await db.execute(query, params, ['id']))

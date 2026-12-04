@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import typing
 
+from imbi.api.release_promote import service as release_promote_service
 from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
@@ -37,10 +38,9 @@ class OrphanSummary(typing.NamedTuple):
 # A promote writes the Release before its build creates the tag, so
 # while the build runs the tag is absent on the remote.  A release that
 # the project's promote is building or deploying is not an orphan.
-_PROMOTE_IN_FLIGHT: typing.Final[typing.LiteralString] = """
-  AND NOT (COALESCE(p.promote_status, '') IN ['building', 'deploying']
-           AND COALESCE(p.promote_tag, '') = r.tag)
-"""
+_PROMOTE_IN_FLIGHT: typing.Final[typing.LiteralString] = (
+    '\n  AND NOT ' + release_promote_service.promote_in_flight('r.tag') + '\n'
+)
 
 _TAGGED_RELEASE_USAGE: typing.Final[typing.LiteralString] = (
     """
@@ -145,7 +145,10 @@ async def purge_orphan_releases(
 
     rows = await db.execute(
         _TAGGED_RELEASE_USAGE,
-        {'project_id': project_id},
+        {
+            'project_id': project_id,
+            'stale_before': release_promote_service.stale_before(),
+        },
         ['id', 'tag', 'run_id', 'edges', 'nodes'],
     )
     tagged = 0
@@ -224,6 +227,7 @@ async def purge_orphan_releases(
                 'project_id': project_id,
                 'release_id': candidate.id,
                 'tag': candidate.tag,
+                'stale_before': release_promote_service.stale_before(),
             },
             ['rid'],
         )
