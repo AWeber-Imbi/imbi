@@ -4117,6 +4117,41 @@ class _DispatchedBuild(typing.NamedTuple):
     warning: str | None
 
 
+async def _claim_release_build(
+    db: graph.Graph,
+    project_id: str,
+    *,
+    tag: str,
+    committish: str,
+    environment: str,
+    from_environment: str,
+    requested_by: str,
+) -> None:
+    """Claim the build of *tag*, or refuse with 409.
+
+    ``_assert_no_release_in_flight`` only reads, so 2 requests for one
+    tag can both pass it.  The claim is atomic, so only one of them
+    dispatches (SYN-8).  The loser does not undo its release writes:
+    they are on the node that the winner uses.
+    """
+    if not await release_promote_service.claim_build(
+        db,
+        project_id,
+        tag=tag,
+        committish=committish,
+        environment=environment,
+        from_environment=from_environment,
+        requested_by=requested_by,
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                f'Release {tag} is already building; wait for it to '
+                f'finish before you start it again.'
+            ),
+        )
+
+
 async def _dispatch_release_build(
     db: graph.Graph,
     org_slug: str,
@@ -4253,7 +4288,28 @@ async def _dispatch_release_build(
             await _delete_release_node(
                 db, project_id=project_id, release_id=release_id
             )
+        # Clear the claim: no build runs for it.
+        await release_promote_service.set_status(
+            db,
+            project_id,
+            status='failed',
+            tag=tag,
+            committish=committish,
+            environment=to_environment,
+            from_environment=from_environment,
+            requested_by=auth.principal_name,
+            error='The release workflow was not dispatched.',
+        )
 
+    await _claim_release_build(
+        db,
+        project_id,
+        tag=tag,
+        committish=committish,
+        environment=to_environment,
+        from_environment=from_environment,
+        requested_by=auth.principal_name,
+    )
     try:
         artifact = await call_with_identity_retry(
             db, ctx, resolved, auth, fn=_dispatch, attached=True

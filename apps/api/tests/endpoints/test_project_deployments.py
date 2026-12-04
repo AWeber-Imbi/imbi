@@ -382,6 +382,12 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         )
 
         self.mocks = {
+            'claim_build': self._start(
+                mock.patch(
+                    f'{_MODULE}.release_promote_service.claim_build',
+                    return_value=True,
+                )
+            ),
             'resolve_capability': self._start(
                 mock.patch(
                     f'{_MODULE}.resolve_capability',
@@ -3174,6 +3180,26 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         self.assertEqual(1, len(_DispatchingDeploymentPlugin.dispatches))
         # The endpoint must not cut the tag itself any more.
         self.create_tag.assert_not_called()
+
+    def test_a_lost_claim_refuses_without_a_dispatch(self) -> None:
+        # SYN-8: another request claimed the tag after the read-only
+        # check.  This one must not dispatch, and must not delete the
+        # release node that the other request uses.
+        self._enable_dispatch()
+        self.mocks['claim_build'].return_value = False
+        response = self._promote()
+        self.assertEqual(409, response.status_code)
+        self.assertEqual([], _DispatchingDeploymentPlugin.dispatches)
+        self.assertEqual([], self._deletes())
+
+    def test_a_failed_dispatch_releases_the_claim(self) -> None:
+        self._enable_dispatch(handler=self._failing_dispatch())
+        with self.assertRaises(RuntimeError):
+            self._promote()
+        statuses = [
+            call.kwargs['status'] for call in self.set_status.await_args_list
+        ]
+        self.assertEqual(['failed'], statuses)
 
     def test_always_sends_the_commit_input(self) -> None:
         """release-tag.yaml tags the tip of main when ``commit`` is empty.

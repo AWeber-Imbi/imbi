@@ -199,6 +199,66 @@ async def set_status(
             return
 
 
+async def claim_build(
+    db: graph.Graph,
+    project_id: str,
+    *,
+    tag: str,
+    committish: str,
+    environment: str,
+    from_environment: str,
+    requested_by: str,
+) -> bool:
+    """Set the promote to ``building`` for *tag* before its dispatch.
+
+    One statement does the check and the write, so of 2 requests for
+    one tag only one gets ``True`` and dispatches (SYN-8).  A promote of
+    *tag* that nobody wrote for longer than a watch can last does not
+    hold the claim, as in ``_assert_no_release_in_flight``.
+    """
+    query: typing.LiteralString = """
+    MATCH (p:Project {{id: {project_id}}})
+    WHERE NOT (COALESCE(p.promote_status, '') IN ['building', 'deploying']
+               AND COALESCE(p.promote_tag, '') = {tag}
+               AND COALESCE(p.promote_at, '') >= {stale_before})
+    SET p.promote_status = 'building',
+        p.promote_at = {at},
+        p.promote_by = {by},
+        p.promote_tag = {tag},
+        p.promote_committish = {committish},
+        p.promote_environment = {environment},
+        p.promote_from_environment = {from_environment},
+        p.promote_run_id = '',
+        p.promote_run_url = '',
+        p.promote_error = ''
+    RETURN p.id AS id
+    """
+    now = datetime.datetime.now(datetime.UTC)
+    stale_before = now - datetime.timedelta(
+        seconds=TIMEOUT_SECONDS + DEPLOY_TIMEOUT_SECONDS
+    )
+    params = {
+        'project_id': project_id,
+        'tag': tag,
+        'at': now.isoformat(),
+        'stale_before': stale_before.isoformat(),
+        'by': requested_by,
+        'committish': committish,
+        'environment': environment,
+        'from_environment': from_environment,
+    }
+    for attempt in range(_STATUS_WRITE_RETRIES):
+        try:
+            return bool(await db.execute(query, params, ['id']))
+        except Exception as exc:
+            # Another write to the project, such as the other claim:
+            # run the check again on what it committed.
+            if not _is_write_conflict(exc):
+                raise
+            await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
+    return False
+
+
 def _opt_str(value: object) -> str | None:
     text = str(value) if value is not None else ''
     return text or None

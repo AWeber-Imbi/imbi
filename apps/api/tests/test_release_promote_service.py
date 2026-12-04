@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import typing
 import unittest
 from unittest import mock
 
+import dotenv
 import fastapi
 
 from imbi.api.release_promote import service
+from imbi.common import graph
 from imbi.common.plugins import base as plugin_base
 
 
@@ -576,3 +579,65 @@ class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
             await service.run_watch(mock.AsyncMock(), job, sleep=harness.sleep)
         kwargs = harness.complete.await_args.kwargs
         self.assertEqual('2026-12-04T12:00', kwargs['requested_at'])
+
+
+class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
+    """SYN-8: only one request for a tag claims its build.
+
+    Runs against the live graph: the claim is one Cypher statement.
+    """
+
+    _PROJECT = 'test-claim-build-project'
+
+    async def asyncSetUp(self) -> None:
+        dotenv.load_dotenv()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        await self._cleanup()
+        await self.graph.execute(
+            'CREATE (p:Project {{id: {id}}}) RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.graph.close()
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+
+    async def _claim(self, tag: str = '1.0.0') -> bool:
+        return await service.claim_build(
+            self.graph,
+            self._PROJECT,
+            tag=tag,
+            committish='abc1234',
+            environment='production',
+            from_environment='staging',
+            requested_by='alice',
+        )
+
+    async def test_two_concurrent_claims_have_one_winner(self) -> None:
+        results = await asyncio.gather(self._claim(), self._claim())
+        self.assertEqual([False, True], sorted(results))
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+
+    async def test_another_tag_is_not_refused(self) -> None:
+        self.assertTrue(await self._claim('1.0.0'))
+        self.assertTrue(await self._claim('1.0.1'))
+
+    async def test_a_stale_claim_is_taken_over(self) -> None:
+        self.assertTrue(await self._claim())
+        await self.graph.execute(
+            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertTrue(await self._claim())
