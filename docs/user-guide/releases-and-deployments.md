@@ -288,8 +288,11 @@ approved commit, and no approval can name that commit before the build. So
 an approval can also name the Release tag, for example `v2.45.3`. In the
 **Approve** dialog of one change, type the tag in **Release tag**. The tag
 ships when an approval names both the promoted commit and the tag that the
-build cut. If the tag already exists, it must point at the approved commit,
-or Imbi refuses the approval.
+build cut, and the tagged commit is exactly one commit after the approved
+commit (one ahead, none behind). If the tagged commit adds more commits, or
+the plugin cannot compare the two commits, the tag approval does not apply.
+If the tag already exists, it must point at the approved commit, or Imbi
+refuses the approval.
 
 An approval of the tagged commit itself always lets the tag ship. In all
 other cases Imbi refuses the deployment and the promote fails. The tag

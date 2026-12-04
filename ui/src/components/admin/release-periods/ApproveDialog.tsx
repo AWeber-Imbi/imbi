@@ -22,16 +22,14 @@ export function ApproveDialog({
   isSaving,
   onApprove,
   onClose,
-  tag: initialTag,
 }: {
   count: number
   isSaving: boolean
   onApprove: (reason: string, tag: null | string) => void
   onClose: () => void
-  tag?: null | string
 }) {
   const [reason, setReason] = useState('')
-  const [tag, setTag] = useState(initialTag ?? '')
+  const [tag, setTag] = useState('')
   return (
     <Dialog onOpenChange={(open) => !open && onClose()} open>
       <DialogContent>
@@ -41,8 +39,8 @@ export function ApproveDialog({
           </DialogTitle>
           <DialogDescription>
             An approval covers the exact commit only. A new commit needs a new
-            approval. A Release tag also covers the commit that the release
-            build tags with it.
+            approval. A Release tag also covers the one commit that the release
+            build adds on top and tags with it.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 p-6">

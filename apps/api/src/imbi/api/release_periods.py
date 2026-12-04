@@ -21,6 +21,7 @@ import zoneinfo
 import fastapi
 
 from imbi.common import clickhouse, graph, models
+from imbi.common.plugins import base as plugin_base
 
 #: The ``detail.error`` of the 409 that the gate raises.
 BLOCKED_ERROR = 'release_period_blocked'
@@ -237,6 +238,13 @@ async def assert_not_in_release_period(
     )
 
 
+def _one_commit_on_top(diff: plugin_base.CompareResult | None) -> bool:
+    """``True`` when ``diff`` shows its head as exactly one commit on
+    top of its base: one ahead, none behind. ``None`` (a failed
+    compare) is ``False``, so the check fails closed."""
+    return diff is not None and diff.behind == 0 and diff.ahead == 1
+
+
 async def assert_promote_can_ship(
     db: graph.Graph,
     org_slug: str,
@@ -246,14 +254,21 @@ async def assert_promote_can_ship(
     approved: str,
     tag: str,
     tagged_sha: str | None,
+    compare: collections.abc.Callable[
+        [str, str],
+        collections.abc.Awaitable[plugin_base.CompareResult | None],
+    ],
 ) -> None:
     """Gate a promote again when its build has tagged a commit.
 
     The build may tag a version-bump commit on top of ``approved``,
     which no approval of a sha can name before the build. An approval
     of ``approved`` that names the Release ``tag`` lets that tag ship
-    (#1292). An approval of ``tagged_sha`` always lets it ship. A tag
-    that resolves to no commit refuses.
+    (#1292) only when ``compare(approved, tagged_sha)`` shows that
+    ``tagged_sha`` is exactly one commit on top of ``approved``. So a
+    build cannot ship unapproved commits under the tag. A failed
+    compare is not one commit. An approval of ``tagged_sha`` always
+    lets it ship. A tag that resolves to no commit refuses.
     """
     org = await load(db, org_slug)
     if not org.active(environment):
@@ -273,7 +288,11 @@ async def assert_promote_can_ship(
     found = await approvals(db, org.org_id, project_id=project_id)
     if any(a.environment == environment and a.tag == tag for a in found):
         sha = await resolve_sha(project_id, approved)
-        if sha is not None and covers(found, environment, sha, tag):
+        if (
+            sha is not None
+            and covers(found, environment, sha, tag)
+            and _one_commit_on_top(await compare(sha, tagged_sha))
+        ):
             return
     await _assert_approved(
         db, org, project_id, environment, [tagged_sha, tag], None, found

@@ -375,7 +375,7 @@ function PendingTable({
           committish: r.from.committish ?? '',
           environment: r.environment.slug,
           project_id: r.project.id,
-          tag: approving?.length === 1 ? tag : r.from.tag,
+          tag: approving?.length === 1 ? tag : null,
         })),
         reason,
       ),
@@ -488,7 +488,6 @@ function PendingTable({
           isSaving={approve.isPending}
           onApprove={(reason, tag) => approve.mutate({ reason, tag })}
           onClose={() => setApproving(null)}
-          tag={approving.length === 1 ? approving[0].from.tag : null}
         />
       )}
     </div>

@@ -14,6 +14,7 @@ from imbi.api.endpoints import environments, projects
 from imbi.api.endpoints import release_periods as endpoints
 from imbi.common import graph
 from imbi.common import patch as json_patch
+from imbi.common.plugins.base import CompareResult
 
 ZONE = 'America/New_York'
 FULL = 'abcdef0123456789abcdef0123456789abcdef01'
@@ -231,6 +232,11 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
                 approved=FULL,
                 tag=tag,
                 tagged_sha=OTHER,
+                compare=mock.AsyncMock(
+                    return_value=CompareResult(
+                        base_sha=FULL, head_sha=OTHER, ahead=1, behind=0
+                    )
+                ),
             )
 
         plain = await self.approve(FULL)

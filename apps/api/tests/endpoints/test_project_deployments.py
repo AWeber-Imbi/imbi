@@ -4721,6 +4721,20 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self.approved.append(
             mock.Mock(environment='production', committish=sha, tag=tag)
         )
+        self._compare()
+
+    def _compare(self, ahead: int = 1, behind: int = 0) -> mock.AsyncMock:
+        """The SCM compare of the approved commit to the tagged one."""
+        compare = mock.AsyncMock(
+            return_value=CompareResult(
+                base_sha=_APPROVED_SHA,
+                head_sha=_TAGGED_SHA,
+                ahead=ahead,
+                behind=behind,
+            )
+        )
+        project_deployments._handler.return_value.compare = compare
+        return compare
 
     async def test_a_period_started_after_the_request_refuses(self) -> None:
         """#1119: the gate runs again at dispatch, not only at request."""
@@ -4737,6 +4751,9 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self._assert_shipped_the_tag()
         # The approved full sha is gated, not the bump commit 27f2f81.
         self.resolve_sha.assert_awaited_once_with('p1', _APPROVED_SHA)
+        project_deployments._handler.return_value.compare.assert_awaited_once_with(
+            mock.ANY, {}, base=_APPROVED_SHA, head=_TAGGED_SHA
+        )
 
     async def _assert_refused(self) -> None:
         with self.assertRaises(fastapi.HTTPException) as refused:
@@ -4755,6 +4772,24 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_approval_of_another_release_is_refused(self) -> None:
         self._approve(tag='2.45.4')
+        await self._assert_refused()
+
+    async def test_a_tag_with_more_than_one_new_commit_is_refused(
+        self,
+    ) -> None:
+        """A tag approval does not ship unapproved commits under the tag."""
+        for ahead, behind in ((2, 0), (0, 1), (1, 1), (0, 0)):
+            with self.subTest(ahead=ahead, behind=behind):
+                self.approved.clear()
+                self.resolve_sha.reset_mock()
+                self._approve(tag='2.45.3')
+                self._compare(ahead=ahead, behind=behind)
+                await self._assert_refused()
+
+    async def test_a_failed_compare_is_refused(self) -> None:
+        self._approve(tag='2.45.3')
+        handler = project_deployments._handler.return_value
+        handler.compare = mock.AsyncMock(side_effect=httpx.ConnectError('x'))
         await self._assert_refused()
 
     async def test_an_approved_tagged_commit_ships(self) -> None:

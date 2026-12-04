@@ -106,7 +106,7 @@ describe('ApprovalsTab', () => {
   const row = (id: string, sha: string): PendingReleaseApproval => ({
     current: { committish: '0000000', tag: 'v1.0.0' },
     environment: { name: 'Production', slug: 'production' },
-    from: { committish: sha, tag: null },
+    from: { committish: sha, tag: 'v9.9.9' },
     from_environment: { name: 'Staging', slug: 'staging' },
     periods: [{ ends: '2026-12-02', name: 'Freeze', slug: 'freeze' }],
     project: { id, name: id, slug: id },
@@ -182,6 +182,7 @@ describe('ApprovalsTab', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(screen.getByLabelText(/Release tag/)).toHaveValue('')
     fireEvent.change(screen.getByLabelText(/Release tag/), {
       target: { value: ' v2.45.3 ' },
     })
