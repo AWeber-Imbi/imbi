@@ -347,6 +347,25 @@ async def claim_build(
     return bool(await db.execute(query, params, ['id']))
 
 
+async def _owns_release(
+    db: graph.Graph, project_id: str, tag: str, owner: str
+) -> bool:
+    """Return ``True`` when *owner* owns the ``Release`` of *tag*.
+
+    An ownerless job (``''``, queued before the owner existed) owns only
+    a ``Release`` with no owner.  With no ``Release`` of *tag*, the
+    result is ``False``.
+    """
+    query: typing.LiteralString = (
+        'MATCH (:Project {{id: {project_id}}})'
+        '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+        " WHERE COALESCE(r.promote_owner, '') = {owner}"
+        ' RETURN r.id AS id'
+    )
+    params = {'project_id': project_id, 'tag': tag, 'owner': owner}
+    return bool(await db.execute(query, params, ['id']))
+
+
 def _opt_str(value: object) -> str | None:
     text = str(value) if value is not None else ''
     return text or None
@@ -472,6 +491,27 @@ class Superseded(Exception):
     """A newer promote of the same tag took over the status (#1393)."""
 
 
+async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
+    """Block the release of *job*'s failed build.
+
+    Check the owner first: when a newer promote of the tag owns the
+    build, or the ``Release`` of the tag is gone, raise
+    :class:`Superseded` and do not block.
+    """
+    from imbi.api.endpoints import project_deployments
+
+    if not await _owns_release(db, job.project_id, job.tag, job.requested_at):
+        raise Superseded
+    await project_deployments.fail_promote_build(
+        db,
+        org_slug=job.org_slug,
+        project_id=job.project_id,
+        tag=job.tag,
+        reason=reason,
+        requested_by=job.requested_by,
+    )
+
+
 async def run_watch(
     db: graph.Graph,
     job: WatchJob,
@@ -499,9 +539,10 @@ async def run_watch(
     Raises :class:`Superseded` when a newer promote of the same tag owns
     the status.  Each status write checks this before the watcher
     finishes the release, so the watcher stops without effect on the
-    newer one.  A failed build blocks its release before the check: the
-    build failed for this tag, whoever owns the status.  A status write
-    that fails (not a lost ownership) raises, and the queue retries.
+    newer one.  A failed build blocks its release only after the owner
+    check: a superseded watcher does not block the tag that the newer
+    promote builds.  A status write that fails (not a lost ownership)
+    raises, and the queue retries.
     """
     from imbi.api.endpoints import project_deployments
 
@@ -572,18 +613,11 @@ async def run_watch(
                 status,
             )
             minutes = int(timeout_seconds // 60)
-            # Block first: this build failed for this tag, so its release
-            # is blocked also when a newer promote owns the status.
-            await project_deployments.fail_promote_build(
+            await _block(
                 db,
-                org_slug=job.org_slug,
-                project_id=job.project_id,
-                tag=job.tag,
-                reason=(
-                    f'Release build did not finish within {minutes} minutes '
-                    f'(last seen {status})'
-                ),
-                requested_by=job.requested_by,
+                job,
+                f'Release build did not finish within {minutes} minutes '
+                f'(last seen {status})',
             )
             await mark(
                 'build_failed',
@@ -605,15 +639,7 @@ async def run_watch(
             job.tag,
             status,
         )
-        # Block first, as for the timeout above.
-        await project_deployments.fail_promote_build(
-            db,
-            org_slug=job.org_slug,
-            project_id=job.project_id,
-            tag=job.tag,
-            reason=f'Release build reported {status}',
-            requested_by=job.requested_by,
-        )
+        await _block(db, job, f'Release build reported {status}')
         await mark(
             'build_failed',
             error=(
