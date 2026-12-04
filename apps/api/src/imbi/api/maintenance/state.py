@@ -99,6 +99,49 @@ if count > 0 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
 return count
 """
 
+# One script, so a failure cannot leave the lock without the run hash:
+# the lock would then block each start until its TTL (MNT-1).
+_START = """
+if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
+  return 0
+end
+redis.call('DEL', KEYS[2], KEYS[3], KEYS[4], KEYS[5])
+local chunk = tonumber(ARGV[6])
+for i = 7, #ARGV, chunk do
+  redis.call('SADD', KEYS[2], unpack(ARGV, i, math.min(i + chunk - 1, #ARGV)))
+end
+redis.call('HSET', KEYS[5], 'run_id', ARGV[1], 'total', #ARGV - 6,
+  'started_at', ARGV[4], 'started_by', ARGV[5], 'state', 'running',
+  'succeeded', 0, 'failed', 0, 'skipped', 0)
+redis.call('EXPIRE', KEYS[2], ARGV[3])
+return 1
+"""
+# Ends the run that holds the lock now, so a call that read an earlier
+# run cannot end the next one (MNT-2). A run completes only when it is
+# drained, and the check is in the same script. A cancel deletes the
+# pending set; the in-flight items still record their outcomes against
+# the run, so the processing hash is kept.
+_FINISH = """
+local lock = redis.call('GET', KEYS[1])
+if not lock or lock ~= redis.call('HGET', KEYS[2], 'run_id')
+    or redis.call('HGET', KEYS[2], 'state') ~= 'running' then
+  return 0
+end
+if ARGV[1] == 'completed' then
+  if redis.call('SCARD', KEYS[3]) > 0 or redis.call('HLEN', KEYS[4]) > 0 then
+    return 0
+  end
+else
+  redis.call('DEL', KEYS[3])
+end
+redis.call('HSET', KEYS[2], 'state', ARGV[1], 'completed_at', ARGV[2])
+redis.call('DEL', KEYS[1])
+redis.call('EXPIRE', KEYS[2], ARGV[3])
+redis.call('EXPIRE', KEYS[5], ARGV[3])
+redis.call('EXPIRE', KEYS[4], ARGV[3])
+return 1
+"""
+
 RunState = typing.Literal[
     'idle', 'running', 'completed', 'cancelled', 'abandoned'
 ]
@@ -170,41 +213,28 @@ async def start_run(
     Leftover state from a previous run is cleared before seeding.
     """
     run_id = uuid.uuid4().hex
-    acquired = await client.set(
-        _key(slug, 'lock'), run_id, nx=True, ex=LOCK_TTL_SECONDS
-    )
-    if not acquired:
-        return None
     ids = list(project_ids)
     started_at = _now_iso()
-    async with client.pipeline(transaction=False) as pipe:
-        pipe.delete(  # pyright: ignore[reportUnknownMemberType]
+    started = await _resolve(
+        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+            _START,
+            5,
+            _key(slug, 'lock'),
             _key(slug, 'pending'),
             _key(slug, 'processing'),
             _key(slug, 'failures'),
             _key(slug, 'run'),
+            run_id,
+            str(LOCK_TTL_SECONDS),
+            str(PENDING_TTL_SECONDS),
+            started_at,
+            started_by,
+            str(SADD_CHUNK),
+            *ids,
         )
-        for offset in range(0, len(ids), SADD_CHUNK):
-            pipe.sadd(  # pyright: ignore[reportUnknownMemberType]
-                _key(slug, 'pending'), *ids[offset : offset + SADD_CHUNK]
-            )
-        pipe.hset(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'run'),
-            mapping={
-                'run_id': run_id,
-                'total': len(ids),
-                'started_at': started_at,
-                'started_by': started_by,
-                'state': 'running',
-                'succeeded': 0,
-                'failed': 0,
-                'skipped': 0,
-            },
-        )
-        pipe.expire(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'pending'), PENDING_TTL_SECONDS
-        )
-        await pipe.execute()  # pyright: ignore[reportUnknownMemberType]
+    )
+    if not _opt_int(started):
+        return None
     if not ids:
         await maybe_finalize(client, slug)
         return await read_status(client, slug)
@@ -340,84 +370,42 @@ async def reclaim(client: valkey.Valkey, slug: str) -> int:
 async def maybe_finalize(client: valkey.Valkey, slug: str) -> bool:
     """Complete the run if the set is drained and nothing is in flight.
 
-    Safe to call from any instance after every outcome; the benign race
-    where two instances both pass the check is idempotent (both write
-    ``state=completed``). The reads run in one MULTI/EXEC so a
-    concurrent :func:`reclaim` cannot move an id between them.
+    Safe to call from any instance after every outcome: the check and
+    the change are one script, so only one call completes the run, and
+    a late call cannot complete the next run.
     """
-    async with client.pipeline(transaction=True) as pipe:
-        pipe.scard(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'pending')
-        )
-        pipe.hlen(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'processing')
-        )
-        pipe.hget(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'run'), 'state'
-        )
-        results = typing.cast(
-            'list[object]',
-            await pipe.execute(),  # pyright: ignore[reportUnknownMemberType]
-        )
-    pending, in_flight, run_state = results
-    if int(typing.cast('int', pending)) > 0:
-        return False
-    if _opt_int(in_flight) > 0:
-        return False
-    if run_state is None or _decode(run_state) != 'running':
-        return False
-    await _finish(client, slug, 'completed')
-    return True
+    return await _finish(client, slug, 'completed')
 
 
 async def cancel_run(client: valkey.Valkey, slug: str) -> bool:
     """Cancel the in-progress run; returns ``False`` when none is."""
-    if not await has_active_run(client, slug):
-        return False
-    run_state = await _resolve(client.hget(_key(slug, 'run'), 'state'))
-    if run_state is None or _decode(run_state) != 'running':
-        return False
-    await client.delete(_key(slug, 'pending'))
-    await _finish(client, slug, 'cancelled')
-    return True
+    return await _finish(client, slug, 'cancelled')
 
 
 async def _finish(
     client: valkey.Valkey,
     slug: str,
     state: typing.Literal['completed', 'cancelled'],
-) -> None:
-    async with client.pipeline(transaction=False) as pipe:
-        pipe.hset(  # pyright: ignore[reportUnknownMemberType]
+) -> bool:
+    finished = await _resolve(
+        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+            _FINISH,
+            5,
+            _key(slug, 'lock'),
             _key(slug, 'run'),
-            mapping={'state': state, 'completed_at': _now_iso()},
+            _key(slug, 'pending'),
+            _key(slug, 'processing'),
+            _key(slug, 'failures'),
+            state,
+            _now_iso(),
+            str(RESULT_TTL_SECONDS),
         )
-        pipe.delete(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'lock')
-        )
-        pipe.expire(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'run'), RESULT_TTL_SECONDS
-        )
-        pipe.expire(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'failures'), RESULT_TTL_SECONDS
-        )
-        # Kept, not deleted: a cancelled run's in-flight items still
-        # record their outcomes against it.
-        pipe.expire(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'processing'), RESULT_TTL_SECONDS
-        )
-        results = typing.cast(
-            'list[object]',
-            await pipe.execute(),  # pyright: ignore[reportUnknownMemberType]
-        )
-    # Only the instance whose DEL actually removed the lock writes the
-    # run row. The benign race above -- two instances both passing
-    # ``maybe_finalize``'s drained check -- is idempotent in Valkey,
-    # where both write the same hash, but the log is a plain MergeTree:
-    # two calls would leave two run rows for one run, and anything
-    # summing their counters would double them.
-    if not _opt_int(results[1] if len(results) > 1 else 0):
-        return
+    )
+    if not _opt_int(finished):
+        return False
+    # Only the call whose script ended the run writes the run row. The
+    # log is a plain MergeTree: two calls would leave two run rows for
+    # one run, and anything summing their counters would double them.
     # The durable record of the run, written after the Valkey state so a
     # ClickHouse problem cannot leave a run un-finished. The counters it
     # carries are the authoritative ones: an activity log short of them
@@ -442,7 +430,7 @@ async def _finish(
             'could not read the final counters',
             slug,
         )
-        return
+        return True
     await log.record_run(
         slug,
         status.run_id or '',
@@ -455,6 +443,7 @@ async def _finish(
         remaining=status.remaining,
         in_flight=status.in_flight,
     )
+    return True
 
 
 async def read_status(client: valkey.Valkey, slug: str) -> RunStatus:

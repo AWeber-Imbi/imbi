@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import typing
 import unittest
 import uuid
@@ -39,53 +40,121 @@ def _client_with_pipeline(
     return client, pipe
 
 
-class StartRunTests(unittest.IsolatedAsyncioTestCase):
+PARTS = ('lock', 'pending', 'processing', 'run', 'failures')
+
+
+class ValkeyTestCase(unittest.IsolatedAsyncioTestCase):
+    """Run against the real test Valkey, with a slug of its own."""
+
+    async def asyncSetUp(self) -> None:
+        self.client = valkey_asyncio.Valkey.from_url(
+            str(imbi_settings.Valkey().url)
+        )
+        self.slug = f'test-{uuid.uuid4().hex}'
+
+    async def asyncTearDown(self) -> None:
+        await self.client.delete(
+            *(
+                state._key(self.slug, part)
+                for part in (
+                    'lock',
+                    'pending',
+                    'processing',
+                    'run',
+                    'failures',
+                )
+            )
+        )
+        await self.client.aclose()
+
+    async def _lock_and_run(self) -> tuple[object, object, object]:
+        """Return the lock, and the run ID and state of the run hash."""
+        run = state._key(self.slug, 'run')
+        return (
+            await self.client.get(state._key(self.slug, 'lock')),
+            await self.client.hget(run, 'run_id'),
+            await self.client.hget(run, 'state'),
+        )
+
+    async def _drain(self) -> None:
+        while (
+            claim := await state.checkout(self.client, self.slug)
+        ) is not None:
+            await state.record_outcome(
+                self.client, self.slug, claim[0], claim[1], 'succeeded'
+            )
+
+
+class StartRunTests(ValkeyTestCase):
     async def test_acquires_lock_and_seeds_pending(self) -> None:
-        client, pipe = _client_with_pipeline()
-        client.set = mock.AsyncMock(return_value=True)
-        status = await state.start_run(client, 'op', ['p1', 'p2'], 'alice')
+        status = await state.start_run(
+            self.client, self.slug, ['p1', 'p2'], 'alice'
+        )
         assert status is not None
         self.assertEqual('running', status.state)
         self.assertEqual(2, status.total)
         self.assertEqual('alice', status.started_by)
-        args, kwargs = client.set.await_args
-        self.assertEqual('imbi:maintenance:op:lock', args[0])
-        self.assertTrue(kwargs['nx'])
-        self.assertEqual(state.LOCK_TTL_SECONDS, kwargs['ex'])
-        sadd_args = pipe.sadd.call_args
+        lock, run_id, run_state = await self._lock_and_run()
+        self.assertEqual(status.run_id, state._decode(lock))
+        self.assertEqual(status.run_id, state._decode(run_id))
+        self.assertEqual(b'running', run_state)
         self.assertEqual(
-            ('imbi:maintenance:op:pending', 'p1', 'p2'), sadd_args.args
+            {b'p1', b'p2'},
+            set(await self.client.smembers(state._key(self.slug, 'pending'))),
         )
-        mapping = pipe.hset.call_args.kwargs['mapping']
-        self.assertEqual(2, mapping['total'])
-        self.assertEqual('running', mapping['state'])
+        self.assertLessEqual(
+            await self.client.ttl(state._key(self.slug, 'lock')),
+            state.LOCK_TTL_SECONDS,
+        )
+        read = await state.read_status(self.client, self.slug)
+        self.assertEqual((2, 2), (read.total, read.remaining))
+
+    async def test_seeds_more_ids_than_one_chunk(self) -> None:
+        ids = [f'p{n}' for n in range(state.SADD_CHUNK * 2 + 5)]
+        await state.start_run(self.client, self.slug, ids, 'alice')
+        read = await state.read_status(self.client, self.slug)
+        self.assertEqual((len(ids), len(ids)), (read.total, read.remaining))
 
     async def test_returns_none_when_lock_held(self) -> None:
-        client, pipe = _client_with_pipeline()
-        client.set = mock.AsyncMock(return_value=None)
-        result = await state.start_run(client, 'op', ['p1'], 'alice')
-        self.assertIsNone(result)
-        pipe.execute.assert_not_awaited()
+        first = await state.start_run(self.client, self.slug, ['p1'], 'a')
+        assert first is not None
+        self.assertIsNone(
+            await state.start_run(self.client, self.slug, ['p2'], 'b')
+        )
+        _, run_id, _ = await self._lock_and_run()
+        self.assertEqual(first.run_id, state._decode(run_id))
+
+    async def test_clears_the_previous_run(self) -> None:
+        await state.start_run(self.client, self.slug, ['p1'], 'alice')
+        await state.cancel_run(self.client, self.slug)
+        await self.client.hset(state._key(self.slug, 'failures'), 'p1', 'boom')
+        await state.start_run(self.client, self.slug, ['p2'], 'bob')
+        self.assertEqual({}, await state.read_failures(self.client, self.slug))
 
     async def test_empty_project_set_finalizes_immediately(self) -> None:
-        client, _ = _client_with_pipeline()
-        client.set = mock.AsyncMock(return_value=True)
-        completed = state.RunStatus(state='completed', total=0)
-        with (
-            mock.patch.object(
-                state, 'maybe_finalize', mock.AsyncMock()
-            ) as finalize,
-            mock.patch.object(
-                state,
-                'read_status',
-                mock.AsyncMock(return_value=completed),
-            ),
-        ):
-            status = await state.start_run(client, 'op', [], 'alice')
+        with mock.patch.object(log, 'record_run', mock.AsyncMock()):
+            status = await state.start_run(self.client, self.slug, [], 'a')
         assert status is not None
         self.assertEqual('completed', status.state)
         self.assertEqual(0, status.total)
-        finalize.assert_awaited_once_with(client, 'op')
+        self.assertFalse(await state.has_active_run(self.client, self.slug))
+
+    async def test_a_failure_cannot_leave_a_lock_without_a_run(
+        self,
+    ) -> None:
+        # MNT-1: the lock and the run hash are written together, or not
+        # at all. A lock without a run blocked each start for 12 hours.
+        with (
+            mock.patch.object(
+                self.client,
+                'pipeline',
+                side_effect=ConnectionError('connection reset'),
+            ),
+            contextlib.suppress(ConnectionError),
+        ):
+            await state.start_run(self.client, self.slug, ['p1'], 'alice')
+        lock, run_id, _ = await self._lock_and_run()
+        self.assertEqual(lock, run_id)
 
 
 class CheckoutTests(unittest.IsolatedAsyncioTestCase):
@@ -280,58 +349,85 @@ class ReclaimTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(10_000.0 - state.LEASE_SECONDS), args[4])
 
 
-class MaybeFinalizeTests(unittest.IsolatedAsyncioTestCase):
+class MaybeFinalizeTests(ValkeyTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await state.start_run(self.client, self.slug, ['p1', 'p2'], 'alice')
+        self.record = mock.patch.object(log, 'record_run', mock.AsyncMock())
+        self.record.start()
+        self.addCleanup(self.record.stop)
+
     async def test_finalizes_when_drained(self) -> None:
-        client, _ = _client_with_pipeline([0, b'0', b'running'])
-        with mock.patch.object(state, '_finish', mock.AsyncMock()) as finish:
-            result = await state.maybe_finalize(client, 'op')
-        self.assertTrue(result)
-        client.pipeline.assert_called_once_with(transaction=True)
-        finish.assert_awaited_once_with(client, 'op', 'completed')
+        await self._drain()
+        self.assertTrue(await state.maybe_finalize(self.client, self.slug))
+        lock, _, run_state = await self._lock_and_run()
+        self.assertIsNone(lock)
+        self.assertEqual(b'completed', run_state)
+        # Only one call completes the run.
+        self.assertFalse(await state.maybe_finalize(self.client, self.slug))
 
     async def test_skips_when_pending_remain(self) -> None:
-        client, _ = _client_with_pipeline([3, b'0', b'running'])
-        with mock.patch.object(state, '_finish', mock.AsyncMock()) as finish:
-            self.assertFalse(await state.maybe_finalize(client, 'op'))
-        finish.assert_not_awaited()
+        self.assertFalse(await state.maybe_finalize(self.client, self.slug))
+        self.assertTrue(await state.has_active_run(self.client, self.slug))
 
     async def test_skips_when_in_flight(self) -> None:
-        client, _ = _client_with_pipeline([0, b'2', b'running'])
-        with mock.patch.object(state, '_finish', mock.AsyncMock()) as finish:
-            self.assertFalse(await state.maybe_finalize(client, 'op'))
-        finish.assert_not_awaited()
+        await state.checkout(self.client, self.slug)
+        await state.checkout(self.client, self.slug)
+        self.assertFalse(await state.maybe_finalize(self.client, self.slug))
+        self.assertTrue(await state.has_active_run(self.client, self.slug))
 
     async def test_skips_when_not_running(self) -> None:
-        client, _ = _client_with_pipeline([0, b'0', b'completed'])
-        with mock.patch.object(state, '_finish', mock.AsyncMock()) as finish:
-            self.assertFalse(await state.maybe_finalize(client, 'op'))
-        finish.assert_not_awaited()
+        await state.cancel_run(self.client, self.slug)
+        self.assertFalse(await state.maybe_finalize(self.client, self.slug))
+        _, _, run_state = await self._lock_and_run()
+        self.assertEqual(b'cancelled', run_state)
+
+    async def test_a_late_finish_does_not_end_the_next_run(self) -> None:
+        # MNT-2: a worker that saw run A drained calls finish after run
+        # B started. B must stay running and keep its lock.
+        await self._drain()
+        self.assertTrue(await state.maybe_finalize(self.client, self.slug))
+        second = await state.start_run(self.client, self.slug, ['p3'], 'b')
+        assert second is not None
+        await state._finish(self.client, self.slug, 'completed')
+        lock, run_id, run_state = await self._lock_and_run()
+        self.assertEqual(second.run_id, state._decode(lock))
+        self.assertEqual(second.run_id, state._decode(run_id))
+        self.assertEqual(b'running', run_state)
 
 
-class CancelRunTests(unittest.IsolatedAsyncioTestCase):
+class CancelRunTests(ValkeyTestCase):
     async def test_cancels_running(self) -> None:
-        client, _ = _client_with_pipeline()
-        client.exists = mock.AsyncMock(return_value=1)
-        client.hget = mock.AsyncMock(return_value=b'running')
-        client.delete = mock.AsyncMock()
-        with mock.patch.object(state, '_finish', mock.AsyncMock()) as finish:
-            self.assertTrue(await state.cancel_run(client, 'op'))
-        client.delete.assert_awaited_once_with('imbi:maintenance:op:pending')
-        finish.assert_awaited_once_with(client, 'op', 'cancelled')
+        await state.start_run(self.client, self.slug, ['p1', 'p2'], 'alice')
+        claim = await state.checkout(self.client, self.slug)
+        assert claim is not None
+        with mock.patch.object(log, 'record_run', mock.AsyncMock()):
+            self.assertTrue(await state.cancel_run(self.client, self.slug))
+        lock, _, run_state = await self._lock_and_run()
+        self.assertIsNone(lock)
+        self.assertEqual(b'cancelled', run_state)
+        status = await state.read_status(self.client, self.slug)
+        self.assertEqual((0, 1), (status.remaining, status.in_flight))
 
     async def test_returns_false_when_idle(self) -> None:
-        client, _ = _client_with_pipeline()
-        client.exists = mock.AsyncMock(return_value=0)
-        self.assertFalse(await state.cancel_run(client, 'op'))
+        self.assertFalse(await state.cancel_run(self.client, self.slug))
+
+    async def test_returns_false_for_an_abandoned_run(self) -> None:
+        await state.start_run(self.client, self.slug, ['p1'], 'alice')
+        await self.client.delete(state._key(self.slug, 'lock'))
+        self.assertFalse(await state.cancel_run(self.client, self.slug))
+
+
+def _finishing_client(*, won: bool) -> mock.AsyncMock:
+    """A mock client whose finish script ends the run when `won`."""
+    client = mock.AsyncMock()
+    client.eval = mock.AsyncMock(return_value=1 if won else 0)
+    return client
 
 
 class FinishTests(unittest.IsolatedAsyncioTestCase):
-    #: hset, delete (1 = this instance removed the lock), expire x3
-    WON: typing.ClassVar[list[int]] = [1, 1, 1, 1, 1]
-    LOST: typing.ClassVar[list[int]] = [1, 0, 1, 1, 1]
-
     async def test_run_row_carries_the_final_counters(self) -> None:
-        client, _ = _client_with_pipeline(self.WON)
+        client = _finishing_client(won=True)
         status = state.RunStatus(
             state='completed',
             run_id='r1',
@@ -367,7 +463,7 @@ class FinishTests(unittest.IsolatedAsyncioTestCase):
         # A cancelled run finishes with items still in flight, so its
         # counters fall short of its attempt rows by design. Recording
         # the shortfall is what separates that from a logging gap.
-        client, _ = _client_with_pipeline(self.WON)
+        client = _finishing_client(won=True)
         status = state.RunStatus(
             state='cancelled',
             total=10,
@@ -387,9 +483,9 @@ class FinishTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(4, record.await_args.kwargs['remaining'])
 
     async def test_only_the_lock_holder_writes_the_run_row(self) -> None:
-        # Two instances can both pass maybe_finalize's drained check; the
-        # one whose DEL removed nothing must not write a second run row.
-        client, _ = _client_with_pipeline(self.LOST)
+        # A call whose script did not end the run must not write a
+        # second run row.
+        client = _finishing_client(won=False)
         with (
             mock.patch.object(
                 state,
@@ -407,7 +503,7 @@ class FinishTests(unittest.IsolatedAsyncioTestCase):
         # The terminal state is already written and the lock is gone by
         # here; cancel_run must not report a failure for a cancellation
         # that applied.
-        client, _ = _client_with_pipeline(self.WON)
+        client = _finishing_client(won=True)
         with (
             mock.patch.object(
                 state,
