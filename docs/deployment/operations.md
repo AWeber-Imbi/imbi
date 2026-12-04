@@ -325,8 +325,10 @@ argument payload or the result. The error text can repeat an argument
 value, such as a project slug. In the error text, the text after
 `Bearer`, `Basic`, `Authorization:`, or a key such as `password`,
 `secret`, `token`, or `api_key` (followed by `:` or `=`) is replaced
-with `[redacted]` to the end of the line. The next line is sent as
-written. A credential in a different form, such as a raw value with no
+with `[redacted]` to the end of the line. When the value starts on the
+next line, that line is also redacted. The line after the value is sent
+as written, and so are the second and later lines of a quoted value
+that contains a newline. A credential in a different form, such as a raw value with no
 key, is sent as written.
 
 The switch changes the tool list. Each tool gets a `context` argument,

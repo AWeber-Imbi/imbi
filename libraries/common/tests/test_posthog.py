@@ -180,6 +180,14 @@ class PostHogTestCase(unittest.TestCase):
             'Use password=hunter2\nthen list the projects': (
                 'Use password= [redacted]\nthen list the projects'
             ),
+            # A value on the line after the key is redacted.
+            'password:\n  hunter2\nnext line': (
+                'password: [redacted]\nnext line'
+            ),
+            'Authorization:\nBearer x\nnext line': (
+                'Authorization: [redacted]\nnext line'
+            ),
+            'Use Bearer\nx\nnext line': 'Use Bearer [redacted]\nnext line',
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),

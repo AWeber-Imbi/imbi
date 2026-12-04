@@ -51,19 +51,22 @@ _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 #: credential key (which can be quoted, as in JSON), all text to the end
 #: of the line is redacted. Quoted values are not parsed, because an
 #: escape or a cut quote can make a parser stop too early and leak the
-#: value. The next line is kept.
+#: value. When the value starts on the next line, that line is redacted
+#: too. The line after the value is kept. Known limit: a quoted value
+#: that contains a literal newline shows its lines after the first.
 _TEXT_REDACTIONS = (
     (
         # Bare ``Basic`` is case-sensitive, so "Find basic facts" is kept.
         re.compile(
-            r'\b((?i:bearer|authorization["\']?\s*[:=])|Basic(?=\s))[^\n]*'
+            r'\b((?i:bearer|authorization["\']?\s*[:=])|Basic(?=\s))'
+            r'\s*[^\n]*'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
             r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
-            r'["\']?\s*[:=])[^\n]*',
+            r'["\']?\s*[:=])\s*[^\n]*',
             re.IGNORECASE,
         ),
         r'\1 [redacted]',
