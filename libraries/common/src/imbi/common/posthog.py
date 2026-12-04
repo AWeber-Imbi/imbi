@@ -43,6 +43,21 @@ _REDACTED_PROPERTIES = ('$mcp_intent', '$mcp_error_message')
 #: A path segment that holds an email, such as ``/users/{email}``.
 _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 
+#: A credential key, such as ``api_key`` or ``"password"``.
+_CREDENTIAL_KEY = r'[\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
+
+#: A backslash escape in a quoted value. An escaped quote that is
+#: followed by a credential key is not an escape: the backslash is
+#: literal, and the quote closes the value, so the next credential is
+#: redacted separately.
+_ESCAPE = r'\\(?!["\']\W*(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=])[\s\S]'
+
+#: A quoted value with escapes, then the same value without escapes.
+_QUOTED = (
+    r'"(?:' + _ESCAPE + r'|[^"\\])*"|\'(?:' + _ESCAPE + r'|[^\'\\])*\''
+    r'|"[^"]*"|\'[^\']*\''
+)
+
 #: Text the SDK does not redact in ``_REDACTED_PROPERTIES``: short
 #: credentials and bare phone numbers or IDs. A credential key can be
 #: quoted, as in JSON, and a quoted value is redacted completely.
@@ -50,14 +65,14 @@ _TEXT_REDACTIONS = (
     (
         re.compile(
             r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?(?:basic|token))'
-            r'|Basic)\s+(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s"\']+)'
+            r'|Basic)\s+(?:' + _QUOTED + r'|[^\s"\']+)'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
-            r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
-            r'["\']?)(\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\S+)',
+            r'\b(' + _CREDENTIAL_KEY + r'["\']?)(\s*[:=]\s*)'
+            r'(?:' + _QUOTED + r'|\S+)',
             re.IGNORECASE,
         ),
         r'\1\2[redacted]',

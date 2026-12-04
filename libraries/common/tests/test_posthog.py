@@ -182,6 +182,19 @@ class PostHogTestCase(unittest.TestCase):
                 '{"password":[redacted], "reason": "gone"}'
             ),
             'Use bearer "to\\"k" now': 'Use bearer [redacted] now',
+            'Use password="part\\\nsecret" now': (
+                'Use password=[redacted] now'
+            ),
+            'Use bearer "part\\\nsecret" now': 'Use bearer [redacted] now',
+            'Use password="C:\\" token="xyz" now': (
+                'Use password=[redacted] token=[redacted] now'
+            ),
+            '{"password": "C:\\", "api_key": "xyz"}': (
+                '{"password": [redacted], "api_key": [redacted]}'
+            ),
+            'Use bearer "C:\\" password="xyz" now': (
+                'Use bearer [redacted] password=[redacted] now'
+            ),
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),
