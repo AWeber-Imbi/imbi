@@ -336,16 +336,16 @@ class TokenRefreshEndpointTestCase(support.SharedAppTestCase):
             self.test_user.email, auth_settings=self.auth_settings
         )
 
-        # Token metadata lookup is folded into the atomic revoke, so
-        # only the user match remains.
         self.mock_db.match.return_value = [self.test_user]
-        # execute() is called twice: first for the atomic revoke
-        # (revoked_count=1 means the row was unrevoked and is now
-        # revoked), then for the MATCH/CREATE inside issue_token_pair
-        # that persists token metadata and returns principal_count.
+        # execute(): the read of the parent's family_id, the
+        # MATCH/CREATE inside issue_token_pair that returns
+        # principal_count, its membership check, then the atomic
+        # revoke of the parent (a row: it was not revoked before).
         self.mock_db.execute.side_effect = [
-            [{'revoked_count': 1}],
+            [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [],
+            [{'jti': 'parent'}],
         ]
 
         with mock.patch(

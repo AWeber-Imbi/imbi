@@ -1151,17 +1151,16 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
             auth_settings=auth_settings,
         )
 
-        # Token metadata lookup is folded into the atomic revoke, so
-        # only the user match remains.
         self.mock_db.match.return_value = [test_user]
-        # execute() is called twice: first for the atomic revoke
-        # (returns the parent's family_id so the rotated pair can
-        # inherit it), then for the MATCH/CREATE inside
-        # issue_token_pair that persists token metadata and returns
-        # principal_count.
+        # execute(): the read of the parent's family_id (so the rotated
+        # pair can inherit it), the MATCH/CREATE inside issue_token_pair
+        # that returns principal_count, its membership check, then the
+        # atomic revoke of the parent.
         self.mock_db.execute.side_effect = [
             [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [],
+            [{'jti': 'parent'}],
         ]
 
         with mock.patch(
@@ -1214,6 +1213,7 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [
             [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [{'jti': 'parent'}],
         ]
 
         with mock.patch(
@@ -1263,6 +1263,8 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
                     [{'family_id': 'fam-test'}],
                     orgs,
                     [{'principal_count': 1}],
+                    [],
+                    [{'jti': 'parent'}],
                 ]
                 with mock.patch(
                     'imbi.api.settings.get_auth_settings',
@@ -1302,6 +1304,8 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [
             [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [],
+            [{'jti': 'parent'}],
         ]
         with mock.patch(
             'imbi.api.settings.get_auth_settings',

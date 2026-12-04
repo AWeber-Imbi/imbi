@@ -1443,6 +1443,37 @@ async def _handle_refresh_reuse(
     )
 
 
+_LIVE_REFRESH_FAMILY: typing.LiteralString = (
+    'MATCH (n:TokenMetadata {{jti: {jti}}}) '
+    "WHERE n.revoked = false AND n.token_type = 'refresh' "
+    'RETURN n.family_id AS family_id'
+)
+_REVOKE_REFRESH: typing.LiteralString = (
+    'MATCH (n:TokenMetadata {{jti: {jti}}}) '
+    "WHERE n.revoked = false AND n.token_type = 'refresh' "
+    'SET n.revoked = true, n.revoked_at = {revoked_at} '
+    'RETURN n.jti AS jti'
+)
+
+
+async def _reject_refresh(
+    db: graph.Graph, jti: str, revoked_at_iso: str
+) -> typing.NoReturn:
+    """Refuse a refresh token that is unknown, revoked, or not a refresh
+    token.
+
+    If it exists and was already revoked, that is refresh-token reuse,
+    the canonical signal of a leaked/stolen refresh: revoke every
+    un-revoked token in the same family, so an attacker who already
+    rotated tokens is logged out alongside the victim.
+    """
+    await _handle_refresh_reuse(db, jti=jti, revoked_at_iso=revoked_at_iso)
+    raise fastapi.HTTPException(
+        status_code=401,
+        detail='Refresh token has been revoked',
+    )
+
+
 async def _rotate_refresh_token(
     db: graph.Graph,
     token_str: str,
@@ -1479,42 +1510,16 @@ async def _rotate_refresh_token(
             status_code=401, detail='Invalid token type'
         )
 
-    # Atomically revoke the refresh token AND capture its family_id
-    # for the rotated pair. Matching on ``revoked = false`` in the
-    # same statement as the SET closes the TOCTOU gap between the
-    # check and the write: when two refreshes race on the same token
-    # only the first matches; the second gets an empty result and
-    # falls through to the reuse-detect branch below.
+    # Read the family_id of the presented token for the rotated pair.
+    # The revoke of the presented token comes after the new pair
+    # exists (see below), so this read is not the guard.
     revoked_at_iso = datetime.datetime.now(datetime.UTC).isoformat()
-    revoke_query: typing.LiteralString = (
-        'MATCH (n:TokenMetadata {{jti: {jti}}}) '
-        "WHERE n.revoked = false AND n.token_type = 'refresh' "
-        'SET n.revoked = true, n.revoked_at = {revoked_at} '
-        'RETURN n.family_id AS family_id'
+    family_records = await db.execute(
+        _LIVE_REFRESH_FAMILY, {'jti': payload['jti']}, columns=['family_id']
     )
-    revoke_records = await db.execute(
-        revoke_query,
-        {
-            'jti': payload['jti'],
-            'revoked_at': revoked_at_iso,
-        },
-        columns=['family_id'],
-    )
-    if not revoke_records:
-        # Either the token doesn't exist, was already revoked, or has
-        # the wrong token_type. If it exists and was already revoked,
-        # that's refresh-token reuse — the canonical signal of a
-        # leaked/stolen refresh. Kill every un-revoked token in the
-        # same family so an attacker who already rotated tokens is
-        # logged out alongside the victim.
-        await _handle_refresh_reuse(
-            db, jti=payload['jti'], revoked_at_iso=revoked_at_iso
-        )
-        raise fastapi.HTTPException(
-            status_code=401,
-            detail='Refresh token has been revoked',
-        )
-    family_id_raw = graph.parse_agtype(revoke_records[0].get('family_id'))
+    if not family_records:
+        await _reject_refresh(db, payload['jti'], revoked_at_iso)
+    family_id_raw = graph.parse_agtype(family_records[0].get('family_id'))
     parent_family_id = (
         family_id_raw if isinstance(family_id_raw, str) else None
     )
@@ -1576,7 +1581,7 @@ async def _rotate_refresh_token(
     # Mint rotated access+refresh pair, inheriting the parent's
     # family_id so a future reuse of any token in this chain can be
     # detected and the whole chain revoked.
-    access_token, new_refresh_token, _ = await tokens.issue_token_pair(
+    access_token, new_refresh_token, meta = await tokens.issue_token_pair(
         db,
         principal_type=principal_type,
         principal_id=principal_id,
@@ -1584,6 +1589,29 @@ async def _rotate_refresh_token(
         extra_claims=extra_claims,
         family_id=parent_family_id,
     )
+
+    # Revoke the presented token only now, after its successor exists.
+    # A logout of all sessions, or a reuse cascade, that runs during
+    # the rotation then finds the successor and revokes it too: either
+    # it revokes the presented token first, so this statement matches
+    # nothing, or it comes after and sees the new pair (SEC-5).
+    # Matching on ``revoked = false`` in the same statement as the SET
+    # also makes sure that of 2 refreshes with the same token, only 1
+    # matches.
+    if not await db.execute(
+        _REVOKE_REFRESH,
+        {'jti': payload['jti'], 'revoked_at': revoked_at_iso},
+        columns=['jti'],
+    ):
+        await db.execute(
+            'MATCH (t:TokenMetadata) WHERE t.jti IN {jtis} '
+            'SET t.revoked = true, t.revoked_at = {revoked_at}',
+            {
+                'jtis': [meta['access_jti'], meta['refresh_jti']],
+                'revoked_at': revoked_at_iso,
+            },
+        )
+        await _reject_refresh(db, payload['jti'], revoked_at_iso)
 
     LOGGER.info(
         'Token refreshed for %s (rotated refresh token)',

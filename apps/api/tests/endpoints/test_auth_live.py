@@ -5,6 +5,7 @@ after the read (SEC-2). A TOTP code works for one login only (SEC-6).
 """
 
 import asyncio
+import contextlib
 import datetime
 import inspect
 import threading
@@ -17,7 +18,7 @@ import fastapi
 import pyotp
 
 from imbi.api import models, settings
-from imbi.api.auth import local_auth
+from imbi.api.auth import local_auth, tokens
 from imbi.api.auth import password as password_auth
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import auth as auth_endpoints
@@ -284,3 +285,71 @@ class TotpReplayTestCase(_LiveUserTestCase):
             await self._login(gate, rehash=False, mfa_code=code)
         self.assertEqual(ctx.exception.status_code, 401)
         self.assertEqual(ctx.exception.detail, 'Invalid MFA code')
+
+
+class RefreshRotationTestCase(_LiveUserTestCase):
+    """A logout of all sessions during a rotation leaves no live token
+    (SEC-5)."""
+
+    async def _live_tokens(self) -> int:
+        rows = await self.graph.execute(
+            'MATCH (u:User {{email: {email}}})<-[:ISSUED_TO]-(t) '
+            'WHERE t.revoked = false RETURN count(t) AS n',
+            {'email': self.email},
+            ['n'],
+        )
+        return int(graph.parse_agtype(rows[0]['n']))
+
+    async def _rotate_with_logout(self, *, before_mint: bool) -> None:
+        auth = settings.get_auth_settings()
+        _, refresh, _ = await tokens.issue_token_pair(
+            self.graph,
+            principal_type='user',
+            principal_id=self.email,
+            auth_settings=auth,
+        )
+        user = models.User(
+            email=self.email,
+            display_name='Stale',
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+
+        async def logout_all() -> None:
+            await inspect.unwrap(auth_endpoints.logout)(
+                request=mock.MagicMock(spec=fastapi.Request),
+                response=fastapi.Response(),
+                db=self.graph,
+                auth=permissions.AuthContext(
+                    user=user, session_id='none', auth_method='jwt'
+                ),
+                revoke_all_sessions=True,
+            )
+
+        issue = tokens.issue_token_pair
+
+        async def issue_around_logout(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> tuple[str, str, dict[str, typing.Any]]:
+            if before_mint:
+                await logout_all()
+            result = await issue(*args, **kwargs)
+            if not before_mint:
+                await logout_all()
+            return result
+
+        with (
+            mock.patch.object(
+                tokens, 'issue_token_pair', new=issue_around_logout
+            ),
+            contextlib.suppress(fastapi.HTTPException),
+        ):
+            await auth_endpoints._rotate_refresh_token(
+                self.graph, refresh, auth
+            )
+        self.assertEqual(await self._live_tokens(), 0)
+
+    async def test_logout_before_successor_is_created(self) -> None:
+        await self._rotate_with_logout(before_mint=True)
+
+    async def test_logout_after_successor_is_created(self) -> None:
+        await self._rotate_with_logout(before_mint=False)
