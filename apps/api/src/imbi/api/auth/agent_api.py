@@ -88,7 +88,10 @@ _READS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 #: Appended to the 404 for an unknown project_id in a path, since a
 #: caller that passes a slug gets no other clue.
-PROJECT_ID_HINT = 'project_id is the id of a project, not its slug.'
+PROJECT_ID_HINT = (
+    'project_id is the id of a project, not its slug. To find the id, '
+    'list projects with filter=slug:eq:<slug>&include_archived=true.'
+)
 
 #: The allowed routes with no organization in the path, and why each
 #: gives no data of another organization.

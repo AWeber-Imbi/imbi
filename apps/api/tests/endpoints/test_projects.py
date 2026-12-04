@@ -2454,6 +2454,36 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             '(p.framework <> {f0_0} AND p.framework <> {f0_1})', query
         )
 
+    def test_filter_core_fields(self) -> None:
+        """``slug`` and ``name`` are filterable without a blueprint."""
+        response = self._list_with_filter(
+            'filter=slug:eq:my-api&filter=name:in:My API,Other'
+        )
+        self.assertEqual(response.status_code, 200)
+        query = self.mock_db.execute.call_args.args[0]
+        params = self.mock_db.execute.call_args.args[1]
+        self.assertIn('p.slug = {f0_0}', query)
+        self.assertIn('(p.name = {f1_0} OR p.name = {f1_1})', query)
+        self.assertEqual(params['f0_0'], 'my-api')
+        self.assertEqual(params['f1_1'], 'Other')
+
+    def test_filter_blueprint_type_kept_for_core_field(self) -> None:
+        """A blueprint type for ``name`` is not replaced by the core one."""
+        blueprint = self._framework_blueprint()
+        blueprint.json_schema.properties['name'] = (
+            models.Schema.model_validate({'type': 'boolean'})
+        )
+        self.mock_db.match.return_value = [blueprint]
+        self.mock_db.execute.return_value = []
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.get(
+                '/organizations/engineering/projects/?filter=name:eq:maybe',
+            )
+        self.assertEqual(response.status_code, 400)
+
     def test_filter_unknown_field_rejected(self) -> None:
         response = self._list_with_filter('filter=bogus:eq:x')
         self.assertEqual(response.status_code, 400)
