@@ -114,6 +114,17 @@ async def _every(
             await asyncio.wait_for(stop.wait(), seconds)
 
 
+async def sweep(
+    db: graph.Graph, store: SwarmStore, tasks: TicketStore
+) -> None:
+    """Reconcile each run of :meth:`SwarmStore.dispatching_runs`. The
+    caller holds the sweep lock."""
+    for run in await store.dispatching_runs():
+        await service.reconcile(
+            db, store, tasks, run['id'], run['organization_id']
+        )
+
+
 async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
     """Sync each source with no sync attempt in the last
     :data:`SOURCE_SYNC_SECONDS`, in every organization."""
@@ -183,12 +194,8 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
 
         async def reconcile(db: graph.Graph) -> None:
             async with store.sweep_lock() as locked:
-                if not locked:
-                    return
-                for run in await store.dispatching_runs():
-                    await service.reconcile(
-                        db, store, tasks, run['id'], run['organization_id']
-                    )
+                if locked:
+                    await sweep(db, store, tasks)
 
         async def purge(_db: graph.Graph) -> None:
             if (client := _storage()) is not None:

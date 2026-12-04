@@ -6,7 +6,8 @@ the concurrency of the run and of the organization hold, a pause stops
 new claims, and ``exit_on_error`` can cancel what is not claimed. Each
 ticket that closes ends its project run (:func:`ticket_closed`, a change
 hook of the ticket store). :func:`reconcile` repeats what a lost hook
-did not do; the store lifespan calls it for each open run.
+did not do; the store lifespan calls it for each open run, and for each
+run that has an active project run with a closed ticket.
 """
 
 import decimal
@@ -308,9 +309,11 @@ async def reconcile(
 ) -> None:
     """Bring a run up to date: end the project runs whose tickets
     closed, pause it at its cost limit, start project runs in the free
-    places, and end it when all project runs ended."""
+    places, and end it when all project runs ended. A run that ended
+    gets only the first step: a lost hook can leave its project runs
+    open."""
     run = await store.run(organization_id, run_id)
-    if run is None or run['state'] in swarm_store.RUN_END_STATES:
+    if run is None:
         return
     for project_run in await store.project_runs(organization_id, run_id):
         if (
@@ -321,6 +324,8 @@ async def reconcile(
             if ticket is not None:
                 await ticket_closed(db, store, tasks, ticket)
                 return  # ticket_closed reconciles again
+    if run['state'] in swarm_store.RUN_END_STATES:
+        return
     limit = run['cost_limit']
     if (
         limit is not None

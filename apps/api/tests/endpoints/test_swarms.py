@@ -2214,6 +2214,27 @@ class RaceTests(SwarmTestCase):
         ]
         self.assertIsNone(after['external_write_at'])
 
+    async def dispatched(self) -> tuple[Row, Row]:
+        """A run whose 1 place has a project run with a ticket; return
+        the run and that project run."""
+        run = await self.started(concurrency=1)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        await service.dispatch(self.graph, self.swarms, self.store, run)
+        (project_run,) = [
+            p
+            for p in await self.swarms.project_runs(self.org, run['id'])
+            if p['ticket_id']
+        ]
+        return run, project_run
+
+    async def close_with_no_hook(self, ticket_id: uuid.UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed',"
+                " outcome = 'cancelled_by_human' WHERE id = %s",
+                (ticket_id,),
+            )
+
     async def test_selection_rows_after_a_cancel_are_refused(self) -> None:
         # SWM-1: the planner read the run before the cancel committed.
         run = await self.started()
@@ -2226,6 +2247,20 @@ class RaceTests(SwarmTestCase):
         self.assertEqual(
             await self.swarms.project_runs(self.org, run['id']), []
         )
+
+    async def test_a_lost_hook_of_a_cancelled_run_is_swept(self) -> None:
+        # SWM-2: the ticket closes after the cancel, and its hook is lost.
+        run, project_run = await self.dispatched()
+        await self.swarms.set_run_state(
+            run['id'], 'cancelled', None, ('running',)
+        )
+        await self.close_with_no_hook(project_run['ticket_id'])
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        ended = await self.swarms.project_run(
+            self.org, run['id'], project_run['id']
+        )
+        assert ended is not None
+        self.assertEqual(ended['state'], 'cancelled')
 
 
 class MinorRuleTests(SwarmTestCase):

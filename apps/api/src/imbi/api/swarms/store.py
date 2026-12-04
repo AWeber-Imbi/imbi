@@ -447,9 +447,15 @@ class SwarmStore:
 
     async def dispatching_runs(self) -> list[Row]:
         """Return the runs that start project runs, in every
-        organization. A paused run waits for a person."""
+        organization, and the runs in other states that have an active
+        project run whose ticket closed (its change hook was lost). A
+        paused run waits for a person."""
         return await self._all(
-            'SELECT * FROM swarms.runs WHERE state = ANY(%s)',
+            'SELECT * FROM swarms.runs AS r WHERE r.state = ANY(%s)'
+            ' OR EXISTS (SELECT 1 FROM swarms.project_runs AS p'
+            ' JOIN tickets.tickets AS t ON t.id = p.ticket_id'
+            " WHERE p.run_id = r.id AND p.state = 'active'"
+            " AND t.status = 'closed')",
             (list(DISPATCHING),),
         )
 
