@@ -1678,6 +1678,20 @@ class FencingTests(RunnerTestCase):
         self.assertEqual(chain['state'], 'fencing')
         self.assertEqual(chain['runner_state'], 'fenced')
 
+    async def test_stale_fencer_failure_keeps_a_recorded_success(
+        self,
+    ) -> None:
+        # HAR-3: two API replicas run the fencers of one chain. The
+        # failure of one comes after the success of the other.
+        await self.expire(self.runner)
+        await self.harness.expire_leases()
+        chain = await self.chain()
+        await self.harness.set_fence_result(chain, None)
+        await self.harness.set_fence_result(chain, 'fencers failed: x')
+        chain = await self.chain()
+        self.assertEqual(chain['state'], 'fencing')
+        self.assertIsNotNone(chain['fencers_ok_at'])
+
     async def test_finish_after_all_tasks_close_is_done(self) -> None:
         response = await self.as_agent(
             self.token, 'POST', 'T-1/outcome', {'outcome': 'done_acted'}

@@ -1145,19 +1145,22 @@ class HarnessStore:
         """Record the fencer result of a chain attempt.
 
         With no ``error`` the chain waits for the grace period; with
-        one it is ``stuck``.
+        one it is ``stuck``. An error does not replace a success that
+        another API replica recorded (HAR-3).
         """
         return await self._fetch_one(
             'UPDATE harness.chains SET state = %s, fence_error = %s,'
             ' fencers_ok_at = CASE WHEN %s THEN NOW() END,'
             ' updated_at = NOW() WHERE root_ticket_id = %s AND attempt = %s'
-            " AND state IN ('fencing', 'stuck') RETURNING *",
+            " AND state IN ('fencing', 'stuck')"
+            ' AND (%s OR fencers_ok_at IS NULL) RETURNING *',
             (
                 'stuck' if error else 'fencing',
                 error,
                 error is None,
                 chain['root_ticket_id'],
                 chain['attempt'],
+                error is None,
             ),
         )
 
