@@ -13,12 +13,13 @@ import psycopg
 import psycopg_pool
 from psycopg.types import json as pg_json
 
+from apps.api.tests import support
 from apps.api.tests.endpoints.test_workflow_runs import (
     HeldRunStore,
     WorkflowRunTestCase,
     _node,
 )
-from imbi.api import models, workflows
+from imbi.api import models, swarms, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.workflows import manual, sweeper, ticket_trigger
 from imbi.common import settings as imbi_settings
@@ -57,6 +58,8 @@ class EngineRunWorkflowTestCase(WorkflowRunTestCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
+        # The lineage count reads swarms.runs.
+        await swarms.initialize()
         self.target = f'target-{uuid.uuid4().hex[:8]}'
         await self._target()
         parent = f'parent-{uuid.uuid4().hex[:8]}'
@@ -229,18 +232,8 @@ class EngineRunWorkflowTestCase(WorkflowRunTestCase):
         """Write ``count`` closed runs of origin ``kind`` in ``lineage``."""
         target = await self.store.get(self.org, self.target)
         assert target is not None
-        await self._sql(
-            'INSERT INTO workflow_runtime.runs (id, organization_id,'
-            ' workflow_id, version, trigger_node_id, origin_kind, origin_id,'
-            ' origin, activated_by, status) SELECT gen_random_uuid(), %s,'
-            " %s, 1, 'start', %s, gen_random_uuid()::text, %s, %s,"
-            " 'succeeded' FROM generate_series(1, %s)",
-            self.org,
-            target['id'],
-            kind,
-            pg_json.Jsonb({'kind': kind, 'lineage': lineage}),
-            self.email,
-            count,
+        await support.seed_lineage(
+            self.pool, self.org, target['id'], self.email, count, kind, lineage
         )
 
     async def _write_child(self, key: str) -> dict[str, typing.Any]:
@@ -264,27 +257,6 @@ class EngineRunWorkflowTestCase(WorkflowRunTestCase):
             )
         )
         return child
-
-    async def _until_blocked_by(
-        self, holder: psycopg.AsyncConnection[typing.Any], count: int = 1
-    ) -> None:
-        """Return once ``count`` backends wait for an advisory lock of
-        ``holder``."""
-        pid = holder.info.backend_pid
-        async with asyncio.timeout(10):
-            while True:
-                async with self.pool.connection() as conn:
-                    cur = await conn.execute(
-                        'SELECT count(*) FROM pg_locks'
-                        " WHERE locktype = 'advisory' AND NOT granted"
-                        ' AND %s = ANY(pg_blocking_pids(pid))',
-                        (pid,),
-                    )
-                    row = await cur.fetchone()
-                    assert row is not None
-                    if row[0] >= count:
-                        return
-                await asyncio.sleep(0.02)
 
     def _as_user(self) -> None:
         overrides = self.test_app.dependency_overrides
@@ -413,7 +385,7 @@ class StartChildRunTestCase(EngineRunWorkflowTestCase):
         key = f'{self.run_id}:go'
         async with self.runs.key_lock(self.org, key) as holder:
             repeat = asyncio.create_task(self.client.post(self.step_url))
-            await self._until_blocked_by(holder)
+            await support.until_blocked_by(self.pool, holder)
             first = await self._write_child(key)
             await self._sql(
                 "UPDATE workflows.workflows SET status = 'paused'"
@@ -791,7 +763,7 @@ class ChildRunRefusalTestCase(EngineRunWorkflowTestCase):
                 asyncio.create_task(self.client.post(url))
                 for url in (first, self.step_url)
             ]
-            await self._until_blocked_by(holder, 2)
+            await support.until_blocked_by(self.pool, holder, 2)
         responses = await asyncio.gather(*requests)
         self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
 
@@ -853,7 +825,7 @@ class CancelChildRunTestCase(EngineRunWorkflowTestCase):
             cancel = asyncio.create_task(
                 self.client.post(f'{self.step_url}/cancel')
             )
-            await self._until_blocked_by(holder)
+            await support.until_blocked_by(self.pool, holder)
             await self._write_child(key)
         response = await cancel
         self.assertEqual(response.status_code, 204, response.text)

@@ -286,8 +286,9 @@ tickets, described below.
 A run that a ticket change starts can make tickets with an Agent task
 step, and those tickets change too. Imbi stops such a chain after five
 levels of runs. The tickets that come from one first ticket start at
-most 25 runs in total. Imbi checks this limit when each change starts
-its runs, so changes that occur at the same time can start more runs.
+most 25 runs in total, with the child runs and swarm runs that their
+steps start. Imbi checks this limit for one change of the lineage at a
+time, so changes that occur at the same time cannot start more runs.
 
 Activate a workflow with this trigger only after every imbi-api pod runs
 the release that adds it. During a rolling deploy, the workflow sweep of
@@ -1658,11 +1659,11 @@ manual trigger can break every workflow that starts it.
 page shows **Started by workflow** and the slug of this workflow, and
 links to this run. On the page of this run, the step links to the child
 run. Runs that start each other form a lineage, which also counts the
-runs that ticket triggers start. The step fails with
-`lineage_limit_reached` when the child run would be more than 5 runs
-deep, or when the lineage already has 25 runs. Runs of one lineage that
-start at the same time can each pass the check, so a lineage can have a
-few more than 25 runs.
+runs that ticket triggers start and the swarm runs of `run_swarm` steps.
+The step fails with `lineage_limit_reached` when the child run would be
+more than 5 runs deep, or when the lineage already has 25 runs. Runs of
+one lineage that start at the same time are counted one at a time, so a
+lineage never has more than 25 runs.
 
 **Cancellation.** When the step waits on a child run and ends before the
 child run closes, Imbi cancels the child run. This happens when this run
@@ -1741,7 +1742,7 @@ permissions of that person. Activation refuses (`422`) a step
 whose swarm does not exist or has no active version.
 
 **Depth and lineage.** The swarm run counts as one run of the lineage
-depth of this run. The tickets of the swarm run carry the depth and the
+depth of this run, and as one of the 25 runs of the lineage. The tickets of the swarm run carry the depth and the
 lineage, so a ticket trigger that a project run starts counts on from
 there. The limits are those of [Run workflow](#run-workflow).
 

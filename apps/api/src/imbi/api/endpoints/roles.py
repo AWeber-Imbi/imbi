@@ -1,6 +1,7 @@
 """Role and permission management endpoints."""
 
 import datetime
+import functools
 import logging
 import typing
 
@@ -91,6 +92,15 @@ def _role_lock(slug: str) -> str:
     ``platform`` state of a role hold it, so that they run one at a
     time per role."""
     return f'role:{slug}'
+
+
+class _LockParent(Exception):
+    """The patch sets the parent role *slug*, which the transaction does
+    not lock: :func:`patch_role` retries with its lock."""
+
+    def __init__(self, slug: str) -> None:
+        super().__init__(slug)
+        self.slug = slug
 
 
 def _build_relationships(
@@ -400,9 +410,16 @@ async def _patch_role(
     slug: str,
     operations: list[json_patch.PatchOperation],
     auth: permissions.AuthContext,
+    locked_parent: str | None,
 ) -> models.Role:
     """Read, check and write the role in the transaction of
-    :func:`patch_role`. Return the written role."""
+    :func:`patch_role`. Return the written role.
+
+    Raises:
+        _LockParent: The patch sets a parent role other than
+            *locked_parent*.
+
+    """
     existing = await _read_role(execute, slug)
     if existing is None:
         raise fastapi.HTTPException(
@@ -439,6 +456,11 @@ async def _patch_role(
             status_code=422,
             detail=f'Role {slug!r} is a platform role; its slug is fixed',
         )
+    if role.parent_role is not None and role.parent_role.slug not in {
+        slug,
+        locked_parent,
+    }:
+        raise _LockParent(role.parent_role.slug)
     if role.platform != existing.platform:
         await permissions.require_platform_operator(auth)
     if existing.platform and not role.platform:
@@ -513,11 +535,27 @@ async def patch_role(
 
     """
     # The lock is on the slug in the URL, also for a rename: the
-    # concurrent requests address the role by that slug.
-    role = await db.locked(
-        _role_lock(slug),
-        lambda execute: _patch_role(execute, slug, operations, auth),
-    )
+    # concurrent requests address the role by that slug. A patch that
+    # sets a parent role also locks the parent, so that it cannot become
+    # a platform role during the check; the parent is known only after
+    # the patch is applied, so the first try finds it.
+    parent: str | None = None
+    while True:
+        try:
+            role = await db.locked(
+                [_role_lock(s) for s in (slug, parent) if s is not None],
+                functools.partial(
+                    _patch_role,
+                    slug=slug,
+                    operations=operations,
+                    auth=auth,
+                    locked_parent=parent,
+                ),
+            )
+        except _LockParent as e:
+            parent = e.slug
+        else:
+            break
     await db.embed_node(role)
 
     count_query: typing.LiteralString = (
@@ -571,30 +609,27 @@ async def delete_role(
         404: If no role with the given slug exists.
 
     """
-    # Check if role exists and is not a system role
-    results = await db.match(models.Role, {'slug': slug})
-    role = results[0] if results else None
-    if role is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Role with slug {slug!r} not found',
-        )
 
-    if role.is_system:
-        raise fastapi.HTTPException(
-            status_code=400,
-            detail='Cannot delete system role',
+    async def work(execute: graph.CypherExecute) -> None:
+        role = await _read_role(execute, slug)
+        if role is None:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Role with slug {slug!r} not found',
+            )
+        if role.is_system:
+            raise fastapi.HTTPException(
+                status_code=400,
+                detail='Cannot delete system role',
+            )
+        query: typing.LiteralString = (
+            'MATCH (n:Role {{slug: {slug}}}) DETACH DELETE n RETURN n'
         )
+        await execute(query, {'slug': slug})
 
-    query: typing.LiteralString = (
-        'MATCH (n:Role {{slug: {slug}}}) DETACH DELETE n RETURN n'
-    )
-    records = await db.execute(query, {'slug': slug})
-    if not records:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Role with slug {slug!r} not found',
-        )
+    # A PATCH, grant or create that checked the role cannot write
+    # between this check and the delete, nor this delete between theirs.
+    await db.locked(_role_lock(slug), work)
 
 
 @roles_router.post(

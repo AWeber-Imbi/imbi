@@ -1223,6 +1223,7 @@ async def start_run(
     started_by: str,
     run_id: uuid.UUID | None = None,
     origin: Row | None = None,
+    before_insert: swarm_store.BeforeInsert | None = None,
 ) -> Row:
     """Start a run of ``version`` in ``selecting``, with its planner
     ticket, after the caller checked who can start it.
@@ -1230,6 +1231,8 @@ async def start_run(
     The project runs act for the activator of an active version, else
     for ``started_by``. ``origin`` records the workflow step that
     started the run; its tickets copy its depth and lineage.
+    ``before_insert`` runs in the transaction of the insert
+    (:meth:`swarms.SwarmStore.create_run`).
 
     Raises:
         403: ``internal_accountable``: ``started_by``, or the activator
@@ -1303,7 +1306,8 @@ async def start_run(
                 'definition': version['definition'],
                 'files': {f['path']: f['content'] for f in version['files']},
             },
-        }
+        },
+        before_insert,
     )
     try:
         planner = await service.make_ticket(
