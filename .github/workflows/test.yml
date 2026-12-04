@@ -110,10 +110,11 @@ jobs:
       - run: "scripts/bump-version.sh --check"
   projections:
     # Summarizes how the change alters the workspace package graph, the
-    # ClickHouse schema and the API permission map (.github/projections/),
-    # and uploads the documents as the `projections` artifact. The
-    # extractors only parse files (tomllib, ast), so this job installs no
-    # dependencies and does not wait on `moon ci`. trust runs the
+    # ClickHouse schema, the API permission map and the MCP tool names
+    # (.github/projections/), and uploads the documents as the
+    # `projections` artifact. mcp-tools builds the app to name the tools
+    # as imbi-mcp does, so this job installs the workspace's dependencies;
+    # the other extractors only parse files. trust runs the
     # extractors from the PR head: the job has read-only permissions and
     # no secrets, as `ci`, which already runs PR code. actions: read lets
     # the action download the merge base's artifact instead of extracting
@@ -132,10 +133,13 @@ jobs:
       - uses: "astral-sh/setup-uv@v9.0.0"
         with:
           version: "0.13.5"
-          # Nothing here installs packages, so a cache has nothing to save.
-          enable-cache: false
+          enable-cache: true
       # api-permissions parses 3.14 syntax; ubuntu-latest has 3.12.
       - run: "uv python install 3.14"
+      - run: "uv sync --frozen --no-dev"
+        env:
+          # apache-iggy builds from its sdist on a cold cache; see ci.
+          RUSTFLAGS: "--cap-lints=warn"
       - uses: "githubnext/projections@13b2a085abb4a81e3e1c756c7b50073f1950cb26" # v0.3.1; bump with version and the ref below
         with:
           trust: true
