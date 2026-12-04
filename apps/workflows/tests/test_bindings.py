@@ -281,12 +281,14 @@ class ScheduleTestCase(ReconcilerTestCase):
             names = [c.name for c in cur.description or []]
             row = dict(zip(names, await cur.fetchone() or (), strict=True))
         await self.definitions.pause(self.org, self.slug)
-        await self.reconciler._record(row, 'task', None)  # pyright: ignore[reportPrivateUsage]
+        async with self.pool.connection() as conn:
+            await self.reconciler._record(conn, row, 'task', None)  # pyright: ignore[reportPrivateUsage]
         self.assertEqual((await self._bindings())[0]['sync_state'], 'pending')
 
     async def test_stale_pass_does_not_make_a_removed_task(self) -> None:
-        # WFL-5: a second replica removes the binding while the first
-        # replica's pass still holds the binding as it read it.
+        # WFL-5: imbi-api removes the binding, and a second replica
+        # syncs it, while the first replica's pass holds the binding as
+        # it read it.
         await self._activate(self.trigger)
         await self.reconciler.reconcile()
         [binding] = await self._bindings()
@@ -309,13 +311,16 @@ class ScheduleTestCase(ReconcilerTestCase):
         first._schedule = held  # type: ignore[method-assign]
         stale = asyncio.create_task(first.reconcile())
         await entered.wait()
-        await self.definitions.delete(self.org, self.slug)
+        delete = asyncio.create_task(
+            self.definitions.delete(self.org, self.slug)
+        )
         second = asyncio.create_task(self.reconciler.reconcile())
         await asyncio.wait([second], timeout=1)
         self.assertFalse(second.done())
         go.set()
-        await stale
-        await second
+        await asyncio.gather(stale, delete, second)
+        # The pass that the delete notifies.
+        await self.reconciler.reconcile()
         self.assertNotIn(slug, self.scheduler.tasks)
         self.assertEqual(await self._bindings(), [])
 

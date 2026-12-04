@@ -33,11 +33,9 @@ import logging
 import typing
 
 import httpx
-import psycopg
 from psycopg import rows
 
 from imbi.common import graph
-from imbi.common import settings as common_settings
 from imbi.common.auth import permissions
 from imbi.common.graph import cypher
 from imbi.common.workflows.registry import (
@@ -119,7 +117,6 @@ class Reconciler:
         #: production, syncs every binding. Tests that share one
         #: database with other engines set it, as for ``store.Store``.
         self.organization_id = organization_id
-        self._session_url = common_settings.Postgres().session_url
         self.retry_delays = RETRY_DELAYS
         self._wake = asyncio.Event()
         #: Passes in a row that left a binding failed.
@@ -172,21 +169,13 @@ class Reconciler:
     async def reconcile(self) -> bool:
         """Sync every binding once. Return whether any failed.
 
-        One pass runs at a time across the replicas. A pass that read a
-        binding before another pass removed it would make its scheduler
-        task again, and no binding row would name that task. The lock is
-        a session lock, so it uses a direct connection, not the pool.
+        Each binding syncs in a transaction that locks its row, and only
+        when the row did not change since the pass read it. Thus a pass
+        on another replica that read the binding before a change cannot
+        write the scheduler or the gateway from the old row: it would
+        make a task again after the other pass removed the task and the
+        row, and no row would name that task.
         """
-        async with await psycopg.AsyncConnection.connect(
-            self._session_url, autocommit=True
-        ) as lock:
-            await lock.execute(
-                'SELECT pg_advisory_lock(hashtextextended(%s, 0))',
-                (f'workflow-reconciler:{self.organization_id or ""}',),
-            )
-            return await self._sync_all()
-
-    async def _sync_all(self) -> bool:
         async with (
             self.pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
@@ -202,30 +191,46 @@ class Reconciler:
             bindings = await cur.fetchall()
         failed = False
         for binding in bindings:
-            try:
-                if binding['type'] == 'schedule':
-                    target_id = await self._schedule(binding)
-                elif binding['type'] in (
-                    ticket_state_changed.TYPE,
-                    ticket_commented.TYPE,
-                    ticket_fields_changed.TYPE,
-                    deployment_recorded.TYPE,
-                ):
-                    target_id = None
-                else:
-                    target_id = await self._webhook(binding)
-            except Exception as e:  # noqa: BLE001 -- recorded on the binding
-                LOGGER.warning(
-                    'Trigger binding %s failed: %s', binding['id'], e
+            async with self.pool.connection() as conn, conn.transaction():
+                cur = await conn.execute(
+                    'SELECT 1 FROM workflows.trigger_bindings'
+                    ' WHERE id = %s AND updated_at = %s FOR UPDATE',
+                    (binding['id'], binding['updated_at']),
                 )
-                await self._record(binding, None, str(e) or type(e).__name__)
-                failed = True
-            else:
-                await self._record(binding, target_id, None)
+                if await cur.fetchone() is None:
+                    # Changed since the read: imbi-api notified, so the
+                    # next pass syncs it.
+                    continue
+                failed |= not await self._sync(conn, binding)
         return failed
 
+    async def _sync(self, conn: store.Conn, binding: store.Row) -> bool:
+        """Sync one binding and record the outcome. ``False``: failed."""
+        try:
+            if binding['type'] == 'schedule':
+                target_id = await self._schedule(binding)
+            elif binding['type'] in (
+                ticket_state_changed.TYPE,
+                ticket_commented.TYPE,
+                ticket_fields_changed.TYPE,
+                deployment_recorded.TYPE,
+            ):
+                target_id = None
+            else:
+                target_id = await self._webhook(binding)
+        except Exception as e:  # noqa: BLE001 -- recorded on the binding
+            LOGGER.warning('Trigger binding %s failed: %s', binding['id'], e)
+            await self._record(conn, binding, None, str(e) or type(e).__name__)
+            return False
+        await self._record(conn, binding, target_id, None)
+        return True
+
     async def _record(
-        self, binding: store.Row, target_id: str | None, error: str | None
+        self,
+        conn: store.Conn,
+        binding: store.Row,
+        target_id: str | None,
+        error: str | None,
     ) -> None:
         """Write the outcome, unless imbi-api changed the binding since.
 
@@ -233,26 +238,25 @@ class Reconciler:
         and imbi-api notified, so the next pass syncs it.
         """
         where = (binding['id'], binding['updated_at'])
-        async with self.pool.connection() as conn:
-            if error is not None:
-                await conn.execute(
-                    'UPDATE workflows.trigger_bindings SET sync_state ='
-                    " 'failed', error = %s WHERE id = %s AND updated_at = %s",
-                    (error[:1000], *where),
-                )
-            elif binding['removed']:
-                await conn.execute(
-                    'DELETE FROM workflows.trigger_bindings'
-                    ' WHERE id = %s AND updated_at = %s',
-                    where,
-                )
-            else:
-                await conn.execute(
-                    'UPDATE workflows.trigger_bindings SET sync_state ='
-                    " 'synced', error = NULL, target_id = %s,"
-                    ' synced_at = NOW() WHERE id = %s AND updated_at = %s',
-                    (target_id, *where),
-                )
+        if error is not None:
+            await conn.execute(
+                'UPDATE workflows.trigger_bindings SET sync_state ='
+                " 'failed', error = %s WHERE id = %s AND updated_at = %s",
+                (error[:1000], *where),
+            )
+        elif binding['removed']:
+            await conn.execute(
+                'DELETE FROM workflows.trigger_bindings'
+                ' WHERE id = %s AND updated_at = %s',
+                where,
+            )
+        else:
+            await conn.execute(
+                'UPDATE workflows.trigger_bindings SET sync_state ='
+                " 'synced', error = NULL, target_id = %s,"
+                ' synced_at = NOW() WHERE id = %s AND updated_at = %s',
+                (target_id, *where),
+            )
 
     # --- Scheduler -----------------------------------------------------
 
