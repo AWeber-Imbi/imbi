@@ -823,6 +823,9 @@ ticket until the prerequisite closes with `done_acted` or
   The tab shows "Held: waiting on" and the prerequisites that hold it.
 - A ticket that has started (not `queued` or `held`) refuses a gating
   prerequisite with `409` and `ticket_started`.
+- A gate that makes a cycle of gates (the prerequisite waits, through
+  gates, on the dependent) is refused with `409` and `gate_cycle`. No
+  ticket in such a cycle could start. A plain link can make a cycle.
 - When the last gating prerequisite closes with a `done_*` outcome, the
   dependent becomes `queued` (`paused` if a person paused it while it was
   held, `blocked` if it has an open request), in the same transaction as

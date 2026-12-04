@@ -639,6 +639,61 @@ class GatingTests(RelationTestCase):
         self.assertEqual(response.status_code, 204, response.text)
         self.assertEqual(await self.status('T-3'), 'queued')
 
+    async def test_gate_cycle_is_refused(self) -> None:
+        # TIK-3: a gate cycle holds each ticket in it for ever.
+        await self.gate('T-1', 'T-2')
+        await self.gate('T-2', 'T-3')
+        for dependent, prerequisite in (('T-2', 'T-1'), ('T-3', 'T-1')):
+            with self.subTest(dependent=dependent, prerequisite=prerequisite):
+                response = await self.gate(dependent, prerequisite)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(
+                    response.json()['detail']['error'], 'gate_cycle'
+                )
+        self.assertEqual(await self.status('T-3'), 'queued')
+        # A plain link does not gate, so it can make a cycle.
+        response = await self.put('T-3/requires/T-1')
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_two_gates_at_once_cannot_make_a_cycle(self) -> None:
+        # T-1 gates on T-2 and T-3 on T-4. T-2 on T-3 and T-4 on T-1 at
+        # once would make T-1 > T-2 > T-3 > T-4 > T-1. The two adds lock
+        # no row in common: only the advisory lock stops the cycle. Each
+        # add waits after its check, so without the lock both checks
+        # pass before an insert.
+        self.tickets['T-4'] = (await self.create_task()).json()
+        await self.gate('T-1', 'T-2')
+        await self.gate('T-3', 'T-4')
+        check = tickets.store._gate_cycle
+        barrier = asyncio.Barrier(2)
+
+        async def check_then_wait(*args: typing.Any) -> bool:
+            found = await check(*args)
+            try:
+                await asyncio.wait_for(barrier.wait(), 0.5)
+            except (TimeoutError, asyncio.BrokenBarrierError):
+                pass
+            return found
+
+        human = tickets.Actor('human', self.email, 'web')
+        with mock.patch.object(
+            tickets.store, '_gate_cycle', side_effect=check_then_wait
+        ):
+            results = await asyncio.gather(
+                self.store.add_dependency(
+                    self.org, 'T-2', 'T-3', human, gates=True
+                ),
+                self.store.add_dependency(
+                    self.org, 'T-4', 'T-1', human, gates=True
+                ),
+                return_exceptions=True,
+            )
+        self.assertEqual(
+            sorted(type(r).__name__ for r in results),
+            ['GateCycle', 'bool'],
+            results,
+        )
+
     async def test_gate_is_refused_on_a_started_ticket(self) -> None:
         await self.open_session(self.tickets['T-1']['id'])
         response = await self.gate('T-1', 'T-2')

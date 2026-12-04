@@ -573,6 +573,19 @@ _IS_ANCESTOR: typing.LiteralString = (
     _UP + ' SELECT 1 FROM up WHERE id = %s'  # noqa: S608
 )
 
+#: A row when the ticket ``%s`` waits, through gates in the
+#: organization ``%s``, on the ticket ``%s``. The walk reads every gate,
+#: whatever the status of its tickets: a reopen can make a closed
+#: prerequisite hold again.
+_GATE_PATH: typing.LiteralString = (
+    'WITH RECURSIVE reach (id) AS (SELECT %s::uuid'
+    ' UNION SELECT d.prerequisite_ticket_id'
+    ' FROM tickets.ticket_dependencies AS d'
+    ' JOIN reach ON d.dependent_ticket_id = reach.id'
+    ' WHERE d.organization_id = %s AND d.gates)'
+    ' SELECT 1 FROM reach WHERE id = %s'
+)
+
 #: The tree of the ticket ``%s``: the short id and title of its root,
 #: the number of tickets in the tree, and the number that are not
 #: closed. The foreign key keeps a tree in one organization; the
@@ -712,6 +725,11 @@ class ParentNotFound(LookupError):
 
 class SelfDependency(ValueError):
     """A task cannot depend on itself."""
+
+
+class GateCycle(ValueError):
+    """The gate makes a ticket wait on itself, so no ticket in the
+    cycle can start."""
 
 
 class TicketStarted(ValueError):
@@ -2763,11 +2781,18 @@ class TicketStore:
 
     @contextlib.asynccontextmanager
     async def _relate(
-        self, organization_id: str, short_ids: list[str]
+        self,
+        organization_id: str,
+        short_ids: list[str],
+        *,
+        gate_lock: bool = False,
     ) -> abc.AsyncGenerator[_Relate]:
         """Lock tasks for a change to their relations, then publish.
 
-        The tasks lock in the order of ``short_ids``. A dependency change
+        With ``gate_lock``, an advisory lock on the gates of the
+        organization comes first, so that two gate adds cannot each miss
+        the cycle that the other makes (:meth:`add_dependency`). The
+        tasks lock in the order of ``short_ids``. A dependency change
         gives the prerequisite first, as a close that releases dependents
         locks them (:func:`_release_dependents`), so the two cannot
         deadlock. A closed task takes relation events until its log is
@@ -2780,6 +2805,12 @@ class TicketStore:
         """
         async with self._pool.connection() as conn:
             async with conn.transaction():
+                if gate_lock:
+                    await conn.execute(
+                        'SELECT pg_advisory_xact_lock(hashtextextended('
+                        "'imbi.api.tickets.gate:' || %s, 0))",
+                        (organization_id,),
+                    )
                 tasks = await _lock_tasks(conn, organization_id, short_ids)
                 if all(task['log_archived_at'] is not None for task in tasks):
                     raise TaskArchived(', '.join(short_ids))
@@ -2811,15 +2842,18 @@ class TicketStore:
         is not archived. With ``gates``, an open prerequisite holds the
         dependent (ADR 0028): a ``queued`` dependent becomes ``held``.
         A prerequisite that is closed with a ``done_*`` outcome does not
-        hold it. When the dependency exists with another ``gates``
-        value, the value changes and the event is written again, with
-        the new row. Return ``False`` and write no event when the
-        dependency exists with the same value.
+        hold it. A gate that makes a cycle of gates is refused, because
+        no ticket in the cycle could start. When the dependency exists
+        with another ``gates`` value, the value changes and the event is
+        written again, with the new row. Return ``False`` and write no
+        event when the dependency exists with the same value.
 
         Raises:
             SelfDependency: The two short ids are the same.
             TaskNotFound: No such task.
             TaskArchived: Both tasks are archived.
+            GateCycle: ``gates``, and ``prerequisite`` waits on
+                ``dependent`` through gates.
             TicketStarted: ``gates``, the dependent is not ``queued``,
                 ``open``, or ``held``, and the dependency does not gate
                 already.
@@ -2828,7 +2862,7 @@ class TicketStore:
         if dependent == prerequisite:
             raise SelfDependency(dependent)
         async with self._relate(
-            organization_id, [prerequisite, dependent]
+            organization_id, [prerequisite, dependent], gate_lock=gates
         ) as relate:
             by_short_id = {task['short_id']: task for task in relate.tasks}
             task = by_short_id[dependent]
@@ -2846,6 +2880,13 @@ class TicketStore:
                 if await cursor.fetchone() is None:
                     raise TicketStarted(dependent)
                 return False  # The same value: nothing changes.
+            if gates and await _gate_cycle(
+                relate.conn,
+                organization_id,
+                task['id'],
+                by_short_id[prerequisite]['id'],
+            ):
+                raise GateCycle(dependent)
             row = await _fetch_one(
                 relate.conn,
                 'INSERT INTO tickets.ticket_dependencies'
@@ -4988,6 +5029,20 @@ async def _ledger_row(conn: Conn, task_id: uuid.UUID, key: str) -> Row | None:
         ' WHERE ticket_id = %s AND idempotency_key = %s',
         (task_id, key),
     )
+
+
+async def _gate_cycle(
+    conn: Conn,
+    organization_id: str,
+    dependent_id: uuid.UUID,
+    prerequisite_id: uuid.UUID,
+) -> bool:
+    """Whether a gate of ``dependent_id`` on ``prerequisite_id`` makes a
+    cycle: the prerequisite waits on the dependent through gates."""
+    cursor = await conn.execute(
+        _GATE_PATH, (prerequisite_id, organization_id, dependent_id)
+    )
+    return await cursor.fetchone() is not None
 
 
 async def _request_open(conn: Conn, task_id: uuid.UUID) -> bool:
