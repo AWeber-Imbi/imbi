@@ -533,6 +533,22 @@ class SwarmStore:
                 ),
             )
 
+    async def resume_run(self, run_id: uuid.UUID) -> Row | None:
+        """Move a ``paused`` run to ``running`` when its selection is
+        done, else to ``selecting``; return it, or ``None`` when it was
+        not paused. The state comes from the row at the update, so a
+        selection that ended after the caller read the run counts."""
+        async with self._pool.connection() as conn:
+            return await _one(
+                conn,
+                'UPDATE swarms.runs SET state = CASE WHEN'
+                " selection_done_at IS NULL THEN 'selecting' ELSE"
+                " 'running' END, reason = NULL, ended_at = NULL,"
+                " updated_at = NOW() WHERE id = %s AND state = 'paused'"
+                ' RETURNING *',
+                (run_id,),
+            )
+
     async def set_candidates(
         self, run_id: uuid.UUID, project_ids: list[str]
     ) -> None:

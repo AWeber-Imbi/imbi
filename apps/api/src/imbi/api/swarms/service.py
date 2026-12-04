@@ -424,8 +424,7 @@ async def resume(
     """Let a paused run start project runs again. A run whose planner
     closed before the selection ended (it paused the run) gets a new
     planner."""
-    state = 'running' if run['selection_done_at'] else 'selecting'
-    resumed = await store.set_run_state(run['id'], state, None, ('paused',))
+    resumed = await store.resume_run(run['id'])
     if resumed is None:
         return None
     if resumed['selection_done_at'] is None:

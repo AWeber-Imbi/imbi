@@ -2306,6 +2306,24 @@ class RaceTests(SwarmTestCase):
             ('failed', 'planner_not_linked'),
         )
 
+    async def test_resume_reads_the_selection_end(self) -> None:
+        # SWM-5: the planner ends its selection while the run is paused,
+        # after the resume read the run.
+        run = await self.started()
+        paused = await self.swarms.set_run_state(
+            run['id'], 'paused', None, ('selecting',)
+        )
+        assert paused is not None
+        await self.swarms.record_selections(run, [], True)
+        resumed = await service.resume(
+            self.graph, self.swarms, self.store, paused
+        )
+        assert resumed is not None
+        self.assertEqual(resumed['state'], 'running')
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'finished')
+
 
 class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:
