@@ -1039,6 +1039,7 @@ port, and its output has only `task_id`.
 | `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
 | `stage` | The `stage` custom field: the delivery stage of the ticket, or `null` |
 | `session_open` | `true` while an agent session is open on the ticket |
+| `workflow_run_status` | The status of the workflow run in the ticket's `origin.workflow_run_id` (`queued`, `running`, `succeeded`, `failed`, `timed_out`, or `cancelled`). Only tickets an agent step made carry that reference, so a `create_ticket` ticket has `null`. `null` also when the reference is missing, malformed, or matches no run of the organization |
 | `pull_requests` | The pull requests of the ticket. See below |
 
 The output also has the ticket attributes of [Ticket state

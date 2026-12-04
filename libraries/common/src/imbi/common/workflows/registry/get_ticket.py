@@ -65,6 +65,12 @@ class Output(agent.TicketAttributes):
     stage: str | None = None
     #: An agent session is open on the ticket now.
     session_open: bool = False
+    #: The status of the workflow run in ``origin.workflow_run_id``
+    #: (``queued``, ``running``, ``succeeded``, ``failed``, ``timed_out``,
+    #: or ``cancelled``). Only tickets an agent step made carry that
+    #: reference. ``None`` when it is missing, malformed, or matches no
+    #: run of the organization.
+    workflow_run_status: str | None = None
     #: The pull requests linked to the ticket, and the ones whose title
     #: or head branch carries its short id.
     pull_requests: list[PullRequest] = pydantic.Field(
@@ -96,6 +102,7 @@ STEP = step_type.StepType(
         'assignee': 'person@example.com',
         'stage': 'in_review',
         'session_open': False,
+        'workflow_run_status': 'succeeded',
         'pull_requests': [
             {
                 'url': 'https://github.com/example/sample/pull/7',

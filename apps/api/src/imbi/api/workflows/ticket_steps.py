@@ -101,9 +101,10 @@ async def read(
     task = await tasks.get(org_id, ticket.upper())
     if task is None:
         raise not_found(ticket)
-    attributes, session_open, found = await asyncio.gather(
+    attributes, session_open, run_status, found = await asyncio.gather(
         workflow_tickets.attributes(db, task),
         tasks.session_open(task['id']),
+        tasks.workflow_run_status(org_id, task),
         pull_requests(db, tasks, org_id, task),
     )
     return get_step.Output.model_validate(
@@ -120,6 +121,7 @@ async def read(
             'assignee': task['assignee'],
             'stage': stage_of(task),
             'session_open': session_open,
+            'workflow_run_status': run_status,
             'pull_requests': found,
         }
     ).model_dump(mode='json')
