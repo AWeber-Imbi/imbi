@@ -224,9 +224,12 @@ async def set_status(
     Returns ``False`` only when *owner* did not match and the status
     holds the same *tag*: a newer promote of this tag took over.  When
     the status holds another tag, the write is skipped and the result
-    is ``True``, so the caller still does the work for its own tag.  A
-    failed write is logged and returns ``True``: it is not a lost
-    ownership.
+    is ``True``, so the caller still does the work for its own tag.
+
+    Without *owner*, a failed write is logged and returns ``True``.
+    With *owner*, a failed write raises: the ownership is not known, so
+    the watcher must stop before it finishes the release.  The queue
+    then retries the job.
     """
     query: typing.LiteralString = (
         'MATCH (p:Project {{id: {project_id}}})'
@@ -261,11 +264,13 @@ async def set_status(
                 {'project_id': project_id, 'tag': tag},
                 ['id'],
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
                 await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
                 continue
+            if owner:
+                raise
             if conflict:
                 LOGGER.debug(
                     'release-promote status write for %s lost a concurrent '

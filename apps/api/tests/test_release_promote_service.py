@@ -564,6 +564,24 @@ class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('idle', status.status)
 
 
+class SetStatusFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_write_without_owner_is_best_effort(self) -> None:
+        db = mock.AsyncMock()
+        db.execute.side_effect = RuntimeError('boom')
+        self.assertTrue(
+            await service.set_status(db, 'p1', status='building', retry=False)
+        )
+
+    async def test_failed_write_with_owner_raises(self) -> None:
+        """A watcher must not continue when its ownership is not known."""
+        db = mock.AsyncMock()
+        db.execute.side_effect = RuntimeError('boom')
+        with self.assertRaises(RuntimeError):
+            await service.set_status(
+                db, 'p1', status='success', retry=False, owner='a'
+            )
+
+
 class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_job_queued_before_approved_sha_still_runs(self) -> None:
         """A job already in the stream at deploy time has no approved_sha.
