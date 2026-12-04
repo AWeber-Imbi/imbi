@@ -394,6 +394,10 @@ class HandleEventTests(helpers.TestCase):
         mark_patch = mock.patch.object(
             slack_handler.followups, 'mark_active', new=self.mark_active
         )
+        self.clear_active = mock.AsyncMock()
+        clear_patch = mock.patch.object(
+            slack_handler.followups, 'clear_active', new=self.clear_active
+        )
         self._patches = [
             system_prompt_patch,
             manager_patch,
@@ -401,6 +405,7 @@ class HandleEventTests(helpers.TestCase):
             external_patch,
             client_patch,
             mark_patch,
+            clear_patch,
         ]
         for patch in self._patches:
             patch.start()
@@ -452,6 +457,22 @@ class HandleEventTests(helpers.TestCase):
                 event, FakeSlackClient(replies=[]), bot_user_id='BOT'
             )
         self.mark_active.assert_not_awaited()
+
+    async def test_a_failed_turn_clears_the_active_mark(self) -> None:
+        event = {'channel': 'C', 'ts': '1', 'user': 'U1', 'text': '<@BOT> hi'}
+        with (
+            mock.patch.object(
+                slack_handler.identity,
+                'resolve',
+                new=mock.AsyncMock(side_effect=RuntimeError('down')),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await slack_handler.handle_event(
+                event, FakeSlackClient(replies=[]), bot_user_id='BOT'
+            )
+        self.mark_active.assert_awaited_once_with('C', '1')
+        self.clear_active.assert_awaited_once_with('C', '1')
 
     async def _submit_form(self, answerer: str):
         """Submit form F1, which U1 asked for, as ``answerer``."""

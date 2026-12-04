@@ -121,3 +121,25 @@ class IsForBotTests(unittest.IsolatedAsyncioTestCase):
         self.valkey.set.assert_awaited_once_with(
             'imbi:slackbot:active-threads:C1:1', '1', ex=followups.ACTIVE_TTL
         )
+
+    async def test_mark_active_is_off_without_a_model(self) -> None:
+        self.config.followup_model = ''
+        await followups.mark_active('C1', '1')
+        await followups.clear_active('C1', '1')
+        self.valkey.set.assert_not_awaited()
+        self.valkey.delete.assert_not_awaited()
+
+    async def test_clear_active(self) -> None:
+        await followups.clear_active('C1', '1')
+        self.valkey.delete.assert_awaited_once_with(
+            'imbi:slackbot:active-threads:C1:1'
+        )
+
+    async def test_a_valkey_failure_only_logs(self) -> None:
+        self.valkey.set.side_effect = ConnectionError
+        self.valkey.delete.side_effect = ConnectionError
+        self.valkey.exists.side_effect = ConnectionError
+        await followups.mark_active('C1', '1')
+        await followups.clear_active('C1', '1')
+        self.assertFalse(await self.check())
+        self.decide.assert_not_awaited()

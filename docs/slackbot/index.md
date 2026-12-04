@@ -322,7 +322,7 @@ The full list is in [Configuration](../api/configuration.md).
 | `IMBI_SLACKBOT_PROGRESS_UPDATES` | `true` | Shows the status reaction and the status message |
 | `IMBI_SLACKBOT_STATUS_EMOJI` | `hourglass_flowing_sand` | The status reaction |
 | `IMBI_SLACKBOT_IDENTITY_CACHE_TTL` | `900` | Seconds to keep a Slack user to Imbi user result |
-| `IMBI_SLACKBOT_FOLLOWUP_MODEL` | none | The decision model that decides if a reply without a mention is for the bot. None: the bot answers only mentions |
+| `IMBI_SLACKBOT_FOLLOWUP_MODEL` | none | The decision model that decides if a reply without a mention is for the bot. None: in a channel thread, the bot answers only mentions |
 | `IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE` | `0.9` | The lowest probability of a "for the bot" decision that gets an answer |
 | `IMBI_SLACKBOT_PROMPT_REF` | `imbi-slackbot/system@stable` | The CMS prompt |
 | `IMBI_SLACKBOT_SYSTEM_PROMPT` | none | Replaces the CMS prompt |

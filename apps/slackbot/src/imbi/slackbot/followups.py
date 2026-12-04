@@ -68,8 +68,32 @@ def _key(channel: str, thread_ts: str) -> str:
 
 
 async def mark_active(channel: str, thread_ts: str) -> None:
-    """Mark the thread active for :data:`ACTIVE_TTL`."""
-    await valkey.get_client().set(_key(channel, thread_ts), '1', ex=ACTIVE_TTL)
+    """Mark the thread active for :data:`ACTIVE_TTL`.
+
+    A Valkey failure only logs: a mention still gets its answer.
+    """
+    if not settings.get_slackbot_settings().followup_model:
+        return
+    try:
+        await valkey.get_client().set(
+            _key(channel, thread_ts), '1', ex=ACTIVE_TTL
+        )
+    except Exception:  # noqa: BLE001 -- a mention still works
+        LOGGER.warning(
+            'Could not mark %s/%s active', channel, thread_ts, exc_info=True
+        )
+
+
+async def clear_active(channel: str, thread_ts: str) -> None:
+    """Remove the active mark of the thread."""
+    if not settings.get_slackbot_settings().followup_model:
+        return
+    try:
+        await valkey.get_client().delete(_key(channel, thread_ts))
+    except Exception:  # noqa: BLE001 -- the mark expires
+        LOGGER.warning(
+            'Could not clear %s/%s', channel, thread_ts, exc_info=True
+        )
 
 
 async def is_for_bot(
@@ -91,8 +115,16 @@ async def is_for_bot(
         or thread_ts == event.get('ts')
         # app_mention answers a mention.
         or f'<@{bot_user_id}>' in text
-        or not await valkey.get_client().exists(_key(channel, thread_ts))
     ):
+        return False
+    try:
+        active = await valkey.get_client().exists(_key(channel, thread_ts))
+    except Exception:  # noqa: BLE001 -- no follow-up
+        LOGGER.warning(
+            'Could not read %s/%s', channel, thread_ts, exc_info=True
+        )
+        return False
+    if not active:
         return False
     user = await identity.resolve(slack, event['user'])
     if user is None:

@@ -192,19 +192,28 @@ async def handle_event(
     ):
         return
     thread_ts = event.get('thread_ts') or ts
-    if event.get('channel_type') != 'im':
+    # Mark before the turn, so replies during the turn are eligible too.
+    in_channel = event.get('channel_type') != 'im'
+    if in_channel:
         await followups.mark_active(channel, thread_ts)
 
     async with inflight.track():
-        await _process(
-            event,
-            slack_client,
-            bot_user_id=bot_user_id,
-            channel=channel,
-            ts=ts,
-            thread_ts=thread_ts,
-            slack_user_id=slack_user_id,
-        )
+        try:
+            await _process(
+                event,
+                slack_client,
+                bot_user_id=bot_user_id,
+                channel=channel,
+                ts=ts,
+                thread_ts=thread_ts,
+                slack_user_id=slack_user_id,
+            )
+        except Exception:
+            # A turn that fails before its answer does not keep the
+            # thread active.
+            if in_channel:
+                await followups.clear_active(channel, thread_ts)
+            raise
 
 
 async def _process(
