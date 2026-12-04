@@ -4018,6 +4018,95 @@ class DispatchCiGateTestCase(CiGateTestCase):
         self.mocks['publish_rows'].assert_not_called()
 
 
+class TagRecheckTestCase(ProjectDeploymentsTestCase):
+    """#1331: a deploy or promote that dispatches a ref name during a
+    release period resolves the ref again and refuses a moved one."""
+
+    _APPROVED = 'a' * 40
+
+    def _arrange(self, resolved_to: Commit | Exception) -> None:
+        """Not ``setUp``: the inherited tests must keep their plugin."""
+        self.resolved_to = resolved_to
+        self.dispatched: list[str] = []
+        test = self
+
+        class _Plugin(_FakeDeploymentPlugin):
+            async def resolve_committish(  # type: ignore[override]
+                self, ctx, credentials, committish
+            ):
+                if isinstance(test.resolved_to, Exception):
+                    raise test.resolved_to
+                return test.resolved_to
+
+            async def trigger_deployment(  # type: ignore[override]
+                self, ctx, credentials, ref_or_sha, inputs=None
+            ):
+                test.dispatched.append(ref_or_sha)
+                return await super().trigger_deployment(
+                    ctx, credentials, ref_or_sha, inputs
+                )
+
+        self.mocks['resolve_capability'].return_value = _make_resolved(_Plugin)
+        self.mocks['append_deployment_event'].return_value = mock.Mock()
+        self._start(
+            mock.patch(
+                'imbi.api.release_periods.assert_not_in_release_period',
+                new=mock.AsyncMock(return_value=self._APPROVED),
+            )
+        )
+
+    _BODIES: typing.ClassVar[dict[str, dict[str, str]]] = {
+        'deploy': {
+            'action': 'deploy',
+            'environment': 'production',
+            'committish': 'aaaaaaa',
+            'ref_label': 'v1.2.3',
+        },
+        'promote': {
+            'action': 'promote',
+            'from_environment': 'staging',
+            'to_environment': 'production',
+            'from_committish': 'aaaaaaa',
+            'tag': 'v1.2.3',
+        },
+    }
+
+    def _post(self, action: str) -> typing.Any:
+        with testclient.TestClient(
+            self.test_app, raise_server_exceptions=False
+        ) as client:
+            return client.post(
+                '/organizations/myorg/projects/proj1/deployments',
+                json=self._BODIES[action],
+            )
+
+    def test_an_unmoved_tag_deploys(self) -> None:
+        self._arrange(
+            Commit(sha=self._APPROVED.upper(), short_sha='a', message='m')
+        )
+        for action in ('deploy', 'promote'):
+            with self.subTest(action=action):
+                self.dispatched.clear()
+                self.assertEqual(202, self._post(action).status_code)
+                self.assertEqual(['v1.2.3'], self.dispatched)
+
+    def test_a_moved_tag_is_refused(self) -> None:
+        self._arrange(Commit(sha='b' * 40, short_sha='b', message='m'))
+        for action in ('deploy', 'promote'):
+            with self.subTest(action=action):
+                response = self._post(action)
+                self.assertEqual(409, response.status_code)
+                self.assertIn('moved', response.json()['detail'])
+                self.assertEqual([], self.dispatched)
+
+    def test_a_failed_resolve_is_refused(self) -> None:
+        self._arrange(httpx.ConnectError('x'))
+        for action in ('deploy', 'promote'):
+            with self.subTest(action=action):
+                self.assertGreaterEqual(self._post(action).status_code, 500)
+                self.assertEqual([], self.dispatched)
+
+
 class ReleaseInFlightGuardTestCase(ProjectDeploymentsTestCase):
     """A second cut of a tag already building is refused with a 409.
 
@@ -5002,7 +5091,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             self.tagged,
             mock.Mock(sha='badc0ffee'),
         ]
-        with self.assertRaisesRegex(RuntimeError, 'moved'):
+        with self.assertRaisesRegex(fastapi.HTTPException, 'moved'):
             await self._promote_to_production(_APPROVED_SHA)
         self.trigger.assert_not_awaited()
 

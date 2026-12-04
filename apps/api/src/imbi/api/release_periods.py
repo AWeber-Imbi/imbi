@@ -351,7 +351,7 @@ async def assert_not_in_release_period(
     refs: collections.abc.Sequence[str],
     *,
     new_tag: str | None = None,
-) -> None:
+) -> str | None:
     """Raise 409 ``release_period_blocked`` for an unapproved change.
 
     ``refs`` are every ref the action ships (the commit, and the tag it
@@ -362,8 +362,12 @@ async def assert_not_in_release_period(
     ``new_tag`` is a tag a promote may cut: it must agree with ``refs``
     only when it already exists, since a tag not cut yet resolves to
     nothing.
+
+    Returns the full sha that the approval names, or ``None`` when no
+    period is active. The caller dispatches a ref name, so it must check
+    again that the ref still names this sha (#1331).
     """
-    await _assert_approved(
+    return await _assert_approved(
         db, await load(db, org_slug), project_id, environment, refs, new_tag
     )
 
@@ -433,11 +437,11 @@ async def _assert_approved(
     environment: str,
     refs: collections.abc.Sequence[str],
     new_tag: str | None,
-) -> None:
+) -> str | None:
     """The gate of :func:`assert_not_in_release_period` on ``org``."""
     periods = org.active(environment)
     if not periods:
-        return
+        return None
     resolved = await asyncio.gather(
         *(resolve_sha(project_id, ref) for ref in refs if ref)
     )
@@ -458,7 +462,7 @@ async def _assert_approved(
         environment,
         sha,
     ):
-        return
+        return sha
     names = ', '.join(
         f'{p.name}, ends {p.end_date.isoformat()}' for p in periods
     )
