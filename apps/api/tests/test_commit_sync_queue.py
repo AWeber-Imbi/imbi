@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import unittest
+import uuid
 from unittest import mock
 
+from valkey import asyncio as valkey
 from valkey import exceptions as valkey_exceptions
 
 from imbi.api.commit_sync import queue
@@ -318,3 +321,74 @@ class ReadOneAtATimeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(1, client.xautoclaim.await_args.kwargs['count'])
         self.assertEqual(1, client.xreadgroup.await_args.kwargs['count'])
+
+
+class RateLimitDeliveryCountTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rate_limit_resets_the_delivery_count(self) -> None:
+        # SYN-5: a rate-limit pause must not count toward MAX_DELIVERIES.
+        client = mock.AsyncMock()
+        with mock.patch.object(
+            queue,
+            '_process_message',
+            mock.AsyncMock(side_effect=PluginRateLimited(retry_at=0.0)),
+        ):
+            await queue._handle_entries(
+                client,
+                [(b'1-0', {b'project_id': b'p1'})],
+                mock.AsyncMock(),
+                'w',
+            )
+        client.xclaim.assert_awaited_once()
+        kwargs = client.xclaim.await_args.kwargs
+        self.assertEqual([b'1-0'], kwargs['message_ids'])
+        self.assertEqual(0, kwargs['retrycount'])
+        client.xack.assert_not_called()
+
+
+class LiveRateLimitTests(unittest.IsolatedAsyncioTestCase):
+    """SYN-5 against a real Valkey: 3 rate limits, then the job runs."""
+
+    async def asyncSetUp(self) -> None:
+        url = os.environ.get('VALKEY_URL')
+        if not url:
+            self.skipTest('VALKEY_URL is not set')
+        self.client = valkey.Valkey.from_url(url)
+        self.stream = f'test:{uuid.uuid4().hex}'
+        for name, value in (
+            ('STREAM', self.stream),
+            ('DLQ', f'{self.stream}:dlq'),
+            ('CLAIM_IDLE_MS', 0),
+        ):
+            patcher = mock.patch.object(queue, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def asyncTearDown(self) -> None:
+        await self.client.delete(self.stream, f'{self.stream}:dlq')
+        await self.client.aclose()
+
+    async def test_three_rate_limits_do_not_dead_letter(self) -> None:
+        await queue.ensure_group(self.client)
+        await self.client.xadd(self.stream, {'project_id': 'p1'})
+        process = mock.AsyncMock(
+            side_effect=[PluginRateLimited(retry_at=0.0)] * 3 + [None]
+        )
+        with (
+            mock.patch.object(queue, '_process_message', process),
+            mock.patch.object(queue, 'set_status', mock.AsyncMock()),
+        ):
+            entries = await self.client.xreadgroup(
+                queue.GROUP, 'w', {self.stream: '>'}, count=1
+            )
+            await queue._handle_entries(
+                self.client, entries[0][1], mock.AsyncMock(), 'w'
+            )
+            for _ in range(3):
+                stale = await queue._claim_stale(self.client, 'w')
+                await queue._handle_entries(
+                    self.client, stale, mock.AsyncMock(), 'w', check_dlq=True
+                )
+        self.assertEqual(4, process.await_count)
+        self.assertEqual(0, await self.client.xlen(f'{self.stream}:dlq'))
+        pending = await self.client.xpending(self.stream, queue.GROUP)
+        self.assertEqual(0, pending['pending'])

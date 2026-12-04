@@ -293,6 +293,18 @@ async def _handle_entries(
             await _process_message(db, fields)
         except PluginRateLimited as exc:
             await _pause_until(client, exc.retry_at)
+            # A rate limit is not a failed delivery.  Set the delivery count
+            # to 0, so that pauses do not dead-letter a job that did not fail.
+            with contextlib.suppress(Exception):
+                await client.xclaim(
+                    STREAM,
+                    GROUP,
+                    consumer,
+                    min_idle_time=0,
+                    message_ids=[msg_id],
+                    retrycount=0,
+                    justid=True,
+                )
             LOGGER.warning(
                 'pr-sync paused ~%.0fs (GitHub rate limit); %d job(s) '
                 'left queued',

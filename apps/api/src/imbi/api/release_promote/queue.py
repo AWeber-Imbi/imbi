@@ -318,6 +318,18 @@ async def _run_job(
         # Don't ack: leave the job pending so a reclaim re-drives it once
         # the limit clears, and pause every worker until then.
         await _pause_until(client, exc.retry_at)
+        # A rate limit is not a failed delivery.  Set the delivery count
+        # to 0, so that pauses do not dead-letter a job that did not fail.
+        with contextlib.suppress(Exception):
+            await client.xclaim(
+                STREAM,
+                GROUP,
+                consumer,
+                min_idle_time=0,
+                message_ids=[msg_id],
+                retrycount=0,
+                justid=True,
+            )
         LOGGER.warning(
             'release-promote paused ~%.0fs (remote rate limit); job left '
             'queued',

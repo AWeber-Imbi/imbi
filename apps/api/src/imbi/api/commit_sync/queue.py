@@ -327,6 +327,18 @@ async def _handle_entries(
             # siblings hit the same token -- and let the next reclaim drain
             # it once the pause clears.
             await _pause_until(client, exc.retry_at)
+            # A rate limit is not a failed delivery.  Set the delivery count
+            # to 0, so that pauses do not dead-letter a job that did not fail.
+            with contextlib.suppress(Exception):
+                await client.xclaim(
+                    STREAM,
+                    GROUP,
+                    consumer,
+                    min_idle_time=0,
+                    message_ids=[msg_id],
+                    retrycount=0,
+                    justid=True,
+                )
             LOGGER.warning(
                 'commit-sync paused ~%.0fs (GitHub rate limit); %d job(s) '
                 'left queued',

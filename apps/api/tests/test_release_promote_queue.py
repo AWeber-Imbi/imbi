@@ -8,6 +8,7 @@ from unittest import mock
 from valkey import exceptions as valkey_exceptions
 
 from imbi.api.release_promote import queue
+from imbi.common.plugins.errors import PluginRateLimited
 
 
 class GroupRecoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -54,3 +55,23 @@ class GroupRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 client, mock.AsyncMock(), consumer='w', stop=stop
             )
         self.assertEqual(2, client.xadd.await_count)
+
+
+class RateLimitDeliveryCountTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rate_limit_resets_the_delivery_count(self) -> None:
+        # SYN-5: a rate-limit pause must not count toward MAX_DELIVERIES,
+        # or the dead-letter path fails a promote that did not fail.
+        client = mock.AsyncMock()
+        with mock.patch.object(
+            queue,
+            '_process_message',
+            mock.AsyncMock(side_effect=PluginRateLimited(retry_at=0.0)),
+        ):
+            await queue._run_job(
+                client, mock.AsyncMock(), b'1-0', {}, 'w', client
+            )
+        client.xclaim.assert_awaited_once()
+        kwargs = client.xclaim.await_args.kwargs
+        self.assertEqual([b'1-0'], kwargs['message_ids'])
+        self.assertEqual(0, kwargs['retrycount'])
+        client.xack.assert_not_called()
