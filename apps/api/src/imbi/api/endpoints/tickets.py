@@ -70,6 +70,7 @@ from imbi.api.tickets.store import (
     TicketType,
     normalize_label,
     normalize_labels,
+    reopens,
     workflow_step_origin,
 )
 from imbi.common import graph, models
@@ -550,6 +551,12 @@ class AgentTaskResponse(pydantic.BaseModel):
     #: return, and the output that it returned.
     output_schema: dict[str, typing.Any] | None = None
     structured_output: dict[str, typing.Any] | None = None
+
+    @pydantic.computed_field  # type: ignore[prop-decorator]
+    @property
+    def can_reopen(self) -> bool:
+        """``False``: the ticket never reopens (a swarm run ticket)."""
+        return reopens(self.origin.kind)
 
 
 class HighlightPart(pydantic.BaseModel):
@@ -1675,6 +1682,11 @@ def relation_errors() -> abc.Generator[None]:
     except tickets.ParentCycle as e:
         raise _conflict(
             'parent_cycle', f'Task {str(e)!r} cannot be its own ancestor'
+        ) from e
+    except tickets.GateCycle as e:
+        raise _conflict(
+            'gate_cycle',
+            f'Task {str(e)!r} cannot gate on a ticket that waits on it',
         ) from e
     except tickets.TicketStarted as e:
         raise _conflict(
@@ -3087,8 +3099,8 @@ async def reopen_ticket(
         404: No such task.
         409: The task is not closed (``not_closed``), a runner holds its
             chain (``chain_pinned``), the workflow runs of its last
-            close have not all started (``triggers_pending``), or the
-            agent is disabled.
+            close have not all started (``triggers_pending``), a swarm
+            run made it (``swarm_ticket``), or the agent is disabled.
         422: The assignee is not in the org.
 
     """
@@ -3649,6 +3661,8 @@ async def add_agent_task_dependency(
         409: ``task_archived``: both tasks are archived.
             ``ticket_started``: ``gates``, the task is not ``queued``
             or ``held``, and the dependency does not gate already.
+            ``gate_cycle``: ``gates``, and the prerequisite waits on
+            the task through gates.
         422: The two tasks are the same.
 
     """

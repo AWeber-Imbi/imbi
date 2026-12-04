@@ -190,13 +190,16 @@ count:
 | `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
 | `run_swarm` | None. The max run time limits it | 2 |
 
-A retry waits 5 seconds, then 10, doubling each time. When the step got no
-response from imbi-api at all, such as a refused connection while imbi-api
-restarts, the retry waits 30 seconds, then 60, so a step with 2 retries
-keeps trying for about 90 seconds. The timeout limits all the attempts
-of a step in total. It does not count the waits between attempts. When
-a step uses all of its timeout, it fails with `timeout` and is not
-retried.
+A retry waits 5 seconds, then 10, doubling each time. When the step
+cannot connect to imbi-api, such as a refused connection while imbi-api
+restarts, the request was not sent. The step tries again about every 30
+seconds and does not use a retry. It waits for imbi-api for its timeout
+or 30 minutes, whichever is longer, then fails. A step with no retries
+also waits. Other errors without a response, such as a read timeout,
+use the retries of the step, because the request possibly arrived at
+imbi-api. The timeout limits all the attempts of a step in total. It
+does not count the waits between attempts. When a step uses all of its
+timeout, it fails with `timeout` and is not retried.
 
 The API also accepts `timeout_seconds` and `retries` (0 to 10) on a node to
 replace the defaults. The editor has no field for them.
@@ -1039,6 +1042,7 @@ port, and its output has only `task_id`.
 | `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
 | `stage` | The `stage` custom field: the delivery stage of the ticket, or `null` |
 | `session_open` | `true` while an agent session is open on the ticket |
+| `workflow_run_status` | The status of the workflow run in the ticket's `origin.workflow_run_id` (`queued`, `running`, `succeeded`, `failed`, `timed_out`, or `cancelled`). Only tickets an agent step made carry that reference, so a `create_ticket` ticket has `null`. `null` also when the reference is missing, malformed, or matches no run of the organization |
 | `pull_requests` | The pull requests of the ticket. See below |
 
 The output also has the ticket attributes of [Ticket state
@@ -1844,7 +1848,8 @@ For **One run per key**, the **Concurrency key** is a
 
 More rules for **One run per key**:
 
-- Each **Manual run** trigger must declare each input that the key uses.
+- Each **Manual run** trigger must declare an input for each reference
+  in the key.
 - You cannot use it with a **Schedule** trigger.
 - When a run has no value for the key, Imbi refuses it with
   `422 concurrency_key_missing` and makes no run.
@@ -1865,6 +1870,26 @@ webhook trigger's body is under `trigger.payload`. Filters such as
 Each reference must name a value, not a list or an object. The key is the
 template with each reference replaced by its value, for example
 `octo/imbi:4f2a9c1`.
+
+A number in a reference names an item of a list:
+`{{ trigger.payload.workflow_run.pull_requests.0.number }}`.
+
+A reference can name alternatives joined by `or`, and takes the value of
+the first one that has a value. Use it when different events hold the
+same value at different paths. For example, a GitHub review carries a
+pull request's number in `pull_request.number`, a comment on it in
+`issue.number`, and a failed Actions run in
+`workflow_run.pull_requests`:
+
+```text
+{{ trigger.payload.repository.full_name }}#{{ trigger.payload.pull_request.number or trigger.payload.issue.number or trigger.payload.workflow_run.pull_requests.0.number }}
+```
+
+Each of those events on pull request 257 makes the key
+`octo/imbi#257`. GitHub sends an empty `workflow_run.pull_requests` for a
+run on a pull request from a fork, so that run has no key. A missing, empty, or blank value, a list, or an object
+counts as no value. When no alternative of a reference has a value, the
+run has no key.
 
 ## Dedupe
 
@@ -2019,7 +2044,10 @@ that person can do. When a run starts, the engine checks the person again.
 If the person is no longer an active member of the organization, or no
 longer holds the permissions, the run fails with
 `activator_lacks_permission` and the workflow pauses. A person with the
-permissions must activate it again.
+permissions must activate it again. A run of the earlier activation that
+is still queued checks its own activator when it starts. If that person
+still does not hold the permissions, the run fails too. This failure does
+not pause an activation with a different version or activator.
 
 To pause a workflow, set the switch to **Inactive**. Its triggers start no
 runs. Runs that already started continue.
@@ -2195,9 +2223,12 @@ such a run has no failed step.
 
 ### Failures, timeouts, and retries
 
-- **Retries.** An error (a timeout, a `5xx`, a connection error, a model
+- **Retries.** An error (a timeout, a `5xx`, a lost connection, a model
   error) uses the retries of the step. The first retry waits 5 seconds. Each
   retry after that waits two times longer.
+- **imbi-api outage.** When a step cannot connect to imbi-api, the step
+  does not use a retry. It tries again about every 30 seconds, for its
+  timeout or 30 minutes, whichever is longer. Then it fails.
 - **No retry.** A `4xx` from imbi-api, a `403`, and a failure that the step
   reports (a failed deployment, a failed agent outcome) are not retried.
 - **Failed port.** After the retries, a failed step takes its `Failed` port

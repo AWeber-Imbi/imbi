@@ -144,6 +144,9 @@ const TAB_KEYS: readonly TabKey[] = [
   'related',
 ]
 
+/** No custom field has a save in flight. */
+const NO_PENDING: ReadonlySet<string> = new Set()
+
 /** The task in the inbox: its header, phase timeline, and tabs. */
 export function TaskDetail({
   orgSlug,
@@ -1155,7 +1158,7 @@ function TicketCustomFields({
               throw new Error(errorMessage(err))
             })
         }
-        pendingPath={pending ? `/${pending}` : null}
+        pendingPaths={pending ? new Set([`/${pending}`]) : NO_PENDING}
         readOnly={!editable}
         sections={sections}
         valueOf={valueOf}

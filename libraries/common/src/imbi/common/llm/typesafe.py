@@ -17,7 +17,7 @@ import httpx
 
 from imbi.common.llm import drivers
 
-__all__ = ['DecisionError', 'DecisionResult', 'decide']
+__all__ = ['DecisionError', 'DecisionResult', 'decide', 'is_choice']
 
 #: Seconds to wait for a decision.
 TIMEOUT = 30.0
@@ -89,6 +89,26 @@ async def decide(
             f'Could not reach TypeSafe ({type(e).__name__})'
         ) from e
     return _parse(content)
+
+
+def is_choice(answer: object, choice: str, min_probability: float) -> bool:
+    """Whether a ``choice`` answer picked ``choice`` with a probability
+    of at least ``min_probability``."""
+    if not isinstance(answer, dict):
+        return False
+    fields = typing.cast('dict[str, typing.Any]', answer)
+    probabilities: object = fields.get('probabilities')
+    if fields.get('choice') != choice or not isinstance(probabilities, dict):
+        return False
+    probability: typing.Any = typing.cast(
+        'dict[str, typing.Any]', probabilities
+    ).get(choice)
+    try:
+        value = float(probability)
+    except (TypeError, ValueError):
+        return False
+    # NaN fails both comparisons, so it is rejected here too.
+    return 0.0 <= value <= 1.0 and value >= min_probability
 
 
 async def _read_capped(response: httpx.Response) -> bytes:

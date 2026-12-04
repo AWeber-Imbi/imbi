@@ -67,8 +67,9 @@ its assignee waits on something.
 A ticket also has a control value: `run`, `pause`, or `cancel`. People change
 it. When a runner holds the ticket, the runner reads the control value and
 stops or pauses. When no runner holds the ticket, the change applies at once.
-A cancel then closes the ticket with `cancelled_by_human`. A cancel that waits
-on the runner closes the ticket when the runner stops. When the cancel does
+A cancel then closes the ticket with `cancelled_by_human`, and each open
+request closes as **Withdrawn**. A cancel that waits on the runner closes the
+ticket when the runner stops. When the cancel does
 not supply a reason, the reason is `cancelled_without_session` if no runner
 holds the ticket, and `cancelled` if the cancel waits on the runner. When the
 system supplies a reason (`step_ended`, `swarm_cancelled`,
@@ -745,6 +746,29 @@ The API is `POST /organizations/{org}/tickets/{short_id}/reopen` with
 - The request fails with 409 while a runner holds the chain of the
   ticket (`chain_pinned`), or while the workflow runs of its earlier
   changes have not all started (`triggers_pending`). Try again later.
+- A ticket of a swarm run does not reopen (409 `swarm_ticket`), and its
+  page shows no **Reopen**. Each action below makes a new ticket:
+  - **Retry failed** on the run page, while the run is `running` or
+    `finished` and has failed project runs. The API also accepts it
+    while the run is `selecting`, but the page does not show it then.
+  - **Resume** and **Re-run followup** on the page of one project run,
+    while the run is `running` or `finished`. **Resume** needs a failed
+    project run with a kept workspace that has not expired. **Re-run
+    followup** needs a pull request and a followup stage.
+  - **Resume** on the run page, while the run is `paused`. When the
+    planner ticket closed on `spend_cap` or `model_not_configured`
+    before the selection ended, the run paused. Fix the cause (raise
+    the budget or configure the model), then resume the run: it makes a
+    new planner ticket.
+  - When a project ticket closed on `spend_cap` or
+    `model_not_configured`, its project run ended and the run paused.
+    Fix the cause, then **Resume** the run. The resume does not make a
+    new ticket for that project. When the planner had not ended the
+    selection, the resume sets the run to `selecting` and the page shows
+    no **Retry failed**. Wait until the selection ends. When the run is
+    `running` or `finished`, use **Retry failed** on the run page, or
+    **Resume** on the page of the project run if its workspace is kept.
+  - A `failed` or `cancelled` run has no such action; start a new run.
 - The reopen is a status change (`closed` to `open` or `queued`), and
   a ticket that closes again is another close. Each one starts its own
   `ticket_state_changed` workflow runs.
@@ -764,14 +788,19 @@ from which channel.
 
 - When another person answers first, the request closes in place and shows
   who answered.
-- You cannot answer an expired request.
+- You cannot answer an expired request. A request expires only when the
+  client that opened it set `expires_at`. Within about a minute of that
+  time, Imbi marks the request **Expired** and closes its Slack form. An
+  expired request does not keep the ticket in **Needs input**: the ticket
+  changes as if the request was resolved.
 - An approval covers the exact artifacts of the request. When the artifacts
   change, the agent opens a new request.
 
-When the last open request is resolved, a **Needs input** ticket changes:
+When the last open request is resolved or expires, a **Needs input** ticket
+changes:
 
-- A runner holds it and its control value is `run`: it goes to
-  **Running**.
+- A runner holds it: it goes to **Running**. A pause or a cancel applies
+  when the runner reads it.
 - No runner holds it: it goes to **Queued**, or to **Paused** when its
   control value is `pause`.
 
@@ -822,6 +851,9 @@ ticket until the prerequisite closes with `done_acted` or
   The tab shows "Held: waiting on" and the prerequisites that hold it.
 - A ticket that has started (not `queued` or `held`) refuses a gating
   prerequisite with `409` and `ticket_started`.
+- A gate that makes a cycle of gates (the prerequisite waits, through
+  gates, on the dependent) is refused with `409` and `gate_cycle`. No
+  ticket in such a cycle could start. A plain link can make a cycle.
 - When the last gating prerequisite closes with a `done_*` outcome, the
   dependent becomes `queued` (`paused` if a person paused it while it was
   held, `blocked` if it has an open request), in the same transaction as

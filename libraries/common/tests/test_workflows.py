@@ -307,6 +307,22 @@ class ValidationTestCase(unittest.TestCase):
         )
         self.assertIn('concurrency_key_input_missing', codes)
 
+    def test_one_per_key_with_alternatives(self) -> None:
+        settings = {
+            'concurrency_mode': 'one_per_key',
+            'concurrency_key': '{{ trigger.service or trigger.project }}',
+        }
+        wait = _node('a', 'wait', {'duration': '1m'})
+        start = _node('start', 'manual', {'inputs': [{'name': 'project'}]})
+        self.assertEqual(
+            _check([start, wait], [('start', 0, 'a')], settings), []
+        )
+        start = _node('start', 'manual', {'inputs': [{'name': 'other'}]})
+        issues = _check([start, wait], [('start', 0, 'a')], settings)
+        self.assertEqual(
+            [i.code for i in issues], ['concurrency_key_input_missing']
+        )
+
     def test_dedupe_key(self) -> None:
         hook = _node('hook', 'webhook', {'webhook_id': 'wh-1'})
         wait = _node('a', 'wait', {'duration': '1m'})

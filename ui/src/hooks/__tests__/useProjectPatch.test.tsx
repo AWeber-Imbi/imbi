@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +39,7 @@ describe('useProjectPatch', () => {
       },
     })
     qc.setQueryData(['project', 'o', 'p1'], baseProject)
+    vi.restoreAllMocks()
     vi.clearAllMocks()
   })
 
@@ -82,22 +87,15 @@ describe('useProjectPatch', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['projects', 'o'] })
   })
 
-  it('rolls back on error and toasts', async () => {
+  it('reads the project again on error and toasts', async () => {
     vi.spyOn(endpoints, 'patchProject').mockRejectedValue(
       new ApiError(400, 'Bad Request', { detail: 'nope' }),
     )
+    const { patch } = setup()
 
-    const { result } = renderHook(() => useProjectPatch('o', 'p1'), {
-      wrapper: wrapper(qc),
-    })
+    await act(() => patch('/name', 'Beta'))
 
-    await expect(
-      act(async () => {
-        await result.current.patch('/name', 'Beta')
-      }),
-    ).rejects.toThrow()
-
-    expect(qc.getQueryData(['project', 'o', 'p1'])).toEqual(baseProject)
+    await waitFor(() => expect(cached()).toEqual(baseProject))
     // Verify the ApiError.response.data.detail branch is used for the toast.
     expect(toast.error).toHaveBeenCalledWith('Save failed: nope')
   })
@@ -141,28 +139,6 @@ describe('useProjectPatch', () => {
       { op: 'add', path: '/team/slug', value: 'new-team' },
     ])
     expect(qc.getQueryData(['project', 'o', 'p1'])).toEqual(baseProject)
-  })
-
-  it('does not roll back to stale snapshot when optimistic apply was skipped', async () => {
-    // Force the optimistic update to be skipped (nested path throws) then
-    // fail the network PATCH; the cached project should be unchanged (not
-    // overwritten with a stale snapshot).
-    vi.spyOn(endpoints, 'patchProject').mockRejectedValue(
-      new ApiError(500, 'Internal Server Error', { detail: 'boom' }),
-    )
-
-    const { result } = renderHook(() => useProjectPatch('o', 'p1'), {
-      wrapper: wrapper(qc),
-    })
-
-    await expect(
-      act(async () => {
-        await result.current.patch('/team/slug', 'new-team')
-      }),
-    ).rejects.toThrow()
-
-    expect(qc.getQueryData(['project', 'o', 'p1'])).toEqual(baseProject)
-    expect(toast.error).toHaveBeenCalled()
   })
 
   it('toasts a failure when the PATCH response carries a failed lifecycle result', async () => {
@@ -252,7 +228,7 @@ describe('useProjectPatch', () => {
     )
   })
 
-  it('tracks pendingPath during the mutation', async () => {
+  it('tracks pendingPaths during the mutation', async () => {
     let resolveIt!: (v: unknown) => void
     vi.spyOn(endpoints, 'patchProject').mockImplementation(
       () =>
@@ -268,9 +244,288 @@ describe('useProjectPatch', () => {
     act(() => {
       result.current.patch('/name', 'Beta')
     })
-    await waitFor(() => expect(result.current.pendingPath).toBe('/name'))
+    await waitFor(() =>
+      expect(result.current.pendingPaths.has('/name')).toBe(true),
+    )
 
     act(() => resolveIt({ ...baseProject, name: 'Beta' }))
-    await waitFor(() => expect(result.current.pendingPath).toBeNull())
+    await waitFor(() => expect(result.current.pendingPaths.size).toBe(0))
   })
+
+  describe('overlapping patches (UI-1)', () => {
+    it('keeps a saved field when an earlier patch fails later', async () => {
+      const calls = deferPatches()
+      const { patch } = setup()
+      act(() => {
+        patch('/name', 'Beta')
+        patch('/description', 'new desc')
+      })
+      // The server stores the description and rejects the name.
+      server = { ...baseProject, description: 'new desc' }
+      await act(() => calls.get('/description')!.resolve(server))
+      await act(() => calls.get('/name')!.reject(conflict()))
+      await waitFor(() => expect(cached()).toEqual(server), FAST)
+    })
+
+    it('keeps the saved value when an earlier patch of the same path fails', async () => {
+      const calls = deferPatches()
+      const { patch } = setup()
+      act(() => {
+        patch('/name', 'Beta')
+      })
+      const first = calls.get('/name')!
+      act(() => {
+        patch('/name', 'Gamma')
+      })
+      server = { ...baseProject, name: 'Gamma' }
+      await act(() => calls.get('/name')!.resolve(server))
+      await act(() => first.reject(conflict()))
+      await waitFor(() => expect(cached()).toEqual(server), FAST)
+    })
+
+    it('shows the server values when both patches fail', async () => {
+      const calls = deferPatches()
+      const { patch } = setup()
+      act(() => {
+        patch('/name', 'Beta')
+        patch('/description', 'new desc')
+      })
+      await act(() => calls.get('/name')!.reject(conflict()))
+      await act(() => calls.get('/description')!.reject(conflict()))
+      await waitFor(() => expect(cached()).toEqual(baseProject))
+    })
+
+    it('keeps each in-flight path pending', async () => {
+      const calls = deferPatches()
+      const { patch, result } = setup()
+      act(() => {
+        patch('/name', 'Beta')
+        patch('/description', 'new desc')
+      })
+      expect([...result.current.pendingPaths].sort()).toEqual([
+        '/description',
+        '/name',
+      ])
+      await act(() => calls.get('/description')!.resolve(baseProject))
+      expect([...result.current.pendingPaths]).toEqual(['/name'])
+    })
+
+    it('keeps a path pending until its last PATCH settles', async () => {
+      const calls = deferPatches()
+      const { patch, result } = setup()
+      act(() => {
+        patch('/name', 'Beta')
+      })
+      const first = calls.get('/name')!
+      act(() => {
+        patch('/name', 'Gamma')
+      })
+      await act(() => first.resolve(baseProject))
+      expect([...result.current.pendingPaths]).toEqual(['/name'])
+      await act(() => calls.get('/name')!.resolve(baseProject))
+      expect(result.current.pendingPaths.size).toBe(0)
+    })
+  })
+
+  it('undoes the failed field when the read also fails', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    // A cancel of the first read would restore the data it started from.
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+      patch('/description', 'new desc')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual({ ...baseProject, description: 'new desc' })
+  })
+
+  it('does not restore a rejected value when two PATCHes of a path fail and the read fails', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    readFails = true
+    await act(() => first.reject(conflict()))
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(baseProject)
+  })
+
+  it('writes a late accepted value after a later PATCH of the path failed', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(baseProject)
+    await act(() => first.resolve(baseProject))
+    expect(cached()).toEqual({ ...baseProject, name: 'Beta' })
+  })
+
+  it('does not write an earlier accepted value over a later accepted one', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.resolve(baseProject))
+    await act(() => first.resolve(baseProject))
+    expect(cached()).toEqual({ ...baseProject, name: 'Gamma' })
+  })
+
+  it('undoes a failed PATCH to the latest accepted value, not a late earlier one', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    const second = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Delta')
+    })
+    readFails = true
+    await act(() => second.resolve(baseProject))
+    await act(() => first.resolve(baseProject))
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual({ ...baseProject, name: 'Gamma' })
+  })
+
+  it('writes the accepted value when the last PATCH of the path settles', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const a = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    const b = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Delta')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(baseProject)
+    await act(() => a.resolve(baseProject))
+    await act(() => b.reject(conflict()))
+    expect(cached()).toEqual({ ...baseProject, name: 'Beta' })
+  })
+
+  it('keeps the server value when the read after a failed PATCH succeeds', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const a = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    await act(() => a.resolve(baseProject))
+    // Another client saves the name, then the second PATCH fails.
+    server = { ...baseProject, name: 'Delta' }
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(server)
+  })
+
+  it('keeps the cache and toasts when a PATCH fails after a skipped optimistic update', async () => {
+    vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    readFails = true
+    await act(() => patch('/team/slug', 'new-team'))
+    expect(cached()).toEqual(baseProject)
+    expect(toast.error).toHaveBeenCalledWith('Save failed: no')
+  })
+
+  it('reads the project again before the failure reaches the caller', async () => {
+    vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
+    const { result } = setup()
+    server = { ...baseProject, description: 'server desc' }
+    await act(() =>
+      result.current.patch('/name', 'Beta').catch(() => {
+        // The caller resets its editors from the cache here.
+        expect(cached()).toEqual(server)
+      }),
+    )
+    expect.assertions(1)
+  })
+
+  // The server project, as the project query reads it.
+  let server: typeof baseProject
+  // Set to make that read fail.
+  let readFails = false
+
+  // Shorter than the 3 s score refresh, which also reads the project.
+  const FAST = { timeout: 1000 }
+  const cached = () => qc.getQueryData(['project', 'o', 'p1'])
+  const conflict = () => new ApiError(409, 'Conflict', { detail: 'no' })
+
+  /** Each PATCH waits until the test settles it by path (the last call
+   * of a path wins). */
+  function deferPatches() {
+    const calls = new Map<
+      string,
+      { reject: (e: unknown) => void; resolve: (v: unknown) => void }
+    >()
+    vi.spyOn(endpoints, 'patchProject').mockImplementation(
+      (_org, _id, ops) =>
+        new Promise((resolve, reject) => {
+          calls.set(ops[0].path, { reject, resolve })
+        }),
+    )
+    return calls
+  }
+
+  /**
+   * The hook beside an observer of the project query, so an
+   * invalidation reads `server` again. `patch` ignores the rejection
+   * that a failed PATCH returns.
+   */
+  function setup() {
+    server = baseProject
+    readFails = false
+    const { result } = renderHook(
+      () => {
+        useQuery({
+          queryFn: () =>
+            readFails ? Promise.reject(new Error('down')) : server,
+          queryKey: ['project', 'o', 'p1'],
+        })
+        return useProjectPatch('o', 'p1')
+      },
+      { wrapper: wrapper(qc) },
+    )
+    const patch = (path: string, value: unknown) =>
+      result.current.patch(path, value).catch(() => undefined)
+    return { patch, result }
+  }
 })

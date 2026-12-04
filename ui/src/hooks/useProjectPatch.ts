@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { patchProject } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { applyJsonPatch } from '@/lib/json-patch'
+import { applyJsonPatch, buildDiffPatch } from '@/lib/json-patch'
 import type {
   LifecycleInvocation,
   PatchOperation,
@@ -23,7 +23,8 @@ export interface UseProjectPatchResult {
     value: unknown,
     options?: { transferRepository?: boolean },
   ) => Promise<void>
-  pendingPath: null | string
+  /** The paths that have a PATCH in flight. */
+  pendingPaths: ReadonlySet<string>
   scheduleScoreRefresh: () => void
 }
 
@@ -32,7 +33,25 @@ export function useProjectPatch(
   projectId: string,
 ): UseProjectPatchResult {
   const qc = useQueryClient()
-  const [pendingPath, setPendingPath] = useState<null | string>(null)
+  const [pendingPaths, setPendingPaths] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+  // PATCHes in flight per path; a path stays pending until its last one
+  // settles.
+  const inFlight = useRef(new Map<string, number>())
+  // Per path with a PATCH in flight: the project as it was before the
+  // first of those PATCHes, or after the last one the server accepted.
+  // A failed PATCH undoes its field to this value, not to its own
+  // snapshot, which can hold the value of an earlier failed PATCH.
+  const accepted = useRef(new Map<string, Project>())
+  // The order of each PATCH, and per path the latest accepted one. When
+  // the last PATCH on a path settles, its op is written to the cache.
+  const patchSeq = useRef(0)
+  // ``read`` is set when a read of the project succeeded after that op
+  // was accepted: the read is canonical, so the op is not written.
+  const acceptedOp = useRef(
+    new Map<string, { op: PatchOperation; read?: boolean; seq: number }>(),
+  )
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
 
@@ -87,22 +106,24 @@ export function useProjectPatch(
       const key = ['project', orgSlug, projectId] as const
       const op = buildOp(path, value)
       const snapshot = qc.getQueryData<Project>(key)
-      let optimisticApplied = false
+      let optimistic: Project | undefined
+      const seq = ++patchSeq.current
 
-      setPendingPath(path)
+      if (snapshot && !inFlight.current.has(path))
+        accepted.current.set(path, snapshot)
+      inFlight.current.set(path, (inFlight.current.get(path) ?? 0) + 1)
+      setPendingPaths((paths) => new Set(paths).add(path))
 
       try {
         // Apply optimistic update (best-effort; skip if the patch shape
         // cannot be applied locally so the network PATCH still runs).
         if (snapshot) {
           try {
-            qc.setQueryData<Project>(
-              key,
-              applyJsonPatch(snapshot as unknown as Record<string, unknown>, [
-                op,
-              ]) as unknown as Project,
-            )
-            optimisticApplied = true
+            optimistic = applyJsonPatch(
+              snapshot as unknown as Record<string, unknown>,
+              [op],
+            ) as unknown as Project
+            qc.setQueryData<Project>(key, optimistic)
           } catch {
             // Unsupported local patch shape — let the server be the source of truth.
           }
@@ -118,6 +139,12 @@ export function useProjectPatch(
         // they're not silent; ``ok``/``skipped`` results are noise from
         // the operator's perspective.
         reportLifecycleFailures(response.lifecycle_results)
+        // An earlier PATCH that returns after a later accepted one must
+        // not replace the accepted value.
+        if (optimistic && seq > (acceptedOp.current.get(path)?.seq ?? 0)) {
+          accepted.current.set(path, optimistic)
+          acceptedOp.current.set(path, { op, seq })
+        }
         // The server PATCH response may echo fields in a different shape than
         // GET returns (e.g. environments as a map vs. an array). Invalidate
         // so the next read comes from the canonical GET.
@@ -136,20 +163,81 @@ export function useProjectPatch(
         })
         scheduleScoreRefresh()
       } catch (error) {
-        // Rollback optimistic update
-        if (optimisticApplied && snapshot !== undefined) {
-          qc.setQueryData(key, snapshot)
+        // Cancel first: a read in flight can predate this failure.
+        await qc.cancelQueries({ queryKey: key })
+        // Undo only this field, and only while it still holds the
+        // optimistic value. A restore of the whole snapshot would erase
+        // the values of other patches.
+        const current = qc.getQueryData<Project>(key)
+        const base = accepted.current.get(path)
+        if (base && optimistic && current) {
+          // Only the top-level member of this path: the base can be older
+          // than other patches that settled since.
+          const member = `/${path.split('/')[1]}`
+          const revert = buildDiffPatch(
+            optimistic as unknown as Record<string, unknown>,
+            base as unknown as Record<string, unknown>,
+          ).filter((r) => r.path === member)
+          const changed = buildDiffPatch(
+            optimistic as unknown as Record<string, unknown>,
+            current as unknown as Record<string, unknown>,
+          )
+          if (!changed.some((c) => revert.some((r) => r.path === c.path)))
+            qc.setQueryData<Project>(
+              key,
+              applyJsonPatch(
+                current as unknown as Record<string, unknown>,
+                revert,
+              ) as unknown as Project,
+            )
         }
         toast.error(`Save failed: ${extractApiErrorDetail(error)}`)
+        // Then read the project again, before the caller resets an editor
+        // from it. A failed read keeps the undone field.
+        const won = acceptedOp.current.get(path)
+        try {
+          await qc.invalidateQueries({ queryKey: key }, { throwOnError: true })
+          if (won && acceptedOp.current.get(path) === won) won.read = true
+        } catch {
+          // Keep the undone field and the accepted op.
+        }
         throw error
       } finally {
-        setPendingPath(null)
+        const left = (inFlight.current.get(path) ?? 1) - 1
+        if (left > 0) inFlight.current.set(path, left)
+        else {
+          // The last PATCH on this path settled. A failed PATCH can have
+          // undone the field after another was accepted, so write the
+          // accepted value. If none was accepted, keep the rollback.
+          const won = acceptedOp.current.get(path)
+          const current = qc.getQueryData<Project>(key)
+          if (won && !won.read && current) {
+            try {
+              qc.setQueryData<Project>(
+                key,
+                applyJsonPatch(current as unknown as Record<string, unknown>, [
+                  won.op,
+                ]) as unknown as Project,
+              )
+            } catch {
+              // The path no longer applies; the server read corrects it.
+            }
+          }
+          inFlight.current.delete(path)
+          accepted.current.delete(path)
+          acceptedOp.current.delete(path)
+          setPendingPaths((paths) => {
+            const next = new Set(paths)
+            next.delete(path)
+            return next
+          })
+        }
       }
     },
     [qc, orgSlug, projectId, scheduleScoreRefresh],
   )
 
-  return { patch, pendingPath, scheduleScoreRefresh }
+  return { patch, pendingPaths, scheduleScoreRefresh }
 }
 
 function buildOp(path: string, value: unknown): PatchOperation {

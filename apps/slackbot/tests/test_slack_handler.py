@@ -312,6 +312,44 @@ class InitializeTests(helpers.TestCase):
             self.assertIsNone(slack_handler._handler)
             self.assertIsNone(slack_handler._forms)
 
+    async def test_a_thread_reply_for_the_bot_starts_a_turn(self) -> None:
+        # A reply in a channel that is not a code channel goes to the
+        # follow-up decision.
+        with (
+            self._patch_settings(
+                enabled=True, bot_token='xoxb', app_token='xapp'
+            ),
+            mock.patch.object(slack_handler, 'AsyncApp', FakeApp),
+            mock.patch.object(
+                slack_handler, 'AsyncSocketModeHandler', FakeHandler
+            ),
+            mock.patch.object(
+                slack_handler.valkey, 'get_client', return_value=FakeValkey()
+            ),
+        ):
+            await slack_handler.initialize()
+        said = {'channel_type': 'channel', 'channel': 'C1', 'user': 'U1'}
+        client = mock.AsyncMock()
+        for for_bot, turns in ((False, 0), (True, 1)):
+            with (
+                mock.patch.object(
+                    slack_handler, 'handle_event', new=mock.AsyncMock()
+                ) as handle,
+                mock.patch.object(
+                    slack_handler.code_channels,
+                    'reply',
+                    new=mock.AsyncMock(return_value=False),
+                ),
+                mock.patch.object(
+                    slack_handler.followups,
+                    'is_for_bot',
+                    new=mock.AsyncMock(return_value=for_bot),
+                ) as decided,
+            ):
+                await slack_handler._app.handlers['message'](said, client)
+            decided.assert_awaited_once_with(client, said, 'BOT', 'B_IMBI')
+            self.assertEqual(turns, handle.await_count)
+
 
 class FakeValkey(mock.MagicMock):
     """A Valkey client that finds no code channel."""
@@ -352,12 +390,22 @@ class HandleEventTests(helpers.TestCase):
         client_patch = mock.patch.object(
             slack_handler.client, 'client_for', return_value=self.model
         )
+        self.mark_active = mock.AsyncMock()
+        mark_patch = mock.patch.object(
+            slack_handler.followups, 'mark_active', new=self.mark_active
+        )
+        self.clear_active = mock.AsyncMock()
+        clear_patch = mock.patch.object(
+            slack_handler.followups, 'clear_active', new=self.clear_active
+        )
         self._patches = [
             system_prompt_patch,
             manager_patch,
             mint_patch,
             external_patch,
             client_patch,
+            mark_patch,
+            clear_patch,
         ]
         for patch in self._patches:
             patch.start()
@@ -395,6 +443,67 @@ class HandleEventTests(helpers.TestCase):
             [('add', mock.ANY), ('remove', mock.ANY)], client.reactions
         )
         self.assertEqual(1, len(client.deletes))
+        # A channel thread with a turn is active for follow-ups.
+        self.mark_active.assert_awaited_once_with('C', '1')
+
+    async def test_a_direct_message_is_not_marked_active(self) -> None:
+        event = {'channel': 'D', 'ts': '1', 'user': 'U1', 'channel_type': 'im'}
+        with mock.patch.object(
+            slack_handler.identity,
+            'resolve',
+            new=mock.AsyncMock(return_value=None),
+        ):
+            await slack_handler.handle_event(
+                event, FakeSlackClient(replies=[]), bot_user_id='BOT'
+            )
+        self.mark_active.assert_not_awaited()
+
+    async def test_a_failed_turn_clears_the_active_mark(self) -> None:
+        event = {'channel': 'C', 'ts': '1', 'user': 'U1', 'text': '<@BOT> hi'}
+        with (
+            mock.patch.object(
+                slack_handler.identity,
+                'resolve',
+                new=mock.AsyncMock(side_effect=RuntimeError('down')),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await slack_handler.handle_event(
+                event, FakeSlackClient(replies=[]), bot_user_id='BOT'
+            )
+        self.mark_active.assert_awaited_once_with('C', '1')
+        self.clear_active.assert_awaited_once_with('C', '1')
+
+    async def _run_turn_in_channel(
+        self, run_turn: mock.AsyncMock
+    ) -> FakeSlackClient:
+        user = identity.ImbiUser('ada@example.com', 'Ada', 'acme', 'org-1')
+        event = {'channel': 'C', 'ts': '1', 'user': 'U1', 'text': '<@BOT> hi'}
+        client = FakeSlackClient(replies=[])
+        with (
+            mock.patch.object(
+                slack_handler.identity,
+                'resolve',
+                new=mock.AsyncMock(return_value=user),
+            ),
+            mock.patch.object(slack_handler.agent, 'run_turn', new=run_turn),
+        ):
+            await slack_handler.handle_event(event, client, bot_user_id='BOT')
+        return client
+
+    async def test_a_handled_turn_error_clears_the_active_mark(self) -> None:
+        client = await self._run_turn_in_channel(
+            mock.AsyncMock(side_effect=RuntimeError('down'))
+        )
+        self.assertEqual(
+            slack_handler._ERROR_MESSAGE, client.posts[-1]['markdown_text']
+        )
+        self.clear_active.assert_awaited_once_with('C', '1')
+
+    async def test_a_tool_posted_answer_keeps_the_active_mark(self) -> None:
+        await self._run_turn_in_channel(mock.AsyncMock(return_value=''))
+        self.mark_active.assert_awaited_once_with('C', '1')
+        self.clear_active.assert_not_awaited()
 
     async def _submit_form(self, answerer: str):
         """Submit form F1, which U1 asked for, as ``answerer``."""

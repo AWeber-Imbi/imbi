@@ -54,6 +54,27 @@ CREATE INDEX CONCURRENTLY runs_lineage_idx
 """,
 ]
 
+# The sweep reads the open runs every 30 seconds
+# (SwarmStore.runs_to_reconcile, SwarmStore.fail_unlinked_runs): it
+# must not read the ended runs. Built CONCURRENTLY, as runs_lineage_idx.
+[[steps]]
+name = "runs-open-index"
+after_tables = true
+transaction = false
+when = """
+SELECT NOT EXISTS (
+  SELECT 1 FROM pg_index
+   WHERE indexrelid = to_regclass('swarms.runs_open_idx')
+     AND indisvalid)
+"""
+sql = [
+  "DROP INDEX CONCURRENTLY IF EXISTS swarms.runs_open_idx",
+  """
+CREATE INDEX CONCURRENTLY runs_open_idx ON swarms.runs (state, created_at)
+  WHERE state IN ('selecting', 'running', 'paused')
+""",
+]
+
 # A swarm has at most one draft version.
 [[steps]]
 name = "swarm-versions-draft-key"

@@ -510,6 +510,11 @@ DESCRIPTIONS: dict[str, str] = {
     'IMBI_SLACKBOT_SYSTEM_PROMPT': 'Jinja system prompt that replaces the '
     'CMS and packaged prompts',
     'IMBI_SLACKBOT_PROMPT_REF': 'Prompt CMS reference of the system prompt',
+    'IMBI_SLACKBOT_FOLLOWUP_MODEL': 'Slug or id of the TypeSafe decision '
+    'model that decides if a thread reply without a mention is for the '
+    'bot. Unset: in a channel thread, the bot answers only mentions',
+    'IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE': 'Lowest probability of a "for '
+    'the bot" decision that gets an answer',
     'IMBI_SLACKBOT_API_TOKEN': 'API key of the `imbi-slackbot` service '
     'account. The bot calls its models through imbi-api with it. Required.',
     'SLACK_BOT_TOKEN': 'Slack bot token (`xoxb-`). imbi-api posts the '

@@ -23,7 +23,7 @@ import orjson
 import psycopg
 from psycopg import rows
 
-from apps.api.tests import secret_support
+from apps.api.tests import secret_support, support
 from imbi.api import (
     harness,
     model_calls,
@@ -81,6 +81,9 @@ class FakeApi:
         #: Refuse this many calls of any kind with ``httpx.ConnectError``,
         #: as imbi-api does while it restarts.
         self.refused = 0
+        #: Fail this many calls of any kind with ``httpx.ReadTimeout``:
+        #: the request may have reached imbi-api.
+        self.read_timeouts = 0
         #: Answer this many token requests with ``503``.
         self.token_errors = 0
         #: Answer this many Slack calls with ``429 slack_ratelimited``.
@@ -217,6 +220,9 @@ class FakeApi:
         if self.refused:
             self.refused -= 1
             raise httpx.ConnectError('connection refused', request=request)
+        if self.read_timeouts:
+            self.read_timeouts -= 1
+            raise httpx.ReadTimeout('no response', request=request)
         return self(request)
 
     def __call__(
@@ -557,6 +563,46 @@ class EngineTestCase(unittest.IsolatedAsyncioTestCase):
             if not await runner.tick():
                 await asyncio.sleep(0.05)
         self.fail(f'Run {run_id} did not get there: {await self._run(run_id)}')
+
+    async def _refuse_then(
+        self, run_id: uuid.UUID, node_id: str, *, refresh: bool = False
+    ) -> dict[str, typing.Any]:
+        """Drive to the first refused call of ``node_id``, move the start
+        of the outage one hour back, then drive the run to its end with
+        no backoff. A refusal that counts from that start fails the
+        step; a refusal that starts a new outage waits. ``refresh``
+        makes the next call get a new token first."""
+        await self._drive(
+            run_id,
+            until=lambda r: (
+                r['steps'].get(node_id, {}).get('error') == 'ConnectError'
+            ),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.step_runs SET state = state'
+                " || jsonb_build_object('unreachable_since',"
+                " NOW() - INTERVAL '1 hour'),"
+                " started_at = NOW() - INTERVAL '1 second'"
+                ' WHERE run_id = %s AND node_id = %s',
+                (run_id, node_id),
+            )
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                ' WHERE id = %s',
+                (run_id,),
+            )
+        # The last response moves back with the start of the outage.
+        api = self.engine.steps.api
+        api.answered_at = None
+        if refresh:
+            api._token = None
+        with (
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0),
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+            mock.patch.object(executors, 'LLM_CALL_POLL_SECONDS', 0),
+        ):
+            return await self._drive(run_id)
 
     async def _run(self, run_id: uuid.UUID) -> dict[str, typing.Any]:
         async with self.pool.connection() as conn:
@@ -1102,6 +1148,40 @@ class SecurityTestCase(EngineTestCase):
             )
             self.assertEqual(await cur.fetchone(), ('paused',))
 
+    async def test_old_activator_does_not_pause_a_new_activation(
+        self,
+    ) -> None:
+        # WFL-4: a run of the old activator fails, but does not pause the
+        # workflow that another person activated since.
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1s'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        await self.graph.execute(
+            """
+            MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Organization)
+            DELETE m
+            RETURN 1 AS ok
+            """,
+            {'email': self.email},
+            ['ok'],
+        )
+        run_id = await self._start(workflow_id)
+        await self.definitions.activate(
+            self.org, self.slug, 1, f'bob-{self.email}', []
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['error'], 'activator_lacks_permission')
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status FROM workflows.workflows WHERE id = %s',
+                (workflow_id,),
+            )
+            self.assertEqual(await cur.fetchone(), ('active',))
+
     async def test_inactive_admin_activator(self) -> None:
         workflow_id = await self._workflow(
             [
@@ -1148,7 +1228,7 @@ class StoreTestCase(EngineTestCase):
             )
             before = await cur.fetchone()
         await store.Store(self.pool, 'a').release(
-            run_id, datetime.datetime.now(datetime.UTC)
+            run_id, datetime.datetime.now(datetime.UTC), before[0]
         )
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -1158,6 +1238,71 @@ class StoreTestCase(EngineTestCase):
                 (run_id,),
             )
             self.assertEqual(await cur.fetchone(), (before[0], 'b'))
+
+    async def test_claim_does_not_take_a_live_lease(self) -> None:
+        # WFL-1: the claim of b takes its snapshot before a commits its
+        # claim, and locks the run after. The lease of a must stay.
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        run_id = await self._start(workflow_id)
+        gate = int.from_bytes(uuid.uuid4().bytes[:4]) >> 1
+        gated = store._CLAIM.replace(  # pyright: ignore[reportPrivateUsage]
+            '   AND r.due_at <= NOW()',
+            f'   AND r.due_at <= NOW()'
+            f' AND pg_advisory_xact_lock({gate}) IS NOT NULL',
+        )
+        ttl = datetime.timedelta(seconds=60)
+        b = store.Store(self.pool, 'worker-b', self.org)
+        async with self.pool.connection() as holder:
+            await holder.execute('SELECT pg_advisory_lock(%s)', (gate,))
+            with mock.patch.object(store, '_CLAIM', gated):
+                claim_b = asyncio.create_task(b.claim(ttl))
+                await support.until_blocked_by(self.pool, holder)
+            claimed = await self.engine.store.claim(ttl)
+            assert claimed is not None
+            self.assertEqual(claimed['id'], run_id)
+            await holder.execute('SELECT pg_advisory_unlock(%s)', (gate,))
+            self.assertIsNone(await claim_b)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT worker_id FROM workflow_runtime.leases'
+                ' WHERE run_id = %s',
+                (run_id,),
+            )
+            self.assertEqual(await cur.fetchone(), ('worker-a',))
+
+    async def _release_after_wake(
+        self, wake: abc.Callable[[uuid.UUID], abc.Awaitable[object]]
+    ) -> None:
+        """Claim a run, ``wake`` it, and release it with a later due
+        time. The run must be due still (WFL-3)."""
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        run_id = await self._start(workflow_id)
+        ttl = datetime.timedelta(seconds=60)
+        claimed = await self.engine.store.claim(ttl)
+        assert claimed is not None
+        await wake(run_id)
+        await self.engine.store.release(
+            run_id,
+            datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
+            claimed['due_at'],
+        )
+        claimed = await self.engine.store.claim(ttl)
+        assert claimed is not None
+        self.assertEqual(claimed['id'], run_id)
+
+    async def test_release_keeps_a_cancel_due(self) -> None:
+        await self._release_after_wake(self.runs.cancel)
+
+    async def test_release_keeps_a_wake_due(self) -> None:
+        async def wake(run_id: uuid.UUID) -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+
+        await self._release_after_wake(wake)
 
     async def test_a_paused_engine_continues_only_started_runs(self) -> None:
         workflow_id = await self._workflow([_node('start', 'manual')], [])
@@ -1532,8 +1677,111 @@ class CrashTestCase(EngineTestCase):
                 await self._start(await self._slack_workflow())
             )
         self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
+        self.assertEqual(len(self.api.slacks), 1)
+
+    async def test_unreachable_api_does_not_use_the_retries(self) -> None:
+        # imbi-api refuses more calls than the step has retries, as in a
+        # deploy (#1366). The step waits for it and does not fail.
+        self.api.refused = 6
+        run_id = await self._start(await self._slack_workflow())
+        with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
+            run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
+        self.assertEqual(len(self.api.slacks), 1)
+        # One retry event for the outage, not one for each refused call.
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT COUNT(*) FROM workflow_runtime.run_events'
+                " WHERE run_id = %s AND payload ? 'retry_of'",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        self.assertEqual(row, (1,))
+
+    async def test_unreachable_api_step_with_no_retries_waits(
+        self,
+    ) -> None:
+        # update_ticket has no retries. A refused connection did not send
+        # the request, so the step waits for imbi-api and sends it once.
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json={'task_id': 'T-1'})
+
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'update_ticket', {'ticket': 'T-1'}),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        self.api.ticket_step = answer
+        self.api.refused = 3
+        with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
+            run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['ticket']['attempt'], 1)
+        self.assertEqual(len(seen), 1)
+
+    async def test_read_timeout_uses_the_retries(self) -> None:
+        # A read timeout may have sent the request, so it is not an
+        # outage: it uses a retry after RETRY_BACKOFF. With
+        # UNREACHABLE_BACKOFF at an hour, the outage wait would not
+        # retry within the drive.
+        self.api.read_timeouts = 1
+        with (
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 3600),
+        ):
+            run = await self._drive(
+                await self._start(await self._slack_workflow())
+            )
+        self.assertEqual(run['status'], 'succeeded', run)
         self.assertEqual(run['steps']['tell']['attempt'], 2)
         self.assertEqual(len(self.api.slacks), 1)
+
+    async def test_read_timeout_fails_a_step_with_no_retries(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'update_ticket', {'ticket': 'T-1'}),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        self.api.read_timeouts = 1
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['steps']['ticket']['error'], 'ReadTimeout')
+
+    async def test_unreachable_api_fails_after_the_limit(self) -> None:
+        # The outage is longer than the step timeout and the limit.
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'tell',
+                    'slack',
+                    {'channel': 'C0123456789', 'text': '*Hello*'},
+                )
+                | {'timeout_seconds': 1},
+            ],
+            [_edge('start', 'tell')],
+            {'on_failure': 'none'},
+        )
+        self.api.refused = 10**6
+        with (
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 2),
+            mock.patch.object(engine, 'UNREACHABLE_LIMIT', 0),
+        ):
+            run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['steps']['tell']['error'], 'ConnectError')
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
 
     async def test_unreachable_backoff_is_not_in_the_step_timeout(
         self,
@@ -1558,7 +1806,7 @@ class CrashTestCase(EngineTestCase):
         with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 2):
             run = await self._drive(await self._start(workflow_id))
         self.assertEqual(run['status'], 'succeeded', run)
-        self.assertEqual(run['steps']['tell']['attempt'], 2)
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
         self.assertEqual(len(self.api.slacks), 1)
 
     async def test_unreachable_api_backoff_is_longer(self) -> None:
@@ -1583,7 +1831,7 @@ class CrashTestCase(EngineTestCase):
         assert row is not None
         self.assertGreater(
             row[0],
-            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF - 5),
+            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF * 0.8 - 5),
             run,
         )
 
@@ -1620,7 +1868,7 @@ class CrashTestCase(EngineTestCase):
         assert row is not None
         self.assertGreater(
             row[0],
-            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF - 5),
+            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF * 0.8 - 5),
         )
 
     async def _slack_user_workflow(self, user: str) -> uuid.UUID:
@@ -2196,6 +2444,31 @@ class CancelTestCase(EngineTestCase):
         )
         self.assertEqual(self.api.emails, [])
         self.assertFalse(await self.runs.cancel(run_id))
+
+
+class DeletedVersionTestCase(EngineTestCase):
+    async def test_run_fails_after_one_tick(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1h'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        run_id = await self._start(workflow_id)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflows.workflows WHERE id = %s', (workflow_id,)
+            )
+        self.assertTrue(await self.engine.tick())
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status, error FROM workflow_runtime.runs'
+                ' WHERE id = %s',
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        self.assertEqual(row, ('failed', 'workflow_version_missing'))
 
 
 class ForEachTestCase(EngineTestCase):
@@ -4483,6 +4756,16 @@ class LLMCallStepTestCase(EngineTestCase):
     async def _drive_llm_call(
         self, timeout_seconds: int | None = None
     ) -> dict[str, typing.Any]:
+        run_id = await self._start_llm_call(timeout_seconds)
+        with (
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+            mock.patch.object(executors, 'LLM_CALL_POLL_SECONDS', 0),
+        ):
+            return await self._drive(run_id)
+
+    async def _start_llm_call(
+        self, timeout_seconds: int | None = None
+    ) -> uuid.UUID:
         params = {
             'prompt_ref': f'workflows/{self.org}.wf.sum',
             'prompt_version': 1,
@@ -4508,12 +4791,7 @@ class LLMCallStepTestCase(EngineTestCase):
             [_edge('start', 'sum'), _edge('sum', 'then')],
             {'on_failure': 'none'},
         )
-        run_id = await self._start(workflow_id, {'diff': 'd'})
-        with (
-            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
-            mock.patch.object(executors, 'LLM_CALL_POLL_SECONDS', 0),
-        ):
-            return await self._drive(run_id)
+        return await self._start(workflow_id, {'diff': 'd'})
 
     def _keys(self) -> list[str]:
         return [
@@ -4592,6 +4870,33 @@ class LLMCallStepTestCase(EngineTestCase):
         self.assertEqual(run['status'], 'succeeded', run['error'])
         self.assertEqual(self._keys()[:2], ['sum:1', 'sum:1'])
         self.assertEqual(run['steps']['sum']['attempt'], 1)
+
+    async def test_only_a_response_ends_the_outage(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # asks again. Call 3 is refused. When call 2 got no response,
+        # the outage counts from call 1 and the step fails at call 3.
+        # When imbi-api answered call 2, call 3 starts a new outage and
+        # call 4 succeeds.
+        refused = httpx.ConnectError('connection refused')
+        for second, ended in (
+            (TimeoutError(), False),
+            (httpx.ReadTimeout('lost'), False),
+            (self._error(409, 'call_in_progress', True), True),
+        ):
+            with self.subTest(second=second):
+                self.calls.clear()
+                self.answers = [refused, second, refused, self._answer()]
+                run = await self._refuse_then(
+                    await self._start_llm_call(), 'sum'
+                )
+                step = run['steps']['sum']
+                if ended:
+                    self.assertEqual(step['status'], 'succeeded', run)
+                    self.assertEqual(len(self.calls), 5)
+                else:
+                    self.assertEqual(step['status'], 'failed', run)
+                    self.assertEqual(step['error'], 'ConnectError')
+                    self.assertEqual(len(self.calls), 3)
 
     async def test_error_without_a_code_asks_again_with_the_same_key(
         self,
@@ -5218,12 +5523,16 @@ class HttpStepTestCase(EngineTestCase):
         await super().asyncSetUp()
         #: The requests to the route.
         self.calls: list[httpx.Request] = []
-        #: The answers, in order; the last one repeats.
-        self.answers: list[httpx.Response] = []
+        #: The answers, in order; the last one repeats. An exception
+        #: is raised, as a transport failure.
+        self.answers: list[httpx.Response | Exception] = []
 
         async def send(request: httpx.Request) -> httpx.Response:
             self.calls.append(request)
-            return self.answers[min(len(self.calls), len(self.answers)) - 1]
+            answer = self.answers[min(len(self.calls), len(self.answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
 
         self.api.http_step = send
 
@@ -5386,8 +5695,149 @@ class HttpStepTestCase(EngineTestCase):
         ):
             run = await self._drive(await self._fetch())
         self.assertEqual(run['status'], 'succeeded', run)
-        self.assertEqual(run['steps']['fetch']['attempt'], 2)
+        self.assertEqual(run['steps']['fetch']['attempt'], 1)
         self.assertEqual(len(self.calls), 1)
+
+    async def test_yield_without_api_keeps_the_outage_start(self) -> None:
+        # Call 1 is refused. Call 2 yields before it calls imbi-api, so
+        # the outage did not end. Call 3 is refused: the outage counts
+        # from call 1, which is longer than the limit, so the step fails.
+        # If call 2 ended the outage, call 3 would wait and call 4 would
+        # succeed.
+        self.answers = [self._response()]
+        api = self.engine.steps.api
+        step_path = executors.Executors._step_path
+        paths: list[bool] = []
+
+        async def lapse(self_: executors.Executors, *args: typing.Any) -> str:
+            paths.append(True)
+            if len(paths) == 2:
+                raise TimeoutError
+            path = await step_path(self_, *args)
+            if len(paths) <= 3:
+                api._token = None
+                self.api.refused = 1
+            return path
+
+        run_id = await self._fetch()
+        with mock.patch.object(executors.Executors, '_step_path', lapse):
+            await self._drive(
+                run_id,
+                until=lambda r: (
+                    r['steps'].get('fetch', {}).get('error') == 'ConnectError'
+                ),
+            )
+            # The outage started an hour ago; call 2 is due now.
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.step_runs SET state = state'
+                    " || jsonb_build_object('unreachable_since',"
+                    " NOW() - INTERVAL '1 hour'),"
+                    " started_at = NOW() - INTERVAL '1 second'"
+                    " WHERE run_id = %s AND node_id = 'fetch'",
+                    (run_id,),
+                )
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+            with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
+                run = await self._drive(run_id)
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(run['steps']['fetch']['error'], 'ConnectError')
+        self.assertEqual(run['steps']['fetch']['status'], 'failed')
+        self.assertEqual(self.calls, [])
+
+    async def test_error_without_a_response_keeps_the_outage_start(
+        self,
+    ) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets no response (an unknown error, retried). Call 3 is
+        # refused: the outage counts from call 1, so the step fails.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [
+            refused,
+            httpx.ReadTimeout('no response'),
+            refused,
+            self._response(),
+        ]
+        run = await self._refuse_then(await self._fetch(), 'fetch')
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'failed', run)
+        self.assertEqual(step['error'], 'ConnectError')
+        self.assertEqual(step['attempt'], 2)
+        self.assertEqual(len(self.calls), 3)
+
+    async def test_error_response_ends_the_outage(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets a 502 from imbi-api, so that outage ended. Call 3 is
+        # refused: a new outage starts at call 3, so the step waits and
+        # call 4 succeeds.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [
+            refused,
+            httpx.Response(502),
+            refused,
+            self._response(),
+        ]
+        run = await self._refuse_then(await self._fetch(), 'fetch')
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'succeeded', run)
+        self.assertEqual(step['attempt'], 2)
+        self.assertEqual(len(self.calls), 4)
+
+    async def test_outage_end_is_kept_for_another_worker(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets a new token from imbi-api, then no response. Call 3 runs
+        # on a worker that did not see that token response, and is
+        # refused: the state records the end of the first outage, so a
+        # new outage starts, the step waits, and call 4 succeeds.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [
+            refused,
+            httpx.ReadTimeout('no response'),
+            refused,
+            self._response(),
+        ]
+        send = self.api.http_step
+
+        async def other_worker(request: httpx.Request) -> httpx.Response:
+            if len(self.calls) == 2:
+                self.engine.steps.api.answered_at = None
+            return await send(request)
+
+        self.api.http_step = other_worker
+        run = await self._refuse_then(
+            await self._fetch(), 'fetch', refresh=True
+        )
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'succeeded', run)
+        self.assertEqual(len(self.calls), 4)
+
+    async def test_token_refresh_ends_the_outage(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets a new token from imbi-api, so that outage ended, and then
+        # is refused: a new outage starts, so the step waits and call 3
+        # succeeds.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [refused, refused, self._response()]
+        run_id = await self._fetch()
+        run = await self._refuse_then(run_id, 'fetch', refresh=True)
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'succeeded', run)
+        self.assertEqual(step['attempt'], 1)
+        self.assertEqual(len(self.calls), 3)
+        # One retry event for each of the two outages.
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT COUNT(*) FROM workflow_runtime.run_events'
+                " WHERE run_id = %s AND payload ? 'retry_of'",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        self.assertEqual(row[0], 2)
 
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
@@ -5789,6 +6239,25 @@ class ApiErrorTestCase(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(executors.StepError) as raised:
                 await api.request('POST', '/deployments')
         return raised.exception
+
+    async def test_token_error_is_a_response(self) -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(503, text='unavailable')
+            )
+        ) as client:
+            api = executors.Api(
+                client,
+                settings.Workflows(
+                    sa_client_id='client',
+                    sa_client_secret='secret',
+                    api_url='http://api',
+                ),
+            )
+            with self.assertRaises(executors.StepError) as raised:
+                await api.bearer()
+        self.assertEqual(raised.exception.code, 'token_http_503')
+        self.assertTrue(raised.exception.responded)
 
     async def test_text_detail(self) -> None:
         error = await self._error(

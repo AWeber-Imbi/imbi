@@ -36,6 +36,7 @@ from imbi.slackbot import (
     client,
     code_channels,
     create_ticket,
+    followups,
     handoffs,
     home,
     identity,
@@ -191,17 +192,27 @@ async def handle_event(
     ):
         return
     thread_ts = event.get('thread_ts') or ts
+    # Mark before the turn, so replies during the turn are eligible too.
+    in_channel = event.get('channel_type') != 'im'
+    if in_channel:
+        await followups.mark_active(channel, thread_ts)
 
     async with inflight.track():
-        await _process(
-            event,
-            slack_client,
-            bot_user_id=bot_user_id,
-            channel=channel,
-            ts=ts,
-            thread_ts=thread_ts,
-            slack_user_id=slack_user_id,
-        )
+        succeeded = False
+        try:
+            succeeded = await _process(
+                event,
+                slack_client,
+                bot_user_id=bot_user_id,
+                channel=channel,
+                ts=ts,
+                thread_ts=thread_ts,
+                slack_user_id=slack_user_id,
+            )
+        finally:
+            # A failed turn does not keep the thread active.
+            if in_channel and not succeeded:
+                await followups.clear_active(channel, thread_ts)
 
 
 async def _process(
@@ -214,10 +225,12 @@ async def _process(
     thread_ts: str,
     slack_user_id: str,
     turn_id: str | None = None,
-) -> None:
+) -> bool:
     """Resolve the user, run the turn, and post the rendered reply.
 
     ``turn_id`` replaces ``ts`` in the idempotency keys of the turn.
+    Returns ``False`` when the turn fails and the user gets an error
+    message in place of an answer.
 
     """
     user = await identity.resolve(slack_client, slack_user_id)
@@ -225,7 +238,7 @@ async def _process(
         await slack_client.chat_postMessage(
             channel=channel, text=_NO_USER_MESSAGE, thread_ts=thread_ts
         )
-        return
+        return True
 
     slackbot_settings = settings.get_slackbot_settings()
     replies = await _load_thread(slack_client, channel, thread_ts, event)
@@ -243,7 +256,7 @@ async def _process(
         await slack_client.chat_postMessage(
             channel=channel, text=_EMPTY_MESSAGE, thread_ts=thread_ts
         )
-        return
+        return True
 
     reporter = _StatusReporter(
         slack_client, channel, thread_ts, ts, slackbot_settings
@@ -339,16 +352,20 @@ async def _process(
         # and do not use another model (ADR 0018).
         LOGGER.warning('Cannot use the AI model in %s/%s: %s', channel, ts, e)
         answer = f'Sorry — I cannot use the AI model: {e.message}'
+        succeeded = False
     except Exception:
         LOGGER.exception('Failed to handle event in %s/%s', channel, ts)
         answer = _ERROR_MESSAGE
+        succeeded = False
+    else:
+        succeeded = True
     finally:
         await reporter.finish()
 
     # An empty answer is correct when the agent posted its reply with a
     # slackwright tool, such as slack_post_blocks.
     if not answer:
-        return
+        return succeeded
     # The answer can quote tool output, so a broadcast mention in it must
     # not notify the whole channel.
     await render.post_markdown(
@@ -357,6 +374,7 @@ async def _process(
         thread_ts,
         render.neutralize_broadcasts(answer),
     )
+    return succeeded
 
 
 async def _on_submit(submission: forms.Submission) -> None:
@@ -442,14 +460,26 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
-        # Direct messages, and replies in code channels. Other channel
-        # mentions arrive as app_mention. Ignore bot messages and
-        # edits/joins (subtypes).
+        # Direct messages, replies in code channels, and replies for
+        # the bot in a thread it answered in. Other channel mentions
+        # arrive as app_mention. Ignore bot messages and edits/joins
+        # (subtypes).
         if event.get('bot_id') or event.get('subtype'):
             return
         if event.get('channel_type') != 'im':
-            if event.get('user'):
-                await code_channels.reply(client, event)
+            if (
+                event.get('user')
+                and not await code_channels.reply(client, event)
+                and await followups.is_for_bot(
+                    client, event, _bot_user_id or '', _bot_id
+                )
+            ):
+                await handle_event(
+                    event,
+                    client,
+                    bot_user_id=_bot_user_id or '',
+                    bot_id=_bot_id,
+                )
             return
         # A reply in the thread of a handoff is a ticket comment.
         if await handoffs.reply(client, event):

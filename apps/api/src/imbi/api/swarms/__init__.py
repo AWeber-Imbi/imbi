@@ -46,6 +46,13 @@ SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
 #: Seconds between two sweeps of the open runs.
 SWEEP_SECONDS = 30.0
+#: Seconds after which the sweep fails a run that has no planner. A
+#: start links its planner in much less time.
+# ponytail: a start that is live but takes longer than this to link its
+# planner gets its run failed. TicketStore.create opens its own
+# transaction, so the run and its planner cannot commit together; let
+# create take the connection of create_run to remove this limit.
+PLANNER_LINK_SECONDS = 600.0
 #: Seconds between two purges of the expired workspace archives.
 PURGE_SECONDS = 3600.0
 #: Seconds between two checks for sources to sync, and between two
@@ -112,6 +119,20 @@ async def _every(
             LOGGER.warning('%s failed', name, exc_info=True)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), seconds)
+
+
+async def sweep(
+    db: graph.Graph, store: SwarmStore, tasks: TicketStore
+) -> None:
+    """Reconcile each run of :meth:`SwarmStore.runs_to_reconcile`. The
+    caller holds the sweep lock. First, fail each run whose start
+    stopped before it linked the planner."""
+    for failed in await store.fail_unlinked_runs(PLANNER_LINK_SECONDS):
+        await service.publish(failed)
+    for run in await store.runs_to_reconcile():
+        await service.reconcile(
+            db, store, tasks, run['id'], run['organization_id']
+        )
 
 
 async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
@@ -183,12 +204,8 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
 
         async def reconcile(db: graph.Graph) -> None:
             async with store.sweep_lock() as locked:
-                if not locked:
-                    return
-                for run in await store.dispatching_runs():
-                    await service.reconcile(
-                        db, store, tasks, run['id'], run['organization_id']
-                    )
+                if locked:
+                    await sweep(db, store, tasks)
 
         async def purge(_db: graph.Graph) -> None:
             if (client := _storage()) is not None:

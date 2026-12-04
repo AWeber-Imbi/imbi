@@ -81,6 +81,24 @@ def client_for(
     return _clients.client_for(user, org, ai_model_id)
 
 
+async def decide(
+    user: str,
+    org: str,
+    model: str,
+    state: object,
+    questions: dict[str, typing.Any],
+) -> dict[str, typing.Any]:
+    """See :meth:`imbi.common.llm.proxy.ProxyClients.decide`.
+
+    Raises:
+        RuntimeError: The clients are not initialized.
+
+    """
+    if _clients is None:
+        raise RuntimeError('Slack bot client not initialized.')
+    return await _clients.decide(user, org, model, state, questions)
+
+
 def is_available() -> bool:
     """Check if the clients are available."""
     return _clients is not None

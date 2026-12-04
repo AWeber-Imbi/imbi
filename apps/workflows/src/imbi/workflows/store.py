@@ -107,27 +107,38 @@ class Store:
             run = await cur.fetchone()
             if run is None:
                 return None
+            # The lease check of _CLAIM uses the snapshot of the
+            # statement, and the row lock does not make Postgres check
+            # it again: a claim that committed after that snapshot can
+            # hold a live lease now. Take only an expired lease.
             await cur.execute(
-                'INSERT INTO workflow_runtime.leases'
+                'INSERT INTO workflow_runtime.leases AS l'
                 ' (run_id, worker_id, expires_at) VALUES (%s, %s, %s)'
                 ' ON CONFLICT (run_id) DO UPDATE SET'
                 ' worker_id = EXCLUDED.worker_id,'
-                ' expires_at = EXCLUDED.expires_at',
+                ' expires_at = EXCLUDED.expires_at'
+                ' WHERE l.expires_at <= NOW() RETURNING 1',
                 (
                     run['id'],
                     self.worker_id,
                     datetime.datetime.now(datetime.UTC) + ttl,
                 ),
             )
-            return run
+            return run if await cur.fetchone() else None
 
     async def release(
-        self, run_id: uuid.UUID, due_at: datetime.datetime | None
+        self,
+        run_id: uuid.UUID,
+        due_at: datetime.datetime | None,
+        claimed_due_at: datetime.datetime,
     ) -> None:
         """Drop the lease. ``due_at`` is when the run is claimable next.
 
         ``due_at`` changes only when this worker still held the lease:
-        a run that another worker took over keeps its schedule.
+        a run that another worker took over keeps its schedule. When the
+        run's due time is no longer ``claimed_due_at``, the due time
+        that the claim read, something woke the run during the tick (a
+        cancel request), and the earlier of the two times stays.
         """
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
@@ -137,14 +148,16 @@ class Store:
             )
             if due_at is not None and await cur.fetchone() is not None:
                 await conn.execute(
-                    'UPDATE workflow_runtime.runs SET due_at = %s'
-                    ' WHERE id = %s',
-                    (due_at, run_id),
+                    'UPDATE workflow_runtime.runs SET due_at ='
+                    ' CASE WHEN due_at = %(claimed)s THEN %(new)s'
+                    ' ELSE LEAST(due_at, %(new)s) END WHERE id = %(id)s',
+                    {'claimed': claimed_due_at, 'new': due_at, 'id': run_id},
                 )
 
-    async def load(self, run: Row) -> tuple[dict[str, Row], Row]:
+    async def load(self, run: Row) -> tuple[dict[str, Row], Row | None]:
         """Return the step rows by node id, and the pinned version with
-        the workflow's slug and owner team."""
+        the workflow's slug and owner team. The version is ``None`` when
+        the workflow or the version was deleted."""
         async with (
             self.pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
@@ -162,11 +175,6 @@ class Store:
                 (run['workflow_id'], run['version']),
             )
             version = await cur.fetchone()
-        if version is None:
-            raise LookupError(
-                f'Workflow {run["workflow_id"]} has no version '
-                f'{run["version"]}'
-            )
         return steps, version
 
     async def run_status(

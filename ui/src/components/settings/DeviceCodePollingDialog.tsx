@@ -50,7 +50,6 @@ export function DeviceCodePollingDialog({
   const [status, setStatus] = useState<DialogStatus>('pending')
   const [errorMessage, setErrorMessage] = useState<null | string>(null)
   // Refs avoid stale closures inside the polling timer.
-  const cancelledRef = useRef(false)
   const onCompleteRef = useRef(onComplete)
   const stateRef = useRef(state)
   // Lets the popup-close watcher kick off an immediate /poll tick
@@ -66,11 +65,13 @@ export function DeviceCodePollingDialog({
   }, [state])
 
   useEffect(() => {
-    if (!open || !polling) {
-      cancelledRef.current = true
-      return
-    }
-    cancelledRef.current = false
+    if (!open || !polling) return
+    // Per-run state. A run can outlive its cleanup (a poll in flight)
+    // and a poke can come during a poll, so these flags must not be
+    // shared between runs.
+    let cancelled = false
+    let inFlight = false
+    let settled = false
     setStatus('pending')
     setErrorMessage(null)
 
@@ -80,24 +81,28 @@ export function DeviceCodePollingDialog({
     let timeoutId: null | ReturnType<typeof setTimeout> = null
 
     const tick = async () => {
-      if (cancelledRef.current) return
+      if (cancelled || settled || inFlight) return
       if (Date.now() - startedAt > expiresInMs) {
+        settled = true
         setStatus('expired')
         return
       }
+      inFlight = true
       try {
         const data = await pollMyIdentity(pluginSlug, stateRef.current)
-        if (cancelledRef.current) return
+        if (cancelled) return
         if (data.status === 'complete') {
+          settled = true
           setStatus('success')
           // Brief success blink before the parent refreshes the list.
           window.setTimeout(() => {
-            if (!cancelledRef.current) onCompleteRef.current()
+            if (!cancelled) onCompleteRef.current()
           }, 600)
           return
         }
       } catch (err) {
-        if (cancelledRef.current) return
+        if (cancelled) return
+        settled = true
         const detail = extractApiErrorDetail(err)
         if (
           typeof detail === 'string' &&
@@ -109,13 +114,16 @@ export function DeviceCodePollingDialog({
         setStatus('failed')
         setErrorMessage(detail ?? 'Polling failed')
         return
+      } finally {
+        inFlight = false
       }
       timeoutId = setTimeout(tick, intervalMs)
     }
 
     // Expose a "fire a tick right now" hook for the popup-close
     // watcher below.  Clears any pending timer first so we don't
-    // double-poll.
+    // double-poll.  ``tick`` does nothing while a poll is in flight;
+    // that poll schedules the next tick.
     tickNowRef.current = () => {
       if (timeoutId !== null) clearTimeout(timeoutId)
       timeoutId = null
@@ -127,7 +135,7 @@ export function DeviceCodePollingDialog({
     void tick()
 
     return () => {
-      cancelledRef.current = true
+      cancelled = true
       if (timeoutId !== null) clearTimeout(timeoutId)
       tickNowRef.current = () => {}
     }

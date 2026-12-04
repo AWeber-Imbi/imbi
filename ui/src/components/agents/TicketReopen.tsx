@@ -21,7 +21,7 @@ import {
 /**
  * Reopen a closed ticket with a reason (ADR 0028). The ticket keeps its
  * assignee. The owner, the assignee, and holders of `ticket:manage` see
- * it.
+ * it, when the API says that the ticket can reopen (`can_reopen`).
  */
 export function TicketReopen({
   orgSlug,
@@ -36,7 +36,7 @@ export function TicketReopen({
   const reopen = useTicketMutation(orgSlug, task.short_id, (text: string) =>
     reopenTicket(orgSlug, task.short_id, { reason: text }),
   )
-  if (task.status !== 'closed' || !allowed) return null
+  if (task.status !== 'closed' || !task.can_reopen || !allowed) return null
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>

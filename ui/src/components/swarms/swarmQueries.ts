@@ -1,6 +1,4 @@
-import { useEffect, useRef } from 'react'
-
-import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
 import {
   getSwarm,
@@ -12,9 +10,10 @@ import {
   listSwarms,
   listSwarmVersions,
 } from '@/api/endpoints'
+import { useRefetchWhenClosed } from '@/hooks/useRefetchWhenClosed'
 import { queryKeys } from '@/lib/queryKeys'
 
-import { isRunOpen } from './runs'
+import { isRunLive, isRunOpen } from './runs'
 import type { SwarmRun } from './types'
 
 /** How often an open run refreshes. */
@@ -29,7 +28,7 @@ export function useProjectRuns(
   slug: string,
   run: SwarmRun | undefined,
 ) {
-  const open = !!run && isRunOpen(run.state)
+  const open = !!run && isRunLive(run)
   const queryKey = [
     ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
     'project-runs',
@@ -81,7 +80,7 @@ export function useSwarmRun(orgSlug: string, slug: string, runId: string) {
     queryFn: ({ signal }) => getSwarmRun(orgSlug, slug, runId, signal),
     queryKey: queryKeys.swarms(orgSlug, slug, 'runs', runId),
     refetchInterval: (query) =>
-      query.state.data && isRunOpen(query.state.data.state) ? LIVE_MS : false,
+      query.state.data && isRunLive(query.state.data) ? LIVE_MS : false,
   })
 }
 
@@ -122,23 +121,4 @@ export function useSwarmVersions(orgSlug: string, slug: string) {
     queryFn: ({ signal }) => listSwarmVersions(orgSlug, slug, signal),
     queryKey: queryKeys.swarms(orgSlug, slug, 'versions'),
   })
-}
-
-/** Fetch one last time when a polled phase closes, so the rows are final. */
-function useRefetchWhenClosed(
-  open: boolean,
-  queryKey: QueryKey,
-  refetch: () => unknown,
-) {
-  const queryClient = useQueryClient()
-  const wasOpen = useRef(open)
-  useEffect(() => {
-    // A request in flight can start before the phase closes, and refetch
-    // reuses it when there is no data. Cancel it, so refetch starts a new one.
-    if (wasOpen.current && !open)
-      void queryClient
-        .cancelQueries({ exact: true, queryKey })
-        .then(() => refetch())
-    wasOpen.current = open
-  }, [open, queryClient, queryKey, refetch])
 }

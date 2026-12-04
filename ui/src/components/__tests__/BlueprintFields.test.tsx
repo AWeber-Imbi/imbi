@@ -8,7 +8,7 @@ describe('BlueprintFields', () => {
     render(
       <BlueprintFields
         patch={vi.fn()}
-        pendingPath={null}
+        pendingPaths={new Set()}
         readOnly
         sections={[
           {

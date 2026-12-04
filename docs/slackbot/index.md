@@ -19,9 +19,26 @@ A thread is one conversation. For each message, the bot reads the last
 `IMBI_SLACKBOT_MAX_THREAD_MESSAGES` messages of the thread (default `30`)
 and sends them to the model. The bot stores nothing between messages.
 
-In a channel thread, each follow-up must mention the bot again. The bot
-reads only mentions in channels. In a direct message, the bot reads every
+In a channel thread, a follow-up must mention the bot again, unless
+follow-up decisions are on. In a direct message, the bot reads every
 message.
+
+### Follow-ups without a mention
+
+When `IMBI_SLACKBOT_FOLLOWUP_MODEL` is set, the bot also answers a reply
+without a mention in a channel thread where it answered in the last
+seven days. For each such reply, the bot sends the last 10 messages of
+the thread and the reply to that TypeSafe decision model, through
+imbi-api. The model decides if the reply is for the bot or for someone
+else. The bot answers, as if you mentioned it, only when the model
+chooses the bot with a probability of at least
+`IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE` (default `0.9`). When the call
+fails, the bot does not answer. A mention always works.
+
+The bot needs the `message.channels` event for public channels (see
+[Slack App Setup](slack-app-manifest.md)). Each reply in an active thread
+costs one decision call, which counts against the spend cap of the
+model.
 
 You can attach files: images (GIF, JPEG, PNG, WebP), PDFs, and text files,
 up to 10 MB each.
@@ -305,6 +322,8 @@ The full list is in [Configuration](../api/configuration.md).
 | `IMBI_SLACKBOT_PROGRESS_UPDATES` | `true` | Shows the status reaction and the status message |
 | `IMBI_SLACKBOT_STATUS_EMOJI` | `hourglass_flowing_sand` | The status reaction |
 | `IMBI_SLACKBOT_IDENTITY_CACHE_TTL` | `900` | Seconds to keep a Slack user to Imbi user result |
+| `IMBI_SLACKBOT_FOLLOWUP_MODEL` | none | The decision model that decides if a reply without a mention is for the bot. None: in a channel thread, the bot answers only mentions |
+| `IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE` | `0.9` | The lowest probability of a "for the bot" decision that gets an answer |
 | `IMBI_SLACKBOT_PROMPT_REF` | `imbi-slackbot/system@stable` | The CMS prompt |
 | `IMBI_SLACKBOT_SYSTEM_PROMPT` | none | Replaces the CMS prompt |
 | `IMBI_INTERNAL_API_URL` | `http://localhost:8000` | Where the bot connects to imbi-api |

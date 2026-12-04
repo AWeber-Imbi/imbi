@@ -12,6 +12,7 @@ import {
   sendMessageSSE,
   setCurrentConversation,
 } from '@/api/assistant'
+import { ApiError } from '@/api/client'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { queryClient } from '@/lib/queryClient'
@@ -298,9 +299,28 @@ export function useCurrentConversationSync(poll: boolean) {
       if (!orgSlug) return null
       // Read only after this browser's own switch has been written.
       await pendingShare
-      const conv = await getCurrentConversation(orgSlug, signal)
-      // A local switch cancels this poll; its answer is out of date.
-      if (!signal.aborted) followCurrentConversation(orgSlug, conv)
+      // Write again a switch whose write failed, before the read. A
+      // cancelled poll means a newer local switch is queued after this
+      // one; a retry now would write over it.
+      if (unwritten.has(orgSlug) && !signal.aborted) {
+        writeShare(orgSlug, unwritten.get(orgSlug) ?? null)
+        await pendingShare
+      }
+      let conv: Conversation | null
+      try {
+        conv = await getCurrentConversation(orgSlug, signal)
+      } catch (err) {
+        // A failed read does not need the server pointer: restore the
+        // unwritten switch all the same.
+        if (!signal.aborted && unwritten.has(orgSlug))
+          restoreUnwritten(orgSlug, unwritten.get(orgSlug) ?? null)
+        throw err
+      }
+      // A local switch cancels this poll; its answer is out of date. While
+      // a switch is not written, the server pointer is out of date too.
+      if (signal.aborted) return conv
+      if (!unwritten.has(orgSlug)) followCurrentConversation(orgSlug, conv)
+      else restoreUnwritten(orgSlug, unwritten.get(orgSlug) ?? null)
       return conv
     },
     queryKey: [...CURRENT_KEY, orgSlug],
@@ -325,6 +345,18 @@ let syncedUpdatedAt: null | string = null
 
 // Switch writes run in order, so the last one the reader made wins.
 let pendingShare: Promise<unknown> = Promise.resolve()
+
+// The last local switch of each organization, while its write failed.
+// The poll writes it again.
+const unwritten = new Map<string, null | string>()
+
+/** Test only: forget the sync state of the module between tests. */
+export function resetConversationSync() {
+  syncedOrg = undefined
+  syncedUpdatedAt = null
+  pendingShare = Promise.resolve()
+  unwritten.clear()
+}
 
 function followCurrentConversation(orgSlug: string, conv: Conversation | null) {
   const store = useAssistantStore.getState()
@@ -367,14 +399,37 @@ function resetConversation() {
   useAssistantStore.getState().clearConversation()
 }
 
+// A change of organization clears the store, also of a switch that is not
+// written yet. Open that switch again; it stays in `unwritten`, so the
+// next poll writes it again. A kept new conversation stays empty.
+function restoreUnwritten(orgSlug: string, id: null | string) {
+  const store = useAssistantStore.getState()
+  if (!id || store.isStreaming || store.currentConversationId === id) return
+  loadConversation(orgSlug, id, ++openRequest).catch((err) =>
+    console.error('[Assistant] Failed to restore conversation:', err),
+  )
+}
+
 function shareCurrentConversation(orgSlug: string, id: null | string) {
   // Drop a poll already in flight; it can hold the previous conversation.
   void queryClient.cancelQueries({ queryKey: CURRENT_KEY })
-  pendingShare = pendingShare
-    .then(() => setCurrentConversation(orgSlug, id))
-    .catch((err) =>
-      console.error('[Assistant] Failed to share conversation:', err),
-    )
+  writeShare(orgSlug, id)
+}
+
+function writeShare(orgSlug: string, id: null | string) {
+  pendingShare = pendingShare.then(async () => {
+    try {
+      await setCurrentConversation(orgSlug, id)
+      unwritten.delete(orgSlug)
+    } catch (err) {
+      // The server rejects an unknown conversation; a retry cannot
+      // succeed, so follow the server pointer again.
+      if (err instanceof ApiError && err.status === 404)
+        unwritten.delete(orgSlug)
+      else unwritten.set(orgSlug, id)
+      console.error('[Assistant] Failed to share conversation:', err)
+    }
+  })
 }
 
 // Stored user turns carry the context blocks the client prepended; the

@@ -25,6 +25,7 @@ from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
+from imbi.api.swarms import store as swarm_store
 from imbi.api.swarms import validation as swarm_validation
 from imbi.api.tickets import log as ticket_log
 from imbi.api.tickets import store as ticket_store
@@ -2213,6 +2214,283 @@ class RaceTests(SwarmTestCase):
             if p['id'] == project_run['id']
         ]
         self.assertIsNone(after['external_write_at'])
+
+    async def dispatched(self) -> tuple[Row, Row]:
+        """A run whose 1 place has a project run with a ticket; return
+        the run and that project run."""
+        run = await self.started(concurrency=1)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        await service.dispatch(self.graph, self.swarms, self.store, run)
+        return run, await self.linked_project_run(run['id'])
+
+    async def linked_project_run(self, run_id: uuid.UUID) -> Row:
+        """The one project run of the run that has a ticket."""
+        (project_run,) = [
+            p
+            for p in await self.swarms.project_runs(self.org, run_id)
+            if p['ticket_id']
+        ]
+        return project_run
+
+    async def close_with_no_hook(self, ticket_id: uuid.UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed',"
+                " outcome = 'cancelled_by_human' WHERE id = %s",
+                (ticket_id,),
+            )
+
+    async def test_selection_rows_after_a_cancel_are_refused(self) -> None:
+        # SWM-1: the planner read the run before the cancel committed.
+        run = await self.started()
+        await service.cancel(self.swarms, self.store, run)
+        self.assertFalse(
+            await self.swarms.record_selections(
+                run, self.selections(True), False
+            )
+        )
+        self.assertEqual(
+            await self.swarms.project_runs(self.org, run['id']), []
+        )
+
+    async def test_a_lost_hook_of_a_cancelled_run_is_swept(self) -> None:
+        # SWM-2: the ticket closes after the cancel, and its hook is lost.
+        run, project_run = await self.dispatched()
+        await self.swarms.set_run_state(
+            run['id'], 'cancelled', None, ('running',)
+        )
+        await self.close_with_no_hook(project_run['ticket_id'])
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        ended = await self.swarms.project_run(
+            self.org, run['id'], project_run['id']
+        )
+        assert ended is not None
+        self.assertEqual(ended['state'], 'cancelled')
+
+    async def test_a_swarm_ticket_cannot_be_reopened(self) -> None:
+        # SWM-3: a reopen runs work that the project run does not see.
+        _, project_run = await self.dispatched()
+        await self.close_with_no_hook(project_run['ticket_id'])
+        with self.assertRaises(ticket_store.ReopenRefused) as raised:
+            await self.store.reopen(
+                self.org,
+                project_run['short_id'],
+                'again',
+                service.ACTOR,
+                ticket_store.HandOff('person', assignee=self.email),
+            )
+        self.assertEqual(raised.exception.reason, 'swarm_ticket')
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertEqual(ticket['status'], 'closed')
+        response = await self.client.get(self.url(project_run['short_id']))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['can_reopen'], False)
+
+    async def test_a_run_with_no_planner_fails_in_the_sweep(self) -> None:
+        # SWM-4: the process stopped between the run and its planner.
+        run = await self.started()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.runs SET planner_ticket_id = NULL'
+                ' WHERE id = %s',
+                (run['id'],),
+            )
+        # A start that is still making its planner is not touched.
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'selecting')
+        # A trigger sets updated_at on each update; shorten the limit.
+        with mock.patch.object(swarms, 'PLANNER_LINK_SECONDS', 0.0):
+            await swarms.sweep(self.graph, self.swarms, self.store)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(
+            (fresh['state'], fresh['reason']),
+            ('failed', 'planner_not_linked'),
+        )
+
+    async def test_the_sweep_gives_a_resume_the_full_link_time(
+        self,
+    ) -> None:
+        # An old paused run with no planner resumes; the sweep runs
+        # before the resume links the new planner.
+        run = await self.started()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'paused',"
+                ' planner_ticket_id = NULL,'
+                " created_at = NOW() - INTERVAL '1 hour' WHERE id = %s",
+                (run['id'],),
+            )
+        resumed = await self.swarms.resume_run(run['id'])
+        assert resumed is not None
+        self.assertEqual(resumed['state'], 'selecting')
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'selecting')
+
+    async def test_a_planner_failure_cancels_rows_written_before_it(
+        self,
+    ) -> None:
+        # A selection write commits after the planner closed and before
+        # the run failed.
+        run = await self.started()
+        set_run_state = self.swarms.set_run_state
+
+        async def write_then_fail(*args: typing.Any) -> Row | None:
+            self.assertTrue(
+                await self.swarms.record_selections(
+                    run, self.selections(True), False
+                )
+            )
+            return await set_run_state(*args)
+
+        planner = await self.ticket(run['planner_ticket_short_id'])
+        with mock.patch.object(self.swarms, 'set_run_state', write_then_fail):
+            await service.ticket_closed(
+                self.graph,
+                self.swarms,
+                self.store,
+                {**planner, 'status': 'closed', 'outcome': 'failed_external'},
+            )
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'failed')
+        states = {
+            p['state']
+            for p in await self.swarms.project_runs(self.org, run['id'])
+        }
+        self.assertEqual(states, {'cancelled'})
+
+    async def test_resume_reads_the_selection_end(self) -> None:
+        # SWM-5: the planner ends its selection while the run is paused,
+        # after the resume read the run.
+        run = await self.started()
+        paused = await self.swarms.set_run_state(
+            run['id'], 'paused', None, ('selecting',)
+        )
+        assert paused is not None
+        await self.swarms.record_selections(run, [], True)
+        resumed = await service.resume(
+            self.graph, self.swarms, self.store, paused
+        )
+        assert resumed is not None
+        self.assertEqual(resumed['state'], 'running')
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'finished')
+
+    async def test_a_resume_reaches_a_ticket_that_dispatch_pauses(
+        self,
+    ) -> None:
+        # SWM-6: a pause and a resume between the link and the control.
+        run = await self.started(concurrency=1)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        link = self.swarms.set_ticket
+
+        async def paused_then_resumed(
+            project_run: Row, ticket_id: uuid.UUID
+        ) -> str | None:
+            paused = await self.swarms.set_run_state(
+                run['id'], 'paused', None, ('running',)
+            )
+            assert paused is not None
+            state = await link(project_run, ticket_id)
+            with mock.patch.object(self.swarms, 'set_ticket', link):
+                await service.resume(
+                    self.graph, self.swarms, self.store, paused
+                )
+            return state
+
+        with mock.patch.object(self.swarms, 'set_ticket', paused_then_resumed):
+            await service.dispatch(self.graph, self.swarms, self.store, run)
+        project_run = await self.linked_project_run(run['id'])
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertNotEqual(ticket['status'], 'paused')
+        self.assertEqual(ticket['control'], 'run')
+
+    async def test_cancel_reaches_the_tickets_of_a_failed_run(self) -> None:
+        # SWM-7: the planner failed after a project run started.
+        run, project_run = await self.dispatched()
+        await self.swarms.set_run_state(
+            run['id'], 'failed', 'planner_failed_external', ('running',)
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['state'], 'failed')
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertTrue(
+            ticket['status'] == 'closed' or ticket['control'] == 'cancel',
+            ticket,
+        )
+
+    async def test_cancel_reaches_a_ticket_linked_during_the_cancel(
+        self,
+    ) -> None:
+        # A dispatch links its ticket after the cancel read the run and
+        # before the cleanup of the unlinked project runs.
+        run, project_run = await self.dispatched()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET ticket_id = NULL'
+                ' WHERE id = %s',
+                (project_run['id'],),
+            )
+        failed = await self.swarms.set_run_state(
+            run['id'], 'failed', 'planner_failed_external', ('running',)
+        )
+        assert failed is not None
+        cancel_pending = self.swarms.cancel_pending
+
+        async def link_then_clean(run_id: uuid.UUID) -> list[Row]:
+            await self.swarms.set_ticket(project_run, project_run['ticket_id'])
+            return await cancel_pending(run_id)
+
+        with mock.patch.object(self.swarms, 'cancel_pending', link_then_clean):
+            cancelled = await service.cancel(self.swarms, self.store, failed)
+        self.assertIsNotNone(cancelled)
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertTrue(
+            ticket['status'] == 'closed' or ticket['control'] == 'cancel',
+            ticket,
+        )
+
+    async def test_cancel_of_a_failed_run_with_no_open_ticket(self) -> None:
+        run = await self.started()
+        await self.close_with_no_hook(run['planner_ticket_id'])
+        await self.swarms.set_run_state(
+            run['id'], 'failed', 'planner_failed_external', ('selecting',)
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'run_ended', response.text
+        )
+
+    async def test_no_manifest_write_after_the_swarm_is_deleted(
+        self,
+    ) -> None:
+        # SWM-8: the upload ends after the delete; the caller must clean.
+        run, project_run = await self.dispatched()
+        await self.swarms.set_run_state(
+            run['id'], 'cancelled', None, ('running',)
+        )
+        swarm = await self.swarms.get(self.org, 'bump')
+        assert swarm is not None
+        self.assertEqual(
+            await self.swarms.delete(
+                self.org, swarm, mock.AsyncMock(return_value=[])
+            ),
+            'deleted',
+        )
+        with self.assertRaises(swarm_store.ProjectRunGone):
+            await self.swarms.set_workspace(project_run['id'], {'key': 'k'})
 
 
 class MinorRuleTests(SwarmTestCase):

@@ -6,7 +6,8 @@ the concurrency of the run and of the organization hold, a pause stops
 new claims, and ``exit_on_error`` can cancel what is not claimed. Each
 ticket that closes ends its project run (:func:`ticket_closed`, a change
 hook of the ticket store). :func:`reconcile` repeats what a lost hook
-did not do; the store lifespan calls it for each open run.
+did not do; the store lifespan calls it for each open run, and for each
+run that has an active project run with a closed ticket.
 """
 
 import decimal
@@ -249,6 +250,11 @@ async def dispatch(
             )
         elif state == 'paused':
             await _control(tasks, run, ticket['short_id'], 'pause')
+            # A resume that came before this pause did not see the
+            # ticket paused: read the run again after the pause.
+            now = await store.run(run['organization_id'], run['id'])
+            if now is not None and now['state'] in swarm_store.DISPATCHING:
+                await _control(tasks, run, ticket['short_id'], 'run')
 
 
 async def ticket_closed(
@@ -273,13 +279,16 @@ async def ticket_closed(
             return
         if run['selection_done_at'] is None:
             # The planner ended before its last row.
-            await store.cancel_pending(run['id'])
+            # The state changes first: a selection write that commits
+            # after it sees the end, and the cancel sees the rows of
+            # one that commits before it.
             failed = await store.set_run_state(
                 run['id'],
                 'failed',
                 f'planner_{ticket["outcome"]}',
                 ('selecting', 'paused'),
             )
+            await store.cancel_pending(run['id'])
             if failed is not None:
                 await publish(failed)
                 return
@@ -308,9 +317,11 @@ async def reconcile(
 ) -> None:
     """Bring a run up to date: end the project runs whose tickets
     closed, pause it at its cost limit, start project runs in the free
-    places, and end it when all project runs ended."""
+    places, and end it when all project runs ended. A run that ended
+    gets only the first step: a lost hook can leave its project runs
+    open."""
     run = await store.run(organization_id, run_id)
-    if run is None or run['state'] in swarm_store.RUN_END_STATES:
+    if run is None:
         return
     for project_run in await store.project_runs(organization_id, run_id):
         if (
@@ -321,6 +332,8 @@ async def reconcile(
             if ticket is not None:
                 await ticket_closed(db, store, tasks, ticket)
                 return  # ticket_closed reconciles again
+    if run['state'] in swarm_store.RUN_END_STATES:
+        return
     limit = run['cost_limit']
     if (
         limit is not None
@@ -419,8 +432,7 @@ async def resume(
     """Let a paused run start project runs again. A run whose planner
     closed before the selection ended (it paused the run) gets a new
     planner."""
-    state = 'running' if run['selection_done_at'] else 'selecting'
-    resumed = await store.set_run_state(run['id'], state, None, ('paused',))
+    resumed = await store.resume_run(run['id'])
     if resumed is None:
         return None
     if resumed['selection_done_at'] is None:
@@ -440,8 +452,10 @@ async def cancel(
 
     The state changes first, so dispatch starts nothing more. A call on
     a run that is already ``cancelled`` repeats the rest, so a cancel
-    that stopped on an error can be sent again. Return ``None`` for a
-    run in another state.
+    that stopped on an error can be sent again. A ``failed`` run stays
+    ``failed``: the call cancels the tickets that still run. Return
+    ``None`` for a run in another state, and for a ``failed`` run with
+    no open ticket.
     """
     cancelled = await store.set_run_state(
         run['id'],
@@ -451,10 +465,19 @@ async def cancel(
     )
     if cancelled is None:
         cancelled = await store.run(run['organization_id'], run['id'])
-        if cancelled is None or cancelled['state'] != 'cancelled':
+        if cancelled is None or cancelled['state'] not in (
+            'cancelled',
+            'failed',
+        ):
             return None
     ended = await store.cancel_pending(run['id'])
-    for ticket in await store.open_tickets(cancelled):
+    # Read the tickets after the cleanup. A dispatch that links a ticket
+    # before the cleanup is in this read. A dispatch that links after it
+    # finds its project run ended and cancels its ticket.
+    open_tickets = await store.open_tickets(cancelled)
+    if cancelled['state'] == 'failed' and not open_tickets and not ended:
+        return None
+    for ticket in open_tickets:
         await _control(
             tasks, cancelled, ticket['short_id'], 'cancel', 'swarm_cancelled'
         )
