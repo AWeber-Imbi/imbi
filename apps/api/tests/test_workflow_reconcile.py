@@ -21,6 +21,7 @@ class CancelOrphanAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             tasks.cancel_tree.await_args.args[-1], task_store.STEP_ENDED
         )
+        self.assertTrue(tasks.cancel_tree.await_args.kwargs['skip_reopened'])
 
 
 class CancelOrphanChildRunsTestCase(unittest.IsolatedAsyncioTestCase):

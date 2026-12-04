@@ -2238,8 +2238,10 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         made: list[str] = []
         read = self.tasks._uncancelled_tree
 
-        async def read_then_make(task: dict[str, typing.Any]) -> list[str]:
-            found = await read(task)
+        async def read_then_make(
+            task: dict[str, typing.Any], *args: typing.Any
+        ) -> list[str]:
+            found = await read(task, *args)
             if not made:
                 made.append(await self._child(root, 'Late'))
             return found
@@ -2256,13 +2258,12 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert task is not None
         self.assertEqual(task['outcome'], 'cancelled_by_human')
 
-    async def test_cancel_skips_a_reopened_descendant(self) -> None:
-        """The cancel of a step skips a descendant that a person reopened,
-        and its subtree. An explicit cancel of that ticket still cancels
-        it and its subtree (#1372)."""
+    async def test_cancel_cancels_a_reopened_descendant(self) -> None:
+        """The cancel of a step walks the full subtree: a descendant
+        that a person reopened, and its child, get the cancel too. Only
+        the reconcile skips them (#1372)."""
         response = await self.client.post(self.step_url)
         root = response.json()['task_id']
-        mine = await self._child(root, 'Writer')
         reopened = await self._child(root, 'Plan')
         async with self.task_pool.connection() as conn:
             await conn.execute(
@@ -2273,20 +2274,10 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         theirs = await self._child(reopened, 'Person writer')
         response = await self.client.post(self.step_url + '/cancel')
         self.assertEqual(response.status_code, 204, response.text)
-        for short_id, control in (
-            (root, 'cancel'),
-            (mine, 'cancel'),
-            (reopened, 'run'),
-            (theirs, 'run'),
-        ):
+        for short_id in (root, reopened, theirs):
             task = await self.tasks.get(self.org, short_id)
             assert task is not None
-            self.assertEqual(task['control'], control, short_id)
-        cancelled = await self.tasks.cancel_tree(
-            await self.tasks.get(self.org, reopened),
-            tickets.Actor('human', 'ops@example.com', 'web'),
-        )
-        self.assertEqual(cancelled, [reopened, theirs])
+            self.assertEqual(task['control'], 'cancel', short_id)
 
     async def test_parent_with_a_cancel_makes_no_child(self) -> None:
         response = await self.client.post(self.step_url)

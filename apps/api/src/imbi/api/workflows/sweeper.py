@@ -174,7 +174,9 @@ async def cancel_orphan_agent_tasks(
     for task in await store.orphan_agent_tasks():
         try:
             cancelled += len(
-                await tasks.cancel_tree(task, actor, task_store.STEP_ENDED)
+                await tasks.cancel_tree(
+                    task, actor, task_store.STEP_ENDED, skip_reopened=True
+                )
             )
         except Exception:  # noqa: BLE001
             LOGGER.warning(

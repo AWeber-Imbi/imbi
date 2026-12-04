@@ -2246,7 +2246,12 @@ class TicketStore:
         return write.task
 
     async def cancel_tree(
-        self, task: Row, actor: Actor, reason: CancelReason | None = None
+        self,
+        task: Row,
+        actor: Actor,
+        reason: CancelReason | None = None,
+        *,
+        skip_reopened: bool = False,
     ) -> list[str]:
         """Cancel ``task`` and each of its open agent descendants, with
         ``reason`` for each cancel (see :meth:`set_control`).
@@ -2262,13 +2267,15 @@ class TicketStore:
         subtree: that run owns it (``parent_ticket``), and only its own
         cancel stops it.
 
-        The walk also skips a descendant that a person reopened or
-        handed off (``period_started_at`` is set), and its subtree: it
-        is no longer the work of ``task`` (ADR 0028). ``task`` itself is
-        not skipped, so an explicit cancel of a reopened ticket still
-        cancels it. But when ``task`` has a new period since the caller
-        read it (a person reopened it), the walk does nothing: the
-        caller's decision was about the old period.
+        With ``skip_reopened`` (only the reconcile gives it), the walk
+        also skips a descendant that a person reopened or handed off
+        (``period_started_at`` is set), and its subtree: it is not the
+        step's work (ADR 0028). Without it, the walk goes through the
+        full subtree. ``task`` itself is never skipped for this.
+
+        When ``task`` has a new period since the caller read it (a
+        person reopened it), the walk does nothing: the caller's
+        decision was about the old period.
 
         A ticket with a cancel makes no more children (:meth:`create`).
         A child that an agent made after a walk read the tree, before
@@ -2282,7 +2289,7 @@ class TicketStore:
         cancelled: list[str] = []
         for _ in range(_CANCEL_TREE_WALKS):
             found = False
-            for short_id in await self._uncancelled_tree(task):
+            for short_id in await self._uncancelled_tree(task, skip_reopened):
                 found = True
                 try:
                     await self.set_control(
@@ -2309,13 +2316,16 @@ class TicketStore:
         )
         return cancelled
 
-    async def _uncancelled_tree(self, task: Row) -> list[str]:
+    async def _uncancelled_tree(
+        self, task: Row, skip_reopened: bool = False
+    ) -> list[str]:
         """Return the short ids of ``task`` and its descendants that
         are open agent tickets without a cancel, parents first.
 
         The descendants that another workflow run owns, and theirs, are
-        left out when ``task`` is the ticket of a workflow step. So are
-        the reopened or handed-off descendants, and theirs. When
+        left out when ``task`` is the ticket of a workflow step. With
+        ``skip_reopened``, so are the reopened or handed-off
+        descendants, and theirs. When
         ``task`` has a new ``period_started_at``, the result is empty.
         """
         step = workflow_step_origin(task)
@@ -2332,13 +2342,19 @@ class TicketStore:
                 ' AND t.parent_id = down.id'
                 " AND (%s::text IS NULL OR t.origin->>'workflow_run_id'"
                 " IS NULL OR t.origin->>'workflow_run_id' = %s)"
-                ' AND t.period_started_at IS NULL)'
+                ' AND NOT (%s AND t.period_started_at IS NOT NULL))'
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
                 " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
                 " AND t.control <> 'cancel'"
                 ' ORDER BY down.depth, t.created_at, t.id',
-                (task['id'], task['period_started_at'], run_id, run_id),
+                (
+                    task['id'],
+                    task['period_started_at'],
+                    run_id,
+                    run_id,
+                    skip_reopened,
+                ),
             )
             return [str(row[0]) for row in await cursor.fetchall()]
 
