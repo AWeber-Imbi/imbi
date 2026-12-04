@@ -155,12 +155,15 @@ class ResolveTests(ActionTestCase):
         # does not stay blocked with no open request.
         await self.open_session()
         opened = await self.open_request(FEEDBACK)
-        await self.as_user('POST', 'T-1/pause')
+        paused = await self.as_user('POST', 'T-1/pause')
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(paused.json()['control'], 'pause')
         response = await self.resolve(
             opened['request']['id'], status='answered', answer='a'
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['task']['status'], 'running')
+        self.assertEqual(response.json()['task']['control'], 'pause')
 
     async def test_cancel_with_no_session_withdraws_the_request(
         self,
