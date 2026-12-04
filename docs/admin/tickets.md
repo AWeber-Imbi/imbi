@@ -67,9 +67,13 @@ its assignee waits on something.
 A ticket also has a control value: `run`, `pause`, or `cancel`. People change
 it. When a runner holds the ticket, the runner reads the control value and
 stops or pauses. When no runner holds the ticket, the change applies at once.
-A cancel then closes the ticket with `cancelled_by_human` and the reason
-`cancelled_without_session`. A cancel that waits on the runner closes the
-ticket with the reason `cancelled` when the runner stops.
+A cancel then closes the ticket with `cancelled_by_human`. A cancel that waits
+on the runner closes the ticket when the runner stops. When the cancel does
+not supply a reason, the reason is `cancelled_without_session` if no runner
+holds the ticket, and `cancelled` if the cancel waits on the runner. When the
+system supplies a reason (`step_ended`, `swarm_cancelled`,
+`swarm_exit_on_error`, or `planner_not_linked`), the ticket records that
+reason in both cases.
 
 ## Outcomes
 
