@@ -5663,6 +5663,34 @@ class HttpStepTestCase(EngineTestCase):
         self.assertEqual(step['attempt'], 2)
         self.assertEqual(len(self.calls), 4)
 
+    async def test_outage_end_is_kept_for_another_worker(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets a new token from imbi-api, then no response. Call 3 runs
+        # on a worker that did not see that token response, and is
+        # refused: the state records the end of the first outage, so a
+        # new outage starts, the step waits, and call 4 succeeds.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [
+            refused,
+            httpx.ReadTimeout('no response'),
+            refused,
+            self._response(),
+        ]
+        send = self.api.http_step
+
+        async def other_worker(request: httpx.Request) -> httpx.Response:
+            if len(self.calls) == 2:
+                self.engine.steps.api.answered_at = None
+            return await send(request)
+
+        self.api.http_step = other_worker
+        run = await self._refuse_then(
+            await self._fetch(), 'fetch', refresh=True
+        )
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'succeeded', run)
+        self.assertEqual(len(self.calls), 4)
+
     async def test_token_refresh_ends_the_outage(self) -> None:
         # Call 1 is refused, and the outage started an hour ago. Call 2
         # gets a new token from imbi-api, so that outage ended, and then

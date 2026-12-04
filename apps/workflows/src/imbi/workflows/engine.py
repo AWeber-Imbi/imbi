@@ -834,15 +834,18 @@ class Engine:
             retry = False
         timeout = node.timeout_seconds or step_type.timeout_seconds
         since = _now()
+        first = step['state'].get('unreachable_since')
+        answered = self.steps.api.answered_at
+        # A response from imbi-api after the outage started (for example,
+        # a token refresh) ends it. The state records the end, so a retry
+        # on another worker does not count from the old start.
+        responded = responded or bool(
+            first
+            and answered
+            and answered > datetime.datetime.fromisoformat(first)
+        )
         if unreachable:
-            first = step['state'].get('unreachable_since')
-            answered = self.steps.api.answered_at
-            # A response from imbi-api after the outage started (for
-            # example, a token refresh) ends it, so this error starts a
-            # new outage.
-            if first and not (
-                answered and answered > datetime.datetime.fromisoformat(first)
-            ):
+            if first and not responded:
                 since = datetime.datetime.fromisoformat(first)
             outage = (_now() - since).total_seconds()
             fail = not (
