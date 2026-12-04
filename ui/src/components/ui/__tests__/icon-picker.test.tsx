@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { apiUrl } from '@/api/client'
 import { getUploadUrl, uploadFile } from '@/api/endpoints'
 import { AvatarPicker, IconPicker } from '@/components/ui/icon-picker'
-import { iconRegistry } from '@/lib/icon-registry'
+import { iconRegistry, type IconSetDefinition } from '@/lib/icon-registry'
 import { iconSet as lucideSet } from '@/lib/icon-sets/lucide'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 
@@ -13,39 +13,41 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   uploadFile: vi.fn().mockResolvedValue({ id: 'abc123' }),
 }))
 
-// The real sets have thousands of icons each and are slow to load. These
-// small sets keep more than one group, and a "bot" icon in each set.
-const { smallSet } = vi.hoisted(() => ({
-  smallSet: (id: string, label: string) => ({
-    iconSet: {
-      description: label,
-      icons: ['bot', 'box'].map((name) => ({
-        label: name,
-        value: `${id}-${name}`,
-      })),
-      id,
-      label,
-      resolve: (value: string) =>
-        value.startsWith(`${id}-`) ? () => null : null,
-      resolveUrl: () => null,
-      valueFormat: `${id}-{name}`,
-    },
-  }),
-}))
-vi.mock('@/lib/icon-sets/aws', () => smallSet('aws', 'AWS'))
-vi.mock('@/lib/icon-sets/devicon', () => smallSet('devicon', 'Devicon'))
-vi.mock('@/lib/icon-sets/phosphor', () => smallSet('phosphor', 'Phosphor'))
-vi.mock('@/lib/icon-sets/simple-icons', () =>
-  smallSet('simple-icons', 'Simple Icons'),
-)
-vi.mock('@/lib/icon-sets/tabler', () => smallSet('tabler', 'Tabler'))
-
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOptionalOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))
 
+// The real sets have thousands of icons each, and the picker loads each
+// set with a dynamic import. In CI that import can take more than 10 s
+// (#1218). Register small sets before the tests, so that the picker does
+// not wait for an import. They keep more than one group, and a "bot" icon
+// in each set.
+function smallSet(id: string, label: string): IconSetDefinition {
+  return {
+    description: label,
+    icons: ['bot', 'box'].map((name) => ({
+      label: name,
+      value: `${id}-${name}`,
+    })),
+    id,
+    label,
+    resolve: (value) => (value.startsWith(`${id}-`) ? () => null : null),
+    resolveUrl: () => null,
+    valueFormat: `${id}-{name}`,
+  }
+}
+
 beforeAll(() => {
-  iconRegistry.register(lucideSet)
+  for (const set of [
+    lucideSet,
+    smallSet('aws', 'AWS'),
+    smallSet('devicon', 'Devicon'),
+    smallSet('phosphor', 'Phosphor'),
+    smallSet('simple-icons', 'Simple Icons'),
+    smallSet('tabler', 'Tabler'),
+  ]) {
+    iconRegistry.register(set)
+  }
 })
 
 function open(onChange = vi.fn(), value?: string) {
@@ -83,11 +85,7 @@ describe('IconPicker', () => {
 
   it('renders only the rows in view, and End reaches the last icon', async () => {
     open()
-    const footer = await screen.findByText(
-      /^[\d,]+ icons$/,
-      {},
-      { timeout: 10000 },
-    )
+    const footer = screen.getByText(/^[\d,]+ icons$/)
     const total = Number(footer.textContent!.replace(/\D/g, ''))
     expect(total).toBeGreaterThan(lucideSet.icons.length)
     expect(screen.getAllByRole('option').length).toBeLessThan(200)
@@ -99,10 +97,10 @@ describe('IconPicker', () => {
     )
   })
 
-  it('groups the icons under a heading per set, Lucide first', async () => {
+  it('groups the icons under a heading per set, Lucide first', () => {
     open()
     search('bot')
-    await screen.findByText(/^[\d,]+ icons$/, {}, { timeout: 10000 })
+    expect(screen.getByText(/^[\d,]+ icons$/)).toBeInTheDocument()
     const groups = screen.getAllByRole('group')
     expect(groups[0]).toHaveAccessibleName(/^Lucide\d/)
     expect(groups.length).toBeGreaterThan(1)
