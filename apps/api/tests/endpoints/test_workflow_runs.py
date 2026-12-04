@@ -28,7 +28,7 @@ from imbi.api import (
 )
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
-from imbi.api.workflows import manual
+from imbi.api.workflows import manual, sweeper
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, slack_threads
 from imbi.common import settings as imbi_settings
@@ -1955,6 +1955,69 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         task = await self.tasks.get(self.org, other)
         assert task is not None
         self.assertEqual(task['control'], 'run')
+
+    async def test_reconcile_cancels_the_descendants(self) -> None:
+        """The reconcile cancels the open children of an orphan task,
+        as the cancel of the engine does (#1367)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        # Only the orphans of this test: other tests share the database.
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 2
+        )
+        for short_id in (root, child):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], 'cancel', short_id)
+
+    async def test_reconcile_finds_a_closed_task_with_open_children(
+        self,
+    ) -> None:
+        """A task that closed while its child was open is still an
+        orphan, but the task of a running step is not (#1367)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        await self.tasks.set_outcome(
+            self.org,
+            root,
+            'cancelled_by_human',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+
+        async def orphans() -> set[str]:
+            return {
+                row['short_id']
+                for row in await self.runs.orphan_agent_tasks()
+                if row['organization_id'] == self.org
+            }
+
+        self.assertEqual(await orphans(), set())
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        self.assertEqual(await orphans(), {root})
+        await self.tasks.set_control(
+            self.org, child, 'cancel', tickets.Actor('system', 'x', 'api')
+        )
+        self.assertEqual(await orphans(), set())
 
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,

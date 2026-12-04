@@ -326,6 +326,17 @@ class DependencyTests(RelationTestCase):
         ).json()
         self.assertEqual(relations['parent']['short_id'], 'T-2')
 
+    async def test_cancel_cancels_the_children(self) -> None:
+        """The children run in their own sessions: a cancel of only the
+        parent leaves them running (#1367)."""
+        child = await self.delegate(self.tickets['T-2'])
+        response = await self.client.post(self.url('T-2/cancel'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['short_id'], 'T-2')
+        task = await self.store.get(self.org, child['short_id'])
+        assert task is not None
+        self.assertEqual(task['control'], 'cancel')
+
     async def test_delegation_from_closed_parent_is_refused(self) -> None:
         parent = self.tickets['T-2']
         response = await self.client.post(self.url('T-2/cancel'))

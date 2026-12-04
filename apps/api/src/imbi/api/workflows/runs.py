@@ -575,7 +575,9 @@ class RunStore:
         )
 
     async def orphan_agent_tasks(self) -> list[store.Row]:
-        """Return the open agent tasks whose agent step has ended.
+        """Return the agent tasks whose agent step has ended, and that
+        have open agent work: the task or a descendant that the task
+        owns is open and has no cancel.
 
         An agent step writes its run id and node key in the origin of
         its task (ADR 0021). A task is an orphan when its run is closed
@@ -583,20 +585,34 @@ class RunStore:
         earlier attempt of the step: an operator retry gives the step a
         new task key, so a task whose cancel failed before the retry is
         still found. The engine cancels the task when the step ends, but
-        only as best effort. A task that
-        waits for a cancel already is left out, and so is a task that a
-        person reopened (ADR 0028): it is no longer the step's work. An
-        open task keeps its events, so its ``reopened`` event is there.
+        only as best effort.
+
+        The walk goes up from each open agent ticket without a cancel
+        to the nearest ticket with a ``workflow_run_id``: the task that
+        owns it, as in :meth:`tickets.TicketStore.cancel_tree`. Thus a
+        task that closed or got a cancel while its children were open
+        is still found. A task that a person reopened (ADR 0028) is
+        left out: it is no longer the step's work. Its ``reopened``
+        event stays until its log is archived.
         """
         return await self._all(
-            'SELECT t.organization_id, t.short_id'
+            'WITH RECURSIVE up (organization_id, id, parent_id, origin) AS ('
+            ' SELECT organization_id, id, parent_id, origin'
+            " FROM tickets.tickets WHERE status <> 'closed'"
+            " AND control <> 'cancel' AND assignee_kind <> 'person'"
+            ' UNION SELECT p.organization_id, p.id, p.parent_id, p.origin'
+            ' FROM tickets.tickets AS p JOIN up'
+            ' ON p.organization_id = up.organization_id'
+            ' AND p.id = up.parent_id'
+            " WHERE NOT up.origin ? 'workflow_run_id')"
+            ' SELECT t.id, t.organization_id, t.short_id, t.origin'
             ' FROM tickets.tickets AS t'
             ' LEFT JOIN workflow_runtime.runs AS r'
             " ON r.id::text = t.origin->>'workflow_run_id'"
             ' AND r.organization_id = t.organization_id'
             ' LEFT JOIN workflow_runtime.step_runs AS s'
             " ON s.run_id = r.id AND s.node_key = t.origin->>'node_key'"
-            " WHERE t.status <> 'closed' AND t.control <> 'cancel'"
+            ' WHERE t.id IN (SELECT id FROM up)'
             " AND t.origin ? 'workflow_run_id'"
             ' AND (r.id IS NULL OR r.status = ANY(%s)'
             " OR s.status IS DISTINCT FROM 'running'"
