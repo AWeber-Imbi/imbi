@@ -295,6 +295,34 @@ async def apply_refresh(
     return bool(records)
 
 
+async def expire_connection(
+    db: graph.Graph, connection: IdentityCredentialsInternal
+) -> bool:
+    """Mark ``connection`` expired after its refresh failed.
+
+    As :func:`apply_refresh`, the write occurs only while the row still
+    has the refresh token that failed. Return False when it does not
+    occur: another refresh stored new tokens, and they stay usable.
+    """
+    query: typing.LiteralString = """
+    MATCH (c:IdentityConnection {{id: {id}}})
+    WHERE c.status IN ['active', 'expired']
+      AND c.refresh_token_encrypted = {expected}
+    SET c.status = 'expired', c.updated_at = {now}
+    RETURN c.id AS id
+    """
+    records = await db.execute(
+        query,
+        {
+            'id': connection.connection_id,
+            'expected': connection.refresh_token_encrypted,
+            'now': _now_iso(),
+        },
+        ['id'],
+    )
+    return bool(records)
+
+
 async def mark_status(
     db: graph.Graph,
     connection_id: str,

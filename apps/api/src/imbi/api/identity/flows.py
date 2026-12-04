@@ -385,24 +385,24 @@ async def refresh_connection(
             ctx, credentials, connection.refresh_token
         )
     except Exception as exc:
-        await repository.mark_status(db, connection.connection_id, 'expired')
-        raise errors.IdentityRefreshFailed(str(exc)) from exc
+        if await repository.expire_connection(db, connection):
+            raise errors.IdentityRefreshFailed(str(exc)) from exc
+        # Another refresh stored new tokens during the IdP call. With an
+        # IdP that rotates refresh tokens, that is why this one failed
+        # (SEC-4). Use the new tokens.
+        current = await _active_credentials(db, integration_id, actor_user_id)
+        if current is None:
+            raise errors.IdentityRefreshFailed(str(exc)) from exc
+        return current
 
     if await repository.apply_refresh(db, connection, new_credentials):
         return new_credentials
     # The row changed during the IdP call (SEC-3). Keep that change: a
     # blind write would make a revoked connection active again.
-    current = await repository.load_connection(
-        db, integration_id, actor_user_id
-    )
-    if current is not None and current.status == 'active':
+    current = await _active_credentials(db, integration_id, actor_user_id)
+    if current is not None:
         # Another refresh or a new connect stored newer tokens.
-        return IdentityCredentials(
-            access_token=current.access_token,
-            refresh_token=current.refresh_token,
-            expires_at=current.expires_at,
-            scopes=current.scopes,
-        )
+        return current
     # The user revoked the connection: revoke the new tokens too.
     await _revoke_at_idp(
         handler,
@@ -413,6 +413,21 @@ async def refresh_connection(
     )
     raise errors.IdentityRefreshFailed(
         'The connection was revoked during the refresh'
+    )
+
+
+async def _active_credentials(
+    db: graph.Graph, integration_id: str, user_id: str
+) -> IdentityCredentials | None:
+    """Return the stored credentials if the connection is active."""
+    current = await repository.load_connection(db, integration_id, user_id)
+    if current is None or current.status != 'active':
+        return None
+    return IdentityCredentials(
+        access_token=current.access_token,
+        refresh_token=current.refresh_token,
+        expires_at=current.expires_at,
+        scopes=current.scopes,
     )
 
 

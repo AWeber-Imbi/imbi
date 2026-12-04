@@ -1,10 +1,12 @@
 """Races between identity refreshes and revokes, against the live graph.
 
 A refresh that loaded the connection before a revoke must not make it
-active again (SEC-3).
+active again (SEC-3). A refresh that loses to another refresh must not
+mark a good connection expired (SEC-4).
 """
 
 import asyncio
+import contextlib
 import typing
 import unittest
 import uuid
@@ -129,3 +131,43 @@ class RefreshRaceTestCase(unittest.IsolatedAsyncioTestCase):
         )
         assert loaded is not None
         self.assertEqual(loaded.refresh_token, 'rt-2')
+
+    async def test_losing_refresh_does_not_expire_connection(self) -> None:
+        # Refresher 1 rotates rt-1 to rt-2. Refresher 2 loaded rt-1
+        # too; the IdP refuses it once refresher 1 used it.
+        winner = _GatedHandler()
+        loser = _GatedHandler()
+        loser.refresh_result = RuntimeError('invalid_grant')
+        with self._handler(winner):
+            first = asyncio.create_task(self._refresh())
+            await winner.entered.wait()
+        with self._handler(loser):
+            second = asyncio.create_task(self._refresh())
+            await loser.entered.wait()
+        # Refresher 2 fails first, then refresher 1 writes.
+        loser.release.set()
+        with contextlib.suppress(errors.IdentityRefreshFailed):
+            await second
+        winner.release.set()
+        await first
+        connection = await self._connection()
+        self.assertEqual(connection['status'], 'active')
+
+    async def test_losing_refresh_after_winner_wrote(self) -> None:
+        winner = _GatedHandler()
+        loser = _GatedHandler()
+        loser.refresh_result = RuntimeError('invalid_grant')
+        with self._handler(winner):
+            first = asyncio.create_task(self._refresh())
+            await winner.entered.wait()
+        with self._handler(loser):
+            second = asyncio.create_task(self._refresh())
+            await loser.entered.wait()
+        winner.release.set()
+        await first
+        loser.release.set()
+        # The winner stored good tokens, so the loser's caller gets them.
+        result = await second
+        self.assertEqual(result.access_token, 'at-2')
+        connection = await self._connection()
+        self.assertEqual(connection['status'], 'active')

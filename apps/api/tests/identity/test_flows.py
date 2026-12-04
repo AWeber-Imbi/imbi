@@ -611,15 +611,15 @@ class RefreshConnectionTestCase(unittest.IsolatedAsyncioTestCase):
             _patch_load_handler(handler),
             mock.patch.object(
                 flows.repository,
-                'mark_status',
-                new=mock.AsyncMock(),
-            ) as mark,
+                'expire_connection',
+                new=mock.AsyncMock(return_value=True),
+            ) as expire,
         ):
             with self.assertRaises(errors.IdentityRefreshFailed):
                 await flows.refresh_connection(
                     db, integration_id='p', actor_user_id='u'
                 )
-        mark.assert_awaited_once_with(db, 'conn-1', 'expired')
+        expire.assert_awaited_once_with(db, connection)
 
     async def test_happy_path_stores_new_credentials(self) -> None:
         db = mock.AsyncMock()

@@ -208,6 +208,7 @@ class RefreshOneTestCase(unittest.IsolatedAsyncioTestCase):
         connection = mock.MagicMock()
         connection.status = 'active'
         connection.connection_id = 'conn-1'
+        connection.refresh_token = None
         with (
             mock.patch.object(
                 sweeper,
@@ -236,6 +237,41 @@ class RefreshOneTestCase(unittest.IsolatedAsyncioTestCase):
                 self.db, self.client, {'integration_id': 'p', 'user_id': 'u'}
             )
         mark.assert_awaited_once_with(self.db, 'conn-1', 'expired')
+
+    async def test_refresh_failed_with_refresh_token_skips_mark(self) -> None:
+        # A parallel refresh can have stored good tokens; the flow
+        # marks expired with a compare-and-set, not the sweeper.
+        connection = mock.MagicMock()
+        connection.status = 'active'
+        connection.refresh_token = 'rt-2'
+        with (
+            mock.patch.object(
+                sweeper,
+                '_try_lock',
+                new=mock.AsyncMock(return_value=True),
+            ),
+            mock.patch.object(
+                sweeper.flows,
+                'refresh_connection',
+                new=mock.AsyncMock(
+                    side_effect=errors.IdentityRefreshFailed('x')
+                ),
+            ),
+            mock.patch.object(
+                sweeper.repository,
+                'load_connection',
+                new=mock.AsyncMock(return_value=connection),
+            ),
+            mock.patch.object(
+                sweeper.repository,
+                'mark_status',
+                new=mock.AsyncMock(),
+            ) as mark,
+        ):
+            await sweeper._refresh_one(
+                self.db, self.client, {'integration_id': 'p', 'user_id': 'u'}
+            )
+        mark.assert_not_called()
 
     async def test_refresh_failed_already_expired_skips_mark(self) -> None:
         connection = mock.MagicMock()
