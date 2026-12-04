@@ -97,13 +97,14 @@ export function useOrgRuns(
   // Structural sharing keeps the reference of a list that did not
   // change. A refetch cancels a pending counts read, which can start
   // before a run fails, also after the last open run closes. A new key
-  // (another filter) reads its own counts.
+  // (another filter) reads its own counts. The first list of a key also
+  // reads the counts again: the first counts read can start before it.
   const key = `${orgSlug}/${days}/${workflow ?? ''}`
   const seen = useRef({ data: runs.data, key })
   const refetchCounts = counts.refetch
   useEffect(() => {
     const last = seen.current
-    if (runs.data && last.data && last.key === key && runs.data !== last.data) {
+    if (runs.data && last.key === key && runs.data !== last.data) {
       void refetchCounts()
     }
     seen.current = { data: runs.data, key }

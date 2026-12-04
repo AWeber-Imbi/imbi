@@ -47,10 +47,15 @@ describe('useOrgRuns', () => {
       expect.anything(),
     )
 
+    // The first list reads the counts again.
+    await waitFor(() =>
+      expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2),
+    )
+
     // One poll: the list did not change, so the counts are not read.
     await act(() => vi.advanceTimersByTimeAsync(15_000))
     expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(2)
-    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(1)
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
 
     // The run closed: the list changes and the counts follow.
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([orgRun('x')])
@@ -59,23 +64,34 @@ describe('useOrgRuns', () => {
     ])
     await act(() => vi.advanceTimersByTimeAsync(15_000))
     await waitFor(() =>
-      expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2),
+      expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(3),
     )
     // No run is open: nothing polls.
     await act(() => vi.advanceTimersByTimeAsync(30_000))
     expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(3)
-    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(3)
   })
 
   it('polls the counts when they show an open run the list does not', async () => {
-    // The run failed between the first counts read and the first list
-    // read, or it is older than the list limit.
+    // The open run is older than the list limit.
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([orgRun('x')])
     vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
       runCount(null, { status: 'running' }),
     ])
     const { result } = render('deploy-guard')
+    await waitFor(() =>
+      expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2),
+    )
     await waitFor(() => expect(result.current.counts.data).toHaveLength(1))
+
+    // The counts poll by themselves; the list does not.
+    await act(() => vi.advanceTimersByTimeAsync(15_000))
+    await waitFor(() =>
+      expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(3),
+    )
+    expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(1)
+
+    // The run closed: no open run in the list or the counts.
     vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
       runCount(null, { status: 'failed' }),
     ])
@@ -83,7 +99,33 @@ describe('useOrgRuns', () => {
     await waitFor(() =>
       expect(result.current.counts.data?.[0].status).toBe('failed'),
     )
-    // No open run in the list or the counts: nothing polls.
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(1)
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(4)
+  })
+
+  it('reads the counts again when the first list arrives', async () => {
+    // The run fails between the first counts read and the first list
+    // read.
+    vi.mocked(endpoints.countWorkflowOrgRuns)
+      .mockResolvedValueOnce([runCount(null, { status: 'running' })])
+      .mockResolvedValue([runCount(null, { status: 'failed' })])
+    vi.mocked(endpoints.listWorkflowOrgRuns).mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve([orgRun('x', { status: 'failed' })]), 100),
+        ),
+    )
+    const { result } = render('deploy-guard')
+    await waitFor(() =>
+      expect(result.current.counts.data?.[0].status).toBe('running'),
+    )
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    await waitFor(() =>
+      expect(result.current.counts.data?.[0].status).toBe('failed'),
+    )
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
+    // Nothing is open: nothing polls.
     await act(() => vi.advanceTimersByTimeAsync(30_000))
     expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(1)
     expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
@@ -107,8 +149,9 @@ describe('useOrgRuns', () => {
     )
     // Let an extra refetch, if any, start.
     await new Promise((resolve) => setTimeout(resolve, 100))
-    // The first read, one on the switch to `other`, one on the switch back.
-    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(3)
+    // Two reads for each new key (the first read and one on its first
+    // list), and one read on the switch back to the cached list.
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(5)
   })
 })
 
