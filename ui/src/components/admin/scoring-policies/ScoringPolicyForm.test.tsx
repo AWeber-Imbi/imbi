@@ -166,6 +166,54 @@ describe('ScoringPolicyForm edge_attribute', () => {
     )
   })
 
+  it('saves a present score in exponent form as its value', async () => {
+    const onSave = vi.fn()
+    render(
+      <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Environment Attribute' }),
+    )
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: 'Env URL' },
+    })
+    fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+    fireEvent.change(screen.getByLabelText(/Present score/), {
+      target: { value: '1e2' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ present_score: 100 }),
+      ),
+    )
+  })
+
+  it('resets an invalid present score when leaving presence mapping', async () => {
+    const onSave = vi.fn()
+    render(
+      <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Environment Attribute' }),
+    )
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: 'Env URL' },
+    })
+    fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+    fireEvent.change(screen.getByLabelText(/Present score/), {
+      target: { value: '' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Value map' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+    expect(screen.getByLabelText(/Present score/)).toHaveValue(100)
+  })
+
   it('requires an attribute', () => {
     const onSave = vi.fn()
     render(

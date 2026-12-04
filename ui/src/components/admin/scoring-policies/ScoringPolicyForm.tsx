@@ -305,6 +305,11 @@ export function ScoringPolicyForm({
   const handleAttributeMapTypeChange = (type: AttributeMapType) => {
     setAttributeMapType(type)
     setAttributeMapRows([emptyRow()])
+    // The present-score input shows only for presence mapping, so an
+    // invalid value must not stay behind it and block the save.
+    if (type !== 'presence' && !isScoreInRange(presentScore)) {
+      setPresentScore('100')
+    }
   }
 
   const validate = (): boolean => {
@@ -368,8 +373,8 @@ export function ScoringPolicyForm({
         attribute_name: attributeName,
         category: 'edge_attribute',
         environment_slug: environmentSlug || null,
-        missing_score: parseInt(missingScore, 10),
-        present_score: parseInt(presentScore, 10),
+        missing_score: Number(missingScore),
+        present_score: Number(presentScore),
         range_score_map: attributeMapType === 'range' ? map : null,
         value_score_map: attributeMapType === 'value' ? map : null,
       })
@@ -380,8 +385,8 @@ export function ScoringPolicyForm({
         ...base,
         attribute_name: attributeName.trim(),
         category: 'presence',
-        missing_score: parseInt(missingScore, 10),
-        present_score: parseInt(presentScore, 10),
+        missing_score: Number(missingScore),
+        present_score: Number(presentScore),
       })
       return
     }
@@ -390,8 +395,8 @@ export function ScoringPolicyForm({
         ...base,
         category: 'link_presence',
         link_slug: linkSlug.trim(),
-        missing_score: parseInt(missingScore, 10),
-        present_score: parseInt(presentScore, 10),
+        missing_score: Number(missingScore),
+        present_score: Number(presentScore),
       })
       return
     }
@@ -401,9 +406,9 @@ export function ScoringPolicyForm({
         category: 'analysis_result',
         result_slug: resultSlug.trim(),
         status_score_map: {
-          fail: parseInt(analysisFailScore, 10),
-          pass: parseInt(analysisPassScore, 10),
-          warn: parseInt(analysisWarnScore, 10),
+          fail: Number(analysisFailScore),
+          pass: Number(analysisPassScore),
+          warn: Number(analysisWarnScore),
         },
       })
       return
@@ -426,8 +431,8 @@ export function ScoringPolicyForm({
         ...base,
         category: 'condition',
         condition,
-        false_score: parseInt(falseScore, 10),
-        true_score: parseInt(trueScore, 10),
+        false_score: Number(falseScore),
+        true_score: Number(trueScore),
       })
       return
     }
@@ -1427,8 +1432,8 @@ function rowsToMap(rows: MapRow[]): null | Record<string, number> {
   const out: Record<string, number> = {}
   for (const row of rows) {
     const trimmed = row.key.trim()
-    const val = parseInt(row.score, 10)
-    if (trimmed && !isNaN(val)) {
+    const val = Number(row.score)
+    if (trimmed && row.score.trim() !== '' && !isNaN(val)) {
       out[trimmed] = val
     }
   }
@@ -1465,9 +1470,10 @@ function isAgeThreshold(value: string): boolean {
   return AGE_THRESHOLD_RE.test(value.trim())
 }
 
+// Check the value that handleSave stores (Number), so "1e2" is 100, not 1.
 function isScoreInRange(value: string): boolean {
-  const n = parseInt(value, 10)
-  return !isNaN(n) && n >= 0 && n <= 100
+  const n = Number(value)
+  return value.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= 100
 }
 
 function validateAgeMap(rows: MapRow[]): null | string {

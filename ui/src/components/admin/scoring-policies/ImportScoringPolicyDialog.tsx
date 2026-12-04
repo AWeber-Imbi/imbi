@@ -828,6 +828,13 @@ function validateEdgeAttributePolicy(
   if (!valueMap.ok) return { error: valueMap.error, valid: false }
   const rangeMap = readScoreMap(obj.range_score_map, 'range_score_map')
   if (!rangeMap.ok) return { error: rangeMap.error, valid: false }
+  // The API rejects a policy with both maps.
+  if (valueMap.value && rangeMap.value) {
+    return {
+      error: 'Use "value_score_map" or "range_score_map", not both.',
+      valid: false,
+    }
+  }
   const scores = readScorePair(obj)
   if (!scores.ok) return { error: scores.error, valid: false }
   const env = obj.environment_slug
