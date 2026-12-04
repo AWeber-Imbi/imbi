@@ -18,8 +18,9 @@ import orjson
 
 from imbi.api import tickets
 from imbi.api.swarms import store as swarm_store
+from imbi.api.tickets import announce
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph, iggy, models
+from imbi.common import graph, iggy, models, valkey
 
 LOGGER = logging.getLogger(__name__)
 
@@ -266,7 +267,7 @@ async def ticket_closed(
             and ticket['outcome_reason'] in PAUSE_REASONS
         ):
             # A person fixes the cause; resume makes a new planner.
-            await pause(store, tasks, run, ticket['outcome_reason'])
+            await pause(db, store, tasks, run, ticket['outcome_reason'])
             return
         if run['selection_done_at'] is None:
             # The planner ended before its last row.
@@ -290,7 +291,7 @@ async def ticket_closed(
         return
     await publish(run, [ended])
     if ticket['outcome_reason'] in PAUSE_REASONS:
-        await pause(store, tasks, run, ticket['outcome_reason'])
+        await pause(db, store, tasks, run, ticket['outcome_reason'])
     elif state == 'failed' and run['options'].get('exit_on_error'):
         await _cancel_unclaimed(store, tasks, run)
     await reconcile(db, store, tasks, run['id'], run['organization_id'])
@@ -325,15 +326,17 @@ async def reconcile(
         and (await store.totals([run_id]))[run_id]['cost']
         >= decimal.Decimal(limit)
     ):
-        await pause(store, tasks, run, 'cost_limit')
+        await pause(db, store, tasks, run, 'cost_limit')
         return
     await dispatch(db, store, tasks, run)
     finished = await store.finish_if_done(run_id)
     if finished is not None:
         await publish(finished)
+        await notify(db, store, finished)
 
 
 async def pause(
+    db: graph.Graph,
     store: swarm_store.SwarmStore,
     tasks: tickets.TicketStore,
     run: Row,
@@ -347,6 +350,62 @@ async def pause(
         return
     await publish(paused)
     await _control_project_runs(store, tasks, paused, ('queued',), 'pause')
+    await notify(db, store, paused)
+
+
+#: The Slack channel of a team: its ``slack_channel``, else its slug, as
+#: for the escalation of a ticket request.
+_TEAM_CHANNEL_QUERY: typing.LiteralString = """
+MATCH (t:Team {{id: {id}}})-[:BELONGS_TO]->(o:Organization {{id: {org}}})
+RETURN o.slug AS org_slug,
+       CASE WHEN coalesce(t.slack_channel, '') = '' THEN t.slug
+            ELSE t.slack_channel END AS channel
+"""
+
+
+async def notify(
+    db: graph.Graph, store: swarm_store.SwarmStore, run: Row
+) -> None:
+    """Tell the owner team of the swarm, in its Slack channel, that
+    ``run`` finished or paused (ADR 0029). The slackbot posts the entry.
+    Only the change of state calls this, so each change sends one
+    notice. Never raises: the run is in the UI."""
+    org_id = run['organization_id']
+    try:
+        swarm = await store.swarm(org_id, run['swarm_id'])
+        if swarm is None:
+            return
+        records = await db.execute(
+            _TEAM_CHANNEL_QUERY,
+            {'id': swarm['owner_team_id'], 'org': org_id},
+            ['org_slug', 'channel'],
+        )
+        if not records:
+            return
+        totals = (await store.totals([run['id']]))[run['id']]
+        client = valkey.get_client()
+    except Exception:  # noqa: BLE001 - a notice only
+        LOGGER.warning(
+            'Swarm run %s: no notice to the owner team',
+            run['id'],
+            exc_info=True,
+        )
+        return
+    await announce.publish(
+        client,
+        {
+            'swarm_run': True,
+            'org_slug': graph.parse_agtype(records[0]['org_slug']),
+            'slack_channel': graph.parse_agtype(records[0]['channel']),
+            'swarm_slug': swarm['slug'],
+            'swarm_name': swarm['name'],
+            'run_id': str(run['id']),
+            'state': run['state'],
+            'reason': run['reason'],
+            'counts': totals['counts'],
+            'cost': str(totals['cost']),
+        },
+    )
 
 
 async def resume(

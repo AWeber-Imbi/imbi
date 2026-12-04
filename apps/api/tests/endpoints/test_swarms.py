@@ -1078,6 +1078,50 @@ class RunTests(SwarmTestCase):
         self.assertEqual(run['state'], 'finished')
         self.assertEqual(run['counts'], {'failed': 2})
 
+    async def test_owner_team_gets_one_notice_per_pause_and_finish(
+        self,
+    ) -> None:
+        await self.graph.execute(
+            'MATCH (t:Team {{id: {id}}}) SET t.slack_channel = {channel}'
+            ' RETURN t.id AS id',
+            {'id': self.team_id, 'channel': '#bump-team'},
+            ['id'],
+        )
+        client = mock.AsyncMock()
+        patcher = mock.patch.object(
+            service.valkey, 'get_client', return_value=client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        base = f'{self.base}/bump/runs/{run["id"]}'
+        await self.client.post(f'{base}/pause')
+        # A second pause changes no state and sends no notice.
+        await self.client.post(f'{base}/pause')
+        await self.client.post(f'{base}/resume')
+        for project_run in await self.project_runs(run['id']):
+            await self.close(project_run['short_id'])
+
+        entries = [
+            orjson.loads(call.args[1]['request'])
+            for call in client.xadd.await_args_list
+        ]
+        self.assertEqual(
+            [(e['state'], e['reason']) for e in entries],
+            [('paused', 'paused_by_person'), ('finished', None)],
+        )
+        finished = entries[1]
+        self.assertIs(finished['swarm_run'], True)
+        self.assertEqual(finished['org_slug'], self.org)
+        self.assertEqual(finished['slack_channel'], '#bump-team')
+        self.assertEqual(
+            (finished['swarm_slug'], finished['swarm_name']), ('bump', 'Bump')
+        )
+        self.assertEqual(finished['run_id'], run['id'])
+        self.assertEqual(finished['counts'], {'succeeded': 2})
+
     async def test_retry_failed_keeps_branch_heads(self) -> None:
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()

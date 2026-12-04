@@ -1440,6 +1440,7 @@ async def pause_swarm_run(
     org_id: OrgId,
     slug: str,
     run_id: uuid.UUID,
+    db: graph.Pool,
     store: swarms.Store,
     tasks: tickets.Store,
     _: RunAuth,
@@ -1455,7 +1456,7 @@ async def pause_swarm_run(
     run = (await _swarm_run(store, org_id, slug, run_id))[1]
     if run['state'] not in swarm_store.DISPATCHING:
         raise conflict('not_running', f'The run is {run["state"]}')
-    await service.pause(store, tasks, run, 'paused_by_person')
+    await service.pause(db, store, tasks, run, 'paused_by_person')
     return await _fresh(store, org_id, run_id)
 
 

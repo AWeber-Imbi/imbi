@@ -445,6 +445,69 @@ RESOLVED = {
     'resolved_by': 'ada@example.com',
 }
 
+SWARM_RUN = {
+    'swarm_run': True,
+    'org_slug': 'aweber',
+    'slack_channel': '#ops',
+    'swarm_slug': 'py 3.12',
+    'swarm_name': '<!channel> Bump',
+    'run_id': 'r-1',
+    'state': 'paused',
+    'reason': 'cost_limit',
+    'counts': {'succeeded': 3, 'failed': 1},
+    'cost': '12.50',
+}
+
+
+class SwarmRunTests(FlowTestCase):
+    async def test_notice_goes_to_the_team_channel(self) -> None:
+        with self.override_environment(IMBI_UI_URL='https://imbi.test'):
+            handoffs.links.settings._slackbot_settings = None
+            try:
+                await ticket_requests.post_swarm_run(self.slack, SWARM_RUN)
+            finally:
+                handoffs.links.settings._slackbot_settings = None
+        (post,) = self.slack.posts
+        self.assertEqual('C2', post['channel'])
+        text = post['markdown_text']
+        self.assertNotIn('<!channel>', text)
+        self.assertIn(
+            '[r-1](https://imbi.test/agents/swarms/py%203.12/runs/r-1)', text
+        )
+        self.assertIn('paused (cost_limit)', text)
+        self.assertIn('1 failed, 3 succeeded', text)
+        self.assertIn('$12.50', text)
+
+    async def test_unknown_or_gone_channel_posts_nothing(self) -> None:
+        for channel in ('#nowhere', 'C404'):
+            await ticket_requests.post_swarm_run(
+                self.slack, SWARM_RUN | {'slack_channel': channel}
+            )
+        self.assertEqual([], self.slack.posts)
+
+    async def test_consume_posts_the_notice(self) -> None:
+        client = mock.AsyncMock()
+        client.xautoclaim.return_value = ['0-0', [], []]
+        message = (b'1-0', {b'request': orjson.dumps(SWARM_RUN)})
+        client.xreadgroup.side_effect = [
+            [[b'imbi:ticket-requests', [message]]],
+            asyncio.CancelledError(),
+        ]
+        with (
+            mock.patch.object(
+                ticket_requests.valkey, 'get_client', return_value=client
+            ),
+            mock.patch.object(
+                ticket_requests.identity,
+                'workspace_org_slug',
+                mock.AsyncMock(return_value='aweber'),
+            ),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await ticket_requests.consume(self.slack, self.runtime)
+        self.assertEqual(['C2'], [p['channel'] for p in self.slack.posts])
+        client.xack.assert_awaited_once()
+
 
 class CloseTests(FlowTestCase):
     async def test_each_message_shows_the_decision(self) -> None:

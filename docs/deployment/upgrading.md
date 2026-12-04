@@ -224,6 +224,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    has added it, imbi-workflows cannot close a failed or timed-out run.
    No backfill: a run closed before the upgrade gets its failed step
    from the step rows or from ClickHouse, as before.
+1. Swarms: deploy imbi-slackbot before imbi-api (#1195). imbi-api now
+   tells the owner team of a swarm, in the Slack channel of the team,
+   when a run finishes or pauses. An earlier imbi-slackbot does not
+   know this entry: it logs an error and drops the notice.
 
 ## 2.73.0
 

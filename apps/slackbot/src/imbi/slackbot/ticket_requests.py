@@ -19,6 +19,9 @@ who answered. The API checks ``ticket:resolve`` and records the
 
 An entry with ``handoff`` set is not a request: it tells the person
 that a ticket was handed to them (:mod:`imbi.slackbot.handoffs`).
+An entry with ``swarm_run`` set is not a request either: it tells the
+owner team of a swarm, in ``slack_channel``, that a run finished or
+paused (:func:`post_swarm_run`).
 
 """
 
@@ -37,7 +40,14 @@ from slack_sdk import errors
 from slackwright import forms, render
 
 from imbi.common import valkey
-from imbi.slackbot import blocks, code_channels, handoffs, identity, streams
+from imbi.slackbot import (
+    blocks,
+    code_channels,
+    handoffs,
+    identity,
+    links,
+    streams,
+)
 
 SlackClient = typing.Any
 type Entry = dict[str, typing.Any]
@@ -160,6 +170,8 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
             LOGGER.info(
                 'Skipping a request of organization %s', value.get('org_slug')
             )
+        elif value.get('swarm_run'):
+            await post_swarm_run(slack, value)
         elif value.get('code_channel'):
             await code_channels.start(slack, value)
         else:
@@ -269,6 +281,51 @@ async def post(
             entry['short_id'],
             response.get('error'),
         )
+
+
+async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
+    """Post the notice of a swarm run that finished or paused to the
+    channel of the owner team."""
+    name = entry.get('slack_channel')
+    channel = name and await _channel_id(slack, name)
+    if not channel:
+        LOGGER.warning('No Slack channel %r for run %s', name, entry['run_id'])
+        return
+    try:
+        await slack.chat_postMessage(
+            channel=channel, markdown_text=swarm_run_message(entry)
+        )
+    except errors.SlackApiError as err:
+        response: typing.Any = err.response
+        if response.get('error') not in _NO_CHANNEL:
+            raise
+        LOGGER.warning(
+            'Cannot post to Slack channel %r for run %s: %s',
+            name,
+            entry['run_id'],
+            response.get('error'),
+        )
+
+
+def swarm_run_message(entry: Entry) -> str:
+    """Return the Markdown of a swarm run notice: the swarm, the run,
+    its state, and the number of project runs in each state. The swarm
+    name is text of a person, so it cannot notify the channel."""
+    run = entry['run_id']
+    url = links.swarm_run_url(entry['swarm_slug'], run)
+    if url:
+        run = f'[{run}]({url})'
+    state = entry['state']
+    if entry.get('reason'):
+        state = f'{state} ({entry["reason"]})'
+    counts = (
+        ', '.join(f'{n} {s}' for s, n in sorted(entry['counts'].items()))
+        or 'no project runs'
+    )
+    return render.neutralize_broadcasts(
+        f'**{entry["swarm_name"]}** · run {run} {state}.\n\n'
+        f'Project runs: {counts}. Cost: ${entry["cost"]}.'
+    )
 
 
 async def _post_to_code_channel(
