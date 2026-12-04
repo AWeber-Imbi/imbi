@@ -72,55 +72,29 @@ async def verify_totp_code(
     *,
     period: int,
     digits: int,
-) -> tuple[bool, str | None]:
+) -> tuple[int | None, str | None]:
     """Verify *code* against a ``TOTPSecret`` node's secret + backup codes.
 
-    Returns ``(is_valid, matched_backup_hash)``. ``matched_backup_hash``
-    is the stored hash that a backup code matched, or ``None`` for a TOTP
-    match (or no match at all).
+    Returns ``(step, matched_backup_hash)``; the code is valid when one
+    of them is not ``None``. ``step`` is the TOTP time step that the
+    code is for: the previous, the current, or the next, for clock
+    drift. ``matched_backup_hash`` is the stored hash that a backup
+    code matched.
 
-    This does NOT consume the backup code or write any state — callers
-    own the atomic removal (H6) and any ``enabled``/``last_used`` writes.
-    A submitted code can match at most one backup hash (codes are
-    distinct random values), so a matched hash that subsequently loses
-    the consume race is a plain auth failure: there is no second hash to
-    fall through to.
-    """
-    if (
-        totp_time_step(totp_data, code, period=period, digits=digits)
-        is not None
-    ):
-        return True, None
-    backup_hash = await match_backup_code(totp_data, code)
-    return backup_hash is not None, backup_hash
-
-
-def totp_time_step(
-    totp_data: dict[str, typing.Any],
-    code: str,
-    *,
-    period: int,
-    digits: int,
-) -> int | None:
-    """Return the time step that *code* is the TOTP code of, or None.
-
-    The previous, the current, and the next step are accepted, for
-    clock drift. A caller that must refuse a used code (RFC 6238
-    section 5.2) stores the step and accepts only a larger one.
+    This does NOT write any state. A caller that accepts a TOTP code
+    claims its step with :func:`claim_totp_step`, so that the code
+    works one time only (RFC 6238 section 5.2). A caller that accepts a
+    backup code owns its atomic removal (H6). A submitted code can
+    match at most one backup hash (codes are distinct random values),
+    so a matched hash that subsequently loses the consume race is a
+    plain auth failure: there is no second hash to fall through to.
     """
     secret = decrypt_totp_secret(totp_data['secret'])
     totp = pyotp.TOTP(secret, interval=period, digits=digits)
     now = totp.timecode(datetime.datetime.now(datetime.UTC))
     for step in (now - 1, now, now + 1):
         if strings_equal(code, totp.generate_otp(step)):
-            return step
-    return None
-
-
-async def match_backup_code(
-    totp_data: dict[str, typing.Any], code: str
-) -> str | None:
-    """Return the stored backup-code hash that *code* matches, or None."""
+            return step, None
     backup_codes = typing.cast(
         'list[str]', totp_data.get('backup_codes') or []
     )
@@ -128,5 +102,34 @@ async def match_backup_code(
         if await asyncio.to_thread(
             password.verify_password, code, backup_hash
         ):
-            return backup_hash
-    return None
+            return None, backup_hash
+    return None, None
+
+
+# The WHERE and the SET are one statement, so of 2 requests with the
+# same code, only 1 gets a row back.
+_CLAIM_TOTP_STEP: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})<-[:MFA_FOR]-(t:TOTPSecret)
+WHERE coalesce(t.last_used_step, -1) < {step}
+SET t.last_used = {now}, t.last_used_step = {step}
+RETURN t.last_used_step AS step
+"""
+
+
+async def claim_totp_step(db: graph.Graph, email: str, step: int) -> bool:
+    """Record that the TOTP code of ``step`` was used.
+
+    Return False when that code, or a later one, was used before: the
+    caller then refuses the code.
+    """
+    return bool(
+        await db.execute(
+            _CLAIM_TOTP_STEP,
+            {
+                'email': email,
+                'step': step,
+                'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            },
+            columns=['step'],
+        )
+    )

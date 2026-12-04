@@ -20,7 +20,11 @@ import qrcode
 
 from imbi.api import models, settings
 from imbi.api.auth import password, permissions
-from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
+from imbi.api.auth.totp import (
+    claim_totp_step,
+    fetch_totp_secret,
+    verify_totp_code,
+)
 from imbi.api.middleware import rate_limit
 from imbi.common import graph
 from imbi.common.auth import encryption
@@ -255,14 +259,23 @@ async def verify_and_enable_mfa(
             detail='MFA not setup for this user',
         )
 
-    is_valid, matched_backup_hash = await verify_totp_code(
+    step, matched_backup_hash = await verify_totp_code(
         totp_data,
         verify_request.code,
         period=auth_settings.mfa_totp_period,
         digits=auth_settings.mfa_totp_digits,
     )
-    if not is_valid:
-        raise fastapi.HTTPException(status_code=401, detail='Invalid MFA code')
+    invalid_code = fastapi.HTTPException(
+        status_code=401, detail='Invalid MFA code'
+    )
+    if step is None and matched_backup_hash is None:
+        raise invalid_code
+    # A TOTP code works one time: the code that turns MFA on cannot
+    # then sign in.
+    if step is not None and not await claim_totp_step(
+        db, auth.require_user.email, step
+    ):
+        raise invalid_code
 
     now_str = datetime.datetime.now(datetime.UTC).isoformat()
     # Each SET below matches only the secret that the code was checked
@@ -309,9 +322,7 @@ async def verify_and_enable_mfa(
                 'MFA backup code already consumed for user %s (race)',
                 auth.require_user.email,
             )
-            raise fastapi.HTTPException(
-                status_code=401, detail='Invalid MFA code'
-            )
+            raise invalid_code
         LOGGER.info(
             'MFA enabled for user %s (used backup code)',
             auth.require_user.email,
@@ -397,13 +408,17 @@ async def disable_mfa(
             )
 
         auth_settings = settings.get_auth_settings()
-        is_valid, _ = await verify_totp_code(
+        step, backup_hash = await verify_totp_code(
             totp_data,
             mfa_code,
             period=auth_settings.mfa_totp_period,
             digits=auth_settings.mfa_totp_digits,
         )
-        if not is_valid:
+        # A TOTP code that signed in cannot also turn MFA off.
+        if (step is None and backup_hash is None) or (
+            step is not None
+            and not await claim_totp_step(db, auth.require_user.email, step)
+        ):
             raise fastapi.HTTPException(
                 status_code=401, detail='Invalid MFA code'
             )

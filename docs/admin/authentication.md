@@ -199,9 +199,9 @@ The API equivalents are `POST /mfa/setup`, `POST /mfa/verify` and
 
 When MFA is on, the sign-in page asks for a code after the password is
 correct. The user enters the code from the authenticator app, or one of the
-backup codes. Each backup code works one time. An app code also works for
-one sign-in only: a second sign-in with the same code fails, so the user
-waits for the next code.
+backup codes. Each backup code works one time. An app code also works one
+time only, for a sign-in, to turn MFA on, or to turn it off: a second use of
+the same code fails, so the user waits for the next code.
 
 ### Reset a user's MFA
 

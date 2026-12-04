@@ -28,9 +28,9 @@ from imbi.api.auth import (
 from imbi.api.auth import models as auth_models
 from imbi.api.auth import password as password_auth
 from imbi.api.auth.totp import (
+    claim_totp_step,
     fetch_totp_secret,
-    match_backup_code,
-    totp_time_step,
+    verify_totp_code,
 )
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import _request_urls, users
@@ -1260,37 +1260,14 @@ async def login(
             status_code=401,
             detail='Invalid MFA code',
         )
-        step = totp_time_step(
+        step, matched_backup_hash = await verify_totp_code(
             totp_data,
             mfa_code,
             period=auth_settings.mfa_totp_period,
             digits=auth_settings.mfa_totp_digits,
         )
-        matched_backup_hash = (
-            None
-            if step is not None
-            else await match_backup_code(totp_data, mfa_code)
-        )
-        if step is None and matched_backup_hash is None:
-            raise invalid_code
-
-        now_str = datetime.datetime.now(datetime.UTC).isoformat()
         if step is not None:
-            # TOTP path: accept a code only once (RFC 6238 section 5.2).
-            # The WHERE and the SET are one statement, so of 2 logins
-            # with the same code, only 1 gets a row back.
-            update_q: typing.LiteralString = """
-            MATCH (u:User {{email: {email}}})
-                  <-[:MFA_FOR]-(t:TOTPSecret)
-            WHERE coalesce(t.last_used_step, -1) < {step}
-            SET t.last_used = {now}, t.last_used_step = {step}
-            RETURN t.last_used_step AS step
-            """
-            if not await db.execute(
-                update_q,
-                {'email': user.email, 'now': now_str, 'step': step},
-                columns=['step'],
-            ):
+            if not await claim_totp_step(db, user.email, step):
                 LOGGER.warning(
                     'MFA TOTP code already used for user %s',
                     _redact_email(user.email),
@@ -1300,7 +1277,7 @@ async def login(
                 'MFA verified via TOTP for user %s',
                 _redact_email(user.email),
             )
-        else:
+        elif matched_backup_hash is not None:
             # Backup-code path: atomically remove the used code. The
             # ``WHERE {used_hash} IN t.backup_codes`` guard + list
             # comprehension is the H6 race fix -- if a parallel login
@@ -1331,6 +1308,8 @@ async def login(
                 'MFA verified via backup code for user %s',
                 _redact_email(user.email),
             )
+        else:
+            raise invalid_code
 
     # Create tokens
     auth_settings = settings.get_auth_settings()

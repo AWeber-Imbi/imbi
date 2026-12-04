@@ -22,12 +22,14 @@ class VerifyTotpCodeTests(unittest.IsolatedAsyncioTestCase):
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
 
-    async def test_valid_totp_returns_true_no_hash(self) -> None:
+    async def test_valid_totp_returns_step_no_hash(self) -> None:
         code = self.totp.now()
-        result = await totp.verify_totp_code(
+        step, backup_hash = await totp.verify_totp_code(
             {'secret': 'enc'}, code, period=PERIOD, digits=DIGITS
         )
-        self.assertEqual(result, (True, None))
+        self.assertIsNone(backup_hash)
+        assert step is not None
+        self.assertEqual(self.totp.generate_otp(step), code)
 
     async def test_backup_code_returns_matched_hash(self) -> None:
         wrong = '000000' if self.totp.now() != '000000' else '111111'
@@ -42,7 +44,7 @@ class VerifyTotpCodeTests(unittest.IsolatedAsyncioTestCase):
                 period=PERIOD,
                 digits=DIGITS,
             )
-        self.assertEqual(result, (True, 'good'))
+        self.assertEqual(result, (None, 'good'))
 
     async def test_no_match_returns_false(self) -> None:
         wrong = '000000' if self.totp.now() != '000000' else '111111'
@@ -55,14 +57,14 @@ class VerifyTotpCodeTests(unittest.IsolatedAsyncioTestCase):
                 period=PERIOD,
                 digits=DIGITS,
             )
-        self.assertEqual(result, (False, None))
+        self.assertEqual(result, (None, None))
 
     async def test_missing_backup_codes_key(self) -> None:
         wrong = '000000' if self.totp.now() != '000000' else '111111'
         result = await totp.verify_totp_code(
             {'secret': 'enc'}, wrong, period=PERIOD, digits=DIGITS
         )
-        self.assertEqual(result, (False, None))
+        self.assertEqual(result, (None, None))
 
 
 class DecryptTotpSecretTests(unittest.TestCase):

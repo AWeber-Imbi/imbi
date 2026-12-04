@@ -18,7 +18,7 @@ import fastapi
 import pyotp
 
 from imbi.api import models, settings
-from imbi.api.auth import local_auth, tokens
+from imbi.api.auth import local_auth, tokens, totp
 from imbi.api.auth import password as password_auth
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import auth as auth_endpoints
@@ -287,6 +287,31 @@ class TotpReplayTestCase(_LiveUserTestCase):
         self.assertEqual(ctx.exception.status_code, 401)
         self.assertEqual(ctx.exception.detail, 'Invalid MFA code')
 
+    async def test_login_code_cannot_disable_mfa(self) -> None:
+        auth = settings.get_auth_settings()
+        code = pyotp.TOTP(
+            self.secret,
+            interval=auth.mfa_totp_period,
+            digits=auth.mfa_totp_digits,
+        ).now()
+        gate = _Gate(True)
+        gate.release.set()
+        await self._login(gate, rehash=False, mfa_code=code)
+        # An SSO-only user proves identity with an MFA code.
+        user = models.User(
+            email=self.email,
+            display_name='Stale',
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await mfa_endpoints.disable_mfa(
+                db=self.graph,
+                auth=permissions.AuthContext(user=user, auth_method='jwt'),
+                current_password=None,
+                mfa_code=code,
+            )
+        self.assertEqual(ctx.exception.status_code, 401)
+
 
 class RefreshRotationTestCase(_LiveUserTestCase):
     """A logout of all sessions during a rotation leaves no live token
@@ -392,11 +417,11 @@ class MfaVerifyRaceTestCase(_LiveUserTestCase):
             interval=auth.mfa_totp_period,
             digits=auth.mfa_totp_digits,
         ).now()
-        check = mfa_endpoints.verify_totp_code
+        check = totp.verify_totp_code
 
         async def check_then_setup(
             *args: typing.Any, **kwargs: typing.Any
-        ) -> tuple[bool, str | None]:
+        ) -> tuple[int | None, str | None]:
             result = await check(*args, **kwargs)
             # A new setup replaces the pending secret after the check.
             await self.graph.execute(
@@ -414,8 +439,9 @@ class MfaVerifyRaceTestCase(_LiveUserTestCase):
             created_at=datetime.datetime.now(datetime.UTC),
         )
         with (
-            mock.patch.object(
-                mfa_endpoints, 'verify_totp_code', new=check_then_setup
+            mock.patch(
+                'imbi.api.endpoints.mfa.verify_totp_code',
+                new=check_then_setup,
             ),
             self.assertRaises(fastapi.HTTPException) as ctx,
         ):
