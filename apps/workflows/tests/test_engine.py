@@ -1159,6 +1159,46 @@ class StoreTestCase(EngineTestCase):
             )
             self.assertEqual(await cur.fetchone(), (before[0], 'b'))
 
+    async def test_claim_does_not_take_a_live_lease(self) -> None:
+        # WFL-1: the claim of b takes its snapshot before a commits its
+        # claim, and locks the run after. The lease of a must stay.
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        run_id = await self._start(workflow_id)
+        gate = int.from_bytes(uuid.uuid4().bytes[:4]) >> 1
+        gated = store._CLAIM.replace(  # pyright: ignore[reportPrivateUsage]
+            '   AND r.due_at <= NOW()',
+            f'   AND r.due_at <= NOW()'
+            f' AND pg_advisory_xact_lock({gate}) IS NOT NULL',
+        )
+        ttl = datetime.timedelta(seconds=60)
+        b = store.Store(self.pool, 'worker-b', self.org)
+        async with self.pool.connection() as holder:
+            await holder.execute('SELECT pg_advisory_lock(%s)', (gate,))
+            with mock.patch.object(store, '_CLAIM', gated):
+                claim_b = asyncio.create_task(b.claim(ttl))
+                while True:
+                    cur = await holder.execute(
+                        'SELECT 1 FROM pg_locks'
+                        " WHERE locktype = 'advisory' AND objid = %s"
+                        ' AND NOT granted',
+                        (gate,),
+                    )
+                    if await cur.fetchone():
+                        break
+                    await asyncio.sleep(0.01)
+            claimed = await self.engine.store.claim(ttl)
+            assert claimed is not None
+            self.assertEqual(claimed['id'], run_id)
+            await holder.execute('SELECT pg_advisory_unlock(%s)', (gate,))
+            self.assertIsNone(await claim_b)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT worker_id FROM workflow_runtime.leases'
+                ' WHERE run_id = %s',
+                (run_id,),
+            )
+            self.assertEqual(await cur.fetchone(), ('worker-a',))
+
     async def test_a_paused_engine_continues_only_started_runs(self) -> None:
         workflow_id = await self._workflow([_node('start', 'manual')], [])
         queued = await self._start(workflow_id)

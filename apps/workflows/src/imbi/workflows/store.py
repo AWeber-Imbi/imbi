@@ -107,19 +107,24 @@ class Store:
             run = await cur.fetchone()
             if run is None:
                 return None
+            # The lease check of _CLAIM uses the snapshot of the
+            # statement, and the row lock does not make Postgres check
+            # it again: a claim that committed after that snapshot can
+            # hold a live lease now. Take only an expired lease.
             await cur.execute(
-                'INSERT INTO workflow_runtime.leases'
+                'INSERT INTO workflow_runtime.leases AS l'
                 ' (run_id, worker_id, expires_at) VALUES (%s, %s, %s)'
                 ' ON CONFLICT (run_id) DO UPDATE SET'
                 ' worker_id = EXCLUDED.worker_id,'
-                ' expires_at = EXCLUDED.expires_at',
+                ' expires_at = EXCLUDED.expires_at'
+                ' WHERE l.expires_at <= NOW() RETURNING 1',
                 (
                     run['id'],
                     self.worker_id,
                     datetime.datetime.now(datetime.UTC) + ttl,
                 ),
             )
-            return run
+            return run if await cur.fetchone() else None
 
     async def release(
         self, run_id: uuid.UUID, due_at: datetime.datetime | None
