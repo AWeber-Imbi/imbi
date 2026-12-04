@@ -192,27 +192,56 @@ describe('ScoringPolicyForm edge_attribute', () => {
     )
   })
 
-  it('resets an invalid present score when leaving presence mapping', async () => {
-    const onSave = vi.fn()
-    render(
-      <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
-    )
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Environment Attribute' }),
-    )
-    fireEvent.change(screen.getByLabelText(/^Name/), {
-      target: { value: 'Env URL' },
-    })
-    fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
-    fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
-    fireEvent.change(screen.getByLabelText(/Present score/), {
-      target: { value: '' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Value map' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
-    expect(screen.getByLabelText(/Present score/)).toHaveValue(100)
-  })
+  it.each([
+    ['mapping change', false],
+    ['category change', true],
+  ])(
+    'ignores a hidden invalid present score after a %s',
+    async (_, viaCategory) => {
+      const onSave = vi.fn()
+      render(
+        <ScoringPolicyForm onCancel={vi.fn()} onSave={onSave} policy={null} />,
+      )
+      if (viaCategory) {
+        fireEvent.click(screen.getByRole('button', { name: 'Presence' }))
+        fireEvent.change(screen.getByLabelText(/Present score/), {
+          target: { value: '' },
+        })
+      }
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Environment Attribute' }),
+      )
+      fireEvent.change(screen.getByLabelText(/^Name/), {
+        target: { value: 'Env URL' },
+      })
+      fireEvent.click(screen.getByRole('combobox', { name: /Attribute/ }))
+      fireEvent.click(await screen.findByRole('option', { name: /URL/ }))
+      if (!viaCategory) {
+        fireEvent.click(screen.getByRole('button', { name: 'Set or unset' }))
+        fireEvent.change(screen.getByLabelText(/Present score/), {
+          target: { value: '' },
+        })
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Value map' }))
+      expect(screen.queryByLabelText(/Present score/)).not.toBeInTheDocument()
+      fireEvent.change(screen.getByPlaceholderText('e.g., passing'), {
+        target: { value: 'https://x' },
+      })
+      fireEvent.change(screen.getByPlaceholderText('100'), {
+        target: { value: '90' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }))
+
+      await waitFor(() =>
+        expect(onSave).toHaveBeenCalledWith(
+          expect.objectContaining({
+            present_score: 100,
+            value_score_map: { 'https://x': 90 },
+          }),
+        ),
+      )
+    },
+  )
 
   it('requires an attribute', () => {
     const onSave = vi.fn()

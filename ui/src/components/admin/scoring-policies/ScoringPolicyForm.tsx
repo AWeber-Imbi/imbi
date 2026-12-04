@@ -305,11 +305,6 @@ export function ScoringPolicyForm({
   const handleAttributeMapTypeChange = (type: AttributeMapType) => {
     setAttributeMapType(type)
     setAttributeMapRows([emptyRow()])
-    // The present-score input shows only for presence mapping, so an
-    // invalid value must not stay behind it and block the save.
-    if (type !== 'presence' && !isScoreInRange(presentScore)) {
-      setPresentScore('100')
-    }
   }
 
   const validate = (): boolean => {
@@ -374,7 +369,10 @@ export function ScoringPolicyForm({
         category: 'edge_attribute',
         environment_slug: environmentSlug || null,
         missing_score: Number(missingScore),
-        present_score: Number(presentScore),
+        // A map mode hides the present score and does not validate it.
+        present_score: isScoreInRange(presentScore)
+          ? Number(presentScore)
+          : 100,
         range_score_map: attributeMapType === 'range' ? map : null,
         value_score_map: attributeMapType === 'value' ? map : null,
       })
@@ -1536,6 +1534,9 @@ function validateCategoryFields(args: {
   if (args.category === 'edge_attribute') {
     const errors = validatePresenceScores(args.presentScore, args.missingScore)
     if (args.attributeMapType === 'presence') return errors
+    // A map mode hides the present score input, so its error must not
+    // block the save.
+    delete errors.present_score
     const err = validateAttributeMap(args.attributeMapRows)
     return err ? { ...errors, map: err } : errors
   }
