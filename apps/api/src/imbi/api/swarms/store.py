@@ -459,6 +459,20 @@ class SwarmStore:
             (list(DISPATCHING),),
         )
 
+    async def fail_unlinked_runs(self, seconds: float) -> list[Row]:
+        """Fail each ``selecting`` run older than ``seconds`` that has no
+        planner (``planner_not_linked``): the start stopped between the
+        insert of the run and the link of its planner. Return them."""
+        return await self._all(
+            "UPDATE swarms.runs SET state = 'failed',"
+            " reason = 'planner_not_linked', ended_at = NOW(),"
+            " updated_at = NOW() WHERE state = 'selecting'"
+            ' AND planner_ticket_id IS NULL'
+            ' AND created_at < NOW() - make_interval(secs => %s)'
+            ' RETURNING *',
+            (seconds,),
+        )
+
     @contextlib.asynccontextmanager
     async def sweep_lock(self) -> abc.AsyncIterator[bool]:
         """Hold the sweep lock while the block runs; ``False`` when

@@ -2278,6 +2278,34 @@ class RaceTests(SwarmTestCase):
         ticket = await self.ticket(project_run['short_id'])
         self.assertEqual(ticket['status'], 'closed')
 
+    async def test_a_run_with_no_planner_fails_in_the_sweep(self) -> None:
+        # SWM-4: the process stopped between the run and its planner.
+        run = await self.started()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.runs SET planner_ticket_id = NULL'
+                ' WHERE id = %s',
+                (run['id'],),
+            )
+        # A start that is still making its planner is not touched.
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'selecting')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.runs SET created_at = NOW()'
+                " - INTERVAL '1 hour' WHERE id = %s",
+                (run['id'],),
+            )
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(
+            (fresh['state'], fresh['reason']),
+            ('failed', 'planner_not_linked'),
+        )
+
 
 class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:

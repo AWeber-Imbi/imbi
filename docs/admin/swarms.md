@@ -214,6 +214,10 @@ with the plugins of the agent and the organization.
 A ticket of a run does not reopen (409 `swarm_ticket`): use the actions
 above.
 
+When a run stays in `selecting` with no planner ticket for 10 minutes
+(its start stopped before it linked the planner), it fails with the
+reason `planner_not_linked`. Start the run again.
+
 ## Find why a run failed
 
 The run page shows the details of the tickets, so you do not have to

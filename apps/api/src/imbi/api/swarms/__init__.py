@@ -46,6 +46,9 @@ SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
 #: Seconds between two sweeps of the open runs.
 SWEEP_SECONDS = 30.0
+#: Seconds after which the sweep fails a run that has no planner. A
+#: start links its planner in much less time.
+PLANNER_LINK_SECONDS = 600.0
 #: Seconds between two purges of the expired workspace archives.
 PURGE_SECONDS = 3600.0
 #: Seconds between two checks for sources to sync, and between two
@@ -118,7 +121,10 @@ async def sweep(
     db: graph.Graph, store: SwarmStore, tasks: TicketStore
 ) -> None:
     """Reconcile each run of :meth:`SwarmStore.dispatching_runs`. The
-    caller holds the sweep lock."""
+    caller holds the sweep lock. First, fail each run whose start
+    stopped before it linked the planner."""
+    for failed in await store.fail_unlinked_runs(PLANNER_LINK_SECONDS):
+        await service.publish(failed)
     for run in await store.dispatching_runs():
         await service.reconcile(
             db, store, tasks, run['id'], run['organization_id']
