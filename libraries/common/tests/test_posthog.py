@@ -1,5 +1,6 @@
 import hashlib
 import json
+import time
 import typing
 import unittest
 from unittest import mock
@@ -144,7 +145,7 @@ class PostHogTestCase(unittest.TestCase):
             posthog._scrub(message)['properties'],
             {
                 '$mcp_tool_name': 'list_projects',
-                '$mcp_error_message': 'HTTP 404: token=[redacted] not found',
+                '$mcp_error_message': 'HTTP 404: token= [redacted]',
                 '$mcp_intent': 'List the team projects',
             },
         )
@@ -152,37 +153,73 @@ class PostHogTestCase(unittest.TestCase):
     def test_scrub_redacts_credentials_and_numbers_in_intent(self) -> None:
         cases = {
             'Call with Authorization: Basic dXNlcjpwYXNz now': (
-                'Call with Authorization: Basic [redacted] now'
-            ),
-            'Retry with Authorization: basic dXNlcjpwdw== now': (
-                'Retry with Authorization: basic [redacted] now'
-            ),
-            'Retry with authorization: BaSiC dXNlcjpwdw== now': (
-                'Retry with authorization: BaSiC [redacted] now'
+                'Call with Authorization: [redacted]'
             ),
             '{"authorization": "basic dXNlcjpwdw==", "reason": "gone"}': (
-                '{"authorization": "basic [redacted]", "reason": "gone"}'
+                '{"authorization": [redacted]'
             ),
-            'Use bearer "tok" now': 'Use bearer [redacted] now',
-            "Use bearer 'tok' now": 'Use bearer [redacted] now',
-            'Call with Authorization: Token abc123 now': (
-                'Call with Authorization: Token [redacted] now'
-            ),
-            'Use bearer abc.def for the call': (
-                'Use bearer [redacted] for the call'
-            ),
+            'Authorization: Bearer x': 'Authorization: [redacted]',
+            'Use bearer abc.def for the call': 'Use bearer [redacted]',
+            'Send Basic dXNlcjpwdw== now': 'Send Basic [redacted]',
+            # Two credentials on one line.
             'Retry with api_key=s3cr3t and password: hunter2': (
-                'Retry with api_key=[redacted] and password: [redacted]'
+                'Retry with api_key= [redacted]'
             ),
-            'Retry with {"password": "hunter 2"}': (
-                'Retry with {"password": [redacted]}'
+            'Retry with {"password": "x"}': (
+                'Retry with {"password": [redacted]'
             ),
-            'Use password="hunter 2" now': 'Use password=[redacted] now',
+            # Escaped quotes.
+            '{"password":"s3\\"cr3t", "reason": "gone"}': (
+                '{"password": [redacted]'
+            ),
+            'Use bearer "to\\"k" now': 'Use bearer [redacted]',
+            'Use password="C:\\" token="xyz" now': 'Use password= [redacted]',
+            # A key inside a quoted value does not end the redaction.
+            'Use password="a token=b c"': 'Use password= [redacted]',
+            # All text after the first key is redacted, also other lines.
+            'Use password=hunter2\nthen list the projects': (
+                'Use password= [redacted]'
+            ),
+            'password=abc\nnext line': 'password= [redacted]',
+            'token=abc password\n=SECRET1': 'token= [redacted]',
+            'Bearer abc password\n=SECRET1': 'Bearer [redacted]',
+            # The earliest key wins, in each order.
+            'Use token=abc then Bearer xyz': 'Use token= [redacted]',
+            'Use Bearer abc then token=xyz': 'Use Bearer [redacted]',
+            'Bearer abc password="alpha\nbravo"': 'Bearer [redacted]',
+            'token=abc password="alpha\nbravo"': 'token= [redacted]',
+            'token=abc password=\nhunter2\nnext line': 'token= [redacted]',
+            'password:\n  hunter2\nnext line': 'password: [redacted]',
+            'Authorization:\nBearer x\nnext line': 'Authorization: [redacted]',
+            'Use Bearer\nx\nnext line': 'Use Bearer [redacted]',
+            'password="alpha\nbravo" next': 'password= [redacted]',
+            "password='alpha\nbravo' next": 'password= [redacted]',
+            'password:\n  "alpha\nbravo" next': 'password: [redacted]',
+            '{"password": "x"}\nline2': '{"password": [redacted]',
+            'Authorization: Bearer "alpha\nbravo" next': (
+                'Authorization: [redacted]'
+            ),
+            'Authorization: "alpha\nbravo" next': 'Authorization: [redacted]',
+            'Use Bearer "alpha\nbravo" next': 'Use Bearer [redacted]',
+            'Send Basic "alpha\nbravo" next': 'Send Basic [redacted]',
+            # A key that starts with "bearer" is a credential key.
+            'bearer_token="alpha\nbravo"': 'bearer_token= [redacted]',
+            'bearer_token: "a\nb"': 'bearer_token: [redacted]',
+            'BearerToken="a\nb"': 'BearerToken= [redacted]',
+            'Bearer xyz': 'Bearer [redacted]',
+            'bearerAuth: x': 'bearerAuth: [redacted]',
+            'bearer_auth="a\nb"': 'bearer_auth= [redacted]',
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),
             'Find basic facts about project 42': (
                 'Find basic facts about project 42'
+            ),
+            'Show the token count for the run': (
+                'Show the token count for the run'
+            ),
+            'Why did authorization failed for the user': (
+                'Why did authorization failed for the user'
             ),
         }
         for intent, expected in cases.items():
@@ -192,6 +229,91 @@ class PostHogTestCase(unittest.TestCase):
                 expected,
                 intent,
             )
+
+    def test_scrub_never_leaks_a_credential_value(self) -> None:
+        values = (
+            'SECRET1',
+            '"SECRET1"',
+            "'SECRET1'",
+            '"a\nSECRET1"',
+            "'a\nSECRET1'",
+            '"a\\"SECRET1"',
+            '\nSECRET1',
+        )
+        keys = (
+            'password',
+            'passwd',
+            'secret',
+            'token',
+            'api_key',
+            'api-key',
+            'bearer',
+            'bearer_token',
+            'BearerToken',
+            'bearerAuth',
+            'x_password',
+            'Authorization',
+        )
+        prefixes = [
+            key + separator
+            for key in keys
+            for separator in ('=', ':', ': ', '" : ', "': ")
+        ]
+        prefixes += ['Authorization: Bearer ', 'Authorization: Basic ']
+        prefixes.append('Bearer ')
+        # An unquoted credential before the case on the same line.
+        leaders = ('', 'token=abc ', 'Bearer abc ', 'password=abc ')
+        for leader in leaders:
+            for prefix in prefixes:
+                for value in values:
+                    intent = leader + prefix + value
+                    with self.subTest(intent=intent):
+                        message = {'properties': {'$mcp_intent': intent}}
+                        scrubbed = posthog._scrub(message)['properties']
+                        self.assertNotIn('SECRET1', scrubbed['$mcp_intent'])
+
+    def test_scrub_truncates_long_text_before_redaction(self) -> None:
+        hostile = 'password: "' + ('\\"' + '-' * 20) * 930
+        self.assertGreater(len(hostile), 20_000)
+        started = time.monotonic()
+        scrubbed = posthog._scrub({'properties': {'$mcp_intent': hostile}})
+        self.assertLess(time.monotonic() - started, 1.0)
+        intent = scrubbed['properties']['$mcp_intent']
+        self.assertEqual(intent, 'password: [redacted]')
+        message = {'properties': {'$mcp_error_message': 'x' * 5000}}
+        self.assertEqual(
+            posthog._scrub(message)['properties']['$mcp_error_message'],
+            'x' * 2048,
+        )
+
+    def test_scrub_redacts_value_that_truncation_cut(self) -> None:
+        padding = 'x ' * 1000
+        for prefix, expected in (
+            ('Authorization: Bearer ', 'Authorization: [redacted]'),
+            ('{"password": ', '{"password": [redacted]'),
+            ("{'password': ", "{'password': [redacted]"),
+        ):
+            for quote in ('"', "'"):
+                # The cut lands inside a value with escaped quotes.
+                value = quote + ('ab\\' + quote + 'cd ') * 20
+                intent = padding + prefix + value
+                self.assertGreater(len(intent), 2048)
+                message = {'properties': {'$mcp_intent': intent}}
+                self.assertEqual(
+                    posthog._scrub(message)['properties']['$mcp_intent'],
+                    padding + expected,
+                    intent,
+                )
+                # The cut lands on the backslash of an escape.
+                head = padding + prefix + quote + 'ab\\' + quote
+                head += 's' * (2047 - len(head))
+                intent = head + '\\more' + quote
+                message = {'properties': {'$mcp_intent': intent}}
+                self.assertEqual(
+                    posthog._scrub(message)['properties']['$mcp_intent'],
+                    padding + expected,
+                    intent,
+                )
 
     def test_scrub_redacts_emails_in_paths(self) -> None:
         message = {

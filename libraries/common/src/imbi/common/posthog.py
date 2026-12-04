@@ -40,27 +40,36 @@ _DROPPED_PROPERTIES = (
 #: intent, and the tool error text so failures can be diagnosed.
 _REDACTED_PROPERTIES = ('$mcp_intent', '$mcp_error_message')
 
+#: The SDK error-message limit; it also bounds the redaction regex time.
+_MAX_REDACTED_LENGTH = 2048
+
 #: A path segment that holds an email, such as ``/users/{email}``.
 _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 
 #: Text the SDK does not redact in ``_REDACTED_PROPERTIES``: short
-#: credentials and bare phone numbers or IDs. A credential key can be
-#: quoted, as in JSON, and a quoted value is redacted completely.
+#: credentials and bare phone numbers or IDs. All text after the first
+#: auth keyword or credential key is redacted, to the end of the text.
+#: Values are not parsed, because each line-based or quote-based rule
+#: leaked a different case: a newline, an escape, a cut quote or a later
+#: key can end a value early. The cost: the text after the key is not
+#: sent. Both rules end at the end of the text, so the earliest key wins
+#: in either order.
 _TEXT_REDACTIONS = (
     (
+        # Bare ``Basic`` is case-sensitive, so "Find basic facts" is kept.
         re.compile(
-            r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?(?:basic|token))'
-            r'|Basic)\s+(?:"[^"]*"|\'[^\']*\'|[^\s"\']+)'
+            r'\b((?i:bearer(?![\w-])(?!["\']?\s*[:=])'
+            r'|authorization["\']?\s*[:=])|Basic(?=\s))[\s\S]*'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
-            r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
-            r'["\']?)(\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|\S+)',
+            r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key|bearer)\w*'
+            r'["\']?\s*[:=])[\s\S]*',
             re.IGNORECASE,
         ),
-        r'\1\2[redacted]',
+        r'\1 [redacted]',
     ),
     (re.compile(r'\d{7,}'), '[number]'),
 )
@@ -117,6 +126,7 @@ def _scrub(message: dict[str, typing.Any]) -> dict[str, typing.Any]:
     for name in _REDACTED_PROPERTIES:
         text = properties.get(name)
         if isinstance(text, str):
+            text = text[:_MAX_REDACTED_LENGTH]
             for pattern, replacement in _TEXT_REDACTIONS:
                 text = pattern.sub(replacement, text)
             properties[name] = text

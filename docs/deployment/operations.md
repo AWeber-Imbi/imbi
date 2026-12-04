@@ -322,11 +322,13 @@ An MCP event has the tool name, the names of the arguments, the duration,
 whether the call failed, the intent (`$mcp_intent`), and the error text
 of a failed call (`$mcp_error_message`). An MCP event never has the
 argument payload or the result. The error text can repeat an argument
-value, such as a project slug. In the error text, these credentials are
-replaced with `[redacted]`: a `Bearer`, `Basic`, or
-`Authorization: Token` value, and a value after a key such as
-`password`, `secret`, `token`, or `api_key`. A credential in a
-different form, such as a raw value with no key, is sent as written.
+value, such as a project slug. In the error text, the text after
+`Bearer`, `Basic`, `Authorization:`, or a key such as `password`,
+`secret`, `token`, or `api_key` (followed by `:` or `=`) is replaced
+with `[redacted]`. All of the text after the first such keyword or key
+is redacted, to the end of the text, also the lines after it.
+A credential in a different form, such as a raw value with no key, is
+sent as written.
 
 The switch changes the tool list. Each tool gets a `context` argument,
 where the agent writes in one sentence why it calls the tool. The schema
