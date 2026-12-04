@@ -211,7 +211,7 @@ async def set_status(
     requested_by: str = '',
     error: str = '',
     retry: bool = True,
-    owner: str = '',
+    owner: str | None = None,
 ) -> bool:
     """Persist promote state (best-effort).
 
@@ -229,8 +229,10 @@ async def set_status(
     (:func:`claim_build`), and the watcher of the old one must then not
     overwrite it (#1393).  A promote of another tag does not change the
     owner.  A ``Release`` that has no owner yet (claimed before the owner
-    existed) matches.  With *owner* and no ``Release`` of *tag*, nothing
-    is written and the result is ``False``: there is no claim to own.
+    existed) matches.  An empty *owner* (a job queued before the owner
+    existed) is still a check: it matches only a ``Release`` with no
+    owner.  With *owner* and no ``Release`` of *tag*, nothing is written
+    and the result is ``False``: there is no claim to own.
 
     Returns ``False`` only when *owner* does not own the ``Release`` of
     *tag*.
@@ -253,7 +255,7 @@ async def set_status(
         error=error,
     ) | {'owner': owner}
     query: typing.LiteralString
-    if owner:
+    if owner is not None:
         # The owner is on the Release of the tag (claim_build), so
         # check it there.  The Project slot is written only after the
         # check holds.
@@ -279,13 +281,14 @@ async def set_status(
     attempts = _STATUS_WRITE_RETRIES if retry else 1
     for attempt in range(attempts):
         try:
-            return bool(await db.execute(query, params, ['id'])) or not owner
+            rows = await db.execute(query, params, ['id'])
+            return bool(rows) or owner is None
         except Exception as exc:
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
                 await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
                 continue
-            if owner:
+            if owner is not None:
                 raise
             if conflict:
                 LOGGER.debug(

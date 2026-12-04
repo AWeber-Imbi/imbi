@@ -4069,7 +4069,7 @@ async def _delete_release_node(
 
 
 async def _untag_release_node(
-    db: graph.Graph, *, project_id: str, release_id: str
+    db: graph.Graph, *, project_id: str, release_id: str, owner: str
 ) -> None:
     """Take back the tag a failed dispatch put on an adopted Release.
 
@@ -4085,14 +4085,22 @@ async def _untag_release_node(
     ``IS NOT NULL`` or ``COALESCE``, which cannot tell an absent
     property from a null one.
 
+    The same statement ends the claim of *owner* on the node.  After
+    the tag comes off, a status write by tag does not find the node, so
+    a retry would get a 409 for a build that never started.  A node that
+    another promote owns is left alone.
+
     Best-effort, for the same reason the delete is: a promote that
     already has an error to report should report *that*.
     """
     query: typing.LiteralString = """
     MATCH (:Project {{id: {project_id}}})
           -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
+    WHERE COALESCE(r.promote_owner, {owner}) = {owner}
     SET r.tag = NULL,
-        r.updated_at = {now}
+        r.updated_at = {now},
+        r.promote_status = 'failed',
+        r.promote_at = {now}
     """
     try:
         await db.execute(
@@ -4100,6 +4108,7 @@ async def _untag_release_node(
             {
                 'project_id': project_id,
                 'release_id': release_id,
+                'owner': owner,
                 'now': datetime.datetime.now(datetime.UTC).isoformat(),
             },
             [],
@@ -4160,6 +4169,22 @@ async def _claim_release_build(
                 f'finish before you start it again.'
             ),
         )
+
+
+def _watch_warning(*, run_id: str | None, watched: bool) -> str | None:
+    """Why no watcher finishes the release, or ``None`` if one does."""
+    if not run_id:
+        return (
+            'The release workflow was dispatched but the remote did not '
+            'report a run id, so Imbi cannot watch the build. Finish the '
+            'release from the workflow run once it is green.'
+        )
+    if not watched:
+        return (
+            'The release build is running, but Imbi could not queue a '
+            'watcher for it and will not finish the release automatically.'
+        )
+    return None
 
 
 async def _dispatch_release_build(
@@ -4292,7 +4317,10 @@ async def _dispatch_release_build(
         """
         if adopted_release_id is not None:
             await _untag_release_node(
-                db, project_id=project_id, release_id=adopted_release_id
+                db,
+                project_id=project_id,
+                release_id=adopted_release_id,
+                owner=requested_at,
             )
         elif existing_release_id is None:
             await _delete_release_node(
@@ -4381,25 +4409,10 @@ async def _dispatch_release_build(
         approved_sha=approved_sha,
         requested_at=requested_at,
     )
-    watched = bool(artifact.run_id) and (
-        await release_promote_queue.enqueue_release_promote(valkey_client, job)
-    )
-    warning: str | None = None
-    if not artifact.run_id:
-        warning = (
-            'The release workflow was dispatched but the remote did not '
-            'report a run id, so Imbi cannot watch the build. Finish the '
-            'release from the workflow run once it is green.'
-        )
-    elif not watched:
-        warning = (
-            'The release build is running, but Imbi could not queue a '
-            'watcher for it and will not finish the release automatically.'
-        )
-    await release_promote_service.set_status(
+    set_run_status = functools.partial(
+        release_promote_service.set_status,
         db,
         project_id,
-        status='building' if watched else 'failed',
         tag=tag,
         committish=committish,
         environment=to_environment,
@@ -4407,8 +4420,18 @@ async def _dispatch_release_build(
         artifact_run_id=artifact.run_id or '',
         artifact_run_url=artifact.run_url or '',
         requested_by=auth.principal_name,
-        error=warning or '',
     )
+    if artifact.run_id:
+        # Write the run before the enqueue: the watcher can finish
+        # first, and a later 'building' would write over its result.
+        await set_run_status(status='building')
+    watched = bool(artifact.run_id) and (
+        await release_promote_queue.enqueue_release_promote(valkey_client, job)
+    )
+    warning = _watch_warning(run_id=artifact.run_id, watched=watched)
+    if warning:
+        # No watcher runs, so no write can come after this one.
+        await set_run_status(status='failed', error=warning)
     LOGGER.info(
         'Release workflow dispatched: project=%s %s->%s tag=%s commit=%s '
         'plugin=%s actor=%s run_id=%s deploy=%s watched=%s',
@@ -8109,7 +8132,10 @@ def _owner_where(owner: str | None) -> typing.LiteralString:
     The check is in the statement that writes the blocker, so a newer
     promote of the tag that takes over between a check and the write
     cannot get the blocker of the old one (#1393).  An ownerless promote
-    (``''``) owns only a ``Release`` with no owner.
+    (``''``) owns only a ``Release`` with no owner.  A ``Release`` with no
+    owner (claimed before the owner existed) is owned by every promote,
+    as in :func:`release_promote.service.set_status`: a job queued before
+    the upgrade then still blocks its failed build.
 
     The ``SET`` writes the owner back unchanged.  A read takes no row
     lock, so without a write a ``claim_build`` that commits during the
@@ -8120,7 +8146,7 @@ def _owner_where(owner: str | None) -> typing.LiteralString:
     if owner is None:
         return ''
     return (
-        "    WHERE COALESCE(r.promote_owner, '') = {owner}\n"
+        '    WHERE COALESCE(r.promote_owner, {owner}) = {owner}\n'
         '    SET r.promote_owner = r.promote_owner\n'
         '    WITH r\n'
     )

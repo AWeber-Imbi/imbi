@@ -3308,6 +3308,25 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         # SYN-2: the identity a reclaimed job finds its deployment by.
         self.assertTrue(job.requested_at)
 
+    def test_the_run_status_is_written_before_the_enqueue(self) -> None:
+        """The watcher can finish before the endpoint writes again.
+
+        A 'building' write after the enqueue would hide its result.
+        """
+        self._enable_dispatch()
+        seen: list[list[str]] = []
+
+        async def enqueue(*_args: object) -> bool:
+            seen.append(
+                [c.kwargs['status'] for c in self.set_status.await_args_list]
+            )
+            return True
+
+        self.enqueue.side_effect = enqueue
+        self._promote()
+        self.assertEqual([['building']], seen)
+        self.assertEqual(1, self.set_status.await_count)
+
     def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
         """A ClickHouse error leaves the dispatch gate the short sha."""
         self._enable_dispatch()

@@ -1023,6 +1023,96 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
         self.assertEqual('build_failed', a.status)
 
+    async def _legacy_claim(self) -> None:
+        """A claim from before the owner field: no owner on the Release."""
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}})"
+            " SET r.promote_status = 'building', r.promote_at = {at}"
+            ' RETURN r.id AS id',
+            {'id': self._PROJECT, 'at': service.now_iso()},
+            ['id'],
+        )
+
+    async def test_a_job_with_an_owner_blocks_an_ownerless_release(
+        self,
+    ) -> None:
+        """A job queued before the upgrade has an owner; its Release not.
+
+        Its failed build must still block, as the status write allows.
+        """
+        await self._legacy_claim()
+        job = self._job(tag='1.0.0', requested_at='2026-12-01T00:00:00')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, job, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        self.assertEqual(1, await self._blockers('1.0.0'))
+
+    async def test_an_ownerless_job_does_not_write_an_owned_release(
+        self,
+    ) -> None:
+        """An empty owner is a check, not an unscoped write."""
+        self.assertTrue(await self._claim('1.0.0', owner='new'))
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                artifact_run_id='old-run',
+                owner='',
+            )
+        )
+        status = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual(
+            ('building', None), (status.status, status.artifact_run_id)
+        )
+
+    async def _set_release_id(self, tag: str, release_id: str) -> None:
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            ' SET r.id = {rid} RETURN r.id AS id',
+            {'id': self._PROJECT, 'tag': tag, 'rid': release_id},
+            ['id'],
+        )
+
+    async def test_an_untag_ends_the_claim_of_its_owner(self) -> None:
+        """A failed dispatch takes the tag off an adopted Release.
+
+        The claim ends in the same statement, so a retry that adopts
+        the node again can claim it.
+        """
+        await self._set_release_id('1.0.0', 'adopted')
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await project_deployments._untag_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='adopted',
+            owner='a',
+        )
+        await self.graph.execute(
+            "MATCH (r:Release {{id: 'adopted'}}) SET r.tag = '1.0.0' "
+            'RETURN r.id AS id',
+            {},
+            ['id'],
+        )
+        self.assertTrue(await self._claim('1.0.0', owner='b'))
+
+    async def test_an_untag_leaves_the_claim_of_another_owner(self) -> None:
+        await self._set_release_id('1.0.0', 'adopted')
+        self.assertTrue(await self._claim('1.0.0', owner='b'))
+        await project_deployments._untag_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='adopted',
+            owner='a',
+        )
+        status = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual('building', status.status)
+
 
 class TagStatusTests(unittest.IsolatedAsyncioTestCase):
     """UI-6: a promote of another tag does not hide a promote's result.
