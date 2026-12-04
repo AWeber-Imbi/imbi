@@ -140,8 +140,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    template such as a large nested loop stalled imbi-scheduler. A
    template that uses a filter, a `str` method, a global (for example
    `namespace`), or a macro that the sandbox does not allow now fails
-   to render, and its run is `failed`. Before you deploy, use the dry
-   run of each task to find these templates.
+   to render, and its run is `failed`. A create or a patch that changes
+   such a template now gets a 422; existing tasks still load and can be
+   paused. Before you deploy, use the dry run of each task to find these
+   templates.
 1. Workflows: the lineage cap of 25 runs now also counts the swarm runs
    of `run_swarm` steps, and each run of a lineage is counted under a
    lock, so runs that start at the same time cannot pass the cap

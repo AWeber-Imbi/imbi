@@ -26,6 +26,9 @@ work happens instead, and use allowlists, not denylists:
   macros and recursive loops are not allowed. The structure is checked
   when a version is saved and again before it renders.
 - Only principals with ``prompt:update`` can save a template.
+
+imbi-scheduler also renders its task templates in this sandbox, through
+:func:`render_text`.
 """
 
 import asyncio
@@ -985,10 +988,7 @@ async def render_sources_local(
             async for chunk in template.generate_async(context):
                 budget -= len(chunk)
                 if budget < 0:
-                    raise RenderError(
-                        f'The rendered prompt is larger than the limit of '
-                        f'{MAX_OUTPUT} characters'
-                    )
+                    raise _too_large(MAX_OUTPUT - budget)
                 parts.append(chunk)
         except jinja2.UndefinedError as e:
             raise RenderError(f'Undefined value: {e.message}') from e
@@ -1019,6 +1019,20 @@ def _compile_sync(source: str) -> jinja2.Template:
     # The same source compiles to the same template, so callers that
     # render one template many times do not compile it each time.
     return _SYNC_ENV.from_string(_parse(source, _SYNC_ENV))
+
+
+def check_text(source: str) -> None:
+    """Check that :func:`render_text` can compile ``source``.
+
+    Raises:
+        RenderError: The template does not parse, uses a filter or test
+            that does not exist, or uses a construct that is not allowed.
+
+    """
+    try:
+        _compile_sync(source)
+    except jinja2.TemplateSyntaxError as e:
+        raise RenderError(f'line {e.lineno}: {e.message}') from e
 
 
 def render_text(

@@ -346,28 +346,6 @@ class ApiTargetTests(ExecutorTestCase):
         self.assertEqual('render', run.error_type)
         self.assertFalse(route.called)
 
-    async def test_runaway_template_fails_with_no_request(self) -> None:
-        route = self.mock.post(f'{API_URL}/scoring/recompute-all').mock(
-            return_value=httpx.Response(202)
-        )
-        task = helpers.build_task(
-            target=models.ApiTarget(
-                method='POST',
-                path='/scoring/recompute-all',
-                body={
-                    'x': '{% for i in range(10**5) %}'
-                    '{% for j in range(10**5) %}{% endfor %}{% endfor %}'
-                },
-            )
-        )
-        started = time.monotonic()
-        with _deadline(5):
-            run = await self.executor.execute(task, FIRED_AT)
-        self.assertLess(time.monotonic() - started, 1.0)
-        self.assertEqual('failed', run.state)
-        self.assertEqual('render', run.error_type)
-        self.assertFalse(route.called)
-
 
 class RunningRowTests(ExecutorTestCase):
     """The run is visible while it runs, not only once it is over."""

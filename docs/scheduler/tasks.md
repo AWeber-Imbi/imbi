@@ -252,7 +252,9 @@ Templates render in the prompt CMS sandbox, with the same
 `range()` up to 1000 items, loops nested at most 2 deep, a size limit on each
 value, and only the allowed filters and `str` methods. Macros are not allowed.
 The scheduler renders on its event loop, so a template that breaks a limit is a
-`failed` run, not a stalled scheduler.
+`failed` run, not a stalled scheduler. A create or a patch that changes a
+template is refused with a 422 when the template does not compile in the
+sandbox (a syntax error, an unknown filter, a macro, loops nested too deep).
 
 ## Execution policy
 

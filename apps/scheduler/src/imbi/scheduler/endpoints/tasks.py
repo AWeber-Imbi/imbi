@@ -22,6 +22,7 @@ from imbi.scheduler import (
     executor,
     identity,
     models,
+    render,
     runs,
     store,
     triggers,
@@ -160,7 +161,9 @@ async def create_task(
         raise fastapi.HTTPException(
             status_code=422, detail=_errors(err)
         ) from err
-    reason = models.org_path_error(task.organization, task.target)
+    reason = models.org_path_error(
+        task.organization, task.target
+    ) or render.template_error(task)
     if reason is not None:
         raise fastapi.HTTPException(status_code=422, detail=reason)
     organization_id = await scope.resolve(task.organization)
@@ -275,7 +278,9 @@ async def patch_task(  # noqa: PLR0913
             raise fastapi.HTTPException(status_code=422, detail=reason)
     # The same predicate ``Tasks.create`` and fire time use, so a patch cannot
     # put a task into a state creation would have refused.
-    reason = identity.unresolvable(updated.identity)
+    reason = identity.unresolvable(updated.identity) or _template_error(
+        task, updated
+    )
     if reason is not None:
         raise fastapi.HTTPException(status_code=422, detail=reason)
     if not _only_disables(task, updated):
@@ -311,6 +316,20 @@ def _errors(err: pydantic.ValidationError) -> list[dict[str, typing.Any]]:
         }
         for error in err.errors(include_context=False, include_url=False)
     ]
+
+
+def _template_error(before: models.Task, after: models.Task) -> str | None:
+    """Check the templates of `after` only when the patch changes them.
+
+    So an older task whose template the sandbox now refuses can still be
+    paused or changed in other ways.
+    """
+    if (after.target, after.execution.idempotency_key) == (
+        before.target,
+        before.execution.idempotency_key,
+    ):
+        return None
+    return render.template_error(after)
 
 
 def _only_disables(before: models.Task, after: models.Task) -> bool:

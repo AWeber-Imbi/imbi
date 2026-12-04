@@ -33,6 +33,38 @@ class RenderError(Exception):
 _MARKERS = ('{{', '{%')
 
 
+def _strings(value: typing.Any) -> abc.Iterator[str]:
+    """Yield every string value in a nested JSON document (not keys)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in typing.cast('dict[str, typing.Any]', value).values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:  # pyright: ignore[reportUnknownVariableType]
+            yield from _strings(item)
+
+
+def template_error(task: models.Task) -> str | None:
+    """Return why a template of `task` cannot compile, or ``None``.
+
+    Checked when a task is saved, so a template that the sandbox refuses
+    (an unknown filter, a macro, loops nested too deep) is a 422, not a
+    `failed` run at each firing.
+    """
+    sources = [
+        task.target.model_dump(mode='json'),
+        task.execution.idempotency_key,
+    ]
+    for source in _strings(sources):
+        if any(marker in source for marker in _MARKERS):
+            try:
+                rendering.check_text(source)
+            except rendering.RenderError as err:
+                return f'{source!r}: {err}'
+    return None
+
+
 def context(
     task: models.Task,
     now: datetime.datetime,
