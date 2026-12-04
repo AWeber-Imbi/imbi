@@ -5,7 +5,9 @@ boots. imbi-scheduler is a fake behind ``httpx.MockTransport``.
 """
 
 import asyncio
+import contextlib
 import json
+import types
 import typing
 import unittest
 import uuid
@@ -323,6 +325,45 @@ class ScheduleTestCase(ReconcilerTestCase):
         await self.reconciler.reconcile()
         self.assertNotIn(slug, self.scheduler.tasks)
         self.assertEqual(await self._bindings(), [])
+
+    async def test_pass_resumed_after_a_removal_writes_nothing(self) -> None:
+        # WFL-5: the first pass read the binding, then stops before it
+        # locks the row. The removal and another pass finish first.
+        await self._activate(self.trigger)
+        await self.reconciler.reconcile()
+        [binding] = await self._bindings()
+        slug = f'workflow-{binding["id"]}'
+        entered, go = asyncio.Event(), asyncio.Event()
+        pool, opened = self.pool, 0
+
+        @contextlib.asynccontextmanager
+        async def connection() -> typing.AsyncIterator[typing.Any]:
+            nonlocal opened
+            opened += 1
+            if opened == 2:  # The first lock, after the read.
+                entered.set()
+                await go.wait()
+            async with pool.connection() as conn:
+                yield conn
+
+        first = bindings.Reconciler(
+            types.SimpleNamespace(connection=connection),  # type: ignore[arg-type]
+            self.http,
+            self.reconciler.steps,
+            self.reconciler.config,
+            self.org,
+        )
+        stale = asyncio.create_task(first.reconcile())
+        await entered.wait()
+        await self.definitions.delete(self.org, self.slug)
+        await self.reconciler.reconcile()
+        self.assertNotIn(slug, self.scheduler.tasks)
+        self.assertEqual(await self._bindings(), [])
+        calls = list(self.scheduler.calls)
+        go.set()
+        await stale
+        self.assertEqual(self.scheduler.calls, calls)
+        self.assertNotIn(slug, self.scheduler.tasks)
 
 
 class WebhookTestCase(ReconcilerTestCase):
