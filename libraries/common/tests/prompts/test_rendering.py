@@ -202,6 +202,53 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(text, 'yes|x|billing|ok|ca|abc')
 
+    async def test_sorting_filters_accept_a_filtered_sequence(self) -> None:
+        people = [
+            {'n': 'b', 'on': True, 'team': 'x'},
+            {'n': 'a', 'on': True, 'team': 'x'},
+            {'n': 'c', 'on': False, 'team': 'y'},
+        ]
+        for source, expected in (
+            (
+                '{{ people|selectattr("on")|sort(attribute="n")'
+                '|map(attribute="n")|join(",") }}',
+                'a,b',
+            ),
+            (
+                '{{ people|selectattr("on")|map(attribute="team")'
+                '|unique|join(",") }}',
+                'x',
+            ),
+            (
+                '{{ people|rejectattr("on")|map(attribute="n")'
+                '|sort|join(",") }}',
+                'c',
+            ),
+        ):
+            with self.subTest(source=source):
+                text = await self.render(
+                    source,
+                    {'people': people},
+                    people=models.PromptVariable(type='list'),
+                )
+                self.assertEqual(text, expected)
+
+    async def test_groupby_groups_expose_grouper_and_list(self) -> None:
+        text = await self.render(
+            '{% for g in people|groupby("team") %}'
+            '{{ g.grouper }}={{ g.list|map(attribute="n")|join(",") }};'
+            '{% endfor %}',
+            {
+                'people': [
+                    {'n': 'a', 'team': 'x'},
+                    {'n': 'b', 'team': 'y'},
+                    {'n': 'c', 'team': 'x'},
+                ]
+            },
+            people=models.PromptVariable(type='list'),
+        )
+        self.assertEqual(text, 'x=a,c;y=b;')
+
     async def test_ordinary_loops_fit_the_budget(self) -> None:
         text = await self.render(
             '{% for i in range(100) %}{% for j in range(100) %}'
