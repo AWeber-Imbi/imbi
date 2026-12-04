@@ -49,8 +49,8 @@ _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 _TEXT_REDACTIONS = (
     (
         re.compile(
-            r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?basic)|Basic)'
-            r'\s+\S+'
+            r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?(?:basic|token))'
+            r'|Basic)\s+[^\s"\']+'
         ),
         r'\1 [redacted]',
     ),

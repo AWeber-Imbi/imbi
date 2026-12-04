@@ -160,8 +160,11 @@ class PostHogTestCase(unittest.TestCase):
             'Retry with authorization: BaSiC dXNlcjpwdw== now': (
                 'Retry with authorization: BaSiC [redacted] now'
             ),
-            'Retry with {"authorization": "basic dXNlcjpwdw=="}': (
-                'Retry with {"authorization": "basic [redacted]'
+            '{"authorization": "basic dXNlcjpwdw==", "reason": "gone"}': (
+                '{"authorization": "basic [redacted]", "reason": "gone"}'
+            ),
+            'Call with Authorization: Token abc123 now': (
+                'Call with Authorization: Token [redacted] now'
             ),
             'Use bearer abc.def for the call': (
                 'Use bearer [redacted] for the call'
