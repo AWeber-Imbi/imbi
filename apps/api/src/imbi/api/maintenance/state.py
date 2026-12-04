@@ -120,10 +120,12 @@ return 1
 # run cannot end the next one (MNT-2). A run completes only when it is
 # drained, and the check is in the same script. A cancel deletes the
 # pending set; the in-flight items still record their outcomes against
-# the run, so the processing hash is kept.
+# the run, so the processing hash is kept. A drained run completes also
+# when its lock expired as the last item ran; a cancel needs the lock.
 _FINISH = """
 local lock = redis.call('GET', KEYS[1])
-if not lock or lock ~= redis.call('HGET', KEYS[2], 'run_id')
+if (lock and lock ~= redis.call('HGET', KEYS[2], 'run_id'))
+    or (not lock and ARGV[1] ~= 'completed')
     or redis.call('HGET', KEYS[2], 'state') ~= 'running' then
   return 0
 end

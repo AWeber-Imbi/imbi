@@ -336,6 +336,17 @@ class MaybeFinalizeTests(ValkeyTestCase):
         # Only one call completes the run.
         self.assertFalse(await state.maybe_finalize(self.client, self.slug))
 
+    async def test_finalizes_when_drained_after_the_lock_expired(
+        self,
+    ) -> None:
+        # The last item ran past the lock TTL: the run still completes,
+        # rather than reading as abandoned.
+        await self._drain()
+        await self.client.delete(state._key(self.slug, 'lock'))
+        self.assertTrue(await state.maybe_finalize(self.client, self.slug))
+        _, _, run_state = await self._lock_and_run()
+        self.assertEqual(b'completed', run_state)
+
     async def test_skips_when_pending_remain(self) -> None:
         self.assertFalse(await state.maybe_finalize(self.client, self.slug))
         self.assertTrue(await state.has_active_run(self.client, self.slug))
