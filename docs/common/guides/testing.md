@@ -287,6 +287,13 @@ When a member's tests import another member, add that member to
 `dependsOn` in the member's `moon.yml` with `scope: 'development'`.
 Otherwise a change to the imported member does not run those tests.
 
+The "Helm chart" job runs `scripts/helm-check.sh` when `helm/imbi/`
+changes. It lints the chart, renders it in each `service.mode`, and
+makes sure that each standalone mode refuses the loopback
+`service.internalApiUrl`. It needs no cluster: run it locally with a
+`helm` binary on `PATH`. When you add a mode or a required value, add
+it to the script.
+
 ## Test Coverage
 
 Track test coverage with `coverage` (via `moon run root:coverage`):
