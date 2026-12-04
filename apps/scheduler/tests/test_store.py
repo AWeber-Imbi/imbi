@@ -864,6 +864,18 @@ class LeaseTests(LeasedTaskTestCase):
     async def test_releasing_an_unknown_lease_is_harmless(self) -> None:
         await self.tasks.release_lease(uuid.uuid4())
 
+    async def test_a_renewal_reports_a_live_lease(self) -> None:
+        run_id = uuid.uuid4()
+        await self._acquire(run_id=run_id)
+        self.assertTrue(await self.tasks.renew_lease(run_id, self.ONE_MINUTE))
+
+    async def test_a_renewal_reports_an_expired_lease(self) -> None:
+        # Another firing can take the slot of an expired lease, so the
+        # renewal must not bring it back.
+        run_id = uuid.uuid4()
+        await self._acquire(run_id=run_id, ttl=datetime.timedelta(seconds=-1))
+        self.assertFalse(await self.tasks.renew_lease(run_id, self.ONE_MINUTE))
+
 
 class CancelRequestTests(LeasedTaskTestCase):
     """The lease row is what makes a run cancellable by id."""

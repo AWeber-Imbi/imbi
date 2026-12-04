@@ -348,6 +348,54 @@ class InstanceLimitTests(EngineTestCase):
             await first
         self.assertIsNone(lease)
 
+    async def test_a_run_that_cannot_renew_its_lease_is_stopped(
+        self,
+    ) -> None:
+        # A second firing can take the slot once the lease expires, so
+        # the run stops instead of overlapping it.
+        # The executor holds until cancelled: only the stop ends the tick.
+        self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(
+                    max_running_instances=1, misfire_grace_time=None
+                ),
+            )
+        )
+        renew = unittest.mock.AsyncMock(side_effect=RuntimeError('down'))
+        ttl = datetime.timedelta(seconds=0.6)
+        with (
+            unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
+        ):
+            fired = await asyncio.wait_for(
+                self.engine.tick(utc(2026, 7, 28, 6)), timeout=10
+            )
+        self.assertEqual(['failed'], [run.state for run in fired])
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual(2, renew.await_count)
+
+    async def test_a_run_whose_lease_is_gone_is_stopped(self) -> None:
+        self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        renew = unittest.mock.AsyncMock(return_value=False)
+        ttl = datetime.timedelta(seconds=0.6)
+        with (
+            unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
+        ):
+            fired = await asyncio.wait_for(
+                self.engine.tick(utc(2026, 7, 28, 6)), timeout=10
+            )
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual(1, renew.await_count)
+
     async def test_the_limit_holds_across_replicas(self) -> None:
         # The reason the limit is a lease in Postgres rather than a counter in
         # the process: a second replica claims the next firing while the first

@@ -70,6 +70,9 @@ class Engine:
         # they end. A cancel for one that is not yet in `_in_flight` has no
         # task to cancel, so `_cancel_local` marks it in `_cancelling`.
         self._owned: set[str] = set()
+        # Runs whose lease this replica could not keep. Another firing can
+        # take the slot once the lease expires, so `_renew` stops the run.
+        self._lost: set[str] = set()
 
     async def tick(
         self, now: datetime.datetime | None = None
@@ -204,14 +207,38 @@ class Engine:
         No fixed TTL is a bound on one firing: the backoff between
         attempts, a re-authentication, and the wait for a slot add to it.
         Without a renewal, a long run lost its lease, and a second firing
-        started while it ran. Only a replica that dies stops renewing.
+        started while it ran.
+
+        When the lease is gone, or no renewal can land before it expires,
+        the run stops: a second firing can take the slot after the expiry,
+        and the two must not overlap beyond ``max_running_instances``.
         """
+        loop = asyncio.get_running_loop()
+        interval = ttl.total_seconds() / 3
+        renewed_at = loop.time()
         while True:
-            await asyncio.sleep(ttl.total_seconds() / 3)
+            await asyncio.sleep(interval)
             try:
-                await self._tasks.renew_lease(run_id, ttl)
+                if await self._tasks.renew_lease(run_id, ttl):
+                    renewed_at = loop.time()
+                    continue
+                LOGGER.error('The lease of run %s is gone', run_id)
             except Exception:
                 LOGGER.exception('Failed to renew the lease of run %s', run_id)
+                if loop.time() + interval - renewed_at < ttl.total_seconds():
+                    continue
+            self._lose(str(run_id))
+            return
+
+    def _lose(self, run_id: str) -> None:
+        """Stop `run_id`, whose lease this replica cannot keep."""
+        if run_id not in self._owned:
+            return
+        self._lost.add(run_id)
+        pending = self._in_flight.get(run_id)
+        if pending is not None:
+            LOGGER.warning('Stopping run %s: its lease is lost', run_id)
+            pending.cancel()
 
     async def _execute(
         self,
@@ -237,7 +264,8 @@ class Engine:
                 return self._cancelled_run(task, moment, run_id, started=False)
             async with self._semaphore:
                 if (
-                    await self._tasks.cancel_requested(run_id)
+                    key in self._lost
+                    or await self._tasks.cancel_requested(run_id)
                     or key in self._cancelling
                 ):
                     return self._cancelled_run(
@@ -252,7 +280,7 @@ class Engine:
                 try:
                     return await pending
                 except asyncio.CancelledError:
-                    if key not in self._cancelling:
+                    if key not in self._cancelling and key not in self._lost:
                         # Not a cancel request: the loop is being torn down, or
                         # whoever awaited this went away. Swallowing it would
                         # report a phantom cancellation and break the caller's
@@ -281,6 +309,7 @@ class Engine:
         finally:
             self._owned.discard(key)
             self._cancelling.discard(key)
+            self._lost.discard(key)
 
     def _cancelled_run(
         self,
@@ -297,17 +326,25 @@ class Engine:
         nothing happened. Cancelling during it means the request was already
         on the wire: the target may have acted and the response was simply
         never read, so claiming nothing happened would be a lie.
+
+        A run stopped by a lost lease is a failure, not a cancel: nobody
+        asked for it.
         """
+        lost = str(run_id) in self._lost
+        verb = 'stopped (lease lost)' if lost else 'cancelled'
         message = (
-            'cancelled after the request was sent; the target may have '
+            f'{verb} after the request was sent; the target may have '
             'already acted on it'
             if started
-            else 'cancelled before the request was sent'
+            else f'{verb} before the request was sent'
         )
         return runs.finish(
             runs.start(task, moment, run_id=run_id),
-            'cancelled',
-            runs.Outcome(error_type='cancelled', error_message=message),
+            'failed' if lost else 'cancelled',
+            runs.Outcome(
+                error_type='lease_lost' if lost else 'cancelled',
+                error_message=message,
+            ),
         )
 
     async def cancel(self, run_id: str) -> bool:
