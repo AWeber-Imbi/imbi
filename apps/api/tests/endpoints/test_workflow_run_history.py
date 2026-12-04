@@ -397,6 +397,9 @@ class OrgRunsTestCase(RunHistoryTestCase):
             self.assertIsNone(failure['summary'])
             self.assertEqual(found[run_id]['workflow_slug'], 'deploy-guard')
             self.assertFalse(found[run_id]['stuck'])
+            # #1336: the server gives the reason, as in the counts.
+            self.assertEqual(found[run_id]['reason'], 'failed')
+        self.assertIsNone(found[ok]['reason'])
 
     async def test_stored_failed_step_needs_no_step_reads(self) -> None:
         """#1336: a run with ``failed_step`` takes its failure from the
@@ -804,6 +807,45 @@ class OrgRunsTestCase(RunHistoryTestCase):
         [count] = response.json()
         self.assertEqual(count['reason'], 'logzio_api_unauthorized')
         self.assertEqual(count['outcome'], 'failed_external')
+        # #1336: the list and the run give the same reason.
+        [listed] = (await self._list()).values()
+        self.assertEqual(listed['reason'], 'logzio_api_unauthorized')
+        detail = await self.client.get(f'{url}/runs/{listed["id"]}')
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()['reason'], 'logzio_api_unauthorized')
+
+    async def test_counts_search(self) -> None:
+        """#1336: ``search`` counts every matching run, not only the
+        listed ones, by the fields that the Runs tab searches."""
+        url = await self._workflow()
+        with support.sink_to_clickhouse():
+            archived, live, ok = [await self._start(url) for _ in range(3)]
+            await self._fail(archived, held=False)
+            with mock.patch.object(
+                sweeper, '_try_sweep_lock', return_value=True
+            ):
+                await sweeper.sweep_once(self.runs)
+                await sweeper.sweep_once(self.runs)
+            await self._fail(live, stored=True)
+            await self._close(ok, 'succeeded')
+        other = await self._start(await self._workflow(name='Other'))
+        for search, expected in (
+            ('', 4),
+            ('t-7', 2),  # the task id, also of the archived run
+            (' REVIEW ', 2),  # the failed step title
+            (ok[:8], 1),
+            (other, 1),
+            ('Other', 1),
+            ('no-such-run', 0),
+        ):
+            response = await self.client.get(
+                f'/organizations/{self.org}/workflow-runs/counts',
+                params={'search': search},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+                sum(c['count'] for c in response.json()), expected, search
+            )
 
     async def test_new_stuck_run_does_not_use_the_limit(self) -> None:
         url = await self._workflow()

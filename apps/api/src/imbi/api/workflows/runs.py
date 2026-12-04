@@ -483,7 +483,12 @@ class RunStore:
         )
 
     async def org_run_counts(
-        self, organization_id: str, days: int, workflow: str | None = None
+        self,
+        organization_id: str,
+        days: int,
+        workflow: str | None = None,
+        *,
+        by_run: bool = False,
     ) -> list[store.Row]:
         """Count the runs of :meth:`org_runs`, with no limit, by workflow,
         origin kind, status, and ``stuck``.
@@ -495,7 +500,13 @@ class RunStore:
         none: its step is read from the step rows, as in
         :meth:`failed_steps`. An archived one has no step rows. It is a
         row of its own with its id in ``archived_id``.
+
+        With ``by_run``, each run is a row of its own with its ``id``,
+        ``origin_id``, and the ``task_id`` of an agent step, for a
+        search.
         """
+        # ponytail: by_run reads one row per run in the window; filter
+        # in SQL if a search of a 90-day window gets slow.
         # ponytail: the step-row and archive fallbacks serve only runs
         # closed before failed_step; they go out of every window 90
         # days after the release that added it, so drop them then.
@@ -508,7 +519,12 @@ class RunStore:
             " s.f->>'title' AS title, s.f->>'error' AS step_error,"
             " s.f->'output'->>'reason' AS reason,"
             " s.f->'output'->>'outcome' AS outcome,"
-            ' COUNT(*) AS count, MAX(r.created_at) AS last'
+            + (
+                " r.id, r.origin_id, s.f->'output'->>'task_id' AS task_id,"
+                if by_run
+                else ''
+            )
+            + ' COUNT(*) AS count, MAX(r.created_at) AS last'
             ' FROM workflow_runtime.runs AS r'
             ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
             ' LEFT JOIN workflow_runtime.leases AS l ON l.run_id = r.id'
@@ -516,7 +532,8 @@ class RunStore:
             f' THEN COALESCE(r.failed_step, {runtime.FAILED_STEP})'
             ' END AS f) AS s ON TRUE'
             f' {_ORG_RUNS_WHERE}{_ONE_WORKFLOW if workflow else ""}'
-            ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11',
+            ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11'
+            + (', 12, 13, 14' if by_run else ''),
             (
                 organization_id,
                 days,

@@ -13,6 +13,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
 
 import { StatusBadge } from './RunPanel'
@@ -20,7 +21,6 @@ import {
   durationMs,
   type FailureCause,
   failureCauses,
-  failureReason,
   formatDuration,
   isFailed,
   isOpen,
@@ -77,12 +77,13 @@ export function RunsTab({
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
+  const q = search.trim().toLowerCase()
   const { counts: totals, runs } = useOrgRuns(
     orgSlug,
     days,
     workflow || undefined,
+    useDebouncedValue(q, 300) || undefined,
   )
-  const q = search.trim().toLowerCase()
 
   const base = useMemo(() => {
     return (runs.data ?? []).filter(
@@ -95,21 +96,21 @@ export function RunsTab({
             r.origin_id,
             r.failure?.title,
             r.failure?.task_id,
-            failureReason(r),
+            r.reason,
           ]
             .join(' ')
             .toLowerCase()
             .includes(q)),
     )
   }, [q, runs.data, trigger])
-  // The counts take every run (#769). A search finds runs by fields
-  // that the counts do not have, so it counts the listed runs.
+  // The counts take every run (#769), also with a search (#1336).
+  // Until they load, count the listed runs.
   const groups = useMemo(
     () =>
-      q || !totals.data
-        ? base.map(asCount)
-        : totals.data.filter((g) => !trigger || g.origin_kind === trigger),
-    [base, q, totals.data, trigger],
+      totals.data
+        ? totals.data.filter((g) => !trigger || g.origin_kind === trigger)
+        : base.map(asCount),
+    [base, totals.data, trigger],
   )
   const causes = useMemo(() => failureCauses(groups), [groups])
   // A picked cause that the other filters left out filters nothing.
@@ -125,9 +126,7 @@ export function RunsTab({
   }, [groups])
   const shown = useMemo(() => {
     const match = SEGMENTS.find((s) => s.value === segment)!.match
-    return base.filter(
-      (r) => match(r) && (!cause || failureReason(r) === cause),
-    )
+    return base.filter((r) => match(r) && (!cause || r.reason === cause))
   }, [base, cause, segment])
 
   const setWorkflow = (slug: string) => {
@@ -194,7 +193,7 @@ export function RunsTab({
       {totals.error && (
         <ErrorBanner
           message={
-            totals.data && !q
+            totals.data
               ? 'The totals and the failure causes can be stale.'
               : 'The totals and the failure causes count only the listed runs, so they can be low.'
           }
@@ -451,7 +450,7 @@ function RunDuration({ run }: { run: OrgRun }) {
 }
 
 function Why({ run }: { run: OrgRun }) {
-  const reason = failureReason(run)
+  const reason = run.reason
   if (!reason) {
     return run.stuck ? (
       <span className="text-warning text-sm">No engine works on it</span>
@@ -480,7 +479,7 @@ function asCount(run: OrgRun): OrgRunCount {
     last: run.created_at,
     origin_kind: run.origin_kind,
     outcome: run.failure?.outcome ?? null,
-    reason: failureReason(run),
+    reason: run.reason ?? null,
     status: run.status,
     stuck: run.stuck,
     title: run.failure?.title ?? null,

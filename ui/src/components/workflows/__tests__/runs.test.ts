@@ -4,7 +4,6 @@ import {
   childRunPath,
   duplicateOf,
   failureCauses,
-  failureReason,
   formatDuration,
   manualTrigger,
   originLabel,
@@ -17,7 +16,7 @@ import {
   windowSeconds,
   workflowFailures,
 } from '../runs'
-import { node, orgRun, RUN, runCount, TYPES } from './fixtures'
+import { node, RUN, runCount, TYPES } from './fixtures'
 
 const CHILD = {
   ...RUN,
@@ -39,24 +38,6 @@ describe('runs', () => {
     expect(stepNodeId('each', ids)).toBe('each')
     expect(stepNodeId('x.1', ids)).toBe('x.1')
     expect(stepNodeId('other.1', ids)).toBe('other.1')
-  })
-
-  it('takes the agent reason, then the step error, then the run error', () => {
-    const run = orgRun('logzio_api_unauthorized')
-    expect(failureReason(run)).toBe('logzio_api_unauthorized')
-    expect(
-      failureReason({
-        ...run,
-        failure: { ...run.failure!, error: 'ConnectError', reason: null },
-      }),
-    ).toBe('ConnectError')
-    expect(failureReason({ ...run, error: 'timeout', failure: null })).toBe(
-      'timeout',
-    )
-    expect(failureReason({ ...run, failure: null, status: 'timed_out' })).toBe(
-      'timed_out',
-    )
-    expect(failureReason({ ...run, status: 'succeeded' })).toBeNull()
   })
 
   it('takes the outcome of the newest failure of a reason', () => {

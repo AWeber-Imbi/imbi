@@ -338,6 +338,7 @@ describe('WorkflowsManagement', () => {
       7,
       undefined,
       expect.anything(),
+      undefined,
     )
   })
 
@@ -387,6 +388,35 @@ describe('WorkflowsManagement', () => {
     expect(screen.queryByText('Failure causes')).not.toBeInTheDocument()
   })
 
+  it('counts a search on the server, past the listed runs (#1336)', async () => {
+    vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([
+      orgRun('marketplace_fetch_failed', { id: 'run-bbbb-1' }),
+    ])
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockImplementation(
+      async (_org, _days, _workflow, _signal, search) =>
+        search === 'marketplace'
+          ? [runCount('marketplace_fetch_failed', { count: 640 })]
+          : [runCount('marketplace_fetch_failed', { count: 900 })],
+    )
+    renderAt('/agents/workflows?view=runs')
+    expect(
+      await screen.findByText('900 failed runs, 1 cause.', { exact: false }),
+    ).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Search runs'), {
+      target: { value: ' Marketplace ' },
+    })
+    expect(
+      await screen.findByText('640 failed runs, 1 cause.', { exact: false }),
+    ).toBeInTheDocument()
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenLastCalledWith(
+      'acme',
+      7,
+      undefined,
+      expect.anything(),
+      'marketplace',
+    )
+  })
+
   it('shows why a run failed, the steps it did not reach, and retries it', async () => {
     const active = workflow({ active_version: 2, status: 'active' })
     vi.mocked(endpoints.getWorkflow).mockResolvedValue(active)
@@ -424,6 +454,7 @@ describe('WorkflowsManagement', () => {
       ...RUN,
       closed_at: '2026-10-12T00:01:00Z',
       payload: { release: '1.2.3' },
+      reason: 'logzio_api_unauthorized',
       status: 'failed',
       steps: [step],
     })
