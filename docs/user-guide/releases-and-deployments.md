@@ -294,9 +294,17 @@ the plugin cannot compare the two commits, the tag approval does not apply.
 If the tag already exists, it must point at the approved commit, or Imbi
 refuses the approval.
 
-An approval of the tagged commit itself always lets the tag ship. In all
-other cases Imbi refuses the deployment and the promote fails. The tag
-stays. An admin approves the tagged commit, and then you deploy the tag.
+The **Release tag** field shows only on pending changes. To add a tag to an
+approval that has no tag, revoke the approval, and then approve the change
+again with the tag.
+
+An approval of the tagged commit itself lets the tag ship, if Imbi can read
+the commit of the tag from the source host. In all other cases Imbi refuses
+the deployment and the promote fails. The tag stays. An admin approves the
+tagged commit, and then you deploy the tag. If the environment does not
+allow direct deploys (**Allow Direct Deploys** is off), an admin must turn
+on **Allow Direct Deploys** before you deploy the tag, and then turn it off
+again.
 
 Imbi reads the tag after the build. Just before it deploys the tag, Imbi
 reads the tag again. If the tag now points at a different commit, or Imbi

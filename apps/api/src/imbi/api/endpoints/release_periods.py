@@ -136,7 +136,8 @@ class ReleaseApprovalItem(pydantic.BaseModel):
         default=None,
         description=(
             'The Release tag that the commit ships as. A promote whose '
-            'build tags a commit on top of ``committish`` with this tag '
+            'build tags, with this tag, a commit that is exactly one '
+            'commit ahead of ``committish`` and zero commits behind it '
             'ships on this approval.'
         ),
     )

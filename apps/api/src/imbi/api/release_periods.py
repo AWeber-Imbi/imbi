@@ -293,9 +293,13 @@ async def assert_promote_can_ship(
             and covers(found, environment, sha, tag)
             and _one_commit_on_top(await compare(sha, tagged_sha))
         ):
-            return
+            # Read again after the compare, so that a revoke during
+            # the compare refuses the promote.
+            found = await approvals(db, org.org_id, project_id=project_id)
+            if covers(found, environment, sha, tag):
+                return
     await _assert_approved(
-        db, org, project_id, environment, [tagged_sha, tag], None, found
+        db, org, project_id, environment, [tagged_sha, tag], None
     )
 
 
@@ -306,13 +310,8 @@ async def _assert_approved(
     environment: str,
     refs: collections.abc.Sequence[str],
     new_tag: str | None,
-    found: list[models.ReleaseApproval] | None = None,
 ) -> str | None:
-    """The gate of :func:`assert_not_in_release_period` on ``org``.
-
-    ``found`` are the approvals of the project, when the caller has
-    read them already.
-    """
+    """The gate of :func:`assert_not_in_release_period` on ``org``."""
     periods = org.active(environment)
     if not periods:
         return None
@@ -331,9 +330,11 @@ async def _assert_approved(
         if len(tagged) > 1:
             shas.add(None)
     sha = shas.pop() if len(shas) == 1 else None
-    if found is None and sha is not None:
-        found = await approvals(db, org.org_id, project_id=project_id)
-    if sha is not None and covers(found or [], environment, sha):
+    if sha is not None and covers(
+        await approvals(db, org.org_id, project_id=project_id),
+        environment,
+        sha,
+    ):
         return sha
     names = ', '.join(
         f'{p.name}, ends {p.end_date.isoformat()}' for p in periods

@@ -4792,6 +4792,34 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         handler.compare = mock.AsyncMock(side_effect=httpx.ConnectError('x'))
         await self._assert_refused()
 
+    async def test_a_failed_compare_still_ships_an_approved_tagged_commit(
+        self,
+    ) -> None:
+        """A failed compare falls back to the exact-commit approval."""
+        self._approve(tag='2.45.3')
+        self.approved.append(
+            mock.Mock(
+                environment='production', committish=_TAGGED_SHA, tag=None
+            )
+        )
+        handler = project_deployments._handler.return_value
+        handler.compare = mock.AsyncMock(side_effect=httpx.ConnectError('x'))
+        await self._promote_to_production(_APPROVED_SHA)
+        self._assert_shipped_the_tag()
+
+    async def test_a_revoke_during_the_compare_is_refused(self) -> None:
+        """The gate reads approvals again after the compare."""
+        self._approve(tag='2.45.3')
+        compare = self._compare()
+        result = compare.return_value
+
+        async def revoke(*_args: object, **_kwargs: object) -> CompareResult:
+            self.approved.clear()
+            return result
+
+        compare.side_effect = revoke
+        await self._assert_refused()
+
     async def test_an_approved_tagged_commit_ships(self) -> None:
         """An approval of the tagged sha is enough."""
         self._approve(_TAGGED_SHA)
