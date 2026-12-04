@@ -647,7 +647,7 @@ Lets several projects share one repository, such as a monorepo, each with its ow
 - All three drift kinds, releases, release notes, environment state, promote, the CI gate, tag, release, and deployment webhook routing, commit and pull request lists, and SBoMs scope to the unit
 - For a unit, a Deployment is superseded only by a later Deployment of the same unit, because GitHub marks it `inactive` when any unit deploys to the environment
 - A batch comes only from the repository's own release workflow; Imbi releases one unit at a time
-- A missing unit verdict counts as drift and is marked not attributed; a whole-commit `false` from a note or the classifier clears every unit
+- A note with a `units` object is a complete report (an unlisted unit has no drift); a commit with no such report counts as drift and is marked not attributed; a whole-commit `false` from a note or the classifier clears every unit
 - Applications and libraries are units alike; units released together deploy together when they are behind in the environment, and a rollback deploys one unit; deploying one alone needs `acknowledge_partial_release`, which an autonomous principal cannot set
 - A project without `repository_unit` takes none of the new paths; the one change that reaches it is the homepage check, for projects that already share a repository
 
