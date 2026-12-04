@@ -13954,9 +13954,10 @@ export interface paths {
          *
          *     Raises:
          *         fastapi.HTTPException: HTTP 401 if current password is wrong
-         *             (non-admin), HTTP 403 if not self or admin, HTTP 404
-         *             if user not found, or HTTP 409 if the password changed
-         *             after the current password was checked.
+         *             (non-admin), HTTP 403 if not self or admin, or if a
+         *             non-admin targets an admin, HTTP 404 if user not found, or
+         *             HTTP 409 if the password changed after the current password
+         *             was checked or the user became a service account.
          */
         post: operations["change_password_api_users__email__password_post"];
         delete?: never;

@@ -214,6 +214,36 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         self.assertEqual((await self._user())['password_hash'], 'old-hash')
 
+    async def test_non_admin_reset_refused_after_admin_grant(self) -> None:
+        gate = _Gate('new-hash')
+        operator = models.User(
+            email='operator@example.com',
+            display_name='Operator',
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        with mock.patch.object(password_auth, 'hash_password', new=gate):
+            change = asyncio.create_task(
+                users_endpoints.change_password(
+                    self.email,
+                    domain_models.PasswordChangeRequest(
+                        new_password='N3w-Passw0rd!x'
+                    ),
+                    self.graph,
+                    permissions.AuthContext(
+                        user=operator,
+                        auth_method='jwt',
+                        permissions={'user:update'},
+                    ),
+                )
+            )
+            await gate.wait_entered()
+            await self._set('u.is_admin = true')
+            gate.release.set()
+            with self.assertRaises(fastapi.HTTPException) as ctx:
+                await change
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual((await self._user())['password_hash'], 'old-hash')
+
     async def test_password_reset_during_self_change_stands(self) -> None:
         gate = _Gate('new-hash')
         user = models.User(

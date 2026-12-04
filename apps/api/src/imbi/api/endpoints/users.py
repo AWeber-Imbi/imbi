@@ -1038,9 +1038,10 @@ async def change_password(
 
     Raises:
         fastapi.HTTPException: HTTP 401 if current password is wrong
-            (non-admin), HTTP 403 if not self or admin, HTTP 404
-            if user not found, or HTTP 409 if the password changed
-            after the current password was checked.
+            (non-admin), HTTP 403 if not self or admin, or if a
+            non-admin targets an admin, HTTP 404 if user not found, or
+            HTTP 409 if the password changed after the current password
+            was checked or the user became a service account.
 
     """
     # URL decode email in case it's percent-encoded
@@ -1106,14 +1107,27 @@ async def change_password(
     )
     if not is_self:
         # A user made a service account since the read must not get
-        # a password.
+        # a password. A user made an admin since the read keeps the
+        # admin check above.
+        caller_is_admin = auth.require_user.is_admin
         if not await db.execute(
             'MATCH (u:User {{email: {email}}}) '
             'WHERE NOT coalesce(u.is_service_account, false) '
+            'AND ({caller_is_admin} OR NOT coalesce(u.is_admin, false)) '
             'SET u.password_hash = {hash} RETURN u.email AS email',
-            {'email': email, 'hash': new_hash},
+            {
+                'email': email,
+                'hash': new_hash,
+                'caller_is_admin': caller_is_admin,
+            },
             columns=['email'],
         ):
+            current = await db.match(models.User, {'email': email})
+            if current and current[0].is_admin and not caller_is_admin:
+                raise fastapi.HTTPException(
+                    status_code=403,
+                    detail='Only admins can change an admin password',
+                )
             raise fastapi.HTTPException(
                 status_code=409, detail='User became a service account'
             )
