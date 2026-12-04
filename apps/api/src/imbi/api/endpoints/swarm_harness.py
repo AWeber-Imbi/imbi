@@ -460,7 +460,8 @@ async def upload_swarm_workspace(
 
     Raises:
         403: The caller is not the service account of the ticket's agent.
-        404: No such ticket, or it is not of a swarm run.
+        404: No such ticket, it is not of a swarm run, or its swarm was
+            deleted during the upload.
         409: ``task_closed``, ``not_project_run``,
             ``workspace_not_kept``: the run option
             ``keep_workspace_on_failure`` is off, or
@@ -517,6 +518,10 @@ async def upload_swarm_workspace(
                 )
             except Exception:
                 LOGGER.exception('Could not record orphaned archive %s', key)
+        if isinstance(error, swarm_store.ProjectRunGone):
+            raise fastapi.HTTPException(
+                status_code=404, detail='The swarm was deleted'
+            ) from error
         if isinstance(error, LookupError):
             raise conflict(
                 'attempt_superseded', 'A later attempt replaced this attempt'

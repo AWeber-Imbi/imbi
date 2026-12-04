@@ -69,6 +69,14 @@ CHILD_ORIGIN_KINDS = ('task', 'ticket')
 #: project runs (ADR 0029). The ticket lists hide them unless asked.
 SWARM_RUN_ORIGIN = 'swarm_run'
 
+
+def reopens(origin_kind: str) -> bool:
+    """Return ``False`` for a ticket that never reopens: a ticket of a
+    swarm run. Its project run ends at the first close; Retry, Resume,
+    and Re-run make a new ticket."""
+    return origin_kind != SWARM_RUN_ORIGIN
+
+
 #: The outcome reason of a ticket that a lost runner stopped after the
 #: runner reported an external write (``external_write_at``, ADR 0029).
 EXTERNAL_WRITE_REPORTED = 'external_write_reported'
@@ -4168,9 +4176,7 @@ class TicketStore:
                 raise RolesChanged(short_id)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
-            # The project run of a swarm ends at the first close of its
-            # ticket. Retry, Resume, and Re-run make a new ticket.
-            if task['origin_kind'] == SWARM_RUN_ORIGIN:
+            if not reopens(task['origin_kind']):
                 raise ReopenRefused(short_id, 'swarm_ticket')
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'

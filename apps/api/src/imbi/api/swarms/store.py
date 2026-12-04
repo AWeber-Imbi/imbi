@@ -59,6 +59,12 @@ END_STATES = (
 DISPATCHING = ('selecting', 'running')
 #: The run states that end a run.
 RUN_END_STATES = ('finished', 'cancelled', 'failed')
+#: The run states in which the planner writes its rows. The planner
+#: keeps working while its run is paused.
+SELECTION_STATES = ('selecting', 'running', 'paused')
+#: The run states in which a person adds an attempt; the attempt opens
+#: a ``finished`` run again.
+ATTEMPT_STATES = ('finished', 'running', 'selecting')
 #: A run with the short id of its planner ticket, for its link, and the
 #: outcome reason of that ticket.
 _RUNS = (
@@ -107,6 +113,10 @@ class Selection:
     selected: bool
     reason: str | None = None
     detail: str | None = None
+
+
+class ProjectRunGone(Exception):
+    """The project run is gone: its swarm was deleted."""
 
 
 class SwarmStore:
@@ -445,7 +455,7 @@ class SwarmStore:
             (organization_id, swarm_id, limit),
         )
 
-    async def dispatching_runs(self) -> list[Row]:
+    async def runs_to_reconcile(self) -> list[Row]:
         """Return the runs that start project runs, in every
         organization, and the runs in other states that have an active
         project run whose ticket closed (its change hook was lost). A
@@ -539,15 +549,7 @@ class SwarmStore:
         not paused. The state comes from the row at the update, so a
         selection that ended after the caller read the run counts."""
         async with self._pool.connection() as conn:
-            return await _one(
-                conn,
-                'UPDATE swarms.runs SET state = CASE WHEN'
-                " selection_done_at IS NULL THEN 'selecting' ELSE"
-                " 'running' END, reason = NULL, ended_at = NULL,"
-                " updated_at = NOW() WHERE id = %s AND state = 'paused'"
-                ' RETURNING *',
-                (run_id,),
-            )
+            return await _reopen(conn, run_id, ('paused',))
 
     async def set_candidates(
         self, run_id: uuid.UUID, project_ids: list[str]
@@ -581,12 +583,7 @@ class SwarmStore:
         org_id = run['organization_id']
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, org_id)
-            current = await _one(
-                conn,
-                'SELECT state FROM swarms.runs WHERE id = %s FOR UPDATE',
-                (run['id'],),
-            )
-            if current is None or current['state'] in RUN_END_STATES:
+            if not await _lock_run(conn, run['id'], SELECTION_STATES):
                 return False
             for row in selections:
                 selected, reason = row.selected, row.reason
@@ -874,14 +871,7 @@ class SwarmStore:
             await relational.lock_organization_shared(
                 conn, run['organization_id']
             )
-            # A cancel or a failure that commits first wins.
-            if not await _one(
-                conn,
-                'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
-                " AND state IN ('finished', 'running', 'selecting')"
-                ' FOR UPDATE',
-                (run['id'],),
-            ):
+            if not await _lock_run(conn, run['id'], ATTEMPT_STATES):
                 return 0
             cur = await conn.execute(
                 'INSERT INTO swarms.project_runs (id, organization_id,'
@@ -896,7 +886,7 @@ class SwarmStore:
             )
             added = cur.rowcount
             if added:
-                await _reopen(conn, run['id'])
+                await _reopen(conn, run['id'], ATTEMPT_STATES)
         return added
 
     async def project_run(
@@ -926,14 +916,7 @@ class SwarmStore:
             await relational.lock_organization_shared(
                 conn, source['organization_id']
             )
-            # A cancel or a failure that commits first wins.
-            if not await _one(
-                conn,
-                'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
-                " AND state IN ('finished', 'running', 'selecting')"
-                ' FOR UPDATE',
-                (source['run_id'],),
-            ):
+            if not await _lock_run(conn, source['run_id'], ATTEMPT_STATES):
                 return False
             # An upload that replaces the archive of ``source`` waits for
             # this lock, then sees the new attempt and refuses
@@ -966,7 +949,7 @@ class SwarmStore:
                 },
             )
             if cur.rowcount:
-                await _reopen(conn, source['run_id'])
+                await _reopen(conn, source['run_id'], ATTEMPT_STATES)
             return bool(cur.rowcount)
 
     async def set_workspace(
@@ -979,8 +962,8 @@ class SwarmStore:
 
         Raises:
             LookupError: A later attempt of the project exists. A resume
-                can have copied the current key, so it stays. Or the
-                project run is gone (its swarm was deleted).
+                can have copied the current key, so it stays.
+            ProjectRunGone: The swarm was deleted.
 
         """
         async with self._pool.connection() as conn, conn.transaction():
@@ -991,7 +974,7 @@ class SwarmStore:
                 (project_run_id,),
             )
             if found is None:
-                raise LookupError(f'No project run {project_run_id}')
+                raise ProjectRunGone(str(project_run_id))
             # A statement of its own, after the lock: its snapshot then
             # has an attempt that committed while this write waited.
             if await _one(
@@ -1459,15 +1442,35 @@ async def _has_open_runs(
     )
 
 
-async def _reopen(conn: Conn, run_id: uuid.UUID) -> None:
-    """Open a run again after an attempt was added to it."""
-    await conn.execute(
+async def _lock_run(
+    conn: Conn, run_id: uuid.UUID, states: abc.Sequence[str]
+) -> bool:
+    """Lock the run row; return ``False`` when the run is not in
+    ``states``. A cancel or a failure that commits first wins."""
+    return bool(
+        await _one(
+            conn,
+            'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
+            ' AND state = ANY(%s) FOR UPDATE',
+            (run_id, list(states)),
+        )
+    )
+
+
+async def _reopen(
+    conn: Conn, run_id: uuid.UUID, from_states: abc.Sequence[str]
+) -> Row | None:
+    """Open a run in ``from_states``: ``running`` when its selection is
+    done, else ``selecting``. The state comes from the row at the
+    update. Return the run, or ``None`` when it was not in them."""
+    return await _one(
+        conn,
         'UPDATE swarms.runs SET state = CASE WHEN'
         " selection_done_at IS NULL THEN 'selecting' ELSE"
         " 'running' END, reason = NULL, ended_at = NULL,"
-        ' updated_at = NOW() WHERE id = %s AND state IN'
-        " ('finished', 'running', 'selecting')",
-        (run_id,),
+        ' updated_at = NOW() WHERE id = %s AND state = ANY(%s)'
+        ' RETURNING *',
+        (run_id, list(from_states)),
     )
 
 

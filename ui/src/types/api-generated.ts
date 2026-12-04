@@ -12540,7 +12540,8 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller is not the service account of the ticket's agent.
-         *         404: No such ticket, or it is not of a swarm run.
+         *         404: No such ticket, it is not of a swarm run, or its swarm was
+         *             deleted during the upload.
          *         409: ``task_closed``, ``not_project_run``,
          *             ``workspace_not_kept``: the run option
          *             ``keep_workspace_on_failure`` is off, or
@@ -15405,6 +15406,11 @@ export interface components {
             } | null;
             /** Agent Activity */
             agent_activity?: ("working" | "subagent" | "approval" | "person" | "stalled") | null;
+            /**
+             * Can Reopen
+             * @description ``False``: the ticket never reopens (a swarm run ticket).
+             */
+            readonly can_reopen: boolean;
         };
         /** AgentTaskEventResponse */
         AgentTaskEventResponse: {
@@ -15590,6 +15596,11 @@ export interface components {
                 [key: string]: string;
             };
             unit?: components["schemas"]["TicketUnit"] | null;
+            /**
+             * Can Reopen
+             * @description ``False``: the ticket never reopens (a swarm run ticket).
+             */
+            readonly can_reopen: boolean;
         };
         /**
          * AgentTaskOrigin
@@ -15852,6 +15863,11 @@ export interface components {
             structured_output?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Can Reopen
+             * @description ``False``: the ticket never reopens (a swarm run ticket).
+             */
+            readonly can_reopen: boolean;
         };
         /** AgentTaskRetry */
         AgentTaskRetry: {

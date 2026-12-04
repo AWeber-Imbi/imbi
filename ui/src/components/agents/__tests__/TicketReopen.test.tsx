@@ -59,13 +59,8 @@ describe('TicketReopen', () => {
     expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull()
   })
 
-  it('is hidden on a swarm run ticket', () => {
-    render(
-      <TicketReopen
-        orgSlug="acme"
-        task={closed({ origin: { kind: 'swarm_run' } })}
-      />,
-    )
+  it('is hidden on a ticket that cannot reopen', () => {
+    render(<TicketReopen orgSlug="acme" task={closed({ can_reopen: false })} />)
     expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull()
   })
 

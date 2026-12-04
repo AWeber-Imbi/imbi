@@ -70,6 +70,7 @@ from imbi.api.tickets.store import (
     TicketType,
     normalize_label,
     normalize_labels,
+    reopens,
     workflow_step_origin,
 )
 from imbi.common import graph, models
@@ -550,6 +551,12 @@ class AgentTaskResponse(pydantic.BaseModel):
     #: return, and the output that it returned.
     output_schema: dict[str, typing.Any] | None = None
     structured_output: dict[str, typing.Any] | None = None
+
+    @pydantic.computed_field  # type: ignore[prop-decorator]
+    @property
+    def can_reopen(self) -> bool:
+        """``False``: the ticket never reopens (a swarm run ticket)."""
+        return reopens(self.origin.kind)
 
 
 class HighlightPart(pydantic.BaseModel):

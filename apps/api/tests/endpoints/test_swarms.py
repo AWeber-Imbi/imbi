@@ -25,6 +25,7 @@ from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
+from imbi.api.swarms import store as swarm_store
 from imbi.api.swarms import validation as swarm_validation
 from imbi.api.tickets import log as ticket_log
 from imbi.api.tickets import store as ticket_store
@@ -2277,6 +2278,9 @@ class RaceTests(SwarmTestCase):
         self.assertEqual(raised.exception.reason, 'swarm_ticket')
         ticket = await self.ticket(project_run['short_id'])
         self.assertEqual(ticket['status'], 'closed')
+        response = await self.client.get(self.url(project_run['short_id']))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['can_reopen'], False)
 
     async def test_a_run_with_no_planner_fails_in_the_sweep(self) -> None:
         # SWM-4: the process stopped between the run and its planner.
@@ -2373,7 +2377,7 @@ class RaceTests(SwarmTestCase):
             ),
             'deleted',
         )
-        with self.assertRaises(LookupError):
+        with self.assertRaises(swarm_store.ProjectRunGone):
             await self.swarms.set_workspace(project_run['id'], {'key': 'k'})
 
 
