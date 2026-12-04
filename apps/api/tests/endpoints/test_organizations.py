@@ -1379,10 +1379,12 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn('workflows (1)', response.json()['detail'])
 
-    async def _scheduler_task(self) -> sql.Composed:
+    async def _scheduler_task(self, *, legacy: bool = False) -> sql.Composed:
         """Make the scheduler tasks table in a schema of this case, as
         ``IMBI_SCHEDULER_SCHEMA`` names it, with one task of the
-        organization. Return the query of its organization slug."""
+        organization. A `legacy` task has no organization ID, as before
+        the scheduler-org-backfill. Return the query of its organization
+        slug."""
         schema = f'sched_{uuid.uuid4().hex[:10]}'
         self.enterContext(
             mock.patch.dict(os.environ, {'IMBI_SCHEDULER_SCHEMA': schema})
@@ -1397,7 +1399,7 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
             )
             await conn.execute(
                 sql.SQL('INSERT INTO {} VALUES (%s, %s, %s)').format(tasks),
-                (uuid.uuid4(), self.org, self.org),
+                (uuid.uuid4(), self.org, None if legacy else self.org),
             )
 
         async def drop() -> None:
@@ -1414,6 +1416,14 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
     async def test_a_scheduled_job_blocks_the_delete(self) -> None:
         """SCH-3: a task of the organization would fire forever."""
         await self._scheduler_task()
+        response = await self.client.delete(f'/organizations/{self.org}')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('scheduled jobs (1)', response.json()['detail'])
+
+    async def test_a_scheduled_job_before_the_backfill_blocks(self) -> None:
+        """SCH-3: a task with no organization ID (made before the
+        scheduler-org-backfill) blocks the delete by its slug."""
+        await self._scheduler_task(legacy=True)
         response = await self.client.delete(f'/organizations/{self.org}')
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn('scheduled jobs (1)', response.json()['detail'])
