@@ -326,9 +326,11 @@ value, such as a project slug. In the error text, the text after
 `Bearer`, `Basic`, `Authorization:`, or a key such as `password`,
 `secret`, `token`, or `api_key` (followed by `:` or `=`) is replaced
 with `[redacted]` to the end of the line. When the value starts on the
-next line, that line is also redacted. When the value starts with a
-quote, all of the text after it is redacted, because a quoted value can
-contain a newline. The line after an unquoted value is sent as written.
+next line, that line is also redacted. When a quote occurs anywhere
+after the key, all of the text after the quote is redacted, because a
+quoted value can contain a newline. When the line ends with a separator
+or with `Bearer` or `Basic`, the next line is also redacted. Other lines
+after an unquoted value are sent as written.
 A credential in a different form, such as a raw value with no key, is
 sent as written.
 

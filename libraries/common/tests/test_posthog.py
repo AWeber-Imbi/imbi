@@ -180,6 +180,14 @@ class PostHogTestCase(unittest.TestCase):
             'Use password=hunter2\nthen list the projects': (
                 'Use password= [redacted]\nthen list the projects'
             ),
+            'password=abc\nnext line': 'password= [redacted]\nnext line',
+            # A quote after an unquoted value hides the rest of the text.
+            'Bearer abc password="alpha\nbravo"': 'Bearer [redacted]',
+            'token=abc password="alpha\nbravo"': 'token= [redacted]',
+            # A later key at the end of the line redacts the next line.
+            'token=abc password=\nhunter2\nnext line': (
+                'token= [redacted]\nnext line'
+            ),
             # A value on the line after the key is redacted.
             'password:\n  hunter2\nnext line': (
                 'password: [redacted]\nnext line'
@@ -258,15 +266,16 @@ class PostHogTestCase(unittest.TestCase):
         ]
         prefixes += ['Authorization: Bearer ', 'Authorization: Basic ']
         prefixes.append('Bearer ')
-        for prefix in prefixes:
-            for value in values:
-                intent = prefix + value
-                with self.subTest(intent=intent):
-                    message = {'properties': {'$mcp_intent': intent}}
-                    self.assertNotIn(
-                        'SECRET1',
-                        posthog._scrub(message)['properties']['$mcp_intent'],
-                    )
+        # An unquoted credential before the case on the same line.
+        leaders = ('', 'token=abc ', 'Bearer abc ', 'password=abc ')
+        for leader in leaders:
+            for prefix in prefixes:
+                for value in values:
+                    intent = leader + prefix + value
+                    with self.subTest(intent=intent):
+                        message = {'properties': {'$mcp_intent': intent}}
+                        scrubbed = posthog._scrub(message)['properties']
+                        self.assertNotIn('SECRET1', scrubbed['$mcp_intent'])
 
     def test_scrub_truncates_long_text_before_redaction(self) -> None:
         hostile = 'password: "' + ('\\"' + '-' * 20) * 930
