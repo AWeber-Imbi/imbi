@@ -97,10 +97,10 @@ describe('IconPicker', () => {
     )
   })
 
-  it('groups the icons under a heading per set, Lucide first', async () => {
+  it('groups the icons under a heading per set, Lucide first', () => {
     open()
     search('bot')
-    screen.getByText(/^[\d,]+ icons$/)
+    expect(screen.getByText(/^[\d,]+ icons$/)).toBeInTheDocument()
     const groups = screen.getAllByRole('group')
     expect(groups[0]).toHaveAccessibleName(/^Lucide\d/)
     expect(groups.length).toBeGreaterThan(1)
