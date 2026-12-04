@@ -106,7 +106,7 @@ describe('ApprovalsTab', () => {
   const row = (id: string, sha: string): PendingReleaseApproval => ({
     current: { committish: '0000000', tag: 'v1.0.0' },
     environment: { name: 'Production', slug: 'production' },
-    from: { committish: sha, tag: null },
+    from: { committish: sha, tag: 'v9.9.9' },
     from_environment: { name: 'Staging', slug: 'staging' },
     periods: [{ ends: '2026-12-02', name: 'Freeze', slug: 'freeze' }],
     project: { id, name: id, slug: id },
@@ -156,6 +156,49 @@ describe('ApprovalsTab', () => {
             environment: 'production',
             project_id: 'web',
             tag: null,
+          },
+        ],
+        'incident fix',
+      ),
+    )
+  })
+
+  it('approves one change as a Release tag', async () => {
+    withQuery(
+      <ApprovalsTab
+        approved={[]}
+        canWrite
+        counts={() => ({ approved: 0, pending: 0 })}
+        error={null}
+        includeUpcoming={false}
+        invalidate={vi.fn()}
+        loading={false}
+        onIncludeUpcoming={vi.fn()}
+        orgSlug="acme"
+        pending={[row('api', 'aaaaaaa')]}
+        periods={[]}
+        projectId={null}
+        timezone="UTC"
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(screen.getByLabelText(/Release tag/)).toHaveValue('')
+    fireEvent.change(screen.getByLabelText(/Release tag/), {
+      target: { value: ' v2.45.3 ' },
+    })
+    fireEvent.change(screen.getByLabelText(/Reason/), {
+      target: { value: 'incident fix' },
+    })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!)
+    await waitFor(() =>
+      expect(releasePeriods.approveReleases).toHaveBeenCalledWith(
+        'acme',
+        [
+          {
+            committish: 'aaaaaaa',
+            environment: 'production',
+            project_id: 'api',
+            tag: 'v2.45.3',
           },
         ],
         'incident fix',

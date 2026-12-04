@@ -10,9 +10,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 
-/** Asks for the reason that every approval needs. */
+/**
+ * Asks for the reason that every approval needs. One change can also name
+ * the Release tag that it ships as.
+ */
 export function ApproveDialog({
   count,
   isSaving,
@@ -21,10 +25,11 @@ export function ApproveDialog({
 }: {
   count: number
   isSaving: boolean
-  onApprove: (reason: string) => void
+  onApprove: (reason: string, tag: null | string) => void
   onClose: () => void
 }) {
   const [reason, setReason] = useState('')
+  const [tag, setTag] = useState('')
   return (
     <Dialog onOpenChange={(open) => !open && onClose()} open>
       <DialogContent>
@@ -34,10 +39,21 @@ export function ApproveDialog({
           </DialogTitle>
           <DialogDescription>
             An approval covers the exact commit only. A new commit needs a new
-            approval.
+            approval. A Release tag also covers the one commit that the release
+            build adds on top and tags with it.
           </DialogDescription>
         </DialogHeader>
-        <div className="p-6">
+        <div className="space-y-4 p-6">
+          {count === 1 && (
+            <FormField htmlFor="approval-tag" label="Release tag">
+              <Input
+                id="approval-tag"
+                onChange={(e) => setTag(e.target.value)}
+                placeholder="For example v2.45.3"
+                value={tag}
+              />
+            </FormField>
+          )}
           <FormField htmlFor="approval-reason" label="Reason" required>
             <Textarea
               id="approval-reason"
@@ -53,7 +69,7 @@ export function ApproveDialog({
           </Button>
           <Button
             disabled={isSaving || !reason.trim()}
-            onClick={() => onApprove(reason.trim())}
+            onClick={() => onApprove(reason.trim(), tag.trim() || null)}
           >
             Approve
           </Button>

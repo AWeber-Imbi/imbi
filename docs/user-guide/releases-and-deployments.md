@@ -284,33 +284,27 @@ also refuses.
 
 A promote that uses a release workflow is checked again just before Imbi
 deploys the tag. The workflow often tags a version-bump commit on top of the
-approved commit. The approval of the promoted commit also covers that tag
-only when all of these are true:
+approved commit, and no approval can name that commit before the build. So
+an approval can also name the Release tag, for example `v2.45.3`. In the
+**Approve** dialog of one change, type the tag in **Release tag**. The tag
+ships when an approval names both the promoted commit and the tag that the
+build cut, and the tagged commit is exactly one commit after the approved
+commit (one ahead, none behind). If the tagged commit adds more commits, or
+the plugin cannot compare the two commits, the tag approval does not apply.
+If the tag already exists, it must point at the approved commit, or Imbi
+refuses the approval.
 
-- The tagged commit is one commit after the approved commit.
-- It changes only the version files below, and in each file it changes
-  only the version of the project itself. Imbi reads each file at both
-  commits and parses it to find that version. Both versions must be
-  semver or PEP 440 versions. The new file, with the new version put back
-  to the old one, must be byte-identical to the old file. The version of the
-  project is `project.version` or `tool.poetry.version` in
-  `pyproject.toml`, `metadata.version` in `setup.cfg`, the top-level
-  `version` in `package.json`, the top-level `version` and
-  `packages[""].version` in `package-lock.json`, and the version of the
-  editable or virtual packages in `uv.lock`. A version of a dependency or
-  of a nested object does not count.
-- The plugin can show the diff and read the files, and the files parse.
+The **Release tag** field shows only on pending changes. To add a tag to an
+approval that has no tag, revoke the approval, and then approve the change
+again with the tag.
 
-An approval of the tagged commit itself always lets the tag ship.
-
-The version files are `pyproject.toml`, `setup.cfg`, `package.json`,
-`package-lock.json`, `uv.lock`, `VERSION`, and `version.txt`, in any
-directory. The list is `VERSION_FILES` in
-`apps/api/src/imbi/api/release_periods.py`.
-
-In all other cases, for example when the workflow also changes a changelog,
-Imbi refuses the deployment and the promote fails. The tag stays. An admin
-approves the tagged commit, and then you deploy the tag.
+An approval of the tagged commit itself lets the tag ship, if Imbi can read
+the commit of the tag from the source host. In all other cases Imbi refuses
+the deployment and the promote fails. The tag stays. An admin approves the
+tagged commit, and then you deploy the tag. If the environment does not
+allow direct deploys (**Allow Direct Deploys** is off), an admin must turn
+on **Allow Direct Deploys** before you deploy the tag, and then turn it off
+again.
 
 Imbi reads the tag after the build. Just before it deploys the tag, Imbi
 reads the tag again. If the tag now points at a different commit, or Imbi

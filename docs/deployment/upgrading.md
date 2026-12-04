@@ -77,6 +77,16 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Release periods: a promote that uses a release workflow no longer
+   ships the version-bump commit of its build on an approval of the
+   promoted commit only (#1134, #1292). The approval must also name the
+   Release tag that the build cuts, and the tagged commit must be
+   exactly one commit after the approved commit. Otherwise an admin
+   approves the tagged commit after the build. Approvals granted before this release keep
+   working for deploys and for promotes of existing tags. During an
+   active period, approve again with the Release tag each change that
+   a release workflow promotes. To do this, revoke the approval that
+   has no tag, and then approve the change again with the tag.
 1. Tokens: at startup imbi-api schedules the pg_cron job
    `imbi-token-metadata-cleanup` (daily at 04:17 UTC). It deletes the
    `TokenMetadata` nodes that expired more than a day ago, and their

@@ -368,14 +368,14 @@ function PendingTable({
     null,
   )
   const approve = useMutation({
-    mutationFn: (reason: string) =>
+    mutationFn: ({ reason, tag }: { reason: string; tag: null | string }) =>
       approveReleases(
         orgSlug,
         (approving ?? []).map((r) => ({
           committish: r.from.committish ?? '',
           environment: r.environment.slug,
           project_id: r.project.id,
-          tag: r.from.tag,
+          tag: approving?.length === 1 ? tag : null,
         })),
         reason,
       ),
@@ -486,7 +486,7 @@ function PendingTable({
         <ApproveDialog
           count={approving.length}
           isSaving={approve.isPending}
-          onApprove={(reason) => approve.mutate(reason)}
+          onApprove={(reason, tag) => approve.mutate({ reason, tag })}
           onClose={() => setApproving(null)}
         />
       )}

@@ -24008,7 +24008,10 @@ export interface components {
             environment: string;
             /** Committish */
             committish: string;
-            /** Tag */
+            /**
+             * Tag
+             * @description The Release tag that the commit ships as. A promote whose build tags, with this tag, a commit that is exactly one commit ahead of ``committish`` and zero commits behind it ships on this approval.
+             */
             tag?: string | null;
         };
         /** ReleaseApprovalResponse */

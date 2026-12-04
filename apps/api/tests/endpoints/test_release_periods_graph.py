@@ -14,6 +14,7 @@ from imbi.api.endpoints import environments, projects
 from imbi.api.endpoints import release_periods as endpoints
 from imbi.common import graph
 from imbi.common import patch as json_patch
+from imbi.common.plugins.base import CompareResult
 
 ZONE = 'America/New_York'
 FULL = 'abcdef0123456789abcdef0123456789abcdef01'
@@ -48,7 +49,7 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.graph = graph.Graph()
         await self.graph.open()
         self.addAsyncCleanup(self._cleanup)
-        resolver = mock.patch.object(core, '_candidates', new=_candidates)
+        resolver = mock.patch.object(core, 'candidates', new=_candidates)
         resolver.start()
         self.addCleanup(resolver.stop)
         await self.graph.execute(
@@ -115,7 +116,9 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.graph, self.org, self.project, env, refs
         )
 
-    async def approve(self, sha: str) -> endpoints.ReleaseApprovalResponse:
+    async def approve(
+        self, sha: str, tag: str | None = None
+    ) -> endpoints.ReleaseApprovalResponse:
         (result,) = await endpoints.bulk_create_approvals(
             self.org,
             endpoints.ReleaseApprovalBulkCreate(
@@ -124,6 +127,7 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
                         project_id=self.project,
                         environment='production',
                         committish=sha,
+                        tag=tag,
                     )
                 ],
                 reason='customer incident fix',
@@ -210,10 +214,49 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(fastapi.HTTPException):
             await promote(OTHER[:12])  # a hex sha of another commit
         with mock.patch.object(
-            core, '_candidates', new=mock.AsyncMock(return_value={FULL, OTHER})
+            core, 'candidates', new=mock.AsyncMock(return_value={FULL, OTHER})
         ):
             with self.assertRaises(fastapi.HTTPException):
                 await promote('v2.36.0')  # ambiguous
+
+    async def test_approval_of_a_release_covers_its_build(self) -> None:
+        """#1292: the build's tag ships on an approval that names it."""
+        await self.create_period('Freeze', 0, 2, ['production'])
+
+        async def ship(tag: str) -> None:
+            await core.assert_promote_can_ship(
+                self.graph,
+                self.org,
+                self.project,
+                'production',
+                approved=FULL,
+                tag=tag,
+                tagged_sha=OTHER,
+                compare=mock.AsyncMock(
+                    return_value=CompareResult(
+                        base_sha=FULL, head_sha=OTHER, ahead=1, behind=0
+                    )
+                ),
+            )
+
+        plain = await self.approve(FULL)
+        with (
+            mock.patch.object(
+                core, 'approvals', wraps=core.approvals
+            ) as read_approvals,
+            self.assertRaises(fastapi.HTTPException),
+        ):
+            await ship('v3.0.0')  # the sha approval names no Release
+        read_approvals.assert_awaited_once()
+        release = await self.approve(FULL, ' v3.0.0 ')
+        self.assertNotEqual(release.id, plain.id)
+        self.assertEqual(release.tag, 'v3.0.0')
+        await ship('v3.0.0')
+        with self.assertRaises(fastapi.HTTPException):
+            await ship('v3.0.1')
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await self.approve(FULL, 'v9.9.9')  # names another commit
+        self.assertIn('another commit', str(ctx.exception.detail))
 
     async def test_started_period_cannot_become_upcoming(self) -> None:
         await self.create_period('Freeze', -1, 5, ['production'])
