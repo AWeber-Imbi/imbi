@@ -759,6 +759,12 @@ The API is `POST /organizations/{org}/tickets/{short_id}/reopen` with
     before the selection ended, the run paused. Fix the cause (raise
     the budget or configure the model), then resume the run: it makes a
     new planner ticket.
+  - When a project ticket closed on `spend_cap` or
+    `model_not_configured`, its project run ended and the run paused.
+    Fix the cause, then **Resume** the run. The resume does not make a
+    new ticket for that project. After the resume, the run is `running`
+    or `finished`: use **Retry failed** on the run page, or **Resume**
+    on the page of the project run if its workspace is kept.
   - A `failed` or `cancelled` run has no such action; start a new run.
 - The reopen is a status change (`closed` to `open` or `queued`), and
   a ticket that closes again is another close. Each one starts its own

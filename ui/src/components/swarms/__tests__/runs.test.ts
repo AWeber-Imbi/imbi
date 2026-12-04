@@ -36,6 +36,7 @@ describe('swarm run helpers', () => {
   it('keeps a failed run live while a project run runs', () => {
     const run = { counts: { active: 1 }, state: 'failed' } as SwarmRun
     expect(isRunLive(run)).toBe(true)
+    expect(isRunLive({ ...run, counts: { pending: 2 } })).toBe(true)
     expect(isRunLive({ ...run, counts: { failed: 1 } })).toBe(false)
     expect(isRunLive({ ...run, state: 'cancelled' })).toBe(false)
     expect(isRunLive({ ...run, counts: {}, state: 'running' })).toBe(true)
