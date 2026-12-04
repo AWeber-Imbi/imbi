@@ -360,6 +360,8 @@ unset.
 | `IMBI_SLACKBOT_IDENTITY_CACHE_TTL` | int | `900` | Seconds to cache a Slack user to Imbi user match |
 | `IMBI_SLACKBOT_SYSTEM_PROMPT` | str | none | Jinja system prompt that replaces the CMS and packaged prompts |
 | `IMBI_SLACKBOT_PROMPT_REF` | str | `imbi-slackbot/system@stable` | Prompt CMS reference of the system prompt |
+| `IMBI_SLACKBOT_FOLLOWUP_MODEL` | str | `''` | Slug or id of the TypeSafe decision model that decides if a thread reply without a mention is for the bot. Unset: the bot answers only mentions |
+| `IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE` | float | `0.9` | Lowest probability of a "for the bot" decision that gets an answer |
 | `IMBI_SLACKBOT_API_TOKEN` | str | `''` | API key of the `imbi-slackbot` service account. The bot calls its models through imbi-api with it. Required. |
 | `SLACK_BOT_TOKEN` | str | `''` | Slack bot token (`xoxb-`). imbi-api posts the messages of workflow `slack` steps with it; without it those steps fail with `slack_not_configured`. |
 | `SLACK_APP_TOKEN` | str | `''` | Slack app-level token for Socket Mode (`xapp-`) |

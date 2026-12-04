@@ -36,6 +36,7 @@ from imbi.slackbot import (
     client,
     code_channels,
     create_ticket,
+    followups,
     handoffs,
     home,
     identity,
@@ -191,6 +192,8 @@ async def handle_event(
     ):
         return
     thread_ts = event.get('thread_ts') or ts
+    if event.get('channel_type') != 'im':
+        await followups.mark_active(channel, thread_ts)
 
     async with inflight.track():
         await _process(
@@ -442,14 +445,26 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
-        # Direct messages, and replies in code channels. Other channel
-        # mentions arrive as app_mention. Ignore bot messages and
-        # edits/joins (subtypes).
+        # Direct messages, replies in code channels, and replies for
+        # the bot in a thread it answered in. Other channel mentions
+        # arrive as app_mention. Ignore bot messages and edits/joins
+        # (subtypes).
         if event.get('bot_id') or event.get('subtype'):
             return
         if event.get('channel_type') != 'im':
-            if event.get('user'):
-                await code_channels.reply(client, event)
+            if (
+                event.get('user')
+                and not await code_channels.reply(client, event)
+                and await followups.is_for_bot(
+                    client, event, _bot_user_id or '', _bot_id
+                )
+            ):
+                await handle_event(
+                    event,
+                    client,
+                    bot_user_id=_bot_user_id or '',
+                    bot_id=_bot_id,
+                )
             return
         # A reply in the thread of a handoff is a ticket comment.
         if await handoffs.reply(client, event):

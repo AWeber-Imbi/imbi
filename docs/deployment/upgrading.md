@@ -75,6 +75,26 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. Slack bot: the bot can answer a reply without a mention in a channel
+   thread where it answered before. A TypeSafe decision model decides if
+   the reply is for the bot. This is off until you set
+   `IMBI_SLACKBOT_FOLLOWUP_MODEL` on imbi-slackbot to the slug of a
+   decision model in the AI model catalog of the organization of the
+   Slack workspace. To turn it on:
+    1. Deploy imbi-api before imbi-slackbot. The bot calls the model
+       through the new `POST /ai/v1/decide` of imbi-api.
+    1. In the Slack app, add the `message.channels` bot event (*App
+       Manifest* in the app settings), then reinstall the app. Without
+       it, the bot gets no reply in a public channel.
+       `message.groups` already gives it replies in private channels.
+    1. Set `IMBI_SLACKBOT_FOLLOWUP_MODEL`. Optionally set
+       `IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE` (default `0.9`).
+
+   Each reply in an active thread costs one decision call, which counts
+   against the spend cap of the model.
+
 ## 2.74.0
 
 1. Release periods: a promote that uses a release workflow no longer
