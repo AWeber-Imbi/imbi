@@ -1054,23 +1054,35 @@ class RenderBudgetTests(unittest.TestCase):
     """A template cannot stall the event loop it renders on (#179)."""
 
     def test_runaway_templates_fail_fast(self) -> None:
-        renderer = render.Renderer({})
-        for template in (
+        for template, message in (
             # Jinja's own sandbox already refused this one (MAX_RANGE).
-            '{% for i in range(10000000000) %}{% endfor %}',
-            '{% for i in range(10**5) %}{% for j in range(10**5) %}'
-            '{% endfor %}{% endfor %}',
+            ('{% for i in range(10000000000) %}{% endfor %}', 'limit'),
+            (
+                '{% for i in range(10**5) %}{% for j in range(10**5) %}'
+                '{% endfor %}{% endfor %}',
+                'limit',
+            ),
             # Within the range cap: only the iteration budget stops it.
-            '{% for i in range(1000) %}{% for j in range(1000) %}'
-            '{% endfor %}{% endfor %}',
-            "{{ 'a' * 10**8 }}",
-            "{{ ([0] * 10**4) | join('x' * 1000) }}",
-            '{{ (range(1000) | list) * 10**5 }}',
+            (
+                '{% for i in range(1000) %}{% for j in range(1000) %}'
+                '{% endfor %}{% endfor %}',
+                'more work than the limit',
+            ),
+            ("{{ 'a' * 10**8 }}", 'limit'),
+            # The join size check stops it, not the work budget.
+            (
+                "{{ ([0] * 10**4) | join('x' * 1000) }}",
+                'larger than the limit',
+            ),
+            ('{{ (range(1000) | list) * 10**5 }}', 'limit'),
         ):
             with self.subTest(template=template):
+                # A new renderer, so an earlier case cannot use up the
+                # work budget of this one.
+                renderer = render.Renderer({})
                 started = time.monotonic()
                 with (
-                    self.assertRaisesRegex(render.RenderError, 'limit'),
+                    self.assertRaisesRegex(render.RenderError, message),
                     _deadline(5),
                 ):
                     renderer.text(template)

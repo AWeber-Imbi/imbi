@@ -256,8 +256,10 @@ The scheduler renders on its event loop, so a template that breaks a limit is a
 template is refused with a 422 when the template does not compile in the
 sandbox (a syntax error, a macro, loops nested too deep, or an unknown filter
 outside a conditional). Jinja checks a filter inside an `if` branch, a global,
-and a `str` method only at render time, so such a template saves and its run is
-`failed`. Use the dry run to find these errors.
+and a `str` method only at render time. Thus a template with an unsupported use
+of one of these saves, and its run is `failed` only when the render evaluates
+that use: `range()` within its limit is allowed, and an unknown filter in a
+branch that does not run causes no error. Use the dry run to find these errors.
 
 ## Execution policy
 
