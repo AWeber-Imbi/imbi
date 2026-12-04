@@ -1340,7 +1340,11 @@ async def start_run(
             await service.publish(failed)
         with contextlib.suppress(Exception):
             await tasks.set_control(
-                org_id, planner['short_id'], 'cancel', service.ACTOR
+                org_id,
+                planner['short_id'],
+                'cancel',
+                service.ACTOR,
+                'planner_not_linked',
             )
         raise
     response = await _fresh(store, org_id, run['id'])

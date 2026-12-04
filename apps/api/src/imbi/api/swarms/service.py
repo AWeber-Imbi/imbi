@@ -244,7 +244,9 @@ async def dispatch(
         # A pause or a cancel that came after the reservation did not
         # see this ticket: apply it here.
         if state is None or state == 'cancelled':
-            await _control(tasks, run, ticket['short_id'], 'cancel')
+            await _control(
+                tasks, run, ticket['short_id'], 'cancel', 'swarm_cancelled'
+            )
         elif state == 'paused':
             await _control(tasks, run, ticket['short_id'], 'pause')
 
@@ -453,7 +455,9 @@ async def cancel(
             return None
     ended = await store.cancel_pending(run['id'])
     for ticket in await store.open_tickets(cancelled):
-        await _control(tasks, cancelled, ticket['short_id'], 'cancel')
+        await _control(
+            tasks, cancelled, ticket['short_id'], 'cancel', 'swarm_cancelled'
+        )
     await publish(cancelled, ended)
     return cancelled
 
@@ -494,7 +498,12 @@ async def _cancel_unclaimed(
     A claimed project run finishes."""
     ended = await store.cancel_pending(run['id'])
     await _control_project_runs(
-        store, tasks, run, ('queued', 'paused'), 'cancel'
+        store,
+        tasks,
+        run,
+        ('queued', 'paused'),
+        'cancel',
+        'swarm_exit_on_error',
     )
     if ended:
         await publish(run, ended)
@@ -506,6 +515,7 @@ async def _control_project_runs(
     run: Row,
     statuses: tuple[str, ...],
     control: typing.Literal['pause', 'cancel'],
+    reason: tickets.CancelReason | None = None,
 ) -> None:
     """Set ``control`` on the project run tickets of ``run`` (not the
     planner) that are in ``statuses``."""
@@ -514,7 +524,7 @@ async def _control_project_runs(
             ticket['status'] in statuses
             and ticket['id'] != run['planner_ticket_id']
         ):
-            await _control(tasks, run, ticket['short_id'], control)
+            await _control(tasks, run, ticket['short_id'], control, reason)
 
 
 async def _control(
@@ -522,10 +532,11 @@ async def _control(
     run: Row,
     short_id: str,
     control: typing.Literal['run', 'pause', 'cancel'],
+    reason: tickets.CancelReason | None = None,
 ) -> None:
     try:
         await tasks.set_control(
-            run['organization_id'], short_id, control, ACTOR
+            run['organization_id'], short_id, control, ACTOR, reason
         )
     except (tickets.TaskClosed, tickets.CancelPending, tickets.TaskNotFound):
         pass

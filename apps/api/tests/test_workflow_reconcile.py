@@ -1,6 +1,7 @@
 import unittest
 from unittest import mock
 
+from imbi.api.tickets import store as task_store
 from imbi.api.workflows import sweeper
 
 
@@ -17,6 +18,9 @@ class CancelOrphanAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
             await sweeper.cancel_orphan_agent_tasks(store, tasks), 1
         )
         self.assertEqual(tasks.set_control.await_count, 2)
+        self.assertEqual(
+            tasks.set_control.await_args.args[-1], task_store.STEP_ENDED
+        )
 
 
 class CancelOrphanChildRunsTestCase(unittest.IsolatedAsyncioTestCase):
