@@ -216,10 +216,11 @@ async def set_status(
     :func:`imbi.api.deployment_sync.service.set_status` does.
 
     With *owner* (the ``requested_at`` of the promote that wrote it), the
-    write occurs only while that promote owns the status.  A newer
-    promote can take over a stale claim (:func:`claim_build`), and the
-    watcher of the old one must then not overwrite it (#1393).  A node
-    that has no owner yet (claimed before the owner existed) matches.
+    write occurs only while the status holds *tag* and that promote owns
+    it.  A newer promote can take over a stale claim
+    (:func:`claim_build`), and the watcher of the old one must then not
+    overwrite it (#1393).  A node that holds *tag* but has no owner yet
+    (claimed before the owner existed) matches.
 
     Returns ``False`` only when *owner* did not match and the status
     holds the same *tag*: a newer promote of this tag took over.  When
@@ -234,7 +235,8 @@ async def set_status(
     query: typing.LiteralString = (
         'MATCH (p:Project {{id: {project_id}}})'
         + (
-            ' WHERE COALESCE(p.promote_owner, {owner}) = {owner}'
+            " WHERE COALESCE(p.promote_tag, '') = {tag}"
+            ' AND COALESCE(p.promote_owner, {owner}) = {owner}'
             if owner
             else ''
         )
@@ -257,13 +259,7 @@ async def set_status(
         try:
             if await db.execute(query, params, ['id']) or not owner:
                 return True
-            return not await db.execute(
-                'MATCH (p:Project {{id: {project_id}}})'
-                " WHERE COALESCE(p.promote_tag, '') = {tag}"
-                ' RETURN p.id AS id',
-                {'project_id': project_id, 'tag': tag},
-                ['id'],
-            )
+            return not await superseded(db, project_id, tag=tag, owner=owner)
         except Exception as exc:
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
@@ -286,6 +282,25 @@ async def set_status(
                 )
             return True
     return True
+
+
+async def superseded(
+    db: graph.Graph, project_id: str, *, tag: str, owner: str
+) -> bool:
+    """A newer promote of *tag* owns the status, not *owner* (#1393).
+
+    ``False`` when the status holds another tag or has no owner.
+    """
+    return bool(
+        await db.execute(
+            'MATCH (p:Project {{id: {project_id}}})'
+            " WHERE COALESCE(p.promote_tag, '') = {tag}"
+            ' AND COALESCE(p.promote_owner, {owner}) <> {owner}'
+            ' RETURN p.id AS id',
+            {'project_id': project_id, 'tag': tag, 'owner': owner},
+            ['id'],
+        )
+    )
 
 
 async def claim_build(
@@ -431,6 +446,24 @@ class Superseded(Exception):
     """A newer promote of the same tag took over the status (#1393)."""
 
 
+async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
+    """Block the release of *job.tag*, unless a newer promote owns it."""
+    from imbi.api.endpoints import project_deployments
+
+    if job.requested_at and await superseded(
+        db, job.project_id, tag=job.tag, owner=job.requested_at
+    ):
+        raise Superseded
+    await project_deployments.fail_promote_build(
+        db,
+        org_slug=job.org_slug,
+        project_id=job.project_id,
+        tag=job.tag,
+        reason=reason,
+        requested_by=job.requested_by,
+    )
+
+
 async def run_watch(
     db: graph.Graph,
     job: WatchJob,
@@ -458,9 +491,11 @@ async def run_watch(
     Raises :class:`Superseded` when a newer promote of the same tag owns
     the status.  The status write before ``complete_promote_build``
     checks this, so a superseded watcher does not finish the release.
-    A failed build blocks its tag before any check.  When the status
-    holds another tag, the watcher skips its status writes but still
-    blocks or finishes its own tag.
+    A failed build blocks its tag before the status write; only an
+    owner check (:func:`superseded`) comes first, so a superseded
+    watcher does not block the tag of the newer promote.  When the
+    status holds another tag, the watcher skips its status writes but
+    still blocks or finishes its own tag.
     """
     from imbi.api.endpoints import project_deployments
 
@@ -531,18 +566,11 @@ async def run_watch(
                 status,
             )
             minutes = int(timeout_seconds // 60)
-            # Block first: a failed build blocks its tag, whichever
-            # promote holds the status.
-            await project_deployments.fail_promote_build(
+            await _block(
                 db,
-                org_slug=job.org_slug,
-                project_id=job.project_id,
-                tag=job.tag,
-                reason=(
-                    f'Release build did not finish within {minutes} minutes '
-                    f'(last seen {status})'
-                ),
-                requested_by=job.requested_by,
+                job,
+                f'Release build did not finish within {minutes} minutes '
+                f'(last seen {status})',
             )
             await mark(
                 'build_failed',
@@ -564,14 +592,7 @@ async def run_watch(
             job.tag,
             status,
         )
-        await project_deployments.fail_promote_build(
-            db,
-            org_slug=job.org_slug,
-            project_id=job.project_id,
-            tag=job.tag,
-            reason=f'Release build reported {status}',
-            requested_by=job.requested_by,
-        )
+        await _block(db, job, f'Release build reported {status}')
         await mark(
             'build_failed',
             error=(
