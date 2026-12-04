@@ -4126,6 +4126,7 @@ async def _claim_release_build(
     environment: str,
     from_environment: str,
     requested_by: str,
+    owner: str,
 ) -> None:
     """Claim the build of *tag*, or refuse with 409.
 
@@ -4142,6 +4143,7 @@ async def _claim_release_build(
         environment=environment,
         from_environment=from_environment,
         requested_by=requested_by,
+        owner=owner,
     ):
         raise fastapi.HTTPException(
             status_code=409,
@@ -4309,6 +4311,7 @@ async def _dispatch_release_build(
         environment=to_environment,
         from_environment=from_environment,
         requested_by=auth.principal_name,
+        owner=requested_at,
     )
     try:
         artifact = await call_with_identity_retry(

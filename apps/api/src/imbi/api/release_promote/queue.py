@@ -38,6 +38,7 @@ import pydantic
 from valkey import asyncio as valkey
 
 from imbi.api import streams
+from imbi.api.release_promote import service
 from imbi.api.release_promote.service import WatchJob, run_watch, set_status
 from imbi.common import deployments, graph
 from imbi.common.plugins.errors import PluginRateLimited
@@ -127,7 +128,16 @@ async def _process_message(
         # Nothing to retry toward: a payload we can't parse will never
         # become parseable.  Ack it (the caller does) and move on.
         return
-    await run_watch(db, job, valkey_client=valkey_client)
+    try:
+        await run_watch(db, job, valkey_client=valkey_client)
+    except service.Superseded:
+        # A newer promote owns the status now (#1393).  Stop; the caller
+        # acks the message.
+        LOGGER.info(
+            'release-promote watch for project %s tag %s was superseded',
+            job.project_id,
+            job.tag,
+        )
 
 
 async def _paused_remaining(client: valkey.Valkey) -> float:
@@ -220,6 +230,7 @@ async def _mark_abandoned(db: graph.Graph, job: WatchJob) -> None:
             'failures. Check the workflow run on the remote; the tag was '
             'not blocked, so it can still be deployed once green.'
         ),
+        owner=job.requested_at,
     )
 
 
