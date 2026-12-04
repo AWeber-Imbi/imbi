@@ -862,20 +862,23 @@ async def _persist_organization(
             )
             await upload_orgs.move(execute, org_id, original_slug, org.slug)
             # A scheduler task calls the API under the slug that it
-            # stores (SCH-3). The table is not there when imbi-scheduler
-            # did not make it.
+            # stores (SCH-3). A legacy task has no organization_id yet,
+            # so the old slug finds it. The table is not there when
+            # imbi-scheduler did not make it.
             with contextlib.suppress(psycopg.errors.UndefinedTable):
                 async with conn.transaction():
                     await conn.execute(
                         sql.SQL(
                             'UPDATE {} SET organization = %s'
                             ' WHERE organization_id = %s'
+                            ' OR (organization_id IS NULL'
+                            ' AND organization = %s)'
                         ).format(
                             sql.Identifier(
                                 settings.scheduler_schema(), 'tasks'
                             )
                         ),
-                        (org.slug, org_id),
+                        (org.slug, org_id, original_slug),
                     )
         return renamed
 

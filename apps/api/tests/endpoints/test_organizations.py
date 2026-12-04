@@ -1441,6 +1441,22 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
             cursor = await conn.execute(query)
             self.assertEqual([(new,)], await cursor.fetchall())
 
+    async def test_rename_moves_the_scheduled_jobs_before_the_backfill(
+        self,
+    ) -> None:
+        """SCH-3: a task with no organization ID moves by its slug, so
+        the backfill and the delete blocker find it under the new slug."""
+        query = await self._scheduler_task(legacy=True)
+        new = f'{self.org}-new'
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[{'op': 'replace', 'path': '/slug', 'value': new}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(query)
+            self.assertEqual([(new,)], await cursor.fetchall())
+
     async def test_writers_after_a_delete_do_not_write(self) -> None:
         response = await self.client.delete(f'/organizations/{self.org}')
         self.assertEqual(response.status_code, 204, response.text)
