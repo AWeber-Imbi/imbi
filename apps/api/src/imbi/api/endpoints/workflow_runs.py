@@ -1487,6 +1487,9 @@ async def list_org_runs(
     auth: ReadAuth,
     days: typing.Annotated[int, fastapi.Query(ge=1, le=90)] = 7,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=1000)] = 500,
+    workflow: typing.Annotated[
+        str | None, fastapi.Query(description='Only this workflow (slug).')
+    ] = None,
 ) -> list[dict[str, typing.Any]]:
     """Return the runs of every workflow made in the last ``days``
     days, and the stuck runs, newest first.
@@ -1497,7 +1500,7 @@ async def list_org_runs(
     run has no ``failure``.
     """
     return await _with_failures(
-        org_id, runs, auth, await runs.org_runs(org_id, days, limit)
+        org_id, runs, auth, await runs.org_runs(org_id, days, limit, workflow)
     )
 
 
@@ -1507,6 +1510,9 @@ async def count_org_runs(
     runs: workflows.Runs,
     auth: ReadAuth,
     days: typing.Annotated[int, fastapi.Query(ge=1, le=90)] = 7,
+    workflow: typing.Annotated[
+        str | None, fastapi.Query(description='Only this workflow (slug).')
+    ] = None,
 ) -> list[dict[str, typing.Any]]:
     """Count the runs of ``GET /`` with no limit: by workflow, origin
     kind, status, ``stuck``, and the failure of a failed run.
@@ -1514,7 +1520,7 @@ async def count_org_runs(
     The ``reason`` of a failed run is the one that a client takes from
     the run in ``GET /``.
     """
-    found = await runs.org_run_counts(org_id, days)
+    found = await runs.org_run_counts(org_id, days, workflow)
     archived = [str(r['archived_id']) for r in found if r['archived_id']]
     from_archive: dict[str, dict[str, typing.Any]] = {}
     if archived:

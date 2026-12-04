@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 import { queryOptions, useQuery } from '@tanstack/react-query'
 
 import {
@@ -42,35 +44,72 @@ export function useActiveVersion(orgSlug: string, slug: string) {
   return { summary, version, workflows }
 }
 
-/** How many runs `useOrgRuns` finds, with no limit (#769). Refreshes
- * while one is open and not stuck. */
-export function useOrgRunCounts(orgSlug: string | undefined, days: number) {
+/** How many runs of the org (or of the `workflow` slug) the last `days`
+ * days have, with no limit (#769). With `poll`, refreshes while one is
+ * open and not stuck. */
+export function useOrgRunCounts(
+  orgSlug: string | undefined,
+  days: number,
+  workflow?: string,
+  poll = true,
+) {
   const canRead = useHasPermission('workflow:read', orgSlug)
   return useQuery({
     enabled: !!orgSlug && canRead,
-    queryFn: ({ signal }) => countWorkflowOrgRuns(orgSlug!, days, signal),
-    queryKey: [...queryKeys.workflowOrgRuns(orgSlug ?? '', days), 'counts'],
+    queryFn: ({ signal }) =>
+      countWorkflowOrgRuns(orgSlug!, days, workflow, signal),
+    queryKey: [
+      ...queryKeys.workflowOrgRuns(orgSlug ?? '', days, workflow),
+      'counts',
+    ],
     refetchInterval: (query) =>
-      query.state.data?.some((c) => isOpen(c.status) && !c.stuck)
+      poll && query.state.data?.some((c) => isOpen(c.status) && !c.stuck)
         ? LIST_MS
         : false,
   })
 }
 
-/** The runs of every workflow of the org in the last `days` days.
- * Refreshes while one is open and not stuck. */
-export function useOrgRuns(orgSlug: string | undefined, days: number) {
+/** The runs of the org (or of the `workflow` slug) in the last `days`
+ * days, and their counts, on one poll (#1336): the list refreshes while
+ * a run is open and not stuck, and the counts refresh when the list
+ * changes. */
+export function useOrgRuns(
+  orgSlug: string | undefined,
+  days: number,
+  workflow?: string,
+) {
   const canRead = useHasPermission('workflow:read', orgSlug)
-  return useQuery({
+  const runs = useQuery({
     enabled: !!orgSlug && canRead,
-    queryFn: ({ signal }) => listWorkflowOrgRuns(orgSlug!, days, signal),
-    queryKey: queryKeys.workflowOrgRuns(orgSlug ?? '', days),
+    queryFn: ({ signal }) =>
+      listWorkflowOrgRuns(orgSlug!, days, workflow, signal),
+    queryKey: queryKeys.workflowOrgRuns(orgSlug ?? '', days, workflow),
     // A stuck run is open but does not change.
     refetchInterval: (query) =>
       query.state.data?.some((r) => isOpen(r.status) && !r.stuck)
         ? LIST_MS
         : false,
   })
+  // The counts poll only when the list does not: an open run can be
+  // older than the list limit, or close between the two first reads.
+  const listPolls = !!runs.data?.some((r) => isOpen(r.status) && !r.stuck)
+  const counts = useOrgRunCounts(orgSlug, days, workflow, !listPolls)
+  // Structural sharing keeps the reference of a list that did not
+  // change. A refetch cancels a pending counts read, which can start
+  // before a run fails, also after the last open run closes. A new key
+  // (another filter) reads its own counts. The first list of a key also
+  // reads the counts again: the first counts read can start before it.
+  const key = `${orgSlug}/${days}/${workflow ?? ''}`
+  const seen = useRef({ data: runs.data, key })
+  const refetchCounts = counts.refetch
+  useEffect(() => {
+    const last = seen.current
+    if (runs.data && last.key === key && runs.data !== last.data) {
+      void refetchCounts()
+    }
+    seen.current = { data: runs.data, key }
+  }, [key, refetchCounts, runs.data])
+  return { counts, runs }
 }
 
 /** Options for a live-data select, loaded only when a field needs them.

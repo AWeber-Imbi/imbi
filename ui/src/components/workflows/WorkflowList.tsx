@@ -32,6 +32,7 @@ import {
   manualTrigger,
   STATUS,
   type WorkflowFailures,
+  workflowFailures,
 } from './runs'
 import { StartRunDialog } from './StartRunDialog'
 import { stepIcon } from './stepStyle'
@@ -41,7 +42,7 @@ import type {
   WorkflowStatus,
   WorkflowSummary,
 } from './types'
-import { workflowVersionQuery } from './workflowQueries'
+import { useOrgRunCounts, workflowVersionQuery } from './workflowQueries'
 import { LABEL as STATUS_LABEL, StatusBadge } from './WorkflowStatusBadge'
 
 const FACET_KEYS = [
@@ -70,13 +71,6 @@ const OUTCOME_TONE: Record<string, string> = {
 
 interface WorkflowListProps {
   error: unknown
-  /**
-   * The failed runs of the last 7 days, by workflow slug. `null` while
-   * the run history is not loaded.
-   */
-  failures: null | Record<string, WorkflowFailures>
-  /** Why the run history did not load. */
-  failuresError: unknown
   loading: boolean
   stepTypes: StepType[]
   workflows: WorkflowSummary[]
@@ -84,8 +78,6 @@ interface WorkflowListProps {
 
 export function WorkflowList({
   error,
-  failures,
-  failuresError,
   loading,
   stepTypes,
   workflows,
@@ -95,6 +87,12 @@ export function WorkflowList({
   const orgSlug = selectedOrganization?.slug
   const canCreate = useHasPermission('workflow:create', orgSlug)
   const canRun = useHasPermission('workflow:run', orgSlug)
+  const recent = useOrgRunCounts(orgSlug, 7)
+  // `null` until the run history loads: no history is not "no failures".
+  const failures = useMemo(
+    () => (recent.data ? workflowFailures(recent.data) : null),
+    [recent.data],
+  )
   const queryClient = useQueryClient()
   // The workflow whose manual trigger asks for inputs before a run.
   const [asking, setAsking] = useState<null | {
@@ -331,7 +329,7 @@ export function WorkflowList({
             render: (w) =>
               failures ? (
                 <FailedCell failures={failures[w.slug]} slug={w.slug} />
-              ) : failuresError ? (
+              ) : recent.error ? (
                 <span className="text-danger text-sm">Unavailable</span>
               ) : (
                 <span className="text-tertiary text-sm">—</span>

@@ -145,10 +145,10 @@ export const queryKeys = {
   // Nested under `workflows` so a list invalidation refreshes each one.
   workflow: (orgSlug: string, slug: string) =>
     ['workflows', orgSlug, slug] as const,
-  workflowOrgRuns: (orgSlug: string, days?: number) =>
+  workflowOrgRuns: (orgSlug: string, days?: number, workflow?: string) =>
     days === undefined
       ? (['workflowOrgRuns', orgSlug] as const)
-      : (['workflowOrgRuns', orgSlug, days] as const),
+      : (['workflowOrgRuns', orgSlug, days, workflow ?? null] as const),
   workflowRun: (orgSlug: string, slug: string, runId: string) =>
     ['workflows', orgSlug, slug, 'runs', runId] as const,
   workflowRuns: (orgSlug: string, slug: string) =>

@@ -45694,6 +45694,8 @@ export interface operations {
             query?: {
                 days?: number;
                 limit?: number;
+                /** @description Only this workflow (slug). */
+                workflow?: string | null;
             };
             header?: never;
             path: {
@@ -45727,6 +45729,8 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number;
+                /** @description Only this workflow (slug). */
+                workflow?: string | null;
             };
             header?: never;
             path: {

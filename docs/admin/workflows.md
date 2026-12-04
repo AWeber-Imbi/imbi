@@ -2178,7 +2178,11 @@ The list comes from `GET /organizations/{org}/workflow-runs/`, which
 returns at most 500 runs by default (`limit`, up to 1000). The status
 counts, the failure causes, and **Failed 7d** come from
 `GET /organizations/{org}/workflow-runs/counts`, which counts every run in
-the time window. A search counts only the listed runs. The engine stores
+the time window. A search counts only the listed runs. Both take
+`workflow=<slug>` to return only the runs of one workflow: the
+**Workflow** filter and the run page use it. While a run is open, the
+list refreshes every 15 seconds, and the counts refresh only when the
+list changes. The engine stores
 the failed step on the run when it closes the run, so these lists do not
 read ClickHouse for it. A run closed before that change has its failed
 step in ClickHouse after it is archived. If ClickHouse is not available,

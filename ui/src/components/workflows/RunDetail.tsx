@@ -42,7 +42,6 @@ import {
 } from './runs'
 import type { StepRun, StepType, WorkflowRunDetail } from './types'
 import {
-  useOrgRunCounts,
   useOrgRuns,
   useStepTypes,
   useWorkflow,
@@ -278,11 +277,8 @@ function History({
   runId: string
   slug: string
 }) {
-  const recent = useOrgRuns(orgSlug, 7)
-  const counts = useOrgRunCounts(orgSlug, 7)
-  const failed = (recent.data ?? []).filter(
-    (r) => r.workflow_slug === slug && isFailed(r.status),
-  )
+  const { counts, runs } = useOrgRuns(orgSlug, 7, slug)
+  const failed = (runs.data ?? []).filter((r) => isFailed(r.status))
   const summary = workflowFailures(counts.data ?? [])[slug]
   return (
     <Card
