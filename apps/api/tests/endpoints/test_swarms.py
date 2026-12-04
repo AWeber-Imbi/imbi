@@ -2361,6 +2361,37 @@ class RaceTests(SwarmTestCase):
         self.assertNotEqual(ticket['status'], 'paused')
         self.assertEqual(ticket['control'], 'run')
 
+    async def test_cancel_reaches_the_tickets_of_a_failed_run(self) -> None:
+        # SWM-7: the planner failed after a project run started.
+        run, project_run = await self.dispatched()
+        await self.swarms.set_run_state(
+            run['id'], 'failed', 'planner_failed_external', ('running',)
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['state'], 'failed')
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertTrue(
+            ticket['status'] == 'closed' or ticket['control'] == 'cancel',
+            ticket,
+        )
+
+    async def test_cancel_of_a_failed_run_with_no_open_ticket(self) -> None:
+        run = await self.started()
+        await self.close_with_no_hook(run['planner_ticket_id'])
+        await self.swarms.set_run_state(
+            run['id'], 'failed', 'planner_failed_external', ('selecting',)
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'run_ended', response.text
+        )
+
     async def test_no_manifest_write_after_the_swarm_is_deleted(
         self,
     ) -> None:

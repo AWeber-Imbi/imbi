@@ -1498,11 +1498,13 @@ async def cancel_swarm_run(
 ) -> Row:
     """Cancel the planner and the project runs that are not finished.
     A repeat on a cancelled run cancels what an earlier cancel left
-    open, for example after an error.
+    open, for example after an error. On a failed run, cancel the
+    tickets that still run; the run stays ``failed``.
 
     Raises:
         404: No such swarm or run.
-        409: ``run_ended``: the run finished or failed.
+        409: ``run_ended``: the run finished, or it failed and has no
+            open ticket.
 
     """
     run = (await _swarm_run(store, org_id, slug, run_id))[1]

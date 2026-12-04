@@ -131,7 +131,7 @@ export function SwarmRunDetail({
     {
       label: 'Cancel',
       on: () => setAsking('cancel'),
-      show: isRunOpen(r.state),
+      show: isRunOpen(r.state) || (r.state === 'failed' && inProgress > 0),
     },
   ]
   const ask: Record<

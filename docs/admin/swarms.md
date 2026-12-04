@@ -206,7 +206,7 @@ with the plugins of the agent and the organization.
 |---|---|---|
 | Pause | `POST .../runs/{id}/pause` | No new project run starts. Queued tickets wait |
 | Resume | `POST .../runs/{id}/resume` | Project runs start again |
-| Cancel | `POST .../runs/{id}/cancel` | Cancels the planner and each open project run |
+| Cancel | `POST .../runs/{id}/cancel` | Cancels the planner and each open project run. On a `failed` run, cancels the project runs that still run; the run stays `failed` |
 | Retry failed | `POST .../runs/{id}/retry-failed` | Adds an attempt for each `failed` or `interrupted` project run |
 | Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
 | Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |

@@ -10561,11 +10561,13 @@ export interface paths {
          * Cancel Swarm Run
          * @description Cancel the planner and the project runs that are not finished.
          *     A repeat on a cancelled run cancels what an earlier cancel left
-         *     open, for example after an error.
+         *     open, for example after an error. On a failed run, cancel the
+         *     tickets that still run; the run stays ``failed``.
          *
          *     Raises:
          *         404: No such swarm or run.
-         *         409: ``run_ended``: the run finished or failed.
+         *         409: ``run_ended``: the run finished, or it failed and has no
+         *             open ticket.
          */
         post: operations["cancel_swarm_run_api_organizations__org_slug__swarms__slug__runs__run_id__cancel_post"];
         delete?: never;

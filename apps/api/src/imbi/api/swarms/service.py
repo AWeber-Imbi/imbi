@@ -449,8 +449,10 @@ async def cancel(
 
     The state changes first, so dispatch starts nothing more. A call on
     a run that is already ``cancelled`` repeats the rest, so a cancel
-    that stopped on an error can be sent again. Return ``None`` for a
-    run in another state.
+    that stopped on an error can be sent again. A ``failed`` run stays
+    ``failed``: the call cancels the tickets that still run. Return
+    ``None`` for a run in another state, and for a ``failed`` run with
+    no open ticket.
     """
     cancelled = await store.set_run_state(
         run['id'],
@@ -460,10 +462,16 @@ async def cancel(
     )
     if cancelled is None:
         cancelled = await store.run(run['organization_id'], run['id'])
-        if cancelled is None or cancelled['state'] != 'cancelled':
+        if cancelled is None or cancelled['state'] not in (
+            'cancelled',
+            'failed',
+        ):
             return None
+    open_tickets = await store.open_tickets(cancelled)
+    if cancelled['state'] == 'failed' and not open_tickets:
+        return None
     ended = await store.cancel_pending(run['id'])
-    for ticket in await store.open_tickets(cancelled):
+    for ticket in open_tickets:
         await _control(
             tasks, cancelled, ticket['short_id'], 'cancel', 'swarm_cancelled'
         )
