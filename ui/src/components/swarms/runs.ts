@@ -149,6 +149,15 @@ export function isRunOpen(state: SwarmRunState): boolean {
   return state === 'selecting' || state === 'running' || state === 'paused'
 }
 
+/** An open run, or a failed run whose project runs still run: Cancel
+ * can still reach them, so the page keeps the counts current. */
+export function isRunLive(run: SwarmRun): boolean {
+  return (
+    isRunOpen(run.state) ||
+    (run.state === 'failed' && countOf(run.counts, ['active']) > 0)
+  )
+}
+
 /** The last attempt of each project. */
 export function lastAttempts(rows: ProjectRun[]): ProjectRun[] {
   const last = new Map<string, ProjectRun>()

@@ -311,6 +311,21 @@ describe('SwarmsManagement', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
+  it('polls a failed run until its last project run ends', async () => {
+    vi.mocked(endpoints.getSwarmRun)
+      .mockResolvedValueOnce({ ...RUN, state: 'failed' })
+      .mockResolvedValue({ ...RUN, counts: { failed: 2 }, state: 'failed' })
+    renderAt('/agents/swarms/python-312/runs/run-1')
+    await screen.findByRole('button', { name: 'Cancel' })
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByRole('button', { name: 'Cancel' }),
+        ).not.toBeInTheDocument(),
+      { timeout: 5000 },
+    )
+  })
+
   it('hides Cancel on a failed run with nothing in progress', async () => {
     vi.mocked(endpoints.getSwarmRun).mockResolvedValue({
       ...RUN,
