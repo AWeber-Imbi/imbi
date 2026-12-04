@@ -2,6 +2,7 @@
 
 import datetime
 import types
+import typing
 import unittest
 import uuid
 import zoneinfo
@@ -474,6 +475,58 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(fastapi.HTTPException):
             await self.gate('production', FULL)
+
+    async def _stale(self, change: str) -> mock._patch[typing.Any]:
+        """Read the periods, then change the period behind the read."""
+        stale = await core.load(self.graph, self.org)
+        await self.graph.execute(
+            'MATCH (rp:ReleasePeriod {{org_id: {org}}}) ' + change,
+            {'org': self.org, 'today': _days(0)},
+        )
+        return mock.patch.object(
+            endpoints.periods_core, 'load', mock.AsyncMock(return_value=stale)
+        )
+
+    async def test_delete_refuses_a_period_that_started_since_the_read(
+        self,
+    ) -> None:
+        await self.create_period('Later', 3, 5, ['production'])
+        with (
+            await self._stale('SET rp.start_date = {today}'),
+            self.assertRaises(fastapi.HTTPException) as ctx,
+        ):
+            await endpoints.delete_release_period(
+                self.org,
+                'later',
+                self.graph,
+                self.auth,  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        org = await core.load(self.graph, self.org)
+        self.assertEqual([p.slug for p in org.periods], ['later'])
+
+    async def test_patch_refuses_a_period_changed_since_the_read(
+        self,
+    ) -> None:
+        await self.create_period('Later', 3, 5, ['production'])
+        with (
+            await self._stale("SET rp.description = 'by admin A'"),
+            self.assertRaises(fastapi.HTTPException) as ctx,
+        ):
+            await endpoints.patch_release_period(
+                self.org,
+                'later',
+                [
+                    json_patch.PatchOperation(
+                        op='replace', path='/name', value='Renamed'
+                    )
+                ],
+                self.graph,
+                self.auth,  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        org = await core.load(self.graph, self.org)
+        self.assertEqual(org.periods[0].description, 'by admin A')
 
 
 class ResolveShaTestCase(unittest.IsolatedAsyncioTestCase):

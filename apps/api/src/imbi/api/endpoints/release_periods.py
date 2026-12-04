@@ -576,8 +576,16 @@ async def patch_release_period(
         )
     if 'environments' in changed:
         await require_org_environments(db, org_slug, updated.environments)
+    # The WHERE repeats the read: a change by another request between
+    # the read and this write refuses the write, so it cannot undo that
+    # change or act on a state that is no longer true (SYN-11).
     query: typing.LiteralString = """
     MATCH (rp:ReleasePeriod {{id: {id}}})
+    WHERE rp.name = {prev_name} AND rp.slug = {prev_slug}
+      AND COALESCE(rp.description, '') = {prev_description}
+      AND rp.start_date = {prev_start_date}
+      AND rp.end_date = {prev_end_date}
+      AND rp.environments = {prev_environments}
     SET rp.name = {name}, rp.slug = {slug},
         rp.description = {description},
         rp.start_date = {start_date}, rp.end_date = {end_date},
@@ -592,10 +600,19 @@ async def patch_release_period(
         }
     )
     params = updated.model_dump(mode='json', exclude={'organization'})
+    params.update(
+        {f'prev_{key}': value for key, value in current.items()},
+        prev_description=current['description'] or '',
+    )
     with conflict_on_unique_violation(
         f'Release period with slug {updated.slug!r} already exists'
     ):
-        await db.execute(query, params, ['rp'])
+        rows = await db.execute(query, params, ['rp'])
+    if not rows:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail='The period changed while you edited it; reload it',
+        )
     return _period_response(org, updated)
 
 
@@ -618,10 +635,26 @@ async def delete_release_period(
                 'end_date instead'
             ),
         )
+    # The WHERE repeats the check: a period that another request moved
+    # to start today since the read is not deleted (SYN-11).
     query: typing.LiteralString = """
-    MATCH (rp:ReleasePeriod {{id: {id}}}) DETACH DELETE rp
+    MATCH (rp:ReleasePeriod {{id: {id}}})
+    WHERE rp.start_date > {today}
+    WITH rp, rp.id AS id
+    DETACH DELETE rp
+    RETURN id
     """
-    await db.execute(query, {'id': period.id})
+    rows = await db.execute(
+        query, {'id': period.id, 'today': org.today.isoformat()}, ['id']
+    )
+    if not rows:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                'The period has started; end it early by editing '
+                'end_date instead'
+            ),
+        )
 
 
 # -- Approvals ----------------------------------------------------------
