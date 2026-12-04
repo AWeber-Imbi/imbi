@@ -31,7 +31,7 @@ interface AttributeField {
 
 interface BlueprintFieldsProps {
   patch: (path: string, value: unknown) => Promise<void>
-  pendingPath: null | string
+  pendingPaths: ReadonlySet<string>
   /** Show the values with no inline edit. */
   readOnly?: boolean
   sections: ProjectSchemaSection[]
@@ -47,7 +47,7 @@ interface ProjectAttributeRowProps {
 
 interface ProjectAttributesSectionProps {
   patch: (path: string, value: unknown) => Promise<void>
-  pendingPath: null | string
+  pendingPaths: ReadonlySet<string>
   project: Project
   projectSchema: ProjectSchemaResponse | undefined
 }
@@ -130,7 +130,7 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
  */
 export function BlueprintFields({
   patch,
-  pendingPath,
+  pendingPaths,
   readOnly,
   sections,
   valueOf,
@@ -160,7 +160,7 @@ export function BlueprintFields({
           field={field}
           key={field.key}
           patch={patch}
-          pending={pendingPath === `/${field.key}`}
+          pending={pendingPaths.has(`/${field.key}`)}
           readOnly={readOnly}
         />
       ))}
@@ -170,7 +170,7 @@ export function BlueprintFields({
 
 export function ProjectAttributesSection({
   patch,
-  pendingPath,
+  pendingPaths,
   project,
   projectSchema,
 }: ProjectAttributesSectionProps) {
@@ -197,7 +197,7 @@ export function ProjectAttributesSection({
   return (
     <BlueprintFields
       patch={patch}
-      pendingPath={pendingPath}
+      pendingPaths={pendingPaths}
       sections={sections}
       valueOf={valueOf}
     />

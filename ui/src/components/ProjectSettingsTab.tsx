@@ -53,7 +53,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
   const orgSlug = selectedOrganization?.slug || ''
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const { patch, pendingPath } = useProjectPatch(orgSlug, project.id)
+  const { patch, pendingPaths } = useProjectPatch(orgSlug, project.id)
   const [deleteConfirmSlug, setDeleteConfirmSlug] = useState('')
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleteRepository, setDeleteRepository] = useState(true)
@@ -249,7 +249,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
         <CardContent className="space-y-2">
           <Label htmlFor="delivery-mode">Delivery</Label>
           <Select
-            disabled={pendingPath === '/delivery_mode'}
+            disabled={pendingPaths.has('/delivery_mode')}
             onValueChange={(value) => {
               if (value !== deliveryMode) {
                 void patch('/delivery_mode', value).catch(() => {
@@ -276,7 +276,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
             </p>
           )}
           <VersionFormatsEditor
-            disabled={pendingPath === '/tag_formats'}
+            disabled={pendingPaths.has('/tag_formats')}
             inherited={inheritedFormats}
             // Remount for another project too, so its rows are not kept.
             key={`${orgSlug}:${project.id}:${formatsEditorKey}`}

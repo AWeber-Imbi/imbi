@@ -252,7 +252,7 @@ describe('useProjectPatch', () => {
     )
   })
 
-  it('tracks pendingPath during the mutation', async () => {
+  it('tracks pendingPaths during the mutation', async () => {
     let resolveIt!: (v: unknown) => void
     vi.spyOn(endpoints, 'patchProject').mockImplementation(
       () =>
@@ -268,9 +268,119 @@ describe('useProjectPatch', () => {
     act(() => {
       result.current.patch('/name', 'Beta')
     })
-    await waitFor(() => expect(result.current.pendingPath).toBe('/name'))
+    await waitFor(() =>
+      expect(result.current.pendingPaths.has('/name')).toBe(true),
+    )
 
     act(() => resolveIt({ ...baseProject, name: 'Beta' }))
-    await waitFor(() => expect(result.current.pendingPath).toBeNull())
+    await waitFor(() => expect(result.current.pendingPaths.size).toBe(0))
+  })
+
+  describe('overlapping patches (UI-1)', () => {
+    // One controlled PATCH per path, so the test sets the response order.
+    function deferPatches() {
+      const calls = new Map<
+        string,
+        { reject: (e: unknown) => void; resolve: (v: unknown) => void }
+      >()
+      vi.spyOn(endpoints, 'patchProject').mockImplementation(
+        (_org, _id, ops) =>
+          new Promise((resolve, reject) => {
+            calls.set(ops[0].path, { reject, resolve })
+          }),
+      )
+      return calls
+    }
+    const fail = () => new ApiError(409, 'Conflict', { detail: 'no' })
+    const cached = () =>
+      qc.getQueryData<typeof baseProject>(['project', 'o', 'p1'])
+
+    it('keeps a saved field when an earlier patch fails later', async () => {
+      const calls = deferPatches()
+      const { result } = renderHook(() => useProjectPatch('o', 'p1'), {
+        wrapper: wrapper(qc),
+      })
+      let first!: Promise<void>
+      act(() => {
+        first = result.current.patch('/name', 'Beta')
+      })
+      act(() => {
+        void result.current.patch('/description', 'new desc')
+      })
+      // The server stores the description and rejects the name.
+      await act(async () => {
+        calls.get('/description')!.resolve(baseProject)
+      })
+      await act(async () => {
+        calls.get('/name')!.reject(fail())
+        await first.catch(() => undefined)
+      })
+      expect(cached()?.description).toBe('new desc')
+      expect(cached()?.name).toBe('Alpha')
+    })
+
+    it('restores every field when both patches fail, first one first', async () => {
+      const calls = deferPatches()
+      const { result } = renderHook(() => useProjectPatch('o', 'p1'), {
+        wrapper: wrapper(qc),
+      })
+      let first!: Promise<void>
+      let second!: Promise<void>
+      act(() => {
+        first = result.current.patch('/name', 'Beta')
+      })
+      act(() => {
+        second = result.current.patch('/description', 'new desc')
+      })
+      await act(async () => {
+        calls.get('/name')!.reject(fail())
+        await first.catch(() => undefined)
+      })
+      await act(async () => {
+        calls.get('/description')!.reject(fail())
+        await second.catch(() => undefined)
+      })
+      expect(cached()).toEqual(baseProject)
+    })
+
+    it('refetches the project after a failed patch', async () => {
+      const calls = deferPatches()
+      const invalidate = vi.spyOn(qc, 'invalidateQueries')
+      const { result } = renderHook(() => useProjectPatch('o', 'p1'), {
+        wrapper: wrapper(qc),
+      })
+      let first!: Promise<void>
+      act(() => {
+        first = result.current.patch('/name', 'Beta')
+      })
+      await act(async () => {
+        calls.get('/name')!.reject(fail())
+        await first.catch(() => undefined)
+      })
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ['project', 'o', 'p1'],
+      })
+    })
+
+    it('keeps each in-flight path pending', async () => {
+      const calls = deferPatches()
+      const { result } = renderHook(() => useProjectPatch('o', 'p1'), {
+        wrapper: wrapper(qc),
+      })
+      act(() => {
+        void result.current.patch('/name', 'Beta')
+      })
+      act(() => {
+        void result.current.patch('/description', 'new desc')
+      })
+      expect([...result.current.pendingPaths].sort()).toEqual([
+        '/description',
+        '/name',
+      ])
+      await act(async () => {
+        calls.get('/description')!.resolve(baseProject)
+      })
+      expect([...result.current.pendingPaths]).toEqual(['/name'])
+    })
   })
 })

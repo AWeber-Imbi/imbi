@@ -23,7 +23,8 @@ export interface UseProjectPatchResult {
     value: unknown,
     options?: { transferRepository?: boolean },
   ) => Promise<void>
-  pendingPath: null | string
+  /** The paths that have a PATCH in flight. */
+  pendingPaths: ReadonlySet<string>
   scheduleScoreRefresh: () => void
 }
 
@@ -32,7 +33,9 @@ export function useProjectPatch(
   projectId: string,
 ): UseProjectPatchResult {
   const qc = useQueryClient()
-  const [pendingPath, setPendingPath] = useState<null | string>(null)
+  const [pendingPaths, setPendingPaths] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
 
@@ -89,7 +92,7 @@ export function useProjectPatch(
       const snapshot = qc.getQueryData<Project>(key)
       let optimisticApplied = false
 
-      setPendingPath(path)
+      setPendingPaths((paths) => new Set(paths).add(path))
 
       try {
         // Apply optimistic update (best-effort; skip if the patch shape
@@ -136,20 +139,39 @@ export function useProjectPatch(
         })
         scheduleScoreRefresh()
       } catch (error) {
-        // Rollback optimistic update
+        // Roll back only this path. Other patches can be in flight or can
+        // have completed since the snapshot, so a whole-object restore
+        // would erase their values. Then refetch to get the server value.
         if (optimisticApplied && snapshot !== undefined) {
-          qc.setQueryData(key, snapshot)
+          const prior = (snapshot as unknown as Record<string, unknown>)[
+            path.slice(1)
+          ]
+          qc.setQueryData<Project>(
+            key,
+            (current) =>
+              current &&
+              (applyJsonPatch(current as unknown as Record<string, unknown>, [
+                prior === undefined
+                  ? { op: 'remove', path }
+                  : { op: 'add', path, value: prior },
+              ]) as unknown as Project),
+          )
         }
+        void qc.invalidateQueries({ queryKey: key })
         toast.error(`Save failed: ${extractApiErrorDetail(error)}`)
         throw error
       } finally {
-        setPendingPath(null)
+        setPendingPaths((paths) => {
+          const next = new Set(paths)
+          next.delete(path)
+          return next
+        })
       }
     },
     [qc, orgSlug, projectId, scheduleScoreRefresh],
   )
 
-  return { patch, pendingPath, scheduleScoreRefresh }
+  return { patch, pendingPaths, scheduleScoreRefresh }
 }
 
 function buildOp(path: string, value: unknown): PatchOperation {

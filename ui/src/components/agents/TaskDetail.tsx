@@ -1155,7 +1155,7 @@ function TicketCustomFields({
               throw new Error(errorMessage(err))
             })
         }
-        pendingPath={pending ? `/${pending}` : null}
+        pendingPaths={new Set(pending ? [`/${pending}`] : [])}
         readOnly={!editable}
         sections={sections}
         valueOf={valueOf}
