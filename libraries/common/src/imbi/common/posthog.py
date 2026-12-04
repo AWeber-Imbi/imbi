@@ -60,7 +60,7 @@ _TEXT_REDACTIONS = (
     (
         # Bare ``Basic`` is case-sensitive, so "Find basic facts" is kept.
         re.compile(
-            r'\b((?i:bearer|authorization["\']?\s*[:=])|Basic(?=\s))'
+            r'\b((?i:bearer(?![\w-])|authorization["\']?\s*[:=])|Basic(?=\s))'
             r'\s*(?:(?i:(?:bearer|basic)\s+)?["\'][\s\S]*|[^\n]*)'
         ),
         r'\1 [redacted]',

@@ -199,6 +199,11 @@ class PostHogTestCase(unittest.TestCase):
             'Authorization: "alpha\nbravo" next': 'Authorization: [redacted]',
             'Use Bearer "alpha\nbravo" next': 'Use Bearer [redacted]',
             'Send Basic "alpha\nbravo" next': 'Send Basic [redacted]',
+            # A key that starts with "bearer" is a credential key.
+            'bearer_token="alpha\nbravo"': 'bearer_token= [redacted]',
+            'bearer_token: "a\nb"': 'bearer_token: [redacted]',
+            'BearerToken="a\nb"': 'BearerToken= [redacted]',
+            'Bearer xyz': 'Bearer [redacted]',
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),
