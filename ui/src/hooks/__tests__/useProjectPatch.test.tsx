@@ -438,6 +438,24 @@ describe('useProjectPatch', () => {
     expect(cached()).toEqual({ ...baseProject, name: 'Beta' })
   })
 
+  it('keeps the server value when the read after a failed PATCH succeeds', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const a = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    await act(() => a.resolve(baseProject))
+    // Another client saves the name, then the second PATCH fails.
+    server = { ...baseProject, name: 'Delta' }
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(server)
+  })
+
   it('keeps the cache and toasts when a PATCH fails after a skipped optimistic update', async () => {
     vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
     const { patch } = setup()

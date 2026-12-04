@@ -47,8 +47,10 @@ export function useProjectPatch(
   // The order of each PATCH, and per path the latest accepted one. When
   // the last PATCH on a path settles, its op is written to the cache.
   const patchSeq = useRef(0)
+  // ``read`` is set when a read of the project succeeded after that op
+  // was accepted: the read is canonical, so the op is not written.
   const acceptedOp = useRef(
-    new Map<string, { op: PatchOperation; seq: number }>(),
+    new Map<string, { op: PatchOperation; read?: boolean; seq: number }>(),
   )
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
@@ -192,7 +194,13 @@ export function useProjectPatch(
         toast.error(`Save failed: ${extractApiErrorDetail(error)}`)
         // Then read the project again, before the caller resets an editor
         // from it. A failed read keeps the undone field.
-        await qc.invalidateQueries({ queryKey: key })
+        const won = acceptedOp.current.get(path)
+        try {
+          await qc.invalidateQueries({ queryKey: key }, { throwOnError: true })
+          if (won && acceptedOp.current.get(path) === won) won.read = true
+        } catch {
+          // Keep the undone field and the accepted op.
+        }
         throw error
       } finally {
         const left = (inFlight.current.get(path) ?? 1) - 1
@@ -203,7 +211,7 @@ export function useProjectPatch(
           // accepted value. If none was accepted, keep the rollback.
           const won = acceptedOp.current.get(path)
           const current = qc.getQueryData<Project>(key)
-          if (won && current) {
+          if (won && !won.read && current) {
             try {
               qc.setQueryData<Project>(
                 key,
