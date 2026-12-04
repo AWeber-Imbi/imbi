@@ -7,6 +7,7 @@ claiming, misfire, instance limits, counter streaks — rather than HTTP.
 import asyncio
 import contextlib
 import datetime
+import typing
 import unittest.mock
 import uuid
 
@@ -462,6 +463,84 @@ class InstanceLimitTests(EngineTestCase):
             )
         self.assertEqual('lease_lost', fired[0].error_type)
         self.assertEqual(1, renew.await_count)
+
+    def _slow_acquire(
+        self, clock: unittest.mock.Mock, seconds: float
+    ) -> unittest.mock.AsyncMock:
+        """Return an acquire_lease that moves `clock` by `seconds`."""
+        acquire = self.tasks.acquire_lease
+
+        async def slow(*args: object, **kwargs: typing.Any) -> object:
+            clock.monotonic.return_value += seconds
+            return await acquire(*args, **kwargs)
+
+        return unittest.mock.AsyncMock(side_effect=slow)
+
+    async def test_a_lease_that_expires_during_acquire_does_not_run(
+        self,
+    ) -> None:
+        # The wait for the lock used the whole TTL: a second firing can
+        # already hold the slot, so the run must not start.
+        task = await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 0.0
+        with (
+            unittest.mock.patch.object(engine, 'time', clock),
+            unittest.mock.patch.object(
+                self.tasks,
+                'acquire_lease',
+                self._slow_acquire(clock, engine.LEASE_TTL.total_seconds()),
+            ),
+        ):
+            fired = await self.engine.tick(utc(2026, 7, 28, 6))
+        self.assertEqual(['failed'], [run.state for run in fired])
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual([], self.executor.fired)
+        self.assertEqual([], await self._lease_rows(task.id))
+
+    async def test_a_late_acquire_renews_at_once(self) -> None:
+        # Most of the TTL went to the acquire, so the first renewal does
+        # not wait a full interval.
+        release = self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 0.0
+        renewed = asyncio.Event()
+
+        async def renew(*_args: object) -> bool:
+            renewed.set()
+            return True
+
+        with (
+            unittest.mock.patch.object(engine, 'time', clock),
+            unittest.mock.patch.object(
+                self.tasks,
+                'acquire_lease',
+                self._slow_acquire(
+                    clock, engine.LEASE_TTL.total_seconds() * 0.8
+                ),
+            ),
+            unittest.mock.patch.object(
+                self.tasks,
+                'renew_lease',
+                unittest.mock.AsyncMock(side_effect=renew),
+            ),
+        ):
+            first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
+            await asyncio.wait_for(renewed.wait(), timeout=5)
+            release.set()
+            fired = await first
+        self.assertEqual(['succeeded'], [run.state for run in fired])
 
     async def test_the_limit_holds_across_replicas(self) -> None:
         # The reason the limit is a lease in Postgres rather than a counter in

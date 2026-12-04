@@ -189,6 +189,27 @@ class Engine:
         # Record before the release, and do not let a failed release stop
         # the record: the run would stay `running` in the history (SCH-2).
         # A lease that is not released expires at its TTL.
+        if time.monotonic() - leased_at >= ttl.total_seconds():
+            # The wait for the lock used the whole lease: a second firing
+            # can already hold the slot, so this one must not start.
+            LOGGER.error(
+                'The lease of run %s expired before it started', run_id
+            )
+            try:
+                return await self._record(
+                    task,
+                    runs.finish(
+                        runs.start(task, moment, run_id=run_id),
+                        'failed',
+                        runs.Outcome(
+                            error_type='lease_lost',
+                            error_message='stopped (lease lost) before the '
+                            'request was sent',
+                        ),
+                    ),
+                )
+            finally:
+                await self._release(run_id)
         renewing = asyncio.create_task(self._renew(run_id, ttl, leased_at))
         try:
             run = await self._execute(task, moment, run_id, accountable)
@@ -225,8 +246,12 @@ class Engine:
         """
         ttl_seconds = ttl.total_seconds()
         interval = ttl_seconds / 3
+        # The first interval counts from the lease, not from now: a slow
+        # acquire leaves less of the TTL, so the first renewal comes sooner.
+        delay = max(0.0, leased_at + interval - time.monotonic())
         while True:
-            await asyncio.sleep(interval)
+            await asyncio.sleep(delay)
+            delay = interval
             attempt_at = time.monotonic()
             try:
                 async with asyncio.timeout(
