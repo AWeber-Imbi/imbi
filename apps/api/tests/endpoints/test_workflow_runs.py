@@ -5,6 +5,7 @@ engine is not running: a started run stays ``queued``.
 """
 
 import asyncio
+import collections.abc
 import datetime
 import typing
 import unittest
@@ -2209,6 +2210,44 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             assert task is not None
             self.assertEqual(task['control'], 'run', short_id)
 
+    async def test_orphan_walk_stops_at_a_reopened_ordinary_ticket(
+        self,
+    ) -> None:
+        """An ended step with a reopened ordinary child and an open
+        agent grandchild is not an orphan: the cancel walk stops at the
+        child, so the sweep would find the step again each pass (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = now()'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, child),
+            )
+        await self._child(child, 'Plan')
+        await self.tasks.set_outcome(
+            self.org,
+            root,
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        self.assertEqual(
+            [
+                row
+                for row in await self.runs.orphan_agent_tasks()
+                if row['organization_id'] == self.org
+            ],
+            [],
+        )
+
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,
     ) -> None:
@@ -2298,22 +2337,61 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         root = response.json()['task_id']
         handed = await self._child(root, 'Writer')
         later = await self._child(root, 'Plan')
-        set_control = self.tasks.set_control
-
-        async def refuse(
-            org: str, short_id: str, *args: typing.Any
-        ) -> dict[str, typing.Any]:
-            if short_id == handed:
-                raise tickets.WrongAssigneeKind(short_id)
-            return await set_control(org, short_id, *args)
-
-        with mock.patch.object(self.tasks, 'set_control', side_effect=refuse):
+        with mock.patch.object(
+            self.tasks, 'set_control', side_effect=self._hand_off_first(handed)
+        ):
             cancelled = await self.tasks.cancel_tree(
                 await self.tasks.get(self.org, root),
                 tickets.Actor('human', 'ops@example.com', 'web'),
             )
         self.assertIn(later, cancelled)
         self.assertNotIn(handed, cancelled)
+
+    async def test_reconcile_skips_the_subtree_of_a_late_hand_off(
+        self,
+    ) -> None:
+        """A child that goes to a person after the reconcile walk read
+        the tree: the next walk reads the tree again, so the child's
+        open work is not cancelled (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        handed = await self._child(root, 'Writer')
+        below = await self._child(handed, 'Plan')
+        with mock.patch.object(
+            self.tasks, 'set_control', side_effect=self._hand_off_first(handed)
+        ):
+            cancelled = await self.tasks.cancel_tree(
+                await self.tasks.get(self.org, root),
+                tickets.Actor('system', 'reconcile', 'api'),
+                skip_reopened=True,
+            )
+        self.assertEqual(cancelled, [root])
+        task = await self.tasks.get(self.org, below)
+        assert task is not None
+        self.assertEqual(task['control'], 'run')
+
+    def _hand_off_first(
+        self, handed: str
+    ) -> collections.abc.Callable[
+        ..., collections.abc.Awaitable[dict[str, typing.Any]]
+    ]:
+        """Return a ``set_control`` that first gives ``handed`` to a
+        person, as a person does between the walk's read and write."""
+        set_control = self.tasks.set_control
+
+        async def hand_off_then_set(
+            org: str, short_id: str, *args: typing.Any
+        ) -> dict[str, typing.Any]:
+            if short_id == handed:
+                await self.tasks.hand_off(
+                    org,
+                    short_id,
+                    tickets.HandOff('person', assignee=self.admin),
+                    tickets.Actor('human', self.admin, 'web'),
+                )
+            return await set_control(org, short_id, *args)
+
+        return hand_off_then_set
 
     async def test_summary_keeps_an_empty_text_turn(self) -> None:
         response = await self.client.post(self.step_url)

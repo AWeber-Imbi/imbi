@@ -2271,7 +2271,9 @@ class TicketStore:
         also skips a descendant that a person reopened or handed off
         (``period_started_at`` is set), and its subtree: it is not the
         step's work (ADR 0028). Without it, the walk goes through the
-        full subtree. ``task`` itself is never skipped for this.
+        full subtree. ``task`` itself is never skipped for this. When a
+        ticket goes to a person after the walk read the tree, the next
+        walk starts at once, so that its subtree gets this skip.
 
         When ``task`` has a new period since the caller read it (a
         person reopened it), the walk does nothing: the caller's
@@ -2299,12 +2301,12 @@ class TicketStore:
                         actor,
                         reason,
                     )
-                except (
-                    TaskNotFound,
-                    TaskClosed,
-                    CancelPending,
-                    WrongAssigneeKind,
-                ):
+                except WrongAssigneeKind:
+                    # A person took the ticket after the read. Read the
+                    # tree again before its subtree gets a write, so that
+                    # the hand-off period applies.
+                    break
+                except (TaskNotFound, TaskClosed, CancelPending):
                     continue
                 cancelled.append(short_id)
             if not found:

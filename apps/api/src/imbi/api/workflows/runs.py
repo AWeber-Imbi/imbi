@@ -595,23 +595,23 @@ class RunStore:
         while its children were open is still found, also when a child
         is the task of a running step of the same run.
 
-        A step task that a person reopened, or handed off to the other
+        A ticket that a person reopened, or handed off to the other
         assignee kind, is not the step's work (ADR 0028). It is not a
-        candidate, and the walk does not go above it. Such a task has
-        ``period_started_at``: no other write sets it, and archiving
-        does not clear it.
+        candidate, and the walk does not go above it, also when it is
+        not a step task: the cancel walk of the reconcile stops at it
+        too. Such a ticket has ``period_started_at``: no other write
+        sets it, and archiving does not clear it.
         """
         return await self._all(
             'WITH RECURSIVE up (organization_id, id, parent_id, run_id,'
             ' stop) AS ('
             ' SELECT organization_id, id, parent_id,'
             " origin->>'workflow_run_id', period_started_at IS NOT NULL"
-            " AND origin ? 'workflow_run_id'"
             " FROM tickets.tickets WHERE status <> 'closed'"
             " AND control <> 'cancel' AND assignee_kind <> 'person'"
             ' UNION SELECT p.organization_id, p.id, p.parent_id,'
             " COALESCE(up.run_id, p.origin->>'workflow_run_id'),"
-            " p.period_started_at IS NOT NULL AND p.origin ? 'workflow_run_id'"
+            ' p.period_started_at IS NOT NULL'
             ' FROM tickets.tickets AS p JOIN up'
             ' ON p.organization_id = up.organization_id'
             ' AND p.id = up.parent_id'
