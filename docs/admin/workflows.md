@@ -2019,7 +2019,8 @@ that person can do. When a run starts, the engine checks the person again.
 If the person is no longer an active member of the organization, or no
 longer holds the permissions, the run fails with
 `activator_lacks_permission` and the workflow pauses. A person with the
-permissions must activate it again.
+permissions must activate it again. A run of the earlier activation that
+is still queued then fails too, but it does not pause the workflow again.
 
 To pause a workflow, set the switch to **Inactive**. Its triggers start no
 runs. Runs that already started continue.

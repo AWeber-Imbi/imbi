@@ -341,12 +341,16 @@ class Engine:
         if await self._activator_holds(run, wf_graph, owner_team_id):
             return True
         async with self.store.write(run['id']) as conn:
-            await conn.execute(
+            # Pause only the activation of the run. Another person can
+            # have activated the workflow again since the run was made.
+            cur = await conn.execute(
                 "UPDATE workflows.workflows SET status = 'paused',"
-                ' updated_at = NOW() WHERE id = %s',
-                (run['workflow_id'],),
+                ' updated_at = NOW() WHERE id = %s'
+                ' AND active_version = %s AND activated_by = %s',
+                (run['workflow_id'], run['version'], run['activated_by']),
             )
-            await runtime.pause_bindings(conn, run['workflow_id'])
+            if cur.rowcount:
+                await runtime.pause_bindings(conn, run['workflow_id'])
             await self._close_in(
                 conn, run, {}, 'failed', 'activator_lacks_permission'
             )

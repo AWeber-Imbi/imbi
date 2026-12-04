@@ -1102,6 +1102,40 @@ class SecurityTestCase(EngineTestCase):
             )
             self.assertEqual(await cur.fetchone(), ('paused',))
 
+    async def test_old_activator_does_not_pause_a_new_activation(
+        self,
+    ) -> None:
+        # WFL-4: a run of the old activator fails, but does not pause the
+        # workflow that another person activated since.
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1s'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        await self.graph.execute(
+            """
+            MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Organization)
+            DELETE m
+            RETURN 1 AS ok
+            """,
+            {'email': self.email},
+            ['ok'],
+        )
+        run_id = await self._start(workflow_id)
+        await self.definitions.activate(
+            self.org, self.slug, 1, f'bob-{self.email}', []
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['error'], 'activator_lacks_permission')
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status FROM workflows.workflows WHERE id = %s',
+                (workflow_id,),
+            )
+            self.assertEqual(await cur.fetchone(), ('active',))
+
     async def test_inactive_admin_activator(self) -> None:
         workflow_id = await self._workflow(
             [
