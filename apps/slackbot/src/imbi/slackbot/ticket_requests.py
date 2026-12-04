@@ -287,11 +287,15 @@ async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
     """Post the notice of a swarm run that finished or paused to the
     channel of the owner team."""
     name = entry.get('slack_channel')
-    channel = name and await _channel_id(slack, name)
-    if not channel:
-        LOGGER.warning('No Slack channel %r for run %s', name, entry['run_id'])
-        return
     try:
+        # In the try, so that a rate limit of the channel lookup also
+        # keeps the entry. No message is posted yet.
+        channel = name and await _channel_id(slack, name)
+        if not channel:
+            LOGGER.warning(
+                'No Slack channel %r for run %s', name, entry['run_id']
+            )
+            return
         await slack.chat_postMessage(
             channel=channel,
             text=f'Swarm run {blocks.escape(entry["state"])}',
