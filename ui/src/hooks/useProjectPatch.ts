@@ -44,6 +44,9 @@ export function useProjectPatch(
   // A failed PATCH undoes its field to this value, not to its own
   // snapshot, which can hold the value of an earlier failed PATCH.
   const accepted = useRef(new Map<string, Project>())
+  // The order of each PATCH, and per path the latest accepted one.
+  const patchSeq = useRef(0)
+  const acceptedSeq = useRef(new Map<string, number>())
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
 
@@ -99,6 +102,7 @@ export function useProjectPatch(
       const op = buildOp(path, value)
       const snapshot = qc.getQueryData<Project>(key)
       let optimistic: Project | undefined
+      const seq = ++patchSeq.current
 
       if (snapshot && !inFlight.current.has(path))
         accepted.current.set(path, snapshot)
@@ -130,7 +134,33 @@ export function useProjectPatch(
         // they're not silent; ``ok``/``skipped`` results are noise from
         // the operator's perspective.
         reportLifecycleFailures(response.lifecycle_results)
-        if (optimistic) accepted.current.set(path, optimistic)
+        if (optimistic) {
+          accepted.current.set(path, optimistic)
+          // A later PATCH on this path that failed first can have undone
+          // this field. Write it again, unless another PATCH on the path
+          // is in flight or a later one was accepted.
+          const current = qc.getQueryData<Project>(key)
+          if (
+            current &&
+            inFlight.current.get(path) === 1 &&
+            seq > (acceptedSeq.current.get(path) ?? 0)
+          ) {
+            try {
+              qc.setQueryData<Project>(
+                key,
+                applyJsonPatch(current as unknown as Record<string, unknown>, [
+                  op,
+                ]) as unknown as Project,
+              )
+            } catch {
+              // The path no longer applies; the read below corrects it.
+            }
+          }
+          acceptedSeq.current.set(
+            path,
+            Math.max(seq, acceptedSeq.current.get(path) ?? 0),
+          )
+        }
         // The server PATCH response may echo fields in a different shape than
         // GET returns (e.g. environments as a map vs. an array). Invalidate
         // so the next read comes from the canonical GET.
@@ -188,6 +218,7 @@ export function useProjectPatch(
         else {
           inFlight.current.delete(path)
           accepted.current.delete(path)
+          acceptedSeq.current.delete(path)
           setPendingPaths((paths) => {
             const next = new Set(paths)
             next.delete(path)

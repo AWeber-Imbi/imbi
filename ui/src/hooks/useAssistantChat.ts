@@ -306,7 +306,16 @@ export function useCurrentConversationSync(poll: boolean) {
         writeShare(orgSlug, unwritten.get(orgSlug) ?? null)
         await pendingShare
       }
-      const conv = await getCurrentConversation(orgSlug, signal)
+      let conv: Conversation | null
+      try {
+        conv = await getCurrentConversation(orgSlug, signal)
+      } catch (err) {
+        // A failed read does not need the server pointer: restore the
+        // unwritten switch all the same.
+        if (!signal.aborted && unwritten.has(orgSlug))
+          restoreUnwritten(orgSlug, unwritten.get(orgSlug) ?? null)
+        throw err
+      }
       // A local switch cancels this poll; its answer is out of date. While
       // a switch is not written, the server pointer is out of date too.
       if (signal.aborted) return conv

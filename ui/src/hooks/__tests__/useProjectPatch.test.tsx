@@ -358,6 +358,41 @@ describe('useProjectPatch', () => {
     expect(cached()).toEqual(baseProject)
   })
 
+  it('writes a late accepted value after a later PATCH of the path failed', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(baseProject)
+    await act(() => first.resolve(baseProject))
+    expect(cached()).toEqual({ ...baseProject, name: 'Beta' })
+  })
+
+  it('does not write an earlier accepted value over a later accepted one', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    readFails = true
+    await act(() => calls.get('/name')!.resolve(baseProject))
+    await act(() => first.resolve(baseProject))
+    expect(cached()).toEqual({ ...baseProject, name: 'Gamma' })
+  })
+
   it('keeps the cache and toasts when a PATCH fails after a skipped optimistic update', async () => {
     vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
     const { patch } = setup()
