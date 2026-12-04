@@ -593,6 +593,26 @@ class ConcurrencyTests(HarnessTestCase):
 
 
 class EventTests(HarnessTestCase):
+    async def test_nul_in_a_payload_becomes_a_replacement_char(
+        self,
+    ) -> None:
+        session = (await self.open_session())['session']
+        payload = {'body\x00': 'a\x00b', 'kept': '\\u0000', 'x': '\\\x00'}
+        response = await self.post(
+            'events',
+            {
+                'session_id': session['id'],
+                'events': [
+                    {'event_id': new_id(), 'type': 'turn', 'payload': payload}
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(
+            response.json()['written'][0]['payload'],
+            {'body�': 'a�b', 'kept': '\\u0000', 'x': '\\�'},
+        )
+
     async def test_input_seq_is_kept_in_the_payload(self) -> None:
         session = (await self.open_session())['session']
         keyed = {'body': 'Looking.', 'kind': 'thinking', 'input_seq': 3}
