@@ -551,7 +551,8 @@ class HarnessStore:
         The task can be claimed again in this attempt. With ``pinned``
         (the claim pinned the chain), the chain is unpinned: ``queued``
         when a task of it is open, else ``done``, and the runner is
-        ``idle`` again.
+        ``idle`` again. When the runner is no longer ``busy``, it was
+        fenced, and the chain stays with the fencers (HAR-2).
         """
         async with self._pool.connection() as conn, conn.transaction():
             await conn.execute(
@@ -560,6 +561,14 @@ class HarnessStore:
                 (task['id'], chain['attempt']),
             )
             if not pinned:
+                return
+            released = await _fetch_one(
+                conn,
+                "UPDATE harness.runners SET state = 'idle', chain_id = NULL"
+                " WHERE id = %s AND state = 'busy' RETURNING id",
+                (runner_id,),
+            )
+            if released is None:
                 return
             state: ChainState = (
                 'queued'
@@ -571,11 +580,6 @@ class HarnessStore:
                 ' updated_at = NOW() WHERE root_ticket_id = %s'
                 ' AND runner_id = %s',
                 (state, chain['root_ticket_id'], runner_id),
-            )
-            await conn.execute(
-                "UPDATE harness.runners SET state = 'idle', chain_id = NULL"
-                " WHERE id = %s AND state = 'busy'",
-                (runner_id,),
             )
 
     async def pin_model(

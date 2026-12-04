@@ -966,6 +966,41 @@ class FailedClaimTests(RunnerTestCase):
         self.assertEqual(task['status'], 'closed')
         self.assertEqual(task['outcome_reason'], 'model_not_found')
 
+    async def test_claim_fenced_before_release_stays_with_the_fencers(
+        self,
+    ) -> None:
+        # HAR-2: the lease of the claim expires and the sweep fences
+        # the chain before the claim is released.
+        self.fencer(True)
+        runner = await self.register()
+
+        async def fenced(*_args: typing.Any) -> typing.NoReturn:
+            await self.expire(runner)
+            await sweeper.sweep_once(self.harness)
+            raise harness_api.llm_resolve.ModelUnusable(
+                'not_found', 'x', 'gone'
+            )
+
+        with mock.patch.object(harness_api, '_task_model', side_effect=fenced):
+            await self.runner_post(runner, 'claim')
+        chain = await self.harness.chain(uuid.UUID(self.task['id']))
+        assert chain is not None
+        self.assertEqual(chain['state'], 'fencing')
+        self.assertEqual(chain['runner_state'], 'fenced')
+        await self.end_grace(self.task['id'])
+        await sweeper.sweep_once(self.harness)
+        chain = await self.harness.chain(uuid.UUID(self.task['id']))
+        assert chain is not None
+        self.assertEqual(chain['state'], 'queued')
+        # The runner went offline, so the list leaves it out.
+        self.assertNotIn(
+            runner['runner_id'],
+            [
+                str(r['id'])
+                for r in await self.harness.runners([self.pool_name])
+            ],
+        )
+
     async def test_outcome_waits_for_a_concurrent_attempt_increment(
         self,
     ) -> None:
