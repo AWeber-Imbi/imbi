@@ -55,6 +55,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 client,
                 [(b'1-0', {b'project_id': b'p1'})],
                 mock.AsyncMock(),
+                'w',
             )
         client.xack.assert_awaited_once()
 
@@ -78,6 +79,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 client,
                 [(b'1-0', {b'project_id': b'p1'})],
                 mock.AsyncMock(),
+                'w',
             )
         client.delete.assert_awaited_once_with(
             f'{score_queue.DEBOUNCE_PREFIX}:p1'
@@ -102,6 +104,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 client,
                 [(b'1-0', {b'project_id': b'p1'})],
                 mock.AsyncMock(),
+                'w',
             )
         client.lock.assert_called_once_with(
             f'{score_queue.LOCK_PREFIX}:p1',
@@ -140,6 +143,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 client,
                 [(b'1-0', {b'project_id': b'p1'})],
                 mock.AsyncMock(),
+                'w',
             )
         client.xack.assert_not_called()
 
@@ -218,51 +222,6 @@ class EnqueueNoneClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result)
 
 
-class EnsureGroupTests(unittest.IsolatedAsyncioTestCase):
-    async def test_busygroup_is_ignored(self) -> None:
-        client = mock.AsyncMock()
-        client.xgroup_create = mock.AsyncMock(
-            side_effect=Exception('BUSYGROUP Consumer Group already exists')
-        )
-        await score_queue.ensure_group(client)  # should not raise
-
-    async def test_other_error_is_logged(self) -> None:
-        client = mock.AsyncMock()
-        client.xgroup_create = mock.AsyncMock(
-            side_effect=Exception('some other error')
-        )
-        with self.assertLogs('imbi.api.scoring.queue', level='WARNING'):
-            await score_queue.ensure_group(client)
-
-
-class ClaimStaleTests(unittest.IsolatedAsyncioTestCase):
-    async def test_returns_entries_from_xautoclaim(self) -> None:
-        client = mock.AsyncMock()
-        entries = [(b'1-0', {b'project_id': b'p1'})]
-        client.xautoclaim = mock.AsyncMock(return_value=['0-0', entries, []])
-        result = await score_queue._claim_stale(client, 'worker-0')
-        self.assertEqual(result, entries)
-
-    async def test_returns_empty_on_exception(self) -> None:
-        client = mock.AsyncMock()
-        client.xautoclaim = mock.AsyncMock(side_effect=Exception('fail'))
-        result = await score_queue._claim_stale(client, 'worker-0')
-        self.assertEqual(result, [])
-
-    async def test_returns_empty_when_result_malformed(self) -> None:
-        client = mock.AsyncMock()
-        client.xautoclaim = mock.AsyncMock(return_value=None)
-        result = await score_queue._claim_stale(client, 'worker-0')
-        self.assertEqual(result, [])
-
-    async def test_returns_empty_when_msgs_not_list(self) -> None:
-        client = mock.AsyncMock()
-        # result[1] is not a list
-        client.xautoclaim = mock.AsyncMock(return_value=['0-0', None, []])
-        result = await score_queue._claim_stale(client, 'worker-0')
-        self.assertEqual(result, [])
-
-
 class HandleEntriesWithDlqTest(unittest.IsolatedAsyncioTestCase):
     async def test_dead_letter_prevents_processing(self) -> None:
         client = mock.AsyncMock()
@@ -279,6 +238,7 @@ class HandleEntriesWithDlqTest(unittest.IsolatedAsyncioTestCase):
                     client,
                     [(b'1-0', {b'project_id': b'p1'})],
                     mock.AsyncMock(),
+                    'w',
                     check_dlq=True,
                 )
         process.assert_not_called()
@@ -405,7 +365,7 @@ class ConsumeRecomputeTests(unittest.IsolatedAsyncioTestCase):
 
         client.xreadgroup = mock.AsyncMock(side_effect=xreadgroup_fail)
 
-        with self.assertLogs('imbi.api.scoring.queue', level='ERROR'):
+        with self.assertLogs('imbi.api.streams', level='ERROR'):
             await score_queue.consume_recompute(
                 client,
                 mock.AsyncMock(),

@@ -12,6 +12,7 @@ from unittest import mock
 from valkey import asyncio as valkey
 from valkey import exceptions as valkey_exceptions
 
+from imbi.api import streams
 from imbi.api.commit_sync import queue
 from imbi.api.commit_sync.service import CommitSyncUnavailable
 from imbi.common.plugins.errors import (
@@ -368,7 +369,7 @@ class LiveRateLimitTests(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
 
     async def test_three_rate_limits_do_not_dead_letter(self) -> None:
-        await queue.ensure_group(self.client)
+        await streams.ensure_group(self.client, queue.STREAM, queue.GROUP)
         await self.client.xadd(self.stream, {'project_id': 'p1'})
         process = mock.AsyncMock(
             side_effect=[PluginRateLimited(retry_at=0.0)] * 3 + [None]
@@ -384,7 +385,9 @@ class LiveRateLimitTests(unittest.IsolatedAsyncioTestCase):
                 self.client, entries[0][1], mock.AsyncMock(), 'w'
             )
             for _ in range(3):
-                stale = await queue._claim_stale(self.client, 'w')
+                stale = await streams.claim_stale(
+                    self.client, queue.STREAM, queue.GROUP, 'w', 0
+                )
                 await queue._handle_entries(
                     self.client, stale, mock.AsyncMock(), 'w', check_dlq=True
                 )
