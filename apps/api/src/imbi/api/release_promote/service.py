@@ -221,6 +221,7 @@ async def set_status(
     error: str = '',
     retry: bool = True,
     owner: str | None = None,
+    while_status: PromoteState | None = None,
 ) -> bool:
     """Persist promote state (best-effort).
 
@@ -244,8 +245,12 @@ async def set_status(
     owner.  With *owner* and no ``Release`` of *tag*, nothing is written
     and the result is ``False``: there is no claim to own.
 
+    *while_status* (with *owner* only) adds a check in the same
+    statement: every ``Release`` of *tag* still has that status.  Else
+    nothing is written and the result is ``False``.
+
     Returns ``False`` only when *owner* does not own the ``Release`` of
-    *tag*.
+    *tag*, or a *while_status* check fails.
 
     Without *owner*, a failed write is logged and returns ``True``.
     With *owner*, a failed write raises: the ownership is not known, so
@@ -263,7 +268,7 @@ async def set_status(
         artifact_run_url=artifact_run_url,
         requested_by=requested_by,
         error=error,
-    ) | {'owner': owner}
+    ) | {'owner': owner, 'while_status': while_status or ''}
     query: typing.LiteralString
     if owner is not None:
         # The owner is on the Releases of the tag (claim_build), so
@@ -271,7 +276,9 @@ async def set_status(
         # Project slot is written only after the check holds.
         query = (
             _RELEASES_OF_TAG + ' WHERE all(x IN rs WHERE'
-            ' COALESCE(x.promote_owner, {owner}) = {owner})'
+            ' COALESCE(x.promote_owner, {owner}) = {owner}'
+            " AND ({while_status} = ''"
+            " OR COALESCE(x.promote_status, '') = {while_status}))"
             + _set_status_of('p')
             + ' WITH p, rs UNWIND rs AS r'
             + _set_status_of('r')

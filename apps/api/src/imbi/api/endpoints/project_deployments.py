@@ -4068,6 +4068,27 @@ async def _delete_release_node(
         )
 
 
+async def _owned_status_write(
+    write: collections.abc.Callable[..., collections.abc.Awaitable[bool]],
+    *args: typing.Any,
+    **kwargs: typing.Any,
+) -> None:
+    """Run an owner-scoped promote status *write*, best-effort.
+
+    With an owner, :func:`release_promote_service.set_status` raises
+    when the write fails.  The dispatch already has a result to report,
+    so a failed status write is only logged.
+    """
+    try:
+        await write(*args, **kwargs)
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            'Could not write promote status %s',
+            kwargs.get('status'),
+            exc_info=True,
+        )
+
+
 async def _untag_release_node(
     db: graph.Graph, *, project_id: str, release_id: str, owner: str
 ) -> None:
@@ -4318,27 +4339,18 @@ async def _dispatch_release_build(
         The claim ends first, on every ``Release`` of the tag that this
         promote owns, while the node still carries the tag.
         """
-        try:
-            await release_promote_service.set_status(
-                db,
-                project_id,
-                status='failed',
-                tag=tag,
-                committish=committish,
-                environment=to_environment,
-                from_environment=from_environment,
-                requested_by=auth.principal_name,
-                error='The release workflow was not dispatched.',
-                owner=requested_at,
-            )
-        except Exception:  # noqa: BLE001
-            LOGGER.warning(
-                'Could not end the promote claim of tag %s for project %s '
-                'after its dispatch failed',
-                tag,
-                project_id,
-                exc_info=True,
-            )
+        await _owned_status_write(
+            functools.partial(release_promote_service.set_status, db),
+            project_id,
+            status='failed',
+            tag=tag,
+            committish=committish,
+            environment=to_environment,
+            from_environment=from_environment,
+            requested_by=auth.principal_name,
+            error='The release workflow was not dispatched.',
+            owner=requested_at,
+        )
         if adopted_release_id is not None:
             await _untag_release_node(
                 db,
@@ -4442,8 +4454,16 @@ async def _dispatch_release_build(
     )
     warning = _watch_warning(run_id=artifact.run_id, watched=watched)
     if warning:
-        # No watcher runs, so no write can come after this one.
-        await set_run_status(status='failed', error=warning)
+        # A failed enqueue can still have stored the job, so a watcher
+        # can run.  Write only while the build is still 'building' and
+        # this promote owns it, so a result of the watcher stays.
+        await _owned_status_write(
+            set_run_status,
+            status='failed',
+            error=warning,
+            owner=requested_at,
+            while_status='building',
+        )
     LOGGER.info(
         'Release workflow dispatched: project=%s %s->%s tag=%s commit=%s '
         'plugin=%s actor=%s run_id=%s deploy=%s watched=%s',

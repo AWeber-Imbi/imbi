@@ -1192,6 +1192,38 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(0, await self._blockers())
 
+    async def test_a_watcher_result_stays_after_a_failed_enqueue(
+        self,
+    ) -> None:
+        """The enqueue failed, but Valkey stored the job.
+
+        The watcher wrote build_failed first.  The 'failed' write of the
+        endpoint applies only while the build is still 'building'.
+        """
+        self.assertTrue(await self._claim(owner='a'))
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='build_failed',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                owner='a',
+                while_status='building',
+            )
+        )
+        for tag in (None, '1.0.0'):
+            status = await service.read_status(self.graph, self._PROJECT, tag)
+            self.assertEqual('build_failed', status.status)
+
     async def test_an_untag_leaves_the_claim_of_another_owner(self) -> None:
         await self._set_release_id('1.0.0', 'adopted')
         self.assertTrue(await self._claim('1.0.0', owner='b'))

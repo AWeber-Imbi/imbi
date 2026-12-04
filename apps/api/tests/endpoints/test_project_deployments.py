@@ -3349,6 +3349,11 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         data = self._promote().json()
         self.assertFalse(data['watched'])
         self.assertIn('could not queue a watcher', data['warning'])
+        # Valkey can have stored the job: keep a result of its watcher.
+        failed = self.set_status.await_args.kwargs
+        self.assertEqual('failed', failed['status'])
+        self.assertEqual('building', failed['while_status'])
+        self.assertTrue(failed['owner'])
 
     def test_missing_run_id_warns_and_skips_the_watch(self) -> None:
         self._enable_dispatch()
