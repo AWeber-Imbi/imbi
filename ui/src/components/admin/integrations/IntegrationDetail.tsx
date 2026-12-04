@@ -154,21 +154,25 @@ export function IntegrationDetail({
     assignmentsLoaded[kind] = assignmentQueries[i].isSuccess
   })
 
-  const invalidate = () => {
-    if (orgSlug) {
-      void queryClient.invalidateQueries({
+  const invalidate = async () => {
+    if (!orgSlug) return
+    await Promise.all([
+      queryClient.invalidateQueries({
         queryKey: queryKeys.integration(orgSlug, slug),
-      })
-      void queryClient.invalidateQueries({
+      }),
+      queryClient.invalidateQueries({
         queryKey: queryKeys.integrations(orgSlug),
-      })
-    }
+      }),
+    ])
   }
 
   const patchMutation = useMutation({
     mutationFn: (data: Parameters<typeof updateIntegration>[2]) =>
       updateIntegration(orgSlug!, slug, data),
     onError: (err) => toast.error(`Save failed: ${extractApiErrorDetail(err)}`),
+    // Awaited so the mutation stays pending until the refetch lands. The
+    // identity picker sends ``enabled`` from the cache, so a stale value
+    // after a disable would enable the capability again.
     onSuccess: invalidate,
   })
 
@@ -223,7 +227,7 @@ export function IntegrationDetail({
       toast.error(`Delete failed: ${extractApiErrorDetail(err)}`),
     onSuccess: () => {
       toast.success('Integration deleted')
-      invalidate()
+      void invalidate()
       onBack()
     },
   })
@@ -245,7 +249,7 @@ export function IntegrationDetail({
     try {
       await updateIntegrationCredentials(orgSlug, slug, { [name]: value })
       toast.success('Credentials updated')
-      invalidate()
+      void invalidate()
     } catch (err) {
       toast.error(`Save failed: ${extractApiErrorDetail(err)}`)
       throw err

@@ -203,6 +203,8 @@ export function CapabilityRow({
         </div>
         {enabled && hasPanel && (
           <button
+            aria-expanded={expanded}
+            aria-label={`${label} settings`}
             className="text-tertiary hover:text-primary shrink-0 p-1"
             onClick={() => setExpanded((e) => !e)}
             type="button"

@@ -215,6 +215,51 @@ describe('IntegrationDetail assignments', () => {
     )
   })
 
+  it('disables the identity picker until a capability disable refetches', async () => {
+    const withLogs = {
+      ...integration,
+      capabilities: { logs: { enabled: true, options: {} } },
+    } as unknown as Integration
+    vi.mocked(getIntegration).mockResolvedValue(withLogs)
+    vi.mocked(listPluginPackages).mockResolvedValue([
+      {
+        ...plugin,
+        capabilities: [
+          {
+            kind: 'logs',
+            label: 'Logs',
+            options: [],
+            project_scoped: false,
+            requires_identity: true,
+          },
+        ],
+      } as unknown as PluginPackage,
+    ])
+    vi.mocked(updateIntegration).mockResolvedValue({} as never)
+    render(<IntegrationDetail onBack={vi.fn()} seed={withLogs} slug="github" />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Logs identity integration' }),
+      ).toBeEnabled(),
+    )
+
+    // The refetch after the disable does not finish, so the cache keeps
+    // the stale enabled=true value.
+    vi.mocked(getIntegration).mockReturnValue(new Promise(() => {}))
+    await userEvent.click(screen.getByRole('switch', { name: 'Toggle Logs' }))
+    await waitFor(() =>
+      expect(updateIntegration).toHaveBeenCalledWith('acme', 'github', {
+        capabilities: { logs: { enabled: false, options: {} } },
+      }),
+    )
+    await waitFor(() => expect(getIntegration).toHaveBeenCalledTimes(2))
+    await userEvent.click(screen.getByRole('button', { name: 'Logs settings' }))
+
+    expect(
+      screen.getByRole('combobox', { name: 'Logs identity integration' }),
+    ).toBeDisabled()
+  })
+
   it('keeps existing assignment values when a project type is added', async () => {
     render(
       <IntegrationDetail onBack={vi.fn()} seed={integration} slug="github" />,
