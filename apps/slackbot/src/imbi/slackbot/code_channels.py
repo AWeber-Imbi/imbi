@@ -343,14 +343,15 @@ async def _set_status(slack: SlackClient, channel: str, status: str) -> None:
 
 async def _context_bar(slack: SlackClient, entry: Entry) -> None:
     """Show the ticket link, status, assignee and owner above the
-    composer of the channel."""
+    composer of the channel. An agent ticket shows the name of its
+    agent as the assignee."""
     ticket: Entry = entry['ticket']
     org = await identity.workspace_org_slug() or ''
     url = links.ticket_url(org, entry['short_id'])
     assignee = (
         ticket.get('assignee')
         if ticket.get('assignee_kind') == 'person'
-        else 'Agent'
+        else ticket.get('agent_name') or 'Agent'
     )
     items: list[Entry] = [
         {'key': 'ticket', 'label': entry['short_id'], 'icon': 'link'}

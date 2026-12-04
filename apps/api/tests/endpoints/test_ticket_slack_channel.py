@@ -245,6 +245,23 @@ class PublishTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(code_channel.LOGGER, 'ERROR'):
             await code_channel.publish(TICKET, [_event('turn')])
 
+    async def test_an_agent_ticket_sends_the_agent_name(self) -> None:
+        db = mock.AsyncMock()
+        db.execute.return_value = [{'name': '"Fixer"'}]
+        ticket = TICKET | {'assignee_kind': 'agent', 'agent_id': 'a1'}
+        with mock.patch('imbi.api.lifespans.get_graph', return_value=db):
+            await code_channel.publish(ticket, [_event('handed_off')])
+        entry = orjson.loads(self.client.xadd.await_args.args[1]['entry'])
+        self.assertEqual(entry['ticket']['agent_name'], 'Fixer')
+
+    async def test_a_turn_reads_no_agent(self) -> None:
+        ticket = TICKET | {'assignee_kind': 'agent', 'agent_id': 'a1'}
+        with mock.patch('imbi.api.lifespans.get_graph') as get_graph:
+            await code_channel.publish(ticket, [_event('turn')])
+        get_graph.assert_not_called()
+        entry = orjson.loads(self.client.xadd.await_args.args[1]['entry'])
+        self.assertNotIn('agent_name', entry['ticket'])
+
     async def test_close_drops_the_channel_of_the_ticket(self) -> None:
         closed = _event('state.changed', payload={'to': 'closed'})
         await code_channel.publish(TICKET, [closed])
