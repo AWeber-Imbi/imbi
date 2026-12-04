@@ -44,9 +44,12 @@ export function useProjectPatch(
   // A failed PATCH undoes its field to this value, not to its own
   // snapshot, which can hold the value of an earlier failed PATCH.
   const accepted = useRef(new Map<string, Project>())
-  // The order of each PATCH, and per path the latest accepted one.
+  // The order of each PATCH, and per path the latest accepted one. When
+  // the last PATCH on a path settles, its op is written to the cache.
   const patchSeq = useRef(0)
-  const acceptedSeq = useRef(new Map<string, number>())
+  const acceptedOp = useRef(
+    new Map<string, { op: PatchOperation; seq: number }>(),
+  )
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
 
@@ -136,25 +139,9 @@ export function useProjectPatch(
         reportLifecycleFailures(response.lifecycle_results)
         // An earlier PATCH that returns after a later accepted one must
         // not replace the accepted value.
-        if (optimistic && seq > (acceptedSeq.current.get(path) ?? 0)) {
+        if (optimistic && seq > (acceptedOp.current.get(path)?.seq ?? 0)) {
           accepted.current.set(path, optimistic)
-          acceptedSeq.current.set(path, seq)
-          // A later PATCH on this path that failed first can have undone
-          // this field. Write it again, unless another PATCH on the path
-          // is in flight.
-          const current = qc.getQueryData<Project>(key)
-          if (current && inFlight.current.get(path) === 1) {
-            try {
-              qc.setQueryData<Project>(
-                key,
-                applyJsonPatch(current as unknown as Record<string, unknown>, [
-                  op,
-                ]) as unknown as Project,
-              )
-            } catch {
-              // The path no longer applies; the read below corrects it.
-            }
-          }
+          acceptedOp.current.set(path, { op, seq })
         }
         // The server PATCH response may echo fields in a different shape than
         // GET returns (e.g. environments as a map vs. an array). Invalidate
@@ -211,9 +198,26 @@ export function useProjectPatch(
         const left = (inFlight.current.get(path) ?? 1) - 1
         if (left > 0) inFlight.current.set(path, left)
         else {
+          // The last PATCH on this path settled. A failed PATCH can have
+          // undone the field after another was accepted, so write the
+          // accepted value. If none was accepted, keep the rollback.
+          const won = acceptedOp.current.get(path)
+          const current = qc.getQueryData<Project>(key)
+          if (won && current) {
+            try {
+              qc.setQueryData<Project>(
+                key,
+                applyJsonPatch(current as unknown as Record<string, unknown>, [
+                  won.op,
+                ]) as unknown as Project,
+              )
+            } catch {
+              // The path no longer applies; the server read corrects it.
+            }
+          }
           inFlight.current.delete(path)
           accepted.current.delete(path)
-          acceptedSeq.current.delete(path)
+          acceptedOp.current.delete(path)
           setPendingPaths((paths) => {
             const next = new Set(paths)
             next.delete(path)
