@@ -1338,22 +1338,31 @@ async def may_grant_to_workflow(
     db: graph.Graph,
     secrets: store.SecretStore,
     auth: permissions.AuthContext,
+    is_admin: bool,
     org_id: str,
     owner_team_id: str,
     references: abc.Iterable[str],
 ) -> bool:
-    """Whether the caller may give a workflow of ``owner_team_id`` the
-    bindings of ``references`` (:func:`http_step.may_grant`)."""
+    """Whether the principal that the request acts for
+    (:attr:`~permissions.AuthContext.accountable_principal`) may give a
+    workflow of ``owner_team_id`` the bindings of ``references``
+    (:func:`http_step.may_grant`). This agrees with the run-time check
+    of ``activated_by``. ``is_admin`` is theirs, and
+    ``auth.permissions`` are already limited to theirs
+    (``narrow_to_accountable``).
+    """
 
     async def grantable(wanted: set[str]) -> set[str]:
         return await secrets.grantable_references(org_id, wanted)
 
     async def owner_team_member() -> bool:
-        return await teams.is_member(db, auth, owner_team_id)
+        return await teams.has_member(
+            db, auth.accountable_principal, owner_team_id
+        )
 
     return await http_step.may_grant(
         set(references),
-        is_admin=auth.is_admin,
+        is_admin=is_admin,
         held=auth.permissions,
         grantable=grantable,
         owner_team_member=owner_team_member,

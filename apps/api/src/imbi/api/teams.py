@@ -68,11 +68,16 @@ async def is_member(
     db: graph.Graph, auth: permissions.AuthContext, team_id: str
 ) -> bool:
     """Whether the caller is a user and a member of the team."""
-    return auth.user is not None and bool(
+    return auth.user is not None and await has_member(
+        db, auth.user.email, team_id
+    )
+
+
+async def has_member(db: graph.Graph, email: str, team_id: str) -> bool:
+    """Whether the user ``email`` is a member of the team."""
+    return bool(
         await db.execute(
-            _TEAM_MEMBER_QUERY,
-            {'email': auth.user.email, 'team': team_id},
-            ['id'],
+            _TEAM_MEMBER_QUERY, {'email': email, 'team': team_id}, ['id']
         )
     )
 
