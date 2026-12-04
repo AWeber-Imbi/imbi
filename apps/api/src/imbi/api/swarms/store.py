@@ -470,15 +470,17 @@ class SwarmStore:
         )
 
     async def fail_unlinked_runs(self, seconds: float) -> list[Row]:
-        """Fail each ``selecting`` run older than ``seconds`` that has no
-        planner (``planner_not_linked``): the start stopped between the
-        insert of the run and the link of its planner. Return them."""
+        """Fail each ``selecting`` run that has no planner and no change
+        in ``seconds`` (``planner_not_linked``): the start stopped
+        between the insert of the run and the link of its planner. The
+        time starts at the last change, so a resume that makes a new
+        planner gets the full time. Return them."""
         return await self._all(
             "UPDATE swarms.runs SET state = 'failed',"
             " reason = 'planner_not_linked', ended_at = NOW(),"
             " updated_at = NOW() WHERE state = 'selecting'"
             ' AND planner_ticket_id IS NULL'
-            ' AND created_at < NOW() - make_interval(secs => %s)'
+            ' AND updated_at < NOW() - make_interval(secs => %s)'
             ' RETURNING *',
             (seconds,),
         )

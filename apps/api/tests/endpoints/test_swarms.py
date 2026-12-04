@@ -2300,19 +2300,69 @@ class RaceTests(SwarmTestCase):
         fresh = await self.swarms.run(self.org, run['id'])
         assert fresh is not None
         self.assertEqual(fresh['state'], 'selecting')
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE swarms.runs SET created_at = NOW()'
-                " - INTERVAL '1 hour' WHERE id = %s",
-                (run['id'],),
-            )
-        await swarms.sweep(self.graph, self.swarms, self.store)
+        # A trigger sets updated_at on each update; shorten the limit.
+        with mock.patch.object(swarms, 'PLANNER_LINK_SECONDS', 0.0):
+            await swarms.sweep(self.graph, self.swarms, self.store)
         fresh = await self.swarms.run(self.org, run['id'])
         assert fresh is not None
         self.assertEqual(
             (fresh['state'], fresh['reason']),
             ('failed', 'planner_not_linked'),
         )
+
+    async def test_the_sweep_gives_a_resume_the_full_link_time(
+        self,
+    ) -> None:
+        # An old paused run with no planner resumes; the sweep runs
+        # before the resume links the new planner.
+        run = await self.started()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'paused',"
+                ' planner_ticket_id = NULL,'
+                " created_at = NOW() - INTERVAL '1 hour' WHERE id = %s",
+                (run['id'],),
+            )
+        resumed = await self.swarms.resume_run(run['id'])
+        assert resumed is not None
+        self.assertEqual(resumed['state'], 'selecting')
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'selecting')
+
+    async def test_a_planner_failure_cancels_rows_written_before_it(
+        self,
+    ) -> None:
+        # A selection write commits after the planner closed and before
+        # the run failed.
+        run = await self.started()
+        set_run_state = self.swarms.set_run_state
+
+        async def write_then_fail(*args: typing.Any) -> Row | None:
+            self.assertTrue(
+                await self.swarms.record_selections(
+                    run, self.selections(True), False
+                )
+            )
+            return await set_run_state(*args)
+
+        planner = await self.ticket(run['planner_ticket_short_id'])
+        with mock.patch.object(self.swarms, 'set_run_state', write_then_fail):
+            await service.ticket_closed(
+                self.graph,
+                self.swarms,
+                self.store,
+                {**planner, 'status': 'closed', 'outcome': 'failed_external'},
+            )
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'failed')
+        states = {
+            p['state']
+            for p in await self.swarms.project_runs(self.org, run['id'])
+        }
+        self.assertEqual(states, {'cancelled'})
 
     async def test_resume_reads_the_selection_end(self) -> None:
         # SWM-5: the planner ends its selection while the run is paused,

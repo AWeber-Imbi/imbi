@@ -279,13 +279,16 @@ async def ticket_closed(
             return
         if run['selection_done_at'] is None:
             # The planner ended before its last row.
-            await store.cancel_pending(run['id'])
+            # The state changes first: a selection write that commits
+            # after it sees the end, and the cancel sees the rows of
+            # one that commits before it.
             failed = await store.set_run_state(
                 run['id'],
                 'failed',
                 f'planner_{ticket["outcome"]}',
                 ('selecting', 'paused'),
             )
+            await store.cancel_pending(run['id'])
             if failed is not None:
                 await publish(failed)
                 return
