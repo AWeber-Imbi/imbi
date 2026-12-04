@@ -197,10 +197,9 @@ class MFAEndpointsTestCase(support.SharedAppTestCase):
 
     def test_setup_mfa_success(self) -> None:
         """Test successful MFA setup."""
-        # First call: check existing TOTP (not found)
-        # Second call: merge TOTP secret (no return needed)
+        # No TOTP secret stays after the delete of pending secrets
         self.mock_db.execute.return_value = []
-        self.mock_db.merge.return_value = None
+        support.lock_on_execute(self.mock_db)
 
         # Mock QR code generation
         mock_qr = mock.Mock()

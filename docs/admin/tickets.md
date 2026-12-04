@@ -67,8 +67,9 @@ its assignee waits on something.
 A ticket also has a control value: `run`, `pause`, or `cancel`. People change
 it. When a runner holds the ticket, the runner reads the control value and
 stops or pauses. When no runner holds the ticket, the change applies at once.
-A cancel then closes the ticket with `cancelled_by_human`. A cancel that waits
-on the runner closes the ticket when the runner stops. When the cancel does
+A cancel then closes the ticket with `cancelled_by_human`, and each open
+request closes as **Withdrawn**. A cancel that waits on the runner closes the
+ticket when the runner stops. When the cancel does
 not supply a reason, the reason is `cancelled_without_session` if no runner
 holds the ticket, and `cancelled` if the cancel waits on the runner. When the
 system supplies a reason (`step_ended`, `swarm_cancelled`,
@@ -764,14 +765,19 @@ from which channel.
 
 - When another person answers first, the request closes in place and shows
   who answered.
-- You cannot answer an expired request.
+- You cannot answer an expired request. A request expires only when the
+  client that opened it set `expires_at`. Within about a minute of that
+  time, Imbi marks the request **Expired** and closes its Slack form. An
+  expired request does not keep the ticket in **Needs input**: the ticket
+  changes as if the request was resolved.
 - An approval covers the exact artifacts of the request. When the artifacts
   change, the agent opens a new request.
 
-When the last open request is resolved, a **Needs input** ticket changes:
+When the last open request is resolved or expires, a **Needs input** ticket
+changes:
 
-- A runner holds it and its control value is `run`: it goes to
-  **Running**.
+- A runner holds it: it goes to **Running**. A pause or a cancel applies
+  when the runner reads it.
 - No runner holds it: it goes to **Queued**, or to **Paused** when its
   control value is `pause`.
 
@@ -822,6 +828,9 @@ ticket until the prerequisite closes with `done_acted` or
   The tab shows "Held: waiting on" and the prerequisites that hold it.
 - A ticket that has started (not `queued` or `held`) refuses a gating
   prerequisite with `409` and `ticket_started`.
+- A gate that makes a cycle of gates (the prerequisite waits, through
+  gates, on the dependent) is refused with `409` and `gate_cycle`. No
+  ticket in such a cycle could start. A plain link can make a cycle.
 - When the last gating prerequisite closes with a `done_*` outcome, the
   dependent becomes `queued` (`paused` if a person paused it while it was
   held, `blocked` if it has an open request), in the same transaction as

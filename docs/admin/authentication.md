@@ -195,7 +195,9 @@ Imbi supports TOTP multi-factor authentication (MFA). A user turns it on
 and off on **Settings > Security**
 (see [Settings](../user-guide/settings.md#multi-factor-authentication)).
 The API equivalents are `POST /mfa/setup`, `POST /mfa/verify` and
-`DELETE /mfa/disable`.
+`DELETE /mfa/disable`. `POST /mfa/setup` returns 409 when MFA is already on.
+To get a new secret, turn MFA off first. That step asks for the password, or
+for an MFA code if the user has no password.
 
 When MFA is on, the sign-in page asks for a code after the password is
 correct. The user enters the code from the authenticator app, or one of the

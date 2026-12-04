@@ -2200,6 +2200,11 @@ export interface paths {
          *     Returns:
          *         MFA setup data including secret, QR code, and backup codes
          *         (shown only once)
+         *
+         *     Raises:
+         *         HTTPException: 409 if MFA is already enabled. Disable MFA
+         *             first (DELETE /mfa/disable), which needs the password or
+         *             an MFA code.
          */
         post: operations["setup_mfa_api_mfa_setup_post"];
         delete?: never;
@@ -8653,6 +8658,8 @@ export interface paths {
          *         409: ``task_archived``: both tasks are archived.
          *             ``ticket_started``: ``gates``, the task is not ``queued``
          *             or ``held``, and the dependency does not gate already.
+         *             ``gate_cycle``: ``gates``, and the prerequisite waits on
+         *             the task through gates.
          *         422: The two tasks are the same.
          */
         put: operations["add_ticket_dependency_api_organizations__org_slug__tickets__short_id__requires__prerequisite__put"];
@@ -29583,6 +29590,8 @@ export interface components {
              * @default false
              */
             session_open: boolean;
+            /** Workflow Run Status */
+            workflow_run_status?: string | null;
             /** Pull Requests */
             pull_requests?: components["schemas"]["PullRequest"][];
         };
@@ -33549,6 +33558,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MFASetupResponse"];
                 };
+            };
+            /** @description MFA is already enabled. Disable MFA first (DELETE /mfa/disable). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

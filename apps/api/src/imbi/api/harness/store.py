@@ -551,7 +551,8 @@ class HarnessStore:
         The task can be claimed again in this attempt. With ``pinned``
         (the claim pinned the chain), the chain is unpinned: ``queued``
         when a task of it is open, else ``done``, and the runner is
-        ``idle`` again.
+        ``idle`` again. When the runner is no longer ``busy``, it was
+        fenced, and the chain stays with the fencers (HAR-2).
         """
         async with self._pool.connection() as conn, conn.transaction():
             await conn.execute(
@@ -561,6 +562,14 @@ class HarnessStore:
             )
             if not pinned:
                 return
+            released = await _fetch_one(
+                conn,
+                "UPDATE harness.runners SET state = 'idle', chain_id = NULL"
+                " WHERE id = %s AND state = 'busy' RETURNING id",
+                (runner_id,),
+            )
+            if released is None:
+                return
             state: ChainState = (
                 'queued'
                 if await _chain_open(conn, chain['root_ticket_id'])
@@ -569,13 +578,8 @@ class HarnessStore:
             await conn.execute(
                 'UPDATE harness.chains SET state = %s, runner_id = NULL,'
                 ' updated_at = NOW() WHERE root_ticket_id = %s'
-                ' AND runner_id = %s',
-                (state, chain['root_ticket_id'], runner_id),
-            )
-            await conn.execute(
-                "UPDATE harness.runners SET state = 'idle', chain_id = NULL"
-                " WHERE id = %s AND state = 'busy'",
-                (runner_id,),
+                " AND runner_id = %s AND attempt = %s AND state = 'running'",
+                (state, chain['root_ticket_id'], runner_id, chain['attempt']),
             )
 
     async def pin_model(
@@ -601,22 +605,34 @@ class HarnessStore:
             (ai_model_id, ai_provider_id, task_id, attempt),
         )
 
-    async def finish(self, runner: Row) -> Row | None:
+    async def finish(self, runner_id: uuid.UUID) -> Row | None:
         """End the work of a runner; return its chain, if it had one.
 
         A chain with no open task is ``done``. A chain with an open
         task goes to ``fencing``, as if the lease expired, so it goes
         back to the queue only after the fencers succeed.
+
+        The runner row is read under a lock, not taken from the caller:
+        a claim can pin a chain to the runner after authentication read
+        it (HAR-1).
         """
         async with self._pool.connection() as conn, conn.transaction():
+            live = await _fetch_one(
+                conn,
+                'SELECT chain_id FROM harness.runners WHERE id = %s'
+                " AND state IN ('idle', 'busy') FOR UPDATE",
+                (runner_id,),
+            )
+            if live is None:
+                return None
             chain: Row | None = None
             state: RunnerState = 'offline'
-            if runner['chain_id'] is not None:
+            if live['chain_id'] is not None:
                 chain = await _fetch_one(
                     conn,
                     'SELECT * FROM harness.chains WHERE root_ticket_id = %s'
                     " AND runner_id = %s AND state = 'running' FOR UPDATE",
-                    (runner['chain_id'], runner['id']),
+                    (live['chain_id'], runner_id),
                 )
             if chain is not None:
                 if await _chain_open(conn, chain['root_ticket_id']):
@@ -640,7 +656,7 @@ class HarnessStore:
             await conn.execute(
                 'UPDATE harness.runners SET state = %s, offline_at = NOW()'
                 ' WHERE id = %s',
-                (state, runner['id']),
+                (state, runner_id),
             )
         return chain
 
@@ -1130,20 +1146,23 @@ class HarnessStore:
         """Record the fencer result of a chain attempt.
 
         With no ``error`` the chain waits for the grace period; with
-        one it is ``stuck``.
+        one it is ``stuck``. An error does not replace a success that
+        another API replica recorded (HAR-3).
         """
         return await self._fetch_one(
-            'UPDATE harness.chains SET state = %s, fence_error = %s,'
-            ' fencers_ok_at = CASE WHEN %s THEN NOW() END,'
-            ' updated_at = NOW() WHERE root_ticket_id = %s AND attempt = %s'
-            " AND state IN ('fencing', 'stuck') RETURNING *",
-            (
-                'stuck' if error else 'fencing',
-                error,
-                error is None,
-                chain['root_ticket_id'],
-                chain['attempt'],
-            ),
+            'UPDATE harness.chains SET state = %(state)s,'
+            ' fence_error = %(error)s,'
+            ' fencers_ok_at = CASE WHEN %(ok)s THEN NOW() END,'
+            ' updated_at = NOW() WHERE root_ticket_id = %(chain)s'
+            " AND attempt = %(attempt)s AND state IN ('fencing', 'stuck')"
+            ' AND (%(ok)s OR fencers_ok_at IS NULL) RETURNING *',
+            {
+                'state': 'stuck' if error else 'fencing',
+                'error': error,
+                'ok': error is None,
+                'chain': chain['root_ticket_id'],
+                'attempt': chain['attempt'],
+            },
         )
 
     async def requeue(self, chain_id: uuid.UUID) -> bool:

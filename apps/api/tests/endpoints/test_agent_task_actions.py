@@ -148,6 +148,83 @@ class ResolveTests(ActionTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['task']['status'], 'running')
 
+    async def test_resolve_with_a_session_open_and_a_pause_runs(
+        self,
+    ) -> None:
+        # TIK-2: the harness works until its next boundary, so the task
+        # does not stay blocked with no open request.
+        await self.open_session()
+        opened = await self.open_request(FEEDBACK)
+        paused = await self.as_user('POST', 'T-1/pause')
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(paused.json()['control'], 'pause')
+        response = await self.resolve(
+            opened['request']['id'], status='answered', answer='a'
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['task']['status'], 'running')
+        self.assertEqual(response.json()['task']['control'], 'pause')
+
+    async def test_cancel_with_no_session_withdraws_the_request(
+        self,
+    ) -> None:
+        # TIK-1: the request closes with the ticket, and its Slack form
+        # gets the withdrawal.
+        session = (await self.open_session())['session']
+        opened = await self.open_request(FEEDBACK, session_id=session['id'])
+        request_id = opened['request']['id']
+        await self.post(f'sessions/{session["id"]}/close', {'reason': 'wait'})
+        client = mock.AsyncMock()
+        patcher = mock.patch.object(
+            announce.valkey, 'get_client', return_value=client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        response = await self.as_user('POST', 'T-1/cancel')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'closed')
+        harness = ticket_client.HarnessClient(self.client, self.org, 'T-1')
+        events = await harness.events(opened['task']['last_seq'])
+        self.assertIn(
+            ('request.withdrawn', request_id),
+            [(e['type'], e['payload'].get('request_id')) for e in events],
+        )
+        statuses = [
+            orjson.loads(call.args[1]['request']).get('status')
+            for call in client.xadd.await_args_list
+        ]
+        self.assertIn('withdrawn', statuses)
+
+    async def ticket_status(self) -> str:
+        task = await self.store.get(self.org, 'T-1')
+        assert task is not None
+        return str(task['status'])
+
+    async def test_sweep_expires_a_request_and_unblocks(self) -> None:
+        # TIK-4: nobody can answer an expired request, so it must not
+        # keep the ticket blocked.
+        session = (await self.open_session())['session']
+        opened = await self.open_request(FEEDBACK, session_id=session['id'])
+        request_id = opened['request']['id']
+        await self.post(f'sessions/{session["id"]}/close', {'reason': 'wait'})
+        self.assertEqual(await self.ticket_status(), 'blocked')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.requests SET expires_at = NOW()'
+                " - interval '1 second'"
+            )
+        actor = tickets.Actor('system', 'imbi', 'harness')
+        self.assertEqual(await self.store.expire_requests(actor), 1)
+        self.assertEqual(await self.store.expire_requests(actor), 0)
+        self.assertEqual(await self.ticket_status(), 'queued')
+        harness = ticket_client.HarnessClient(self.client, self.org, 'T-1')
+        events = await harness.events(opened['task']['last_seq'])
+        self.assertEqual(
+            [(e['type'], e['payload'].get('to')) for e in events][-2:],
+            [('request.expired', None), ('state.changed', 'queued')],
+        )
+        self.assertEqual(events[-2]['payload']['request_id'], request_id)
+
     async def test_task_stays_blocked_while_a_request_is_open(self) -> None:
         await self.open_session()
         first = await self.open_request(FEEDBACK)

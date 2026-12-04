@@ -21,6 +21,7 @@ import qrcode
 from imbi.api import models, settings
 from imbi.api.auth import password, permissions
 from imbi.api.auth.totp import (
+    FETCH_TOTP_QUERY,
     claim_totp_step,
     fetch_totp_secret,
     verify_totp_code,
@@ -28,10 +29,20 @@ from imbi.api.auth.totp import (
 from imbi.api.middleware import rate_limit
 from imbi.common import graph
 from imbi.common.auth import encryption
+from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
 
 mfa_router = fastapi.APIRouter(prefix='/mfa', tags=['MFA'])
+
+_DELETE_PENDING_TOTP_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+      <-[:MFA_FOR]-(t:TOTPSecret)
+WHERE NOT coalesce(t.enabled, false)
+DETACH DELETE t
+"""
+
+_MFA_ENABLED = 'MFA is already enabled; disable it first'
 
 
 class MFASetupResponse(pydantic.BaseModel):
@@ -124,7 +135,18 @@ async def get_mfa_status(
     )
 
 
-@mfa_router.post('/setup', response_model=MFASetupResponse)
+@mfa_router.post(
+    '/setup',
+    response_model=MFASetupResponse,
+    responses={
+        409: {
+            'description': (
+                'MFA is already enabled. Disable MFA first '
+                '(DELETE /mfa/disable).'
+            ),
+        },
+    },
+)
 async def setup_mfa(
     db: graph.Pool,
     auth: typing.Annotated[
@@ -146,7 +168,19 @@ async def setup_mfa(
         MFA setup data including secret, QR code, and backup codes
         (shown only once)
 
+    Raises:
+        HTTPException: 409 if MFA is already enabled. Disable MFA
+            first (DELETE /mfa/disable), which needs the password or
+            an MFA code.
+
     """
+    email = auth.require_user.email
+    # Fast refusal before the expensive work. The check under the lock
+    # below is the one that counts.
+    existing = await fetch_totp_secret(db, email)
+    if existing and existing.get('enabled', False):
+        raise fastapi.HTTPException(status_code=409, detail=_MFA_ENABLED)
+
     auth_settings = settings.get_auth_settings()
 
     # Generate TOTP secret (base32-encoded)
@@ -160,7 +194,7 @@ async def setup_mfa(
 
     # Generate provisioning URI for authenticator apps
     provisioning_uri = totp.provisioning_uri(  # pyright: ignore[reportUnknownMemberType]
-        name=auth.require_user.email,
+        name=email,
         issuer_name=auth_settings.mfa_issuer_name,
     )
 
@@ -183,17 +217,6 @@ async def setup_mfa(
         )
     )
 
-    # First, delete any existing TOTP secret
-    delete_query: typing.LiteralString = """
-    MATCH (u:User {{email: {email}}})
-          <-[:MFA_FOR]-(t:TOTPSecret)
-    DETACH DELETE t
-    """
-    await db.execute(
-        delete_query,
-        {'email': auth.require_user.email},
-    )
-
     # Encrypt TOTP secret before storage
     encryptor = encryption.TokenEncryption.get_instance()
     totp_secret = models.TOTPSecret(
@@ -206,14 +229,24 @@ async def setup_mfa(
     )
     totp_secret.set_encrypted_secret(secret, encryptor)
 
-    await db.merge(totp_secret)
-    # Relationship created automatically by merge via model
-    # annotation
+    async def replace_pending(execute: graph.CypherExecute) -> None:
+        """Replace the pending secret, but never an enabled one.
 
-    LOGGER.info(
-        'MFA setup initiated for user %s',
-        auth.require_user.email,
-    )
+        The delete runs before the check. If a verify enables the
+        pending secret first, the secret stays and the setup fails.
+        A secret that stays after the delete is thus an enabled one.
+        """
+        await execute(_DELETE_PENDING_TOTP_QUERY, {'email': email})
+        if await execute(FETCH_TOTP_QUERY, {'email': email}):
+            raise fastapi.HTTPException(status_code=409, detail=_MFA_ENABLED)
+        for stmt in graph_cypher.merge(totp_secret):
+            await execute(stmt.cypher, stmt.params)
+
+    # The lock makes concurrent setups for one user run one at a time,
+    # so only one TOTPSecret node stays.
+    await db.locked(f'mfa-setup:{email}', replace_pending)
+
+    LOGGER.info('MFA setup initiated for user %s', email)
 
     return MFASetupResponse(
         secret=secret,

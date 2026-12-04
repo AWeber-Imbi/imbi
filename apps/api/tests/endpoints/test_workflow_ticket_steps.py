@@ -189,7 +189,36 @@ class GetTicketTestCase(TicketStepTestCase):
         self.assertEqual(body['labels'], ['api'])
         self.assertEqual(body['description'], 'Ship the thing.')
         self.assertFalse(body['session_open'])
+        self.assertIsNone(body['workflow_run_status'])
         self.assertEqual(body['pull_requests'], [])
+
+    async def _run_status(self, status: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET status = %s WHERE id = %s',
+                (status, self.run_id),
+            )
+
+    async def test_reads_the_status_of_its_workflow_run(self) -> None:
+        task = await self.ticket(
+            origin={'kind': 'human', 'workflow_run_id': self.run_id},
+        )
+        await self.step({'ticket': task['short_id']})
+        for status in ('running', 'failed'):
+            await self._run_status(status)
+            response = await self.post()
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['workflow_run_status'], status)
+
+    async def test_unknown_workflow_run_has_no_status(self) -> None:
+        for run_id in (str(uuid.uuid4()), 'not-a-run'):
+            task = await self.ticket(
+                origin={'kind': 'human', 'workflow_run_id': run_id},
+            )
+            await self.step({'ticket': task['short_id']})
+            response = await self.post()
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIsNone(response.json()['workflow_run_status'])
 
     async def test_reads_the_project_types(self) -> None:
         suffix = uuid.uuid4().hex[:8]

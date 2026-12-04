@@ -49,6 +49,7 @@ class SweepResult:
 
     closed_sessions: int = 0
     escalated_requests: int = 0
+    expired_requests: int = 0
     republished_events: int = 0
     republished_reports: int = 0
     archived: int = 0
@@ -129,11 +130,16 @@ async def _escalate_requests(
 
 
 async def sweep_once(store: task_store.TicketStore) -> SweepResult:
-    """Close stale sessions, escalate overdue requests, republish what
-    ClickHouse does not have, and archive complete tasks."""
+    """Close stale sessions, escalate overdue requests, expire requests,
+    republish what ClickHouse does not have, and archive complete
+    tasks."""
     result = SweepResult()
     if not await _try_sweep_lock():
         return result
+    try:
+        result.expired_requests = await store.expire_requests(_SYSTEM)
+    except Exception:  # noqa: BLE001
+        LOGGER.warning('Request expiry failed', exc_info=True)
     try:
         await _escalate_requests(store, result)
     except Exception:  # noqa: BLE001

@@ -103,11 +103,12 @@ async def _sweep_chain(
             else await run_fencers(chain['runner_id'])
         )
         updated = await store.set_fence_result(chain, error)
+        if updated is None:
+            return
         if error is not None:
             LOGGER.warning(
                 'Chain %s is stuck: %s', chain['root_ticket_id'], error
             )
-        if updated is None or error is not None:
             return
     if await store.requeue(chain['root_ticket_id']):
         LOGGER.info(

@@ -573,6 +573,19 @@ _IS_ANCESTOR: typing.LiteralString = (
     _UP + ' SELECT 1 FROM up WHERE id = %s'  # noqa: S608
 )
 
+#: A row when the ticket ``%s`` waits, through gates in the
+#: organization ``%s``, on the ticket ``%s``. The walk reads every gate,
+#: whatever the status of its tickets: a reopen can make a closed
+#: prerequisite hold again.
+_GATE_PATH: typing.LiteralString = (
+    'WITH RECURSIVE reach (id) AS (SELECT %s::uuid'
+    ' UNION SELECT d.prerequisite_ticket_id'
+    ' FROM tickets.ticket_dependencies AS d'
+    ' JOIN reach ON d.dependent_ticket_id = reach.id'
+    ' WHERE d.organization_id = %s AND d.gates)'
+    ' SELECT 1 FROM reach WHERE id = %s LIMIT 1'
+)
+
 #: The tree of the ticket ``%s``: the short id and title of its root,
 #: the number of tickets in the tree, and the number that are not
 #: closed. The foreign key keeps a tree in one organization; the
@@ -712,6 +725,11 @@ class ParentNotFound(LookupError):
 
 class SelfDependency(ValueError):
     """A task cannot depend on itself."""
+
+
+class GateCycle(ValueError):
+    """The gate makes a ticket wait on itself, so no ticket in the
+    cycle can start."""
 
 
 class TicketStarted(ValueError):
@@ -2227,7 +2245,7 @@ class TicketStore:
         open, the status changes too: ``pause`` moves the task to
         ``paused``, ``run`` moves it back to ``queued`` (``blocked``
         when a request is open), and ``cancel`` closes it with the
-        outcome ``cancelled_by_human``.
+        outcome ``cancelled_by_human`` and withdraws each open request.
 
         A cancel closes the task with ``reason`` as its
         ``outcome_reason``. Without one, the reason tells if a session
@@ -2763,15 +2781,20 @@ class TicketStore:
 
     @contextlib.asynccontextmanager
     async def _relate(
-        self, organization_id: str, short_ids: list[str]
+        self,
+        organization_id: str,
+        short_ids: list[str],
+        *,
+        advisory: str | None = None,
     ) -> abc.AsyncGenerator[_Relate]:
         """Lock tasks for a change to their relations, then publish.
 
-        The tasks lock in the order of ``short_ids``. A dependency change
-        gives the prerequisite first, as a close that releases dependents
-        locks them (:func:`_release_dependents`), so the two cannot
-        deadlock. A closed task takes relation events until its log is
-        archived.
+        With ``advisory``, take that advisory lock before the task row
+        locks. The tasks lock in the order of ``short_ids``. A dependency
+        change gives the prerequisite first, as a close that releases
+        dependents locks them (:func:`_release_dependents`), so the two
+        cannot deadlock. A closed task takes relation events until its
+        log is archived.
 
         Raises:
             TaskNotFound: No such task.
@@ -2780,6 +2803,11 @@ class TicketStore:
         """
         async with self._pool.connection() as conn:
             async with conn.transaction():
+                if advisory is not None:
+                    await conn.execute(
+                        'SELECT pg_advisory_xact_lock(hashtext(%s))',
+                        (advisory,),
+                    )
                 tasks = await _lock_tasks(conn, organization_id, short_ids)
                 if all(task['log_archived_at'] is not None for task in tasks):
                     raise TaskArchived(', '.join(short_ids))
@@ -2811,15 +2839,18 @@ class TicketStore:
         is not archived. With ``gates``, an open prerequisite holds the
         dependent (ADR 0028): a ``queued`` dependent becomes ``held``.
         A prerequisite that is closed with a ``done_*`` outcome does not
-        hold it. When the dependency exists with another ``gates``
-        value, the value changes and the event is written again, with
-        the new row. Return ``False`` and write no event when the
-        dependency exists with the same value.
+        hold it. A gate that makes a cycle of gates is refused, because
+        no ticket in the cycle could start. When the dependency exists
+        with another ``gates`` value, the value changes and the event is
+        written again, with the new row. Return ``False`` and write no
+        event when the dependency exists with the same value.
 
         Raises:
             SelfDependency: The two short ids are the same.
             TaskNotFound: No such task.
             TaskArchived: Both tasks are archived.
+            GateCycle: ``gates``, and ``prerequisite`` waits on
+                ``dependent`` through gates.
             TicketStarted: ``gates``, the dependent is not ``queued``,
                 ``open``, or ``held``, and the dependency does not gate
                 already.
@@ -2827,12 +2858,16 @@ class TicketStore:
         """
         if dependent == prerequisite:
             raise SelfDependency(dependent)
+        # The lock on the gates of the organization comes first, so that
+        # two gate adds cannot each miss the cycle that the other makes.
         async with self._relate(
-            organization_id, [prerequisite, dependent]
+            organization_id,
+            [prerequisite, dependent],
+            advisory=f'tickets.gate:{organization_id}' if gates else None,
         ) as relate:
             by_short_id = {task['short_id']: task for task in relate.tasks}
             task = by_short_id[dependent]
-            if gates and task['status'] not in _NOT_STARTED:
+            if gates:
                 cursor = await relate.conn.execute(
                     'SELECT 1 FROM tickets.ticket_dependencies'
                     ' WHERE organization_id = %s AND dependent_ticket_id = %s'
@@ -2843,9 +2878,19 @@ class TicketStore:
                         by_short_id[prerequisite]['id'],
                     ),
                 )
-                if await cursor.fetchone() is None:
+                # The same value: nothing changes, even on a started
+                # ticket or in a cycle that is older than the check.
+                if await cursor.fetchone() is not None:
+                    return False
+                if task['status'] not in _NOT_STARTED:
                     raise TicketStarted(dependent)
-                return False  # The same value: nothing changes.
+                if await _gate_cycle(
+                    relate.conn,
+                    organization_id,
+                    task['id'],
+                    by_short_id[prerequisite]['id'],
+                ):
+                    raise GateCycle(dependent)
             row = await _fetch_one(
                 relate.conn,
                 'INSERT INTO tickets.ticket_dependencies'
@@ -2997,6 +3042,26 @@ class TicketStore:
         """Return whether an agent session is open on the ticket."""
         async with self._pool.connection() as conn:
             return await _session_open(conn, task_id)
+
+    async def workflow_run_status(
+        self, organization_id: str, task: Row
+    ) -> str | None:
+        """Return the status of the workflow run that made ``task``
+        (``origin.workflow_run_id``); ``None`` when no run of the
+        organization made it."""
+        origin: dict[str, typing.Any] = task.get('origin') or {}
+        try:
+            run_id = uuid.UUID(str(origin.get('workflow_run_id')))
+        except ValueError:
+            return None
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT status FROM workflow_runtime.runs'
+                ' WHERE organization_id = %s AND id = %s',
+                (organization_id, run_id),
+            )
+            found = await cursor.fetchone()
+        return found[0] if found else None
 
     async def links(
         self, organization_id: str, task_id: uuid.UUID
@@ -3549,6 +3614,47 @@ class TicketStore:
             )
             return await cursor.fetchall()
 
+    async def expire_requests(self, actor: Actor) -> int:
+        """Expire each open request past its ``expires_at``.
+
+        Each request gets the status ``expired`` and the event
+        ``request.expired``. A ``blocked`` ticket with no other open
+        request changes as for a resolve (:meth:`resolve_request`).
+        Return the number of requests expired.
+        """
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT t.organization_id, t.short_id, r.id'
+                ' FROM tickets.requests AS r'
+                ' JOIN tickets.tickets AS t ON t.id = r.ticket_id'
+                " WHERE r.status = 'open' AND r.expires_at <= NOW()"
+                " AND t.status <> 'closed'"
+            )
+            due = await cursor.fetchall()
+        expired = 0
+        for organization_id, short_id, request_id in due:
+            try:
+                async with self._write(organization_id, short_id) as write:
+                    cursor = await write.conn.execute(
+                        "UPDATE tickets.requests SET status = 'expired',"
+                        ' resolved_at = NOW()'
+                        " WHERE id = %s AND status = 'open'"
+                        ' AND expires_at <= NOW() RETURNING id',
+                        (request_id,),
+                    )
+                    if await cursor.fetchone() is None:
+                        continue  # Resolved or withdrawn after the read.
+                    await write.event(
+                        'request.expired',
+                        {'request_id': str(request_id), 'status': 'expired'},
+                        actor,
+                    )
+                    await _unblock(write, 'request_expired', actor)
+            except (TaskNotFound, TaskClosed):
+                continue
+            expired += 1
+        return expired
+
     async def take_overdue_requests(self) -> list[Row]:
         """Clear ``escalate_at`` of each open request past it, and return
         those requests.
@@ -3745,8 +3851,8 @@ class TicketStore:
         Return the task, the request, and whether this call resolved
         it. The same actor that sends the same resolution again gets the
         request back unchanged (I4). When no open request remains, a
-        ``blocked`` task goes back to ``running`` if a session is open
-        and the control value is ``run``; with no session open, it goes
+        ``blocked`` task goes back to ``running`` if a session is open,
+        whatever the control value; with no session open, it goes
         to ``queued`` (``paused`` when the control value is ``pause``).
 
         Raises:
@@ -3833,20 +3939,7 @@ class TicketStore:
                 },
                 actor,
             )
-            if task['status'] == 'blocked' and not await _request_open(
-                write.conn, task['id']
-            ):
-                if not await _session_open(write.conn, task['id']):
-                    await _set_status(
-                        write,
-                        _IDLE_STATUS[task['control']],
-                        'request_resolved',
-                        actor,
-                    )
-                elif task['control'] == 'run':
-                    await _set_status(
-                        write, 'running', 'request_resolved', actor
-                    )
+            await _unblock(write, 'request_resolved', actor)
         return write.task, request, True
 
     async def report_usage(
@@ -4490,6 +4583,16 @@ async def _apply_control(
     status = task['status']
     if not await _session_open(write.conn, task['id']):
         status = _IDLE_STATUS[control]
+        if status == 'closed':
+            await write.update(changes)
+            await _close(
+                write,
+                'cancelled_by_human',
+                reason or CANCELLED_WITHOUT_SESSION,
+                actor,
+                state_reason='control_changed',
+            )
+            return
         if status == 'queued' and await _request_open(write.conn, task['id']):
             status = 'blocked'
     elif control == 'run' and status == 'paused':
@@ -4499,7 +4602,7 @@ async def _apply_control(
             else 'running'
         )
     # Only a release moves a held ticket on; it reads the control.
-    if task['status'] == 'held' and status != 'closed':
+    if task['status'] == 'held':
         status = 'held'
     if status != task['status']:
         changes['status'] = status
@@ -4509,18 +4612,6 @@ async def _apply_control(
                 'from': task['status'],
                 'to': status,
                 'reason': 'control_changed',
-            },
-            actor,
-        )
-    if status == 'closed':
-        changes['outcome'] = 'cancelled_by_human'
-        changes['outcome_reason'] = reason or CANCELLED_WITHOUT_SESSION
-        changes['closed_at'] = datetime.datetime.now(datetime.UTC)
-        await write.event(
-            'outcome.set',
-            {
-                'outcome': changes['outcome'],
-                'reason': changes['outcome_reason'],
             },
             actor,
         )
@@ -4607,13 +4698,18 @@ async def _release_dependents(
 
 
 async def _close(
-    write: _Write, outcome: Outcome, reason: str | None, actor: Actor
+    write: _Write,
+    outcome: Outcome,
+    reason: str | None,
+    actor: Actor,
+    *,
+    state_reason: str = 'outcome_set',
 ) -> None:
     """Close the task with an outcome.
 
     Close each open session (``session.closed``), withdraw each open
-    request (``request.withdrawn``), then write ``state.changed`` and
-    ``outcome.set``. A ``done_*`` outcome
+    request (``request.withdrawn``), then write ``state.changed`` (with
+    ``state_reason``) and ``outcome.set``. A ``done_*`` outcome
     releases the dependents that the task gates, in this transaction.
 
     An agent ticket that a person made does not close: it goes to its
@@ -4636,7 +4732,7 @@ async def _close(
         {
             'from': write.task['status'],
             'to': 'closed',
-            'reason': 'outcome_set',
+            'reason': state_reason,
         },
         actor,
     )
@@ -4986,14 +5082,51 @@ async def _ledger_row(conn: Conn, task_id: uuid.UUID, key: str) -> Row | None:
     )
 
 
+async def _gate_cycle(
+    conn: Conn,
+    organization_id: str,
+    dependent_id: uuid.UUID,
+    prerequisite_id: uuid.UUID,
+) -> bool:
+    """Whether a gate of ``dependent_id`` on ``prerequisite_id`` makes a
+    cycle: the prerequisite waits on the dependent through gates."""
+    cursor = await conn.execute(
+        _GATE_PATH, (prerequisite_id, organization_id, dependent_id)
+    )
+    return await cursor.fetchone() is not None
+
+
 async def _request_open(conn: Conn, task_id: uuid.UUID) -> bool:
+    """Whether the task has an open request that is not expired. An
+    expired request waits for the sweeper to close it, but it does not
+    block the task."""
     cursor = await conn.execute(
         'SELECT EXISTS (SELECT 1 FROM tickets.requests'
-        " WHERE ticket_id = %s AND status = 'open')",
+        " WHERE ticket_id = %s AND status = 'open'"
+        ' AND (expires_at IS NULL OR expires_at > NOW()))',
         (task_id,),
     )
     row = await cursor.fetchone()
     return bool(row and row[0])
+
+
+async def _unblock(write: _Write, reason: str, actor: Actor) -> None:
+    """Move a ``blocked`` task on when no open request remains.
+
+    With a session open, the task goes to ``running``: the harness works
+    until its next boundary, where it reads a pause or a cancel. With no
+    session open, it goes to ``queued``, or ``paused`` when its control
+    value is ``pause``.
+    """
+    task = write.task
+    if task['status'] != 'blocked' or await _request_open(
+        write.conn, task['id']
+    ):
+        return
+    if await _session_open(write.conn, task['id']):
+        await _set_status(write, 'running', reason, actor)
+    else:
+        await _set_status(write, _IDLE_STATUS[task['control']], reason, actor)
 
 
 def _jsonb(value: typing.Any) -> pg_json.Jsonb | None:

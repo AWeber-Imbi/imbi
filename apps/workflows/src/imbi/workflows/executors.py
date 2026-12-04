@@ -144,29 +144,40 @@ _HTTP_SUCCESS = range(200, 300)
 #: whose method can change something retries them only when the node
 #: sets ``retries``.
 _HTTP_MAYBE_SENT = frozenset({'http_timeout', 'http_transport_error'})
+#: The errors after which the request did not reach imbi-api, so it is
+#: safe to send it again for each step type.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
 class StepError(Exception):
     """A step call failed. ``code`` is stored as the step's error.
 
-    ``unreachable`` marks a call that did not get an HTTP response from
-    imbi-api at all, such as a connection refused while imbi-api
-    restarts. The engine waits longer before it retries such a call.
+    ``unreachable`` marks a call that did not connect to imbi-api, such
+    as a connection refused while imbi-api restarts. The request was not
+    sent, so the engine waits for imbi-api and sends it again.
+    ``unknown`` marks a call that got no response after the request was
+    possibly sent, such as a read timeout. A retry sends the same key.
+    ``responded`` marks an error response from imbi-api, so an outage of
+    imbi-api ended.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         code: str,
         *,
         retry: bool,
         detail: typing.Any = None,
         unreachable: bool = False,
+        unknown: bool = False,
+        responded: bool = False,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.retry = retry
         self.detail = detail
         self.unreachable = unreachable
+        self.unknown = unknown
+        self.responded = responded
 
 
 @dataclasses.dataclass
@@ -200,6 +211,10 @@ class Outcome:
     #: Call the step again at this time, with ``state``.
     resume_at: datetime.datetime | None = None
     state: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+    #: The call got a response from imbi-api, so an outage of imbi-api
+    #: ended (``StepError.responded`` is the same for an error). Set it after
+    #: a response; a call that gets no response keeps the outage start.
+    reached_api: bool = False
 
 
 def _now() -> datetime.datetime:
@@ -217,6 +232,9 @@ class Api:
         self._token: str | None = None
         self._expires_at = _now()
         self._lock = asyncio.Lock()
+        #: When imbi-api last sent a response, so a later connection
+        #: error starts a new outage.
+        self.answered_at: datetime.datetime | None = None
 
     async def bearer(self) -> str:
         async with self._lock:
@@ -233,10 +251,12 @@ class Api:
                     'client_secret': secret.get_secret_value(),
                 },
             )
+            self.answered_at = _now()
             if response.status_code != HTTP_OK:
                 raise StepError(
                     f'token_http_{response.status_code}',
                     retry=response.status_code >= HTTP_SERVER_ERROR,
+                    responded=True,
                 )
             body = response.json()
             self._token = str(body['access_token'])
@@ -283,12 +303,15 @@ class Api:
                 if wait_seconds is None
                 else wait_seconds,
             )
-        except httpx.TransportError as e:
+        except _NOT_SENT as e:
             raise StepError(
                 type(e).__name__, retry=True, unreachable=True
             ) from e
+        except httpx.TransportError as e:
+            raise StepError(type(e).__name__, retry=True, unknown=True) from e
         except httpx.HTTPError as e:
             raise StepError(type(e).__name__, retry=True) from e
+        self.answered_at = _now()
         if response.status_code >= HTTP_CLIENT_ERROR:
             try:
                 body: typing.Any = response.json()
@@ -301,7 +324,9 @@ class Api:
                 else None
             )
             if response.status_code == HTTP_FORBIDDEN:
-                raise StepError('forbidden', retry=False, detail=detail)
+                raise StepError(
+                    'forbidden', retry=False, detail=detail, responded=True
+                )
             if isinstance(detail, dict):
                 found = typing.cast('dict[str, typing.Any]', detail)
                 if found.get('error'):
@@ -309,11 +334,13 @@ class Api:
                         str(found['error']),
                         retry=found.get('retry') is True,
                         detail=detail,
+                        responded=True,
                     )
             raise StepError(
                 f'http_{response.status_code}',
                 retry=response.status_code >= HTTP_SERVER_ERROR,
                 detail=detail,
+                responded=True,
             )
         if not response.content:  # 204
             return {}
@@ -573,7 +600,9 @@ class Executors:
             # Not retried: imbi-api stored this result with the key, and
             # the other recipients already have the message.
             raise StepError('email_failed: ' + ', '.join(failed), retry=False)
-        return Outcome(output={'recipients': sent['recipients']})
+        return Outcome(
+            output={'recipients': sent['recipients']}, reached_api=True
+        )
 
     async def _slack(self, call: Call) -> Outcome:
         params = _params(slack.Params, call)
@@ -601,16 +630,21 @@ class Executors:
         except StepError as e:
             if e.code == 'slack_ratelimited':
                 # Nothing posted, and imbi-api released the key.
-                raise StepError(e.code, retry=True) from e
+                raise StepError(
+                    e.code, retry=True, responded=e.responded
+                ) from e
             if e.code != 'slack_unreachable':
                 raise
             # Slack may have posted: fail the step so that an operator
             # can mark it done or run it again.
-            raise StepError('outcome_unknown', retry=False) from e
+            raise StepError(
+                'outcome_unknown', retry=False, responded=e.responded
+            ) from e
         if posted.get('error') == slack.NO_SLACK_USER:
             return Outcome(
                 output={'channel': '', 'ts': None, 'permalink': None},
                 port=1,
+                reached_api=True,
             )
         if posted.get('error'):
             # Not retried: imbi-api stored this result with the key.
@@ -620,7 +654,8 @@ class Executors:
                 'channel': posted['channel'],
                 'ts': posted.get('ts'),
                 'permalink': posted.get('permalink'),
-            }
+            },
+            reached_api=True,
         )
 
     async def _ticket(self, call: Call) -> Outcome:
@@ -654,7 +689,11 @@ class Executors:
             # later hand-off.
             headers={'Idempotency-Key': call.idempotency_key},
         )
-        return Outcome(output=result, port=0 if result['assignee'] else 1)
+        return Outcome(
+            output=result,
+            port=0 if result['assignee'] else 1,
+            reached_api=True,
+        )
 
     async def _ticket_step(
         self, call: Call, route: str, **kwargs: typing.Any
@@ -687,8 +726,10 @@ class Executors:
         params = _params(get_ticket.Params, call)
         found = await self._ticket_step(call, 'get-ticket')
         if found is None:
-            return Outcome(output={'task_id': params.ticket}, port=1)
-        return Outcome(output=found)
+            return Outcome(
+                output={'task_id': params.ticket}, port=1, reached_api=True
+            )
+        return Outcome(output=found, reached_api=True)
 
     async def _update_ticket(self, call: Call) -> Outcome:
         params = _params(update_ticket.Params, call)
@@ -700,13 +741,17 @@ class Executors:
             headers={'Idempotency-Key': call.idempotency_key},
         )
         if result is None:
-            return Outcome(output={'task_id': params.ticket}, port=2)
+            return Outcome(
+                output={'task_id': params.ticket}, port=2, reached_api=True
+            )
         if result.get('error'):
             # Not retried: imbi-api stored this result with the key, and
             # the ticket has the changes before the refusal.
             raise StepError(str(result['error']), retry=False, detail=result)
         return Outcome(
-            output=result, port=1 if result.get('handed_off') is False else 0
+            output=result,
+            port=1 if result.get('handed_off') is False else 0,
+            reached_api=True,
         )
 
     async def _create_ticket(self, call: Call) -> Outcome:
@@ -724,9 +769,11 @@ class Executors:
             )
             message = detail.get('message')
             return Outcome(
-                output={'error': e.code, 'message': message}, port=1
+                output={'error': e.code, 'message': message},
+                port=1,
+                reached_api=True,
             )
-        return Outcome(output=result or {})
+        return Outcome(output=result or {}, reached_api=True)
 
     async def _agent(self, call: Call) -> Outcome:
         params = _params(agent.Params, call)
@@ -744,6 +791,7 @@ class Executors:
             return Outcome(
                 resume_at=self._agent_poll_at(),
                 state={'task_id': task['task_id']},
+                reached_api=True,
             )
         port = 0 if task['outcome'] in agent.SUCCEEDED else 1
         return Outcome(
@@ -763,6 +811,7 @@ class Executors:
             port=port,
             failed=port == 1,
             state={'task_id': task['task_id']},
+            reached_api=True,
         )
 
     async def _run_workflow(self, call: Call) -> Outcome:
@@ -789,8 +838,14 @@ class Executors:
                 if child['status'] == run_workflow.SKIPPED
                 else 'queued'
             )
-            return Outcome(output={**state, 'status': status}, state=state)
-        return self._child_outcome(state, str(child['status']))
+            return Outcome(
+                output={**state, 'status': status},
+                state=state,
+                reached_api=True,
+            )
+        return dataclasses.replace(
+            self._child_outcome(state, str(child['status'])), reached_api=True
+        )
 
     async def _run_swarm(self, call: Call) -> Outcome:
         # imbi-api reads the target from the step: a pinned
@@ -810,6 +865,7 @@ class Executors:
             return Outcome(
                 resume_at=self._agent_poll_at(),
                 state=state,
+                reached_api=True,
             )
         counts: dict[str, int] = run['counts']
         port = (
@@ -828,6 +884,7 @@ class Executors:
             port=port,
             failed=port == 1,
             state=state,
+            reached_api=True,
         )
 
     async def _child_run(self, call: Call) -> Outcome:
@@ -873,7 +930,7 @@ class Executors:
         # limit includes the time to get the organization slug.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + (call.time_limit or math.inf) * 0.9
-        resume = Outcome(resume_at=_now(), state=call.state)
+        resume = Outcome(resume_at=_now(), state=call.state, reached_api=False)
         try:
             async with asyncio.timeout_at(
                 deadline if math.isfinite(deadline) else None
@@ -894,6 +951,7 @@ class Executors:
                 resume_at=_now()
                 + datetime.timedelta(seconds=LLM_CALL_POLL_SECONDS),
                 state=call.state,
+                reached_api=False,
             )
         wait_seconds = min(LLM_CALL_TIMEOUT, deadline - loop.time())
         if wait_seconds <= 0:
@@ -932,6 +990,9 @@ class Executors:
         except TimeoutError:
             return ask_again
         except StepError as e:
+            if e.unreachable:
+                # The request was not sent: the engine waits for imbi-api.
+                raise
             # A 5xx with no error code, such as a failed record of the
             # answer, does not tell whether imbi-api made the call. A
             # failed token refresh while the call runs is the same.
@@ -940,13 +1001,18 @@ class Executors:
             ) or isinstance(e.__cause__, httpx.HTTPError)
             if e.code != 'call_in_progress' and not unknown:
                 raise
-            return ask_again
+            # A transport error got no response: the outage start stays.
+            return dataclasses.replace(
+                ask_again,
+                reached_api=not isinstance(e.__cause__, httpx.HTTPError),
+            )
         if answer.get('n') != params.prompt_version:
             raise StepError('prompt_version_mismatch', retry=False)
         return Outcome(
             output=llm_call.Output.model_validate(
                 {**answer, 'prompt_version': answer['n']}
-            ).model_dump(mode='json')
+            ).model_dump(mode='json'),
+            reached_api=True,
         )
 
     async def _plugin_step(
@@ -1012,6 +1078,7 @@ class Executors:
                 resume_at=_now()
                 + datetime.timedelta(seconds=PLUGIN_CALL_POLL_SECONDS),
                 state=call.state,
+                reached_api=True,
             )
         result = base.StepResult.model_validate(found)
         if result.poll:
@@ -1023,11 +1090,16 @@ class Executors:
                     'poll': poll + 1,
                     'poll_state': result.state,
                 },
+                reached_api=True,
             )
         ports = step.ports or ('',)
         if result.port not in ports:
             raise StepError('plugin_result_invalid', retry=False)
-        return Outcome(output=result.output, port=ports.index(result.port))
+        return Outcome(
+            output=result.output,
+            port=ports.index(result.port),
+            reached_api=True,
+        )
 
     async def _http(self, call: Call) -> Outcome:
         """Ask imbi-api to send the request of an HTTP request step.
@@ -1043,7 +1115,7 @@ class Executors:
         loop = asyncio.get_running_loop()
         started = loop.time()
         margin = (call.time_limit or 0) * 0.1
-        resume = Outcome(resume_at=_now(), state=call.state)
+        resume = Outcome(resume_at=_now(), state=call.state, reached_api=False)
         try:
             async with asyncio.timeout(
                 call.time_limit - margin if call.time_limit else None
@@ -1058,10 +1130,12 @@ class Executors:
                 token = await self.api.bearer()
         except TimeoutError:
             return resume
-        except httpx.TransportError as e:
+        except _NOT_SENT as e:
             raise StepError(
                 type(e).__name__, retry=True, unreachable=True
             ) from e
+        except httpx.TransportError as e:
+            raise StepError(type(e).__name__, retry=True, unknown=True) from e
         wait_seconds = (
             call.time_limit - (loop.time() - started)
             if call.time_limit
@@ -1096,13 +1170,19 @@ class Executors:
                     resume_at=_now()
                     + datetime.timedelta(seconds=HTTP_CALL_POLL_SECONDS),
                     state=call.state,
+                    reached_api=True,
                 )
             if (
                 e.code in _HTTP_MAYBE_SENT
                 and params.method not in http.SAFE_METHODS
                 and not call.node.retries
             ):
-                raise StepError(e.code, retry=False, detail=e.detail) from e
+                raise StepError(
+                    e.code,
+                    retry=False,
+                    detail=e.detail,
+                    responded=e.responded,
+                ) from e
             raise
         output = http.Output.model_validate(found)
         port = 0 if output.status in _HTTP_SUCCESS else 1
@@ -1112,6 +1192,7 @@ class Executors:
             output=output.model_dump(mode='json', by_alias=True),
             port=port,
             failed=port == 1,
+            reached_api=True,
         )
 
     async def _search_logs(self, call: Call) -> Outcome:
@@ -1139,7 +1220,7 @@ class Executors:
             ),
         )
         base.LogResult.model_validate(found)
-        return Outcome(output=found)
+        return Outcome(output=found, reached_api=True)
 
     async def cancel_agent_task(
         self,
@@ -1340,7 +1421,9 @@ class Executors:
         state = {**state, 'run_id': str(run['run_id'])}
         port = _DEPLOYMENT_PORTS.get(str(run.get('status')))
         if port is None:
-            return Outcome(resume_at=self._poll_at(), state=state)
+            return Outcome(
+                resume_at=self._poll_at(), state=state, reached_api=True
+            )
         return Outcome(
             output={
                 'deployment_id': str(run['run_id']),
@@ -1348,6 +1431,7 @@ class Executors:
             },
             port=port,
             failed=port == 1,
+            reached_api=True,
         )
 
     async def _release(self, call: Call) -> Outcome:
@@ -1366,7 +1450,7 @@ class Executors:
             except _Refused as e:
                 return _refused(e.reason)
             # Kept before the promote: a retry sends the same release.
-            return Outcome(resume_at=_now(), state=chosen)
+            return Outcome(resume_at=_now(), state=chosen, reached_api=True)
         state = {k: call.state[k] for k in ('tag', 'notes', 'degraded', 'sha')}
         if 'artifact_run_id' in call.state:
             return await self._promote_status(
@@ -1421,6 +1505,7 @@ class Executors:
         return Outcome(
             resume_at=self._poll_at(),
             state={**state, 'artifact_run_id': artifact},
+            reached_api=True,
         )
 
     async def _promote_status(
@@ -1448,6 +1533,7 @@ class Executors:
             return Outcome(
                 resume_at=self._poll_at(),
                 state={**state, 'artifact_run_id': artifact},
+                reached_api=True,
             )
         if status == 'success':
             return _tagged(state, artifact, status)
@@ -1483,6 +1569,7 @@ class Executors:
         return Outcome(
             resume_at=self._poll_at(),
             state={**state, 'artifact_run_id': artifact},
+            reached_api=True,
         )
 
     def _agent_poll_at(self) -> datetime.datetime:
@@ -1647,6 +1734,7 @@ def _tagged(
         ).model_dump(mode='json'),
         port=0 if error is None else 1,
         failed=error is not None,
+        reached_api=True,
     )
 
 

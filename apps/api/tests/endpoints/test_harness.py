@@ -8,6 +8,7 @@ a task of another test.
 import asyncio
 import contextlib
 import json
+import logging
 import typing
 import uuid
 from collections import abc
@@ -966,6 +967,41 @@ class FailedClaimTests(RunnerTestCase):
         self.assertEqual(task['status'], 'closed')
         self.assertEqual(task['outcome_reason'], 'model_not_found')
 
+    async def test_claim_fenced_before_release_stays_with_the_fencers(
+        self,
+    ) -> None:
+        # HAR-2: the lease of the claim expires and the sweep fences
+        # the chain before the claim is released.
+        self.fencer(True)
+        runner = await self.register()
+
+        async def fenced(*_args: typing.Any) -> typing.NoReturn:
+            await self.expire(runner)
+            await sweeper.sweep_once(self.harness)
+            raise harness_api.llm_resolve.ModelUnusable(
+                'not_found', 'x', 'gone'
+            )
+
+        with mock.patch.object(harness_api, '_task_model', side_effect=fenced):
+            await self.runner_post(runner, 'claim')
+        chain = await self.harness.chain(uuid.UUID(self.task['id']))
+        assert chain is not None
+        self.assertEqual(chain['state'], 'fencing')
+        self.assertEqual(chain['runner_state'], 'fenced')
+        await self.end_grace(self.task['id'])
+        await sweeper.sweep_once(self.harness)
+        chain = await self.harness.chain(uuid.UUID(self.task['id']))
+        assert chain is not None
+        self.assertEqual(chain['state'], 'queued')
+        # The runner went offline, so the list leaves it out.
+        self.assertNotIn(
+            runner['runner_id'],
+            [
+                str(r['id'])
+                for r in await self.harness.runners([self.pool_name])
+            ],
+        )
+
     async def test_outcome_waits_for_a_concurrent_attempt_increment(
         self,
     ) -> None:
@@ -1623,6 +1659,65 @@ class FencingTests(RunnerTestCase):
         assert good is not None
         self.assertIsNone(bad['fencers_ok_at'])
         self.assertIsNotNone(good['fencers_ok_at'])
+
+    async def test_finish_fences_a_claim_made_after_its_auth(self) -> None:
+        # HAR-1: /finish reads the idle runner, then a claim pins a
+        # chain to it before the finish transaction starts.
+        self.act_as_user()
+        await self.create_task()
+        self.act_as(self.account)
+        runner = await self.register()
+        real = self.harness.finish
+        claims: list[dict[str, typing.Any] | None] = []
+
+        async def claim_first(runner_id: uuid.UUID) -> typing.Any:
+            claims.append(await self.claim(runner))
+            return await real(runner_id)
+
+        with mock.patch.object(
+            self.harness, 'finish', side_effect=claim_first
+        ):
+            response = await self.runner_post(runner, 'finish')
+        self.assertEqual(response.status_code, 200, response.text)
+        (claim,) = claims
+        assert claim is not None
+        chain = await self.harness.chain(uuid.UUID(claim['chain_id']))
+        assert chain is not None
+        self.assertEqual(chain['state'], 'fencing')
+        self.assertEqual(chain['runner_state'], 'fenced')
+
+    async def test_stale_fencer_failure_keeps_a_recorded_success(
+        self,
+    ) -> None:
+        # HAR-3: two API replicas run the fencers of one chain. The
+        # failure of one comes after the success of the other.
+        await self.expire(self.runner)
+        await self.harness.expire_leases()
+        chain = await self.chain()
+        await self.harness.set_fence_result(chain, None)
+        await self.harness.set_fence_result(chain, 'fencers failed: x')
+        chain = await self.chain()
+        self.assertEqual(chain['state'], 'fencing')
+        self.assertIsNotNone(chain['fencers_ok_at'])
+
+    async def test_rejected_stale_failure_logs_no_stuck_chain(
+        self,
+    ) -> None:
+        # HAR-3: the sweeper has a chain row from before the success of
+        # another replica. Its failure is rejected, so it logs nothing.
+        self.fencer(False)
+        await self.expire(self.runner)
+        await self.harness.expire_leases()
+        stale = await self.chain()
+        await self.harness.set_fence_result(stale, None)
+        with (
+            mock.patch.object(
+                self.harness, 'fencing_chains', return_value=[stale]
+            ),
+            self.assertNoLogs(sweeper.LOGGER, logging.WARNING),
+        ):
+            await sweeper.sweep_once(self.harness)
+        self.assertEqual((await self.chain())['state'], 'fencing')
 
     async def test_finish_after_all_tasks_close_is_done(self) -> None:
         response = await self.as_agent(
