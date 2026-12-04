@@ -67,8 +67,9 @@ its assignee waits on something.
 A ticket also has a control value: `run`, `pause`, or `cancel`. People change
 it. When a runner holds the ticket, the runner reads the control value and
 stops or pauses. When no runner holds the ticket, the change applies at once.
-A cancel then closes the ticket with `cancelled_by_human`. A cancel that waits
-on the runner closes the ticket when the runner stops. When the cancel does
+A cancel then closes the ticket with `cancelled_by_human`, and each open
+request closes as **Withdrawn**. A cancel that waits on the runner closes the
+ticket when the runner stops. When the cancel does
 not supply a reason, the reason is `cancelled_without_session` if no runner
 holds the ticket, and `cancelled` if the cancel waits on the runner. When the
 system supplies a reason (`step_ended`, `swarm_cancelled`,

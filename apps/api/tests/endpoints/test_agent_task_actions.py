@@ -148,6 +148,36 @@ class ResolveTests(ActionTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['task']['status'], 'running')
 
+    async def test_cancel_with_no_session_withdraws_the_request(
+        self,
+    ) -> None:
+        # TIK-1: the request closes with the ticket, and its Slack form
+        # gets the withdrawal.
+        session = (await self.open_session())['session']
+        opened = await self.open_request(FEEDBACK, session_id=session['id'])
+        request_id = opened['request']['id']
+        await self.post(f'sessions/{session["id"]}/close', {'reason': 'wait'})
+        client = mock.AsyncMock()
+        patcher = mock.patch.object(
+            announce.valkey, 'get_client', return_value=client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        response = await self.as_user('POST', 'T-1/cancel')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'closed')
+        harness = ticket_client.HarnessClient(self.client, self.org, 'T-1')
+        events = await harness.events(opened['task']['last_seq'])
+        self.assertIn(
+            ('request.withdrawn', request_id),
+            [(e['type'], e['payload'].get('request_id')) for e in events],
+        )
+        statuses = [
+            orjson.loads(call.args[1]['request']).get('status')
+            for call in client.xadd.await_args_list
+        ]
+        self.assertIn('withdrawn', statuses)
+
     async def test_task_stays_blocked_while_a_request_is_open(self) -> None:
         await self.open_session()
         first = await self.open_request(FEEDBACK)

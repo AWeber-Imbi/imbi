@@ -2227,7 +2227,7 @@ class TicketStore:
         open, the status changes too: ``pause`` moves the task to
         ``paused``, ``run`` moves it back to ``queued`` (``blocked``
         when a request is open), and ``cancel`` closes it with the
-        outcome ``cancelled_by_human``.
+        outcome ``cancelled_by_human`` and withdraws each open request.
 
         A cancel closes the task with ``reason`` as its
         ``outcome_reason``. Without one, the reason tells if a session
@@ -4513,6 +4513,8 @@ async def _apply_control(
             actor,
         )
     if status == 'closed':
+        # As in _close: a request does not stay open on a closed ticket.
+        await _withdraw_requests(write, actor)
         changes['outcome'] = 'cancelled_by_human'
         changes['outcome_reason'] = reason or CANCELLED_WITHOUT_SESSION
         changes['closed_at'] = datetime.datetime.now(datetime.UTC)
