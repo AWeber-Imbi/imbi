@@ -13,6 +13,7 @@ import contextlib
 import datetime
 import logging
 import math
+import random
 import typing
 import uuid
 from collections import abc
@@ -711,7 +712,13 @@ class Engine:
                         run_id=run['id'],
                         node=node,
                         params=step['input'] or {},
-                        state=step['state'],
+                        # The executors do not see the outage marker, so
+                        # the state that a call returns ends the outage.
+                        state={
+                            k: v
+                            for k, v in step['state'].items()
+                            if k != 'unreachable_since'
+                        },
                         idempotency_key=f'{run["id"]}:{step["node_key"]}',
                         attempt=step['attempt'],
                         time_limit=limit,
@@ -754,17 +761,13 @@ class Engine:
                 run, node, step, slug, type(e).__name__, True, unknown=True
             )
         key = {'run_id': run['id'], 'node_id': node_id}
-        # A call that got a response ends the outage.
-        state = {
-            k: v for k, v in outcome.state.items() if k != 'unreachable_since'
-        }
         async with self.store.write(run['id']) as conn:
             if outcome.resume_at is not None:
                 await store.update(
                     conn,
                     'step_runs',
                     key,
-                    state=state,
+                    state=outcome.state,
                     call_started_at=None,
                 )
                 if deadline is None:
@@ -775,7 +778,7 @@ class Engine:
                 conn,
                 'step_runs',
                 key,
-                state=state,
+                state=outcome.state,
                 output=outcome.output,
             )
             await self._finish(
@@ -876,7 +879,9 @@ class Engine:
                     # An outage does not use a retry.
                     attempt = step['attempt']
                     state['unreachable_since'] = since.isoformat()
-                    backoff = UNREACHABLE_BACKOFF
+                    # The jitter spreads the calls of the steps that
+                    # wait for the same outage.
+                    backoff = UNREACHABLE_BACKOFF * random.uniform(0.8, 1.2)  # noqa: S311
                 else:
                     attempt = step['attempt'] + 1
                     backoff = RETRY_BACKOFF * 2 ** (attempt - 2)
@@ -896,13 +901,15 @@ class Engine:
                     started_at=resume_at,
                     used_seconds=step['used_seconds'] + used,
                 )
-                await runtime.append_step_event(
-                    conn,
-                    run['id'],
-                    step['node_id'],
-                    'step.started',
-                    retry_of=code,
-                )
+                if not (unreachable and 'unreachable_since' in step['state']):
+                    # One event for each outage, not for each call.
+                    await runtime.append_step_event(
+                        conn,
+                        run['id'],
+                        step['node_id'],
+                        'step.started',
+                        retry_of=code,
+                    )
                 return resume_at
         if exhausted:
             await self._cancel_step_work(run, {step['node_id']: step}, slug)

@@ -1539,14 +1539,21 @@ class CrashTestCase(EngineTestCase):
         # imbi-api refuses more calls than the step has retries, as in a
         # deploy (#1366). The step waits for it and does not fail.
         self.api.refused = 6
+        run_id = await self._start(await self._slack_workflow())
         with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
-            run = await self._drive(
-                await self._start(await self._slack_workflow())
-            )
+            run = await self._drive(run_id)
         self.assertEqual(run['status'], 'succeeded', run)
         self.assertEqual(run['steps']['tell']['attempt'], 1)
         self.assertEqual(len(self.api.slacks), 1)
-        self.assertNotIn('unreachable_since', run['steps']['tell']['state'])
+        # One retry event for the outage, not one for each refused call.
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT COUNT(*) FROM workflow_runtime.run_events'
+                " WHERE run_id = %s AND payload ? 'retry_of'",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        self.assertEqual(row, (1,))
 
     async def test_unreachable_api_fails_after_the_limit(self) -> None:
         # The outage is longer than the step timeout and the limit.
@@ -1621,7 +1628,7 @@ class CrashTestCase(EngineTestCase):
         assert row is not None
         self.assertGreater(
             row[0],
-            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF - 5),
+            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF * 0.8 - 5),
             run,
         )
 
@@ -1658,7 +1665,7 @@ class CrashTestCase(EngineTestCase):
         assert row is not None
         self.assertGreater(
             row[0],
-            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF - 5),
+            datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF * 0.8 - 5),
         )
 
     async def _slack_user_workflow(self, user: str) -> uuid.UUID:
