@@ -49,6 +49,7 @@ MODEL_TYPES: dict[str, type[_common.Node]] = {
 CapabilityAssignment = _domain.CapabilityAssignment
 CapabilityAssignmentsUpdate = _domain.CapabilityAssignmentsUpdate
 CapabilityToggle = _domain.CapabilityToggle
+CapabilityToggleUpdate = _domain.CapabilityToggleUpdate
 InstalledPluginResponse = _domain.InstalledPluginResponse
 IntegrationCreate = _domain.IntegrationCreate
 IntegrationCredentialsUpdate = _domain.IntegrationCredentialsUpdate

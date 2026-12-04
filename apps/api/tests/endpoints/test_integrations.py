@@ -473,7 +473,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
             raise fastapi.HTTPException(status_code=404, detail='not found')
 
         return mock.patch(
-            'imbi.api.endpoints.integrations._resolve_identity_integration_id',
+            'imbi.api.endpoints.integrations.resolve_identity_integration_id',
             side_effect=resolve,
         )
 
@@ -638,6 +638,37 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
                         'identity_integration_id'
                     ),
                     expected,
+                )
+
+    def test_update_integration_omitted_enabled_keeps_stored(self) -> None:
+        for stored in (True, False):
+            existing = _node(
+                capabilities={'logs': {'enabled': stored, 'options': {}}}
+            )
+            self.mock_db.execute.return_value = [{'integration': existing}]
+            with (
+                self.subTest(stored=stored),
+                self._patch_plugin(),
+                self._patch_identity_lookup(),
+                self._patch_identity_slug(),
+            ):
+                response = self.client.patch(
+                    '/organizations/myorg/integrations/logzio-prod',
+                    json={
+                        'capabilities': {
+                            'logs': {'identity_integration_slug': 'idp'}
+                        }
+                    },
+                )
+                self.assertEqual(response.status_code, 200)
+                params = self.mock_db.execute.call_args.args[1]
+                self.assertEqual(
+                    params['capabilities']['logs'],
+                    {
+                        'enabled': stored,
+                        'options': {},
+                        'identity_integration_id': 'idp-id',
+                    },
                 )
 
     def test_update_integration_team_reassignment(self) -> None:
@@ -939,6 +970,29 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 404)
         self.assertIn('Identity integration', response.json()['detail'])
+
+    def test_replace_capability_assignments_identity_not_enabled(
+        self,
+    ) -> None:
+        self.mock_db.execute.side_effect = [
+            [{'integration': _node()}],
+            [{'found': 1}],
+            [{'id': 'idp-id', 'capabilities': {'logs': {'enabled': True}}}],
+        ]
+        response = self.client.put(
+            '/organizations/myorg/integrations/logzio-prod'
+            '/capabilities/logs/assignments',
+            json={
+                'assignments': [
+                    {
+                        'project_type_slug': 'api',
+                        'identity_integration_slug': 'logzio-prod',
+                    }
+                ]
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('identity capability', response.json()['detail'])
 
     def test_replace_capability_assignments_empty(self) -> None:
         self.mock_db.execute.side_effect = [

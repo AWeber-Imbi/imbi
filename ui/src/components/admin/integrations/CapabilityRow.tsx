@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
@@ -53,6 +53,8 @@ export interface CapabilityRowProps {
    * The editor shows only when `onEnvPayloadsChange` is passed.
    */
   envPayloadsByType?: Record<string, EnvPayloads>
+  /** Identity Integration picker of the capability itself. */
+  identityField?: ReactNode
   kind: string
   label: string
   note?: null | string
@@ -64,6 +66,8 @@ export interface CapabilityRowProps {
   optionValues: Record<string, unknown>
   projectScoped: boolean
   projectTypes: CapabilityProjectType[]
+  /** Identity Integration picker of one assigned project type. */
+  typeIdentityField?: (type: CapabilityProjectType) => ReactNode
   /**
    * Gateway delivery URLs for this integration's webhooks. Only passed
    * for webhook-surface capabilities; an empty array renders a hint to
@@ -96,6 +100,7 @@ export function CapabilityRow({
   editable = true,
   enabled,
   envPayloadsByType = {},
+  identityField,
   kind,
   label,
   note,
@@ -107,6 +112,7 @@ export function CapabilityRow({
   optionValues,
   projectScoped,
   projectTypes,
+  typeIdentityField,
   webhookUrls,
 }: CapabilityRowProps) {
   const meta = capabilityMeta(kind)
@@ -120,7 +126,12 @@ export function CapabilityRow({
 
   const hasOptions = options.length > 0
   const hasPanel =
-    hasOptions || projectScoped || !!note || !!callbackUrl || !!webhookUrls
+    hasOptions ||
+    projectScoped ||
+    !!note ||
+    !!callbackUrl ||
+    !!webhookUrls ||
+    !!identityField
   const showPanel = enabled && expanded && hasPanel
 
   const handleToggle = (next: boolean) => {
@@ -192,6 +203,8 @@ export function CapabilityRow({
         </div>
         {enabled && hasPanel && (
           <button
+            aria-expanded={expanded}
+            aria-label={`${label} settings`}
             className="text-tertiary hover:text-primary shrink-0 p-1"
             onClick={() => setExpanded((e) => !e)}
             type="button"
@@ -218,6 +231,18 @@ export function CapabilityRow({
                   value={optionValues[opt.name]}
                 />
               ))}
+            </div>
+          )}
+
+          {identityField && (
+            <div>
+              <div className="text-tertiary mb-1.5 text-xs font-semibold tracking-wide uppercase">
+                Identity integration
+              </div>
+              {identityField}
+              <div className="text-tertiary mt-1.5 text-xs">
+                Whose per-user connection powers this capability.
+              </div>
             </div>
           )}
 
@@ -336,6 +361,29 @@ export function CapabilityRow({
                   A JSON object keyed by environment slug. Each value is sent
                   with that environment's requests, for example as workflow
                   inputs.
+                </div>
+              </div>
+            )}
+
+          {projectScoped &&
+            typeIdentityField &&
+            !assignMode &&
+            assignedTypeSlugs.length > 0 && (
+              <div>
+                <div className="text-tertiary mb-2 text-xs font-semibold tracking-wide uppercase">
+                  Identity integration
+                </div>
+                <div className="flex max-w-130 flex-col gap-3">
+                  {projectTypes
+                    .filter((t) => assignedTypeSlugs.includes(t.slug))
+                    .map((t) => (
+                      <div key={t.slug}>
+                        <div className="text-secondary mb-1 text-xs">
+                          {t.name}
+                        </div>
+                        {typeIdentityField(t)}
+                      </div>
+                    ))}
                 </div>
               </div>
             )}

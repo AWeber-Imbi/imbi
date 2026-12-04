@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -31,9 +32,20 @@ const override: ProjectIntegrationAssignment = {
 describe('ProjectPluginsSection environment payloads', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // jsdom has no pointer capture or scrollIntoView; Radix Select needs them.
+    Element.prototype.hasPointerCapture = vi.fn(() => false) as never
+    Element.prototype.setPointerCapture = vi.fn() as never
+    Element.prototype.releasePointerCapture = vi.fn() as never
+    Element.prototype.scrollIntoView = vi.fn() as never
     vi.mocked(listProjectIntegrations).mockResolvedValue([override])
     vi.mocked(listIntegrations).mockResolvedValue([
       { capabilities: {}, name: 'GitHub', plugin: 'github', slug: 'github' },
+      {
+        capabilities: { identity: { enabled: true } },
+        name: 'AWS IAM IC',
+        plugin: 'aws',
+        slug: 'aws-idc',
+      },
     ] as never)
     vi.mocked(getPluginPackage).mockResolvedValue({
       capabilities: [{ kind: 'deployment', options: [] }],
@@ -59,6 +71,25 @@ describe('ProjectPluginsSection environment payloads', () => {
         assignments: [
           { ...override, env_payloads: { production: { replicas: 3 } } },
         ],
+      }),
+    )
+  })
+
+  it('saves the chosen identity integration with the override', async () => {
+    render(<ProjectPluginsSection orgSlug="acme" projectId="p-1" />)
+
+    fireEvent.click(await screen.findByText('GitHub'))
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Identity integration' }),
+    )
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'AWS IAM IC' }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(replaceProjectIntegrations).toHaveBeenCalledWith('acme', 'p-1', {
+        assignments: [{ ...override, identity_integration_slug: 'aws-idc' }],
       }),
     )
   })

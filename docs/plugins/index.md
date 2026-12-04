@@ -40,11 +40,13 @@ until you set its `adhoc_log_group_names` option.
 
 The search uses the user identity of the integration when its `identity`
 capability is on. To use the identity of a different integration of the
-organization, set `identity_integration_slug` in the `logs` capability of
-the integration (`capabilities.logs.identity_integration_slug` in the
-integration create or update request). It must name an integration of the
-same organization, and the plugin of the `logs` capability must require an
-identity (AWS does).
+organization, select it in the **Identity integration** field under the
+`logs` capability of the integration form. The API field is
+`capabilities.logs.identity_integration_slug` in the integration create or
+update request. It must name an integration of the same organization that
+has the `identity` capability on, and the plugin of the `logs` capability
+must require an identity (AWS does). Project and project type assignments
+have their own **Identity integration** field for calls made for a project.
 
 To enable a plugin and add an integration, see
 [Integrations and Plugins](../admin/integrations-and-plugins.md). To write

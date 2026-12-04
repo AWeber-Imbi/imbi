@@ -7,6 +7,7 @@ import fastapi
 
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import models
+from imbi.api.endpoints.integrations import resolve_identity_integration_id
 from imbi.api.plugins import parse_options
 from imbi.api.plugins.assignment_writer import (
     CapabilityAssignmentRow,
@@ -119,34 +120,6 @@ async def _org_integrations_by_slug(
     return out
 
 
-async def _resolve_identity_integration_id(
-    db: graph.Graph,
-    org_slug: str,
-    identity_integration_slug: str | None,
-) -> str | None:
-    if identity_integration_slug is None:
-        return None
-    query: typing.LiteralString = """
-    MATCH (i:Integration {{slug: {slug}}})
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-    RETURN i.id AS id
-    """
-    records = await db.execute(
-        query,
-        {'slug': identity_integration_slug, 'org_slug': org_slug},
-        ['id'],
-    )
-    if not records:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=(
-                'Identity integration with slug '
-                f'{identity_integration_slug!r} not found'
-            ),
-        )
-    return str(graph.parse_agtype(records[0]['id']))
-
-
 @project_integrations_router.put('/')
 async def replace_project_integrations(
     org_slug: str,
@@ -214,7 +187,7 @@ async def replace_project_integrations(
     )
     for assignment in data.assignments:
         integration = integrations[assignment.integration_slug]
-        identity_integration_id = await _resolve_identity_integration_id(
+        identity_integration_id = await resolve_identity_integration_id(
             db, org_slug, assignment.identity_integration_slug
         )
         row: CapabilityAssignmentRow = {

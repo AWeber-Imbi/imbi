@@ -111,7 +111,7 @@ export type IntegrationStatus =
   | 'inactive'
 
 export interface IntegrationUpdate {
-  capabilities?: null | Record<string, CapabilityToggle>
+  capabilities?: null | Record<string, Schemas['CapabilityToggleUpdate']>
   category?: null | string
   description?: null | string
   icon?: null | string
