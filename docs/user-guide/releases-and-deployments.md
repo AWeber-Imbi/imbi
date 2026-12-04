@@ -130,7 +130,9 @@ Imbi then does these steps:
 
 1. It refuses the promote if the environment does not allow it, if the
    release is blocked, if the same tag is already in flight, or if the tag
-   does not match the tag formats.
+   does not match the tag formats. A promote of a tag that Imbi has not
+   updated for 75 minutes (the build and deploy timeouts) is not in
+   flight.
 2. It checks CI. See [CI gating](#ci-gating).
 3. It cuts the tag and asks the plugin to deploy it. If the project type
    has a release workflow, the plugin runs that workflow first to build the
