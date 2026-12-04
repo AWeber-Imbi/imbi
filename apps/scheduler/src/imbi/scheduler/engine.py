@@ -292,6 +292,16 @@ class Engine:
             LOGGER.info('Cancelling in-flight run %s', run_id)
             pending.cancel()
 
+    async def _recheck_cancels(self) -> None:
+        """Enforce cancels whose ``NOTIFY`` was lost while not listening.
+
+        Called once the cancel ``LISTEN`` is live: a cancel that commits after
+        that arrives as a ``NOTIFY``, and this read catches any before it.
+        """
+        for run_id in list(self._owned):
+            if await self._tasks.cancel_requested(uuid.UUID(run_id)):
+                self._cancel_local(run_id)
+
     def _lease_ttl(self, task: models.Task) -> datetime.timedelta:
         """Return how long a slot stays reserved without being released.
 
@@ -520,6 +530,7 @@ class Engine:
                     'Cancel listener stopped; cancel requests reaching this '
                     'replica will be recorded but not enforced',
                     ready[1],
+                    self._recheck_cancels,
                 )
             ),
         ]
@@ -546,10 +557,13 @@ class Engine:
         handler: 'abc.Callable[[str], None]',
         failure_message: str,
         ready: asyncio.Event | None = None,
+        on_live: 'abc.Callable[[], abc.Awaitable[None]] | None' = None,
     ) -> None:
         """Call `handler` with each payload delivered on `channel`.
 
-        Sets `ready`, if given, once the first ``LISTEN`` is live.
+        Sets `ready`, if given, once the first ``LISTEN`` is live. Awaits
+        `on_live`, if given, each time a ``LISTEN`` goes live, to catch up on
+        what was sent while it was down.
 
         Reconnects rather than returning on failure. Swallowing the error and
         stopping meant one transient Postgres blip ended the subscription for
@@ -580,6 +594,8 @@ class Engine:
                     delay = LISTEN_RETRY_MIN_DELAY
                     if ready is not None:
                         ready.set()
+                    if on_live is not None:
+                        await on_live()
                     async for notice in conn.notifies():
                         handler(notice.payload)
             except asyncio.CancelledError:
