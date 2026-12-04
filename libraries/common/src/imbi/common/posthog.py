@@ -40,6 +40,9 @@ _DROPPED_PROPERTIES = (
 #: intent, and the tool error text so failures can be diagnosed.
 _REDACTED_PROPERTIES = ('$mcp_intent', '$mcp_error_message')
 
+#: The SDK error-message limit; it also bounds the redaction regex time.
+_MAX_REDACTED_LENGTH = 2048
+
 #: A path segment that holds an email, such as ``/users/{email}``.
 _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 
@@ -132,6 +135,7 @@ def _scrub(message: dict[str, typing.Any]) -> dict[str, typing.Any]:
     for name in _REDACTED_PROPERTIES:
         text = properties.get(name)
         if isinstance(text, str):
+            text = text[:_MAX_REDACTED_LENGTH]
             for pattern, replacement in _TEXT_REDACTIONS:
                 text = pattern.sub(replacement, text)
             properties[name] = text

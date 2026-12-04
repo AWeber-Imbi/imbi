@@ -1,5 +1,6 @@
 import hashlib
 import json
+import time
 import typing
 import unittest
 from unittest import mock
@@ -209,6 +210,22 @@ class PostHogTestCase(unittest.TestCase):
                 expected,
                 intent,
             )
+
+    def test_scrub_truncates_long_text_before_redaction(self) -> None:
+        hostile = 'password: "' + ('\\"' + '-' * 20) * 930
+        self.assertGreater(len(hostile), 20_000)
+        started = time.monotonic()
+        scrubbed = posthog._scrub({'properties': {'$mcp_intent': hostile}})
+        self.assertLess(time.monotonic() - started, 1.0)
+        intent = scrubbed['properties']['$mcp_intent']
+        self.assertTrue(intent.startswith('password: [redacted]'), intent)
+        # The redaction marker is longer than the quoted value it replaces.
+        self.assertLess(len(intent), 2048 + 20)
+        message = {'properties': {'$mcp_error_message': 'x' * 5000}}
+        self.assertEqual(
+            posthog._scrub(message)['properties']['$mcp_error_message'],
+            'x' * 2048,
+        )
 
     def test_scrub_redacts_emails_in_paths(self) -> None:
         message = {
