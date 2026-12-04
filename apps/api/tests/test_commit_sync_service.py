@@ -6,9 +6,11 @@ import typing
 import unittest
 from unittest import mock
 
+import dotenv
 import fastapi
 
 from imbi.api.commit_sync import service
+from imbi.common import graph
 from imbi.common.plugins.base import CommitSyncCapability
 
 
@@ -330,3 +332,47 @@ class StatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('alice', status.requested_by)
         self.assertIsNotNone(status.last_synced_at)
         self.assertIsNone(status.error)
+
+
+class LateQueuedWriteTests(unittest.IsolatedAsyncioTestCase):
+    """SYN-7: a late optimistic queued write keeps the finished status.
+
+    Runs against the live graph: the guard is a Cypher filter.
+    """
+
+    _PROJECT = 'test-commit_sync-late-queued'
+
+    async def asyncSetUp(self) -> None:
+        dotenv.load_dotenv()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        await self._cleanup()
+        await self.graph.execute(
+            'CREATE (p:Project {{id: {id}}}) RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.graph.close()
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+
+    async def test_queued_enqueued_before_the_run_is_ignored(self) -> None:
+        enqueued_at = service.now_iso()
+        await service.set_status(self.graph, self._PROJECT, status='success')
+        await service.set_status(
+            self.graph,
+            self._PROJECT,
+            status='queued',
+            retry=False,
+            only_if_before=enqueued_at,
+        )
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('success', status.status)

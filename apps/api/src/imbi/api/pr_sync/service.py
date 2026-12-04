@@ -139,7 +139,7 @@ async def run_sync(db: graph.Graph, org_slug: str, project_id: str) -> int:
     return await handler.sync_all_history(ctx=ctx, credentials=credentials)
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat()
 
 
@@ -156,21 +156,29 @@ async def set_status(
     prs: int = 0,
     error: str = '',
     retry: bool = True,
+    only_if_before: str | None = None,
     only_if_pending: bool = False,
 ) -> None:
     """Persist last-sync state on the ``Project`` node (best-effort).
+
+    *only_if_before* skips the write when the stored ``pr_sync_at``
+    is already at or after this ISO-8601 time.  The enqueue endpoint
+    uses it, so that its optimistic ``queued`` write cannot replace the
+    status of a run that finished before the write executed.
 
     *only_if_pending* skips the write unless the stored status is still
     ``queued`` or ``running``. The dead-letter path uses it: a stale job
     that reaches its delivery limit after a newer run finished must not
     replace that run's terminal status.
     """
-    guard: typing.LiteralString = (
-        """
+    guard: typing.LiteralString = ''
+    if only_if_before is not None:
+        guard = """
+    WHERE p.pr_sync_at IS NULL
+       OR p.pr_sync_at < {only_if_before}"""
+    elif only_if_pending:
+        guard = """
     WHERE p.pr_sync_status IN ['queued', 'running']"""
-        if only_if_pending
-        else ''
-    )
     query: typing.LiteralString = (
         """
     MATCH (p:Project {{id: {project_id}}})"""
@@ -187,7 +195,8 @@ async def set_status(
     params = {
         'project_id': project_id,
         'status': status,
-        'at': _now_iso(),
+        'at': now_iso(),
+        'only_if_before': only_if_before,
         'by': requested_by,
         'prs': prs,
         'error': error[:_MAX_ERROR_LEN],

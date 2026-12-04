@@ -57,6 +57,8 @@ async def sync_pull_requests(
     except service.PRSyncUnavailable as exc:
         raise fastapi.HTTPException(status_code=400, detail=str(exc)) from exc
     requested_by = auth.principal_name
+    # Before the XADD: each worker write for this job comes later.
+    enqueued_at = service.now_iso()
     enqueued = await enqueue_pr_sync(
         valkey_client, org_slug, project_id, requested_by
     )
@@ -67,6 +69,7 @@ async def sync_pull_requests(
             status='queued',
             requested_by=requested_by,
             retry=False,
+            only_if_before=enqueued_at,
         )
     return PRSyncEnqueueResponse(enqueued=enqueued)
 
