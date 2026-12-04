@@ -12,6 +12,7 @@ import { ProjectDetailPage } from '../ProjectDetailPage'
 
 // Each mount gets a new number. A component that stays mounted keeps it.
 let mounts = 0
+// fallow-ignore-next-line unresolved-import
 vi.mock('@/components/ProjectDetail', () => ({
   ProjectDetail: ({ project }: { project: Project }) => {
     const [mount] = useState(() => ++mounts)
@@ -22,10 +23,13 @@ vi.mock('@/components/ProjectDetail', () => ({
     )
   },
 }))
+// fallow-ignore-next-line unresolved-import
 vi.mock('@/components/Navigation', () => ({ Navigation: () => null }))
+// fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOrganization: () => ({ selectedOrganization: { slug: 'o' } }),
 }))
+// fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useAssistantChat', () => ({
   useAssistantPageContext: () => {},
 }))
