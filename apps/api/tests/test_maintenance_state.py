@@ -54,16 +54,7 @@ class ValkeyTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self) -> None:
         await self.client.delete(
-            *(
-                state._key(self.slug, part)
-                for part in (
-                    'lock',
-                    'pending',
-                    'processing',
-                    'run',
-                    'failures',
-                )
-            )
+            *(state._key(self.slug, part) for part in PARTS)
         )
         await self.client.aclose()
 
@@ -232,30 +223,12 @@ class RequeueTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await state.requeue(client, 'op', 'p1', 't1'))
 
 
-class ClaimFencingValkeyTests(unittest.IsolatedAsyncioTestCase):
+class ClaimFencingValkeyTests(ValkeyTestCase):
     """Run the claim-token Lua scripts against the real test Valkey."""
 
     async def asyncSetUp(self) -> None:
-        self.client = valkey_asyncio.Valkey.from_url(
-            str(imbi_settings.Valkey().url)
-        )
-        self.slug = f'test-{uuid.uuid4().hex}'
+        await super().asyncSetUp()
         await state.start_run(self.client, self.slug, ['p1'], 'alice')
-
-    async def asyncTearDown(self) -> None:
-        await self.client.delete(
-            *(
-                state._key(self.slug, part)
-                for part in (
-                    'lock',
-                    'pending',
-                    'processing',
-                    'run',
-                    'failures',
-                )
-            )
-        )
-        await self.client.aclose()
 
     async def _replaced_claim(self) -> tuple[str, str]:
         """Check p1 out with an expired lease, reclaim, and check out again."""

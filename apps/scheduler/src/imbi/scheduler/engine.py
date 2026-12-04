@@ -107,7 +107,7 @@ class Engine:
         misfire = self._misfire_reason(task, moment)
         if misfire is not None:
             run = await self._decline(task, moment, misfire)
-            await self._release(run_id, run_id)
+            await self._release(run_id)
             return run
         return await self._fire_under_lease(task, moment, run_id=run_id)
 
@@ -177,24 +177,24 @@ class Engine:
         # Record before the release, and do not let a failed release stop
         # the record: the run would stay `running` in the history (SCH-2).
         # A lease that is not released expires at its TTL.
-        renewing = asyncio.create_task(self._renew(lease, ttl))
+        renewing = asyncio.create_task(self._renew(run_id, ttl))
         try:
             run = await self._execute(task, moment, run_id, accountable)
             return await self._record(task, run)
         finally:
             renewing.cancel()
-            await self._release(lease, run_id)
+            await self._release(run_id)
 
-    async def _release(self, lease: uuid.UUID, run_id: uuid.UUID) -> None:
-        """Release `lease`, and only log a failure: the lease expires at
-        its TTL."""
+    async def _release(self, run_id: uuid.UUID) -> None:
+        """Release the lease of `run_id`, and only log a failure: the
+        lease expires at its TTL."""
         try:
-            await self._tasks.release_lease(lease)
+            await self._tasks.release_lease(run_id)
         except Exception:
             LOGGER.exception('Failed to release the lease of run %s', run_id)
 
-    async def _renew(self, lease: uuid.UUID, ttl: datetime.timedelta) -> None:
-        """Keep `lease` live while its run continues (SCH-4).
+    async def _renew(self, run_id: uuid.UUID, ttl: datetime.timedelta) -> None:
+        """Keep the lease of `run_id` live while the run continues (SCH-4).
 
         The TTL is not a bound on one firing: the backoff between attempts,
         a re-authentication, and the wait for a slot are all outside it.
@@ -204,9 +204,9 @@ class Engine:
         while True:
             await asyncio.sleep(ttl.total_seconds() / 3)
             try:
-                await self._tasks.renew_lease(lease, ttl)
+                await self._tasks.renew_lease(run_id, ttl)
             except Exception:
-                LOGGER.exception('Failed to renew lease %s', lease)
+                LOGGER.exception('Failed to renew the lease of run %s', run_id)
 
     async def _execute(
         self,

@@ -491,6 +491,8 @@ class Tasks:
             await cursor.execute(statement, (now, limit))
             claimed = [_as_task(row) for row in await cursor.fetchall()]
             await self._advance(cursor, claimed, now)
+            if not claimed:
+                return claimed
             await cursor.executemany(
                 sql.SQL(
                     'INSERT INTO {leases} (id, task_id, run_id, expires_at)'
@@ -498,7 +500,7 @@ class Tasks:
                 ).format(leases=self._leases),
                 [
                     (
-                        claim_run_id(task),
+                        uuid.uuid4(),
                         task.id,
                         claim_run_id(task),
                         CLAIM_LEASE_TTL,
@@ -691,28 +693,29 @@ class Tasks:
                 (lease, task_id, run_id, expires_at),
             )
             row = await cursor.fetchone()
-        return row[0] if row is not None else lease
+        # The upsert returns one row: the ID of the lease it took over.
+        return typing.cast('uuid.UUID', row[0]) if row else lease
 
     async def renew_lease(
-        self, lease: uuid.UUID, ttl: datetime.timedelta
+        self, run_id: uuid.UUID, ttl: datetime.timedelta
     ) -> None:
-        """Move the expiry of `lease` to `ttl` from now."""
+        """Move the expiry of the lease of `run_id` to `ttl` from now."""
         async with self._pool.connection() as conn:
             await conn.execute(
                 sql.SQL(
-                    'UPDATE {leases} SET expires_at = %s WHERE id = %s'
+                    'UPDATE {leases} SET expires_at = %s WHERE run_id = %s'
                 ).format(leases=self._leases),
-                (datetime.datetime.now(datetime.UTC) + ttl, lease),
+                (datetime.datetime.now(datetime.UTC) + ttl, run_id),
             )
 
-    async def release_lease(self, lease: uuid.UUID) -> None:
-        """Free the slot `lease` reserved."""
+    async def release_lease(self, run_id: uuid.UUID) -> None:
+        """Free the slot that the lease of `run_id` reserved."""
         async with self._pool.connection() as conn:
             await conn.execute(
-                sql.SQL('DELETE FROM {leases} WHERE id = %s').format(
+                sql.SQL('DELETE FROM {leases} WHERE run_id = %s').format(
                     leases=self._leases
                 ),
-                (lease,),
+                (run_id,),
             )
 
     async def request_cancel(self, run_id: str) -> bool:

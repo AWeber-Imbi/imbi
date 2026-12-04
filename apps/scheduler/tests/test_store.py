@@ -807,10 +807,10 @@ class LeaseTests(LeasedTaskTestCase):
     """`max_running_instances` has to hold across replicas, not per process."""
 
     async def test_a_free_slot_is_granted_and_released(self) -> None:
-        lease = await self._acquire()
-        assert lease is not None
+        run_id = uuid.uuid4()
+        self.assertIsNotNone(await self._acquire(run_id=run_id))
         self.assertIsNone(await self._acquire())
-        await self.tasks.release_lease(lease)
+        await self.tasks.release_lease(run_id)
         self.assertIsNotNone(await self._acquire())
 
     async def test_the_limit_is_per_task_not_global(self) -> None:
@@ -882,8 +882,8 @@ class CancelRequestTests(LeasedTaskTestCase):
         self.assertFalse(await self.tasks.request_cancel(str(uuid.uuid4())))
 
     async def test_a_released_lease_cannot_be_cancelled(self) -> None:
-        lease = await self._lease()
-        await self.tasks.release_lease(lease)
+        await self._lease()
+        await self.tasks.release_lease(self.run_id)
         self.assertFalse(await self.tasks.request_cancel(str(self.run_id)))
 
     async def test_cancel_requested_is_false_for_an_unknown_run(self) -> None:
