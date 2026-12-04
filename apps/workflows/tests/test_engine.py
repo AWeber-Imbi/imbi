@@ -6058,6 +6058,25 @@ class ApiErrorTestCase(unittest.IsolatedAsyncioTestCase):
                 await api.request('POST', '/deployments')
         return raised.exception
 
+    async def test_token_error_is_a_response(self) -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(503, text='unavailable')
+            )
+        ) as client:
+            api = executors.Api(
+                client,
+                settings.Workflows(
+                    sa_client_id='client',
+                    sa_client_secret='secret',
+                    api_url='http://api',
+                ),
+            )
+            with self.assertRaises(executors.StepError) as raised:
+                await api.bearer()
+        self.assertEqual(raised.exception.code, 'token_http_503')
+        self.assertTrue(raised.exception.responded)
+
     async def test_text_detail(self) -> None:
         error = await self._error(
             httpx.Response(409, json={'detail': 'Release 1.4.0 is blocked'})

@@ -252,6 +252,7 @@ class Api:
                 raise StepError(
                     f'token_http_{response.status_code}',
                     retry=response.status_code >= HTTP_SERVER_ERROR,
+                    responded=True,
                 )
             body = response.json()
             self._token = str(body['access_token'])
