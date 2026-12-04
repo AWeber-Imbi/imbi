@@ -207,6 +207,9 @@ class Outcome:
     #: Call the step again at this time, with ``state``.
     resume_at: datetime.datetime | None = None
     state: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
+    #: The call got a response from imbi-api, so an outage of imbi-api
+    #: ended. ``False`` for a call that yields before it calls imbi-api.
+    reached_api: bool = True
 
 
 def _now() -> datetime.datetime:
@@ -882,7 +885,7 @@ class Executors:
         # limit includes the time to get the organization slug.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + (call.time_limit or math.inf) * 0.9
-        resume = Outcome(resume_at=_now(), state=call.state)
+        resume = Outcome(resume_at=_now(), state=call.state, reached_api=False)
         try:
             async with asyncio.timeout_at(
                 deadline if math.isfinite(deadline) else None
@@ -903,6 +906,7 @@ class Executors:
                 resume_at=_now()
                 + datetime.timedelta(seconds=LLM_CALL_POLL_SECONDS),
                 state=call.state,
+                reached_api=False,
             )
         wait_seconds = min(LLM_CALL_TIMEOUT, deadline - loop.time())
         if wait_seconds <= 0:
@@ -941,6 +945,9 @@ class Executors:
         except TimeoutError:
             return ask_again
         except StepError as e:
+            if e.unreachable:
+                # The request was not sent: the engine waits for imbi-api.
+                raise
             # A 5xx with no error code, such as a failed record of the
             # answer, does not tell whether imbi-api made the call. A
             # failed token refresh while the call runs is the same.
@@ -1052,7 +1059,7 @@ class Executors:
         loop = asyncio.get_running_loop()
         started = loop.time()
         margin = (call.time_limit or 0) * 0.1
-        resume = Outcome(resume_at=_now(), state=call.state)
+        resume = Outcome(resume_at=_now(), state=call.state, reached_api=False)
         try:
             async with asyncio.timeout(
                 call.time_limit - margin if call.time_limit else None

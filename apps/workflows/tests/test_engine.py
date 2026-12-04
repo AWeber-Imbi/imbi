@@ -5498,6 +5498,57 @@ class HttpStepTestCase(EngineTestCase):
         self.assertEqual(run['steps']['fetch']['attempt'], 1)
         self.assertEqual(len(self.calls), 1)
 
+    async def test_yield_without_api_keeps_the_outage_start(self) -> None:
+        # Call 1 is refused. Call 2 yields before it calls imbi-api, so
+        # the outage did not end. Call 3 is refused: the outage counts
+        # from call 1, which is longer than the limit, so the step fails.
+        # If call 2 ended the outage, call 3 would wait and call 4 would
+        # succeed.
+        self.answers = [self._response()]
+        api = self.engine.steps.api
+        step_path = executors.Executors._step_path
+        paths: list[bool] = []
+
+        async def lapse(self_: executors.Executors, *args: typing.Any) -> str:
+            paths.append(True)
+            if len(paths) == 2:
+                raise TimeoutError
+            path = await step_path(self_, *args)
+            if len(paths) <= 3:
+                api._token = None
+                self.api.refused = 1
+            return path
+
+        run_id = await self._fetch()
+        with mock.patch.object(executors.Executors, '_step_path', lapse):
+            await self._drive(
+                run_id,
+                until=lambda r: (
+                    r['steps'].get('fetch', {}).get('error') == 'ConnectError'
+                ),
+            )
+            # The outage started an hour ago; call 2 is due now.
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.step_runs SET state = state'
+                    " || jsonb_build_object('unreachable_since',"
+                    " NOW() - INTERVAL '1 hour'),"
+                    " started_at = NOW() - INTERVAL '1 second'"
+                    " WHERE run_id = %s AND node_id = 'fetch'",
+                    (run_id,),
+                )
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+            with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
+                run = await self._drive(run_id)
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(run['steps']['fetch']['error'], 'ConnectError')
+        self.assertEqual(run['steps']['fetch']['status'], 'failed')
+        self.assertEqual(self.calls, [])
+
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
     ) -> None:

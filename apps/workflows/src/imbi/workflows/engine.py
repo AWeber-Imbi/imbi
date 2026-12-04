@@ -714,13 +714,7 @@ class Engine:
                         run_id=run['id'],
                         node=node,
                         params=step['input'] or {},
-                        # The executors do not see the outage marker, so
-                        # the state that a call returns ends the outage.
-                        state={
-                            k: v
-                            for k, v in step['state'].items()
-                            if k != 'unreachable_since'
-                        },
+                        state=step['state'],
                         idempotency_key=f'{run["id"]}:{step["node_key"]}',
                         attempt=step['attempt'],
                         time_limit=limit,
@@ -764,13 +758,21 @@ class Engine:
                 run, node, step, slug, type(e).__name__, True, unknown=True
             )
         key = {'run_id': run['id'], 'node_id': node_id}
+        # A response from imbi-api ends an outage. A call that yields
+        # before it gets one keeps the start of the outage, so its
+        # limit does not start again.
+        state = {
+            k: v
+            for k, v in outcome.state.items()
+            if k != 'unreachable_since' or not outcome.reached_api
+        }
         async with self.store.write(run['id']) as conn:
             if outcome.resume_at is not None:
                 await store.update(
                     conn,
                     'step_runs',
                     key,
-                    state=outcome.state,
+                    state=state,
                     call_started_at=None,
                 )
                 if deadline is None:
@@ -781,7 +783,7 @@ class Engine:
                 conn,
                 'step_runs',
                 key,
-                state=outcome.state,
+                state=state,
                 output=outcome.output,
             )
             await self._finish(

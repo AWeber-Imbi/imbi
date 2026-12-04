@@ -2198,9 +2198,12 @@ such a run has no failed step.
 
 ### Failures, timeouts, and retries
 
-- **Retries.** An error (a timeout, a `5xx`, a connection error, a model
+- **Retries.** An error (a timeout, a `5xx`, a lost connection, a model
   error) uses the retries of the step. The first retry waits 5 seconds. Each
   retry after that waits two times longer.
+- **imbi-api outage.** When a step cannot connect to imbi-api, the step
+  does not use a retry. It tries again about every 30 seconds, for its
+  timeout or 30 minutes, whichever is longer. Then it fails.
 - **No retry.** A `4xx` from imbi-api, a `403`, and a failure that the step
   reports (a failed deployment, a failed agent outcome) are not retried.
 - **Failed port.** After the retries, a failed step takes its `Failed` port
