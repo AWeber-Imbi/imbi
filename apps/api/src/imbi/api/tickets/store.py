@@ -196,6 +196,15 @@ Status = typing.Literal[
     'closed',
 ]
 Control = typing.Literal['run', 'pause', 'cancel']
+#: The ``outcome_reason`` that a caller gives a cancel that no person
+#: started: an agent step ended, a swarm planner was not linked, a swarm
+#: run was cancelled, or a swarm run stopped on an error.
+CancelReason = typing.Literal[
+    'step_ended',
+    'planner_not_linked',
+    'swarm_cancelled',
+    'swarm_exit_on_error',
+]
 Priority = typing.Literal['low', 'normal', 'high', 'urgent']
 ActorKind = typing.Literal['human', 'agent', 'subagent', 'system']
 Channel = typing.Literal['web', 'slack', 'mcp', 'api', 'harness']
@@ -610,7 +619,7 @@ CANCELLED_WITH_SESSION = 'cancelled'
 
 #: ``outcome_reason`` of a task that the workflow reconciler cancels
 #: because its agent step ended.
-STEP_ENDED = 'step_ended'
+STEP_ENDED: CancelReason = 'step_ended'
 
 
 class TaskNotFound(LookupError):
@@ -2207,7 +2216,7 @@ class TicketStore:
         short_id: str,
         control: Control,
         actor: Actor,
-        reason: str | None = None,
+        reason: CancelReason | None = None,
     ) -> Row:
         """Set the control value of a task and write its events.
 
@@ -4426,7 +4435,7 @@ async def _apply_control(
     control: Control,
     actor: Actor,
     short_id: str,
-    reason: str | None = None,
+    reason: CancelReason | None = None,
 ) -> None:
     """Set the control value; see :meth:`TicketStore.set_control`."""
     task = write.task

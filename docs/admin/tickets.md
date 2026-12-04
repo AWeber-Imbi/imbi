@@ -84,7 +84,7 @@ reason. The reason is a short slug, for example `project_not_found`.
 | `failed_at_gate` | Failed | The agent reports that it could not do the work |
 | `partial_capped` | Partly done | The agent used all of its turns (`max_turns`) |
 | `exceeded_ceiling` | Over budget | The cost went over the budget (`budget`), or the ticket ran longer than the task timeout (`task_timeout`) |
-| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it because its workflow agent step ended (`step_ended`) |
+| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it: its workflow agent step ended (`step_ended`), its swarm run was cancelled (`swarm_cancelled`) or stopped on an error (`swarm_exit_on_error`), or its swarm planner was not linked (`planner_not_linked`) |
 | `unhandled_no_actor` | Unhandled | The agent has no service account (`service_account_missing`) |
 | `no_reason_to_run`, `request_expired`, `interrupted_by_operator`, `superseded`, `suppressed_duplicate`, `unmapped_subject`, `refused_rate_ceiling` | Not needed, Request expired, Interrupted, Superseded, Duplicate, Unmapped, Refused | Part of the contract. A harness can report them. Imbi and its runner do not set them in this release |
 
