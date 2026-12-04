@@ -2108,7 +2108,8 @@ async def _type_and_attribute_filter(
     whitelist = blueprint_attributes.resolve(
         await blueprint_attributes.project_blueprints(db), project_type
     )
-    whitelist.update(_CORE_FILTERS)
+    for field, attribute in _CORE_FILTERS.items():
+        whitelist.setdefault(field, attribute)
     fragment, params = _build_attribute_filter(filters, whitelist)
     return query + ('\n    ' + fragment + '\n' if fragment else ''), params
 

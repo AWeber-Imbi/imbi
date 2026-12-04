@@ -48,7 +48,10 @@ _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 #: quoted, as in JSON, and a quoted value is redacted completely.
 _TEXT_REDACTIONS = (
     (
-        re.compile(r'\b((?i:bearer|authorization\s*:\s*basic)|Basic)\s+\S+'),
+        re.compile(
+            r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?basic)|Basic)'
+            r'\s+\S+'
+        ),
         r'\1 [redacted]',
     ),
     (

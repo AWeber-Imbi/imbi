@@ -2467,6 +2467,23 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(params['f0_0'], 'my-api')
         self.assertEqual(params['f1_1'], 'Other')
 
+    def test_filter_blueprint_type_kept_for_core_field(self) -> None:
+        """A blueprint type for ``name`` is not replaced by the core one."""
+        blueprint = self._framework_blueprint()
+        blueprint.json_schema.properties['name'] = (
+            models.Schema.model_validate({'type': 'boolean'})
+        )
+        self.mock_db.match.return_value = [blueprint]
+        self.mock_db.execute.return_value = []
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.get(
+                '/organizations/engineering/projects/?filter=name:eq:maybe',
+            )
+        self.assertEqual(response.status_code, 400)
+
     def test_filter_unknown_field_rejected(self) -> None:
         response = self._list_with_filter('filter=bogus:eq:x')
         self.assertEqual(response.status_code, 400)
