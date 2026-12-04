@@ -134,6 +134,48 @@ class ConcurrencyKeyTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'concurrency_key_missing'):
             validation.concurrency_key(settings, 'w', {'repo': 'imbi'})
 
+    def test_alternatives(self) -> None:
+        settings = graph.Settings(
+            concurrency_mode='one_per_key',
+            concurrency_key=(
+                '{{ trigger.payload.repository.full_name }}#'
+                '{{ trigger.payload.pull_request.number'
+                ' or trigger.payload.issue.number'
+                ' or trigger.payload.workflow_run.pull_requests.0.number }}'
+            ),
+        )
+        repo = {'full_name': 'apis/aweber-mcp'}
+        for payload in (
+            {'repository': repo, 'pull_request': {'number': 257}},
+            {'repository': repo, 'issue': {'number': 257}},
+            {
+                'repository': repo,
+                'pull_request': {'number': ''},
+                'issue': {'number': 257},
+            },
+            {
+                'repository': repo,
+                'workflow_run': {'pull_requests': [{'number': 257}]},
+            },
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(
+                    validation.concurrency_key(
+                        settings, 'w', {'payload': payload}
+                    ),
+                    'apis/aweber-mcp#257',
+                )
+        for payload in (
+            {'repository': repo},
+            {'repository': repo, 'workflow_run': {'pull_requests': []}},
+            {'issue': {'number': 257}},
+        ):
+            with (
+                self.subTest(payload=payload),
+                self.assertRaisesRegex(ValueError, 'concurrency_key_missing'),
+            ):
+                validation.concurrency_key(settings, 'w', {'payload': payload})
+
 
 #: A GitHub ``workflow_run`` delivery, as the gateway sends it.
 WORKFLOW_RUN = {
@@ -148,7 +190,7 @@ WORKFLOW_RUN = {
 class KeyTemplateTestCase(unittest.TestCase):
     def test_key_paths(self) -> None:
         self.assertEqual(
-            validation.key_paths('{{ trigger.service }}'), [['service']]
+            validation.key_paths('{{ trigger.service }}'), [[['service']]]
         )
         self.assertEqual(
             validation.key_paths(
@@ -156,8 +198,20 @@ class KeyTemplateTestCase(unittest.TestCase):
                 '{{ trigger.payload.workflow_run.head_sha }}'
             ),
             [
-                ['payload', 'repository', 'full_name'],
-                ['payload', 'workflow_run', 'head_sha'],
+                [['payload', 'repository', 'full_name']],
+                [['payload', 'workflow_run', 'head_sha']],
+            ],
+        )
+        self.assertEqual(
+            validation.key_paths(
+                '{{ trigger.payload.pull_request.number'
+                ' or trigger.payload.issue.number }}'
+            ),
+            [
+                [
+                    ['payload', 'pull_request', 'number'],
+                    ['payload', 'issue', 'number'],
+                ]
             ],
         )
         for key in (
@@ -169,6 +223,9 @@ class KeyTemplateTestCase(unittest.TestCase):
             '{{ trigger.a }}{% if x %}{% endif %}',
             '{{ trigger.a }} }}',
             '{{ trigger.a }}{# note #}',
+            '{{ trigger.a or }}',
+            '{{ trigger.a or b }}',
+            '{{ trigger.a || trigger.b }}',
         ):
             with self.subTest(key=key):
                 self.assertIsNone(validation.key_paths(key))

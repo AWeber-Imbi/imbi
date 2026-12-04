@@ -34,11 +34,19 @@ LIMIT_CODES = frozenset(
 #: Warnings that do not stop activation.
 ADVISORY_CODES = frozenset({'condition_type_mismatch'})
 
-#: ``{{ trigger.<name> }}``, or a nested field of the trigger payload
-#: such as ``{{ trigger.payload.repository.name }}``. A key template
-#: (:func:`key_paths`) is one or more of them.
+#: ``trigger.<name>``, or a nested field of the trigger payload such
+#: as ``trigger.payload.repository.name``. A number names an item of a
+#: list: ``trigger.payload.pull_requests.0.number``.
+_TRIGGER_PATH = r'trigger\.([a-z_][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)*)'
+#: ``{{ <path> }}``, or ``{{ <path> or <path> }}`` for the first of
+#: the paths that has a value. A key template (:func:`key_paths`) is
+#: one or more of them.
 _TRIGGER_REFERENCE = re.compile(
-    r'\{\{\s*trigger\.([a-z_][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)*)\s*\}\}'
+    r'\{\{\s*('
+    + _TRIGGER_PATH
+    + r'(?:\s+or\s+'
+    + _TRIGGER_PATH
+    + r')*)\s*\}\}'
 )
 #: Template syntax that a key template cannot have outside a reference.
 _TEMPLATE_SYNTAX = ('{{', '}}', '{%', '%}', '{#', '#}')
@@ -310,8 +318,8 @@ def _check_key(
             'error',
             f'invalid_{setting}_key',
             f'The {setting} key must be references to trigger values, '
-            'such as {{ trigger.service }}, with optional text between '
-            'them',
+            'such as {{ trigger.service }} or {{ trigger.a or trigger.b '
+            '}}, with optional text between them',
         )
         return
     for node in wf_graph.nodes:
@@ -330,12 +338,17 @@ def _check_key(
                 for i in inputs
                 if isinstance(i, dict)
             }
-            for name in dict.fromkeys('.'.join(p) for p in paths):
-                if name not in names:
+            references = dict.fromkeys(
+                tuple('.'.join(p) for p in alternatives)
+                for alternatives in paths
+            )
+            for options in references:
+                if not names.intersection(options):
                     issues.add(
                         'error',
                         f'{setting}_key_input_missing',
-                        f'{node.title} must declare the input {name!r} '
+                        f'{node.title} must declare the input '
+                        f'{" or ".join(repr(o) for o in options)} '
                         f'that the {setting} key uses',
                         node_id=node.id,
                     )
@@ -369,31 +382,66 @@ def _check_dedupe(
         )
 
 
-def key_paths(key: str | None) -> list[list[str]] | None:
+def key_paths(key: str | None) -> list[list[list[str]]] | None:
     """Return the trigger fields that a key template names, in order.
 
     A key template is one or more references to trigger values, with
     literal text between them and no other template syntax:
     ``{{ trigger.service }}``, or
-    ``{{ trigger.payload.repo }}:{{ trigger.payload.sha }}``.
+    ``{{ trigger.payload.repo }}:{{ trigger.payload.sha }}``. A
+    reference can name alternatives, ``{{ trigger.a or trigger.b }}``,
+    and takes the value of the first one that has one. Each item is
+    the alternatives of one reference, each a list of field names.
     ``None`` when ``key`` is not one. Validation and :func:`render_key`
     both read keys with it.
     """
-    paths = [
-        m.group(1).split('.') for m in _TRIGGER_REFERENCE.finditer(key or '')
+    references = [
+        _alternatives(m) for m in _TRIGGER_REFERENCE.finditer(key or '')
     ]
     rest = _TRIGGER_REFERENCE.sub('', key or '')
-    if not paths or any(s in rest for s in _TEMPLATE_SYNTAX):
+    if not references or any(s in rest for s in _TEMPLATE_SYNTAX):
         return None
-    return paths
+    return references
+
+
+def _alternatives(match: re.Match[str]) -> list[list[str]]:
+    """Return the paths that one key template reference names."""
+    return [
+        path.split('.') for path in re.findall(_TRIGGER_PATH, match.group(1))
+    ]
+
+
+def _key_value(payload: typing.Any, path: list[str]) -> str | None:
+    """Return the value at ``path`` in ``payload`` as key text.
+
+    A number in ``path`` names an item of a list. ``None`` when the
+    value is missing, empty or blank, a mapping, or a list.
+    """
+    value: typing.Any = payload
+    for name in path:
+        if isinstance(value, dict):
+            value = typing.cast(dict[str, typing.Any], value).get(name)
+        elif isinstance(value, list) and name.isdigit():
+            index = int(name)
+            value = value[index] if index < len(value) else None
+        else:
+            return None
+    if (
+        value is None
+        or (isinstance(value, str) and not value.strip())
+        or isinstance(value, dict | list)
+    ):
+        return None
+    return str(value)
 
 
 def render_key(key: str | None, payload: dict[str, typing.Any]) -> str | None:
     """Return a key template filled with the values of ``payload``.
 
-    ``None`` when the template is not valid, or a value that it names
-    is missing, empty or blank, a mapping, or a list: only a value that
-    a mapping or a list holds is part of a key.
+    Each reference takes the value of its first alternative that has
+    one. ``None`` when the template is not valid, or a reference has
+    no alternative with a value: a value that is missing, empty or
+    blank, a mapping, or a list is no value.
     """
     if key is None or key_paths(key) is None:
         return None
@@ -401,21 +449,12 @@ def render_key(key: str | None, payload: dict[str, typing.Any]) -> str | None:
 
     def value_of(match: re.Match[str]) -> str:
         nonlocal missing
-        value: typing.Any = payload
-        for name in match.group(1).split('.'):
-            value = (
-                typing.cast(dict[str, typing.Any], value).get(name)
-                if isinstance(value, dict)
-                else None
-            )
-        if (
-            value is None
-            or (isinstance(value, str) and not value.strip())
-            or isinstance(value, dict | list)
-        ):
-            missing = True
-            return ''
-        return str(value)
+        for path in _alternatives(match):
+            value = _key_value(payload, path)
+            if value is not None:
+                return value
+        missing = True
+        return ''
 
     rendered = _TRIGGER_REFERENCE.sub(value_of, key)
     return None if missing else rendered
