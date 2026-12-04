@@ -221,8 +221,12 @@ async def set_status(
     watcher of the old one must then not overwrite it (#1393).  A node
     that has no owner yet (claimed before the owner existed) matches.
 
-    Returns ``False`` only when *owner* did not match.  A failed write
-    is logged and returns ``True``: it is not a lost ownership.
+    Returns ``False`` only when *owner* did not match and the status
+    holds the same *tag*: a newer promote of this tag took over.  When
+    the status holds another tag, the write is skipped and the result
+    is ``True``, so the caller still does the work for its own tag.  A
+    failed write is logged and returns ``True``: it is not a lost
+    ownership.
     """
     query: typing.LiteralString = (
         'MATCH (p:Project {{id: {project_id}}})'
@@ -248,7 +252,15 @@ async def set_status(
     attempts = _STATUS_WRITE_RETRIES if retry else 1
     for attempt in range(attempts):
         try:
-            return bool(await db.execute(query, params, ['id'])) or not owner
+            if await db.execute(query, params, ['id']) or not owner:
+                return True
+            return not await db.execute(
+                'MATCH (p:Project {{id: {project_id}}})'
+                " WHERE COALESCE(p.promote_tag, '') = {tag}"
+                ' RETURN p.id AS id',
+                {'project_id': project_id, 'tag': tag},
+                ['id'],
+            )
         except Exception as exc:  # noqa: BLE001
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
@@ -411,7 +423,7 @@ class WatchJob(pydantic.BaseModel):
 
 
 class Superseded(Exception):
-    """A newer promote took over the status this watcher wrote (#1393)."""
+    """A newer promote of the same tag took over the status (#1393)."""
 
 
 async def run_watch(
@@ -438,9 +450,12 @@ async def run_watch(
     blocked: the state goes ``failed`` with an explanation and the tag is
     left shippable, because the build may well have succeeded.
 
-    Raises :class:`Superseded` when a newer promote owns the status.
-    Each status write checks this before the watcher blocks or finishes
-    the release, so the watcher stops without effect on the newer one.
+    Raises :class:`Superseded` when a newer promote of the same tag owns
+    the status.  The status write before ``complete_promote_build``
+    checks this, so a superseded watcher does not finish the release.
+    A failed build blocks its tag before any check.  When the status
+    holds another tag, the watcher skips its status writes but still
+    blocks or finishes its own tag.
     """
     from imbi.api.endpoints import project_deployments
 
@@ -511,15 +526,8 @@ async def run_watch(
                 status,
             )
             minutes = int(timeout_seconds // 60)
-            # Mark first: it stops a superseded watcher before the block.
-            await mark(
-                'build_failed',
-                error=(
-                    f'Release build did not finish within {minutes} minutes. '
-                    f'The release is blocked; unblock it to retry.'
-                ),
-                run_url=run_url or '',
-            )
+            # Block first: a failed build blocks its tag, whichever
+            # promote holds the status.
             await project_deployments.fail_promote_build(
                 db,
                 org_slug=job.org_slug,
@@ -530,6 +538,14 @@ async def run_watch(
                     f'(last seen {status})'
                 ),
                 requested_by=job.requested_by,
+            )
+            await mark(
+                'build_failed',
+                error=(
+                    f'Release build did not finish within {minutes} minutes. '
+                    f'The release is blocked; unblock it to retry.'
+                ),
+                run_url=run_url or '',
             )
             return 'build_failed'
         await mark('building', run_url=run_url or '')
@@ -543,6 +559,14 @@ async def run_watch(
             job.tag,
             status,
         )
+        await project_deployments.fail_promote_build(
+            db,
+            org_slug=job.org_slug,
+            project_id=job.project_id,
+            tag=job.tag,
+            reason=f'Release build reported {status}',
+            requested_by=job.requested_by,
+        )
         await mark(
             'build_failed',
             error=(
@@ -551,14 +575,6 @@ async def run_watch(
                 f'to retry it.'
             ),
             run_url=run_url or '',
-        )
-        await project_deployments.fail_promote_build(
-            db,
-            org_slug=job.org_slug,
-            project_id=job.project_id,
-            tag=job.tag,
-            reason=f'Release build reported {status}',
-            requested_by=job.requested_by,
         )
         return 'build_failed'
 

@@ -672,6 +672,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, old, sleep=harness.sleep)
         harness.complete.assert_not_awaited()
+        harness.fail.assert_not_awaited()
         status = await service.read_status(self.graph, self._PROJECT)
         self.assertEqual('building', status.status)
         self.assertIsNone(status.artifact_run_id)
@@ -683,3 +684,28 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
+
+    async def test_a_claim_for_another_tag_does_not_unblock_a_failed_build(
+        self,
+    ) -> None:
+        """A claim for another tag takes the project slot mid-watch.
+
+        The watcher must still block its own tag when the build fails.
+        """
+        self.assertTrue(await self._claim('1.2.3', owner='a'))
+        job = _job(project_id=self._PROJECT, requested_at='a')
+        with _Harness('in_progress', 'failure', patch_status=False) as harness:
+
+            async def claim_other_tag(_seconds: float) -> None:
+                self.assertTrue(await self._claim('2.0.0', owner='b'))
+
+            state = await service.run_watch(
+                self.graph, job, sleep=claim_other_tag
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+        self.assertEqual('1.2.3', harness.fail.await_args.kwargs['tag'])
+        # The slot of the other tag is not touched.
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+        self.assertEqual('2.0.0', status.tag)
