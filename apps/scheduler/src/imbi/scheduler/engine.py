@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import datetime
 import logging
+import time
 import uuid
 from collections import abc
 
@@ -165,6 +166,9 @@ class Engine:
         """
         run_id = run_id or uuid.uuid4()
         ttl = LEASE_TTL
+        # Taken before the acquire: the lease expires no earlier than this
+        # plus the TTL, so the renewal never assumes more time than it has.
+        leased_at = time.monotonic()
         lease = await self._tasks.acquire_lease(
             task.id,
             run_id=run_id,
@@ -185,7 +189,7 @@ class Engine:
         # Record before the release, and do not let a failed release stop
         # the record: the run would stay `running` in the history (SCH-2).
         # A lease that is not released expires at its TTL.
-        renewing = asyncio.create_task(self._renew(run_id, ttl))
+        renewing = asyncio.create_task(self._renew(run_id, ttl, leased_at))
         try:
             run = await self._execute(task, moment, run_id, accountable)
             return await self._record(task, run)
@@ -201,7 +205,9 @@ class Engine:
         except Exception:
             LOGGER.exception('Failed to release the lease of run %s', run_id)
 
-    async def _renew(self, run_id: uuid.UUID, ttl: datetime.timedelta) -> None:
+    async def _renew(
+        self, run_id: uuid.UUID, ttl: datetime.timedelta, leased_at: float
+    ) -> None:
         """Keep the lease of `run_id` live while the run continues (SCH-4).
 
         No fixed TTL is a bound on one firing: the backoff between
@@ -212,20 +218,28 @@ class Engine:
         When the lease is gone, or no renewal can land before it expires,
         the run stops: a second firing can take the slot after the expiry,
         and the two must not overlap beyond ``max_running_instances``.
+        A renewal that stalls (pool checkout, a locked row) is cut off when
+        the lease expires, and counts as a failure.
+
+        ``leased_at`` is the monotonic time taken before the lease was set.
         """
-        loop = asyncio.get_running_loop()
-        interval = ttl.total_seconds() / 3
-        renewed_at = loop.time()
+        ttl_seconds = ttl.total_seconds()
+        interval = ttl_seconds / 3
         while True:
             await asyncio.sleep(interval)
+            attempt_at = time.monotonic()
             try:
-                if await self._tasks.renew_lease(run_id, ttl):
-                    renewed_at = loop.time()
+                async with asyncio.timeout(
+                    ttl_seconds - attempt_at + leased_at
+                ):
+                    renewed = await self._tasks.renew_lease(run_id, ttl)
+                if renewed:
+                    leased_at = attempt_at
                     continue
                 LOGGER.error('The lease of run %s is gone', run_id)
             except Exception:
                 LOGGER.exception('Failed to renew the lease of run %s', run_id)
-                if loop.time() + interval - renewed_at < ttl.total_seconds():
+                if time.monotonic() + interval - leased_at < ttl_seconds:
                     continue
             self._lose(str(run_id))
             return
@@ -263,9 +277,11 @@ class Engine:
             if await self._tasks.cancel_requested(run_id):
                 return self._cancelled_run(task, moment, run_id, started=False)
             async with self._semaphore:
+                # `_lost` is read after the await: the lease can be lost
+                # while the read is pending, before any executor exists.
                 if (
-                    key in self._lost
-                    or await self._tasks.cancel_requested(run_id)
+                    await self._tasks.cancel_requested(run_id)
+                    or key in self._lost
                     or key in self._cancelling
                 ):
                     return self._cancelled_run(

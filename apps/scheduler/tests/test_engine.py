@@ -363,10 +363,22 @@ class InstanceLimitTests(EngineTestCase):
                 ),
             )
         )
-        renew = unittest.mock.AsyncMock(side_effect=RuntimeError('down'))
+        # A controlled clock: each failed attempt moves it 0.25s, so the
+        # retry count does not depend on how late the loop wakes. With a
+        # TTL of 0.6s, the first failure leaves time for one more attempt,
+        # and the second does not.
+        clock = unittest.mock.Mock()
+        clock.monotonic.return_value = 0.0
+
+        async def fail(*_args: object) -> bool:
+            clock.monotonic.return_value += 0.25
+            raise RuntimeError('down')
+
+        renew = unittest.mock.AsyncMock(side_effect=fail)
         ttl = datetime.timedelta(seconds=0.6)
         with (
             unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(engine, 'time', clock),
             unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
         ):
             fired = await asyncio.wait_for(
@@ -375,6 +387,61 @@ class InstanceLimitTests(EngineTestCase):
         self.assertEqual(['failed'], [run.state for run in fired])
         self.assertEqual('lease_lost', fired[0].error_type)
         self.assertEqual(2, renew.await_count)
+
+    async def test_a_lease_lost_during_the_cancel_read_stops_the_run(
+        self,
+    ) -> None:
+        # The lease is lost while the second cancel read is pending, before
+        # any executor exists, so nothing else can stop the run.
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+        reads = 0
+
+        async def lose_on_second_read(run_id: uuid.UUID) -> bool:
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                self.engine._lose(str(run_id))
+            return False
+
+        with unittest.mock.patch.object(
+            self.tasks, 'cancel_requested', lose_on_second_read
+        ):
+            fired = await self.engine.tick(utc(2026, 7, 28, 6))
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertIn('before the request was sent', fired[0].error_message)
+        self.assertEqual([], self.executor.fired)
+
+    async def test_a_stalled_renewal_stops_the_run_at_expiry(self) -> None:
+        # A renewal that never returns is cut off when the lease expires,
+        # so the run cannot outlive its lease while the call hangs.
+        self.executor.release = asyncio.Event()
+        await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(misfire_grace_time=None),
+            )
+        )
+
+        async def stall(*_args: object) -> bool:
+            await asyncio.Event().wait()
+            return True
+
+        renew = unittest.mock.AsyncMock(side_effect=stall)
+        ttl = datetime.timedelta(seconds=0.6)
+        with (
+            unittest.mock.patch.object(engine, 'LEASE_TTL', ttl),
+            unittest.mock.patch.object(self.tasks, 'renew_lease', renew),
+        ):
+            fired = await asyncio.wait_for(
+                self.engine.tick(utc(2026, 7, 28, 6)), timeout=10
+            )
+        self.assertEqual('lease_lost', fired[0].error_type)
+        self.assertEqual(1, renew.await_count)
 
     async def test_a_run_whose_lease_is_gone_is_stopped(self) -> None:
         self.executor.release = asyncio.Event()
