@@ -2221,12 +2221,16 @@ class RaceTests(SwarmTestCase):
         run = await self.started(concurrency=1)
         await self.swarms.record_selections(run, self.selections(True), True)
         await service.dispatch(self.graph, self.swarms, self.store, run)
+        return run, await self.linked_project_run(run['id'])
+
+    async def linked_project_run(self, run_id: uuid.UUID) -> Row:
+        """The one project run of the run that has a ticket."""
         (project_run,) = [
             p
-            for p in await self.swarms.project_runs(self.org, run['id'])
+            for p in await self.swarms.project_runs(self.org, run_id)
             if p['ticket_id']
         ]
-        return run, project_run
+        return project_run
 
     async def close_with_no_hook(self, ticket_id: uuid.UUID) -> None:
         async with self.pool.connection() as conn:
@@ -2352,11 +2356,7 @@ class RaceTests(SwarmTestCase):
 
         with mock.patch.object(self.swarms, 'set_ticket', paused_then_resumed):
             await service.dispatch(self.graph, self.swarms, self.store, run)
-        (project_run,) = [
-            p
-            for p in await self.swarms.project_runs(self.org, run['id'])
-            if p['ticket_id']
-        ]
+        project_run = await self.linked_project_run(run['id'])
         ticket = await self.ticket(project_run['short_id'])
         self.assertNotEqual(ticket['status'], 'paused')
         self.assertEqual(ticket['control'], 'run')

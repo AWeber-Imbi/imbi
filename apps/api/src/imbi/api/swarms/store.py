@@ -461,11 +461,11 @@ class SwarmStore:
         project run whose ticket closed (its change hook was lost). A
         paused run waits for a person."""
         return await self._all(
-            'SELECT * FROM swarms.runs AS r WHERE r.state = ANY(%s)'
-            ' OR EXISTS (SELECT 1 FROM swarms.project_runs AS p'
-            ' JOIN tickets.tickets AS t ON t.id = p.ticket_id'
-            " WHERE p.run_id = r.id AND p.state = 'active'"
-            " AND t.status = 'closed')",
+            'SELECT * FROM swarms.runs WHERE id IN (SELECT id'
+            ' FROM swarms.runs WHERE state = ANY(%s) UNION SELECT'
+            ' p.run_id FROM swarms.project_runs AS p JOIN'
+            ' tickets.tickets AS t ON t.id = p.ticket_id'
+            " WHERE p.state = 'active' AND t.status = 'closed')",
             (list(DISPATCHING),),
         )
 
