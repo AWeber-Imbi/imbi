@@ -5,18 +5,23 @@ Agents store tool names (``imbi.<tool>``), so a renamed route function,
 router prefix or operation id breaks every agent that uses the old name;
 this projection shows it as a modified route. It builds the app from the
 examined revision's sources and lists the tools with fastmcp, so it needs
-the workspace's dependencies installed (``uv sync``).
+the workspace's dependencies installed (``uv sync``) in the checkout
+that the runner names, which can differ from the examined revision.
 """
 
 import asyncio
 import pathlib
+import site
 import sys
 
 from projections import request, result
 
 ROOT = pathlib.Path(request.root)
+CHECKOUT = pathlib.Path(request.checkout or request.root)
 SOURCES = ('apps/api/src', 'libraries/common/src')
 
+version = f'python{sys.version_info.major}.{sys.version_info.minor}'
+site.addsitedir(str(CHECKOUT / '.venv' / 'lib' / version / 'site-packages'))
 # The examined revision, not the installed checkout, must supply the code.
 sys.path[:0] = [str(ROOT / source) for source in SOURCES]
 

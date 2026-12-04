@@ -8,8 +8,9 @@
     "command": [
       "uv",
       "run",
-      "--frozen",
-      "--no-sync",
+      "--no-project",
+      "--python",
+      ">=3.14",
       "python",
       ".github/projections/mcp-tools/extract.py"
     ]
