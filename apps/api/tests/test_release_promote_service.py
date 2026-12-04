@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import typing
 import unittest
 from unittest import mock
 
+import dotenv
 import fastapi
 
 from imbi.api.release_promote import service
+from imbi.common import graph
 from imbi.common.plugins import base as plugin_base
 
 
@@ -57,7 +60,13 @@ class _Harness:
     by default, because that is what a deployable promote does.
     """
 
-    def __init__(self, *statuses: str, rollout: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        *statuses: str,
+        rollout: tuple[str, ...] = (),
+        patch_status: bool = True,
+    ) -> None:
+        self.patch_status = patch_status
         self.poll = mock.AsyncMock(
             side_effect=[_run(status) for status in statuses]
         )
@@ -101,8 +110,11 @@ class _Harness:
                 'imbi.api.endpoints.operations_log.complete_opslog_entry',
                 self.complete_opslog,
             ),
-            mock.patch.object(service, 'set_status', self.set_status),
         ]
+        if self.patch_status:
+            self._patches.append(
+                mock.patch.object(service, 'set_status', self.set_status)
+            )
         for patch in self._patches:
             patch.start()
         return self
@@ -275,6 +287,28 @@ class RunWatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('failed', harness.states()[-1])
         error = harness.set_status.await_args_list[-1].kwargs['error']
         self.assertIn('ghe exploded', error)
+
+    async def test_failed_rollout_status_write_leaves_the_job_pending(
+        self,
+    ) -> None:
+        """A status write that fails in the rollout is raised, not ``failed``.
+
+        The queue acks a normal return.  The error must reach the queue,
+        so that the job stays pending and a reclaim retries it.
+        """
+        db = mock.AsyncMock()
+        with _Harness('success', rollout=('in_progress',)) as harness:
+            harness.set_status.side_effect = [
+                True,
+                True,
+                RuntimeError('graph down'),
+                True,
+            ]
+            with self.assertRaises(service.StatusWriteFailed):
+                await service.run_watch(
+                    db, _job(requested_at='t1'), sleep=harness.sleep
+                )
+        self.assertNotIn('failed', harness.states())
 
     async def test_failed_build_blocks_the_release(self) -> None:
         db = mock.AsyncMock()
@@ -552,6 +586,24 @@ class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('idle', status.status)
 
 
+class SetStatusFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_write_without_owner_is_best_effort(self) -> None:
+        db = mock.AsyncMock()
+        db.execute.side_effect = RuntimeError('boom')
+        self.assertTrue(
+            await service.set_status(db, 'p1', status='building', retry=False)
+        )
+
+    async def test_failed_write_with_owner_raises(self) -> None:
+        """A watcher must not continue when its ownership is not known."""
+        db = mock.AsyncMock()
+        db.execute.side_effect = RuntimeError('boom')
+        with self.assertRaises(RuntimeError):
+            await service.set_status(
+                db, 'p1', status='success', retry=False, owner='a'
+            )
+
+
 class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_job_queued_before_approved_sha_still_runs(self) -> None:
         """A job already in the stream at deploy time has no approved_sha.
@@ -568,3 +620,182 @@ class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
         kwargs = harness.complete.await_args.kwargs
         self.assertEqual('', kwargs['approved_sha'])
         self.assertEqual('abc1234', kwargs['committish'])
+
+    async def test_passes_requested_at_to_the_completion(self) -> None:
+        # SYN-2: the completion matches its own deployment on it.
+        job = _job().model_copy(update={'requested_at': '2026-12-04T12:00'})
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(mock.AsyncMock(), job, sleep=harness.sleep)
+        kwargs = harness.complete.await_args.kwargs
+        self.assertEqual('2026-12-04T12:00', kwargs['requested_at'])
+
+
+class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
+    """SYN-8: only one request for a tag claims its build.
+
+    Runs against the live graph: the claim is one Cypher statement.
+    """
+
+    _PROJECT = 'test-claim-build-project'
+
+    async def asyncSetUp(self) -> None:
+        dotenv.load_dotenv()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        await self._cleanup()
+        await self.graph.execute(
+            'CREATE (p:Project {{id: {id}}}) RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.graph.close()
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+
+    async def _claim(self, tag: str = '1.0.0', owner: str = 'a') -> bool:
+        return await service.claim_build(
+            self.graph,
+            self._PROJECT,
+            tag=tag,
+            committish='abc1234',
+            environment='production',
+            from_environment='staging',
+            requested_by='alice',
+            owner=owner,
+        )
+
+    async def test_two_concurrent_claims_have_one_winner(self) -> None:
+        results = await asyncio.gather(self._claim(), self._claim())
+        self.assertEqual([False, True], sorted(results))
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+
+    async def test_another_tag_is_not_refused(self) -> None:
+        self.assertTrue(await self._claim('1.0.0'))
+        self.assertTrue(await self._claim('1.0.1'))
+
+    async def test_a_stale_claim_is_taken_over(self) -> None:
+        self.assertTrue(await self._claim())
+        await self.graph.execute(
+            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertTrue(await self._claim())
+
+    async def test_a_superseded_watcher_does_not_touch_the_new_promote(
+        self,
+    ) -> None:
+        """#1393: a newer promote took over a stale claim.
+
+        The old watcher must not write its status or finish its build.
+        """
+        self.assertTrue(await self._claim('1.2.3', owner='old'))
+        await self.graph.execute(
+            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertTrue(await self._claim('1.2.3', owner='new'))
+        old = _job(project_id=self._PROJECT, requested_at='old')
+        with _Harness('success', patch_status=False) as harness:
+            with self.assertRaises(service.Superseded):
+                await service.run_watch(self.graph, old, sleep=harness.sleep)
+        harness.complete.assert_not_awaited()
+        harness.fail.assert_not_awaited()
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+        self.assertIsNone(status.artifact_run_id)
+        # The owner's own watcher still writes.
+        new = _job(project_id=self._PROJECT, requested_at='new')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, new, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+
+    async def test_a_superseded_watcher_does_not_block_the_new_promote(
+        self,
+    ) -> None:
+        """#1393: the old build fails after a same-tag takeover.
+
+        The tag belongs to the newer promote, so the old watcher must
+        not block it or write its status.
+        """
+        self.assertTrue(await self._claim('1.2.3', owner='old'))
+        await self.graph.execute(
+            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertTrue(await self._claim('1.2.3', owner='new'))
+        old = _job(project_id=self._PROJECT, requested_at='old')
+        with _Harness('failure', patch_status=False) as harness:
+            with self.assertRaises(service.Superseded):
+                await service.run_watch(self.graph, old, sleep=harness.sleep)
+        harness.fail.assert_not_awaited()
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+        self.assertIsNone(status.error)
+
+    async def test_a_claim_for_another_tag_does_not_unblock_a_failed_build(
+        self,
+    ) -> None:
+        """A claim for another tag takes the project slot mid-watch.
+
+        The watcher must still block its own tag when the build fails.
+        """
+        self.assertTrue(await self._claim('1.2.3', owner='a'))
+        job = _job(project_id=self._PROJECT, requested_at='a')
+        with _Harness('in_progress', 'failure', patch_status=False) as harness:
+
+            async def claim_other_tag(_seconds: float) -> None:
+                self.assertTrue(await self._claim('2.0.0', owner='b'))
+
+            # No Superseded: another tag does not supersede this watch.
+            state = await service.run_watch(
+                self.graph, job, sleep=claim_other_tag
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+        self.assertEqual('1.2.3', harness.fail.await_args.kwargs['tag'])
+        # The slot of the other tag is not touched.
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+        self.assertEqual('2.0.0', status.tag)
+
+    async def test_an_ownerless_claim_for_another_tag_is_not_written(
+        self,
+    ) -> None:
+        """A claim from before the owner field holds another tag.
+
+        The watcher must not write over it, but still blocks its tag.
+        """
+        await self.graph.execute(
+            "MATCH (p:Project {{id: {id}}}) SET p.promote_status = 'building',"
+            " p.promote_tag = '2.0.0', p.promote_at = {at} RETURN p.id AS id",
+            {'id': self._PROJECT, 'at': service.now_iso()},
+            ['id'],
+        )
+        job = _job(project_id=self._PROJECT, requested_at='a')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, job, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        self.assertEqual('1.2.3', harness.fail.await_args.kwargs['tag'])
+        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', status.status)
+        self.assertEqual('2.0.0', status.tag)

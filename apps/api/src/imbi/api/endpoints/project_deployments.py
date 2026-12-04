@@ -4117,6 +4117,43 @@ class _DispatchedBuild(typing.NamedTuple):
     warning: str | None
 
 
+async def _claim_release_build(
+    db: graph.Graph,
+    project_id: str,
+    *,
+    tag: str,
+    committish: str,
+    environment: str,
+    from_environment: str,
+    requested_by: str,
+    owner: str,
+) -> None:
+    """Claim the build of *tag*, or refuse with 409.
+
+    ``_assert_no_release_in_flight`` only reads, so 2 requests for one
+    tag can both pass it.  The claim is atomic, so only one of them
+    dispatches (SYN-8).  The loser does not undo its release writes:
+    they are on the node that the winner uses.
+    """
+    if not await release_promote_service.claim_build(
+        db,
+        project_id,
+        tag=tag,
+        committish=committish,
+        environment=environment,
+        from_environment=from_environment,
+        requested_by=requested_by,
+        owner=owner,
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                f'Release {tag} is already building; wait for it to '
+                f'finish before you start it again.'
+            ),
+        )
+
+
 async def _dispatch_release_build(
     db: graph.Graph,
     org_slug: str,
@@ -4173,6 +4210,7 @@ async def _dispatch_release_build(
         ctx.capability_options.get('artifact_workflow') or ''
     ).strip()
     await _assert_workflow_exists(handler, ctx, credentials, workflow)
+    requested_at = release_promote_service.now_iso()
     # Whether this call is the one that creates the node decides whether a
     # failed dispatch may delete it: re-promoting a tag lands on the
     # release the earlier promote created, and that one is not ours to
@@ -4252,7 +4290,29 @@ async def _dispatch_release_build(
             await _delete_release_node(
                 db, project_id=project_id, release_id=release_id
             )
+        # Clear the claim: no build runs for it.
+        await release_promote_service.set_status(
+            db,
+            project_id,
+            status='failed',
+            tag=tag,
+            committish=committish,
+            environment=to_environment,
+            from_environment=from_environment,
+            requested_by=auth.principal_name,
+            error='The release workflow was not dispatched.',
+        )
 
+    await _claim_release_build(
+        db,
+        project_id,
+        tag=tag,
+        committish=committish,
+        environment=to_environment,
+        from_environment=from_environment,
+        requested_by=auth.principal_name,
+        owner=requested_at,
+    )
     try:
         artifact = await call_with_identity_retry(
             db, ctx, resolved, auth, fn=_dispatch, attached=True
@@ -4311,6 +4371,7 @@ async def _dispatch_release_build(
         requested_by=auth.principal_name,
         deploy=deploy,
         approved_sha=approved_sha,
+        requested_at=requested_at,
     )
     watched = bool(artifact.run_id) and (
         await release_promote_queue.enqueue_release_promote(valkey_client, job)
@@ -5537,25 +5598,40 @@ async def _in_flight_deployment(
     project_id: str,
     release_id: str,
     env_slug: str,
+    requested_at: str = '',
 ) -> DeploymentRun | None:
     """Return the deployment this promote already started, if any.
 
     Only a deployment carrying a run id counts: without one there is
     nothing for the watcher to poll, so reusing it would strand the
-    promote rather than resume it.  Terminal deployments are ignored --
-    a redeploy of the same release into the same environment is a real
-    request, not a duplicate.
+    promote rather than resume it.
+
+    With *requested_at* (when this promote dispatched its build), a
+    deployment created after it is this promote's, in any status.  A
+    webhook can set it to ``success`` before a reclaimed job gets here,
+    and a status filter then dispatched the same tag again (SYN-2).
+    Without it (a job queued before the field), terminal deployments
+    are ignored -- a redeploy of the same release into the same
+    environment is a real request, not a duplicate.
 
     Scoped to deployments a promote created (``origin``): an in-flight
     direct deploy of the same release is somebody else's rollout, and
     adopting it would skip the promote's own dispatch and audit row.
     """
-    query: typing.LiteralString = """
+    scope: typing.LiteralString = (
+        'd.created_at >= {requested_at}'
+        if requested_at
+        else "d.status IN ['pending', 'in_progress']"
+    )
+    query: typing.LiteralString = (
+        """
     MATCH (:Project {{id: {project_id}}})
           -[:HAS_RELEASE]->(:Release {{id: {release_id}}})
           -[:HAS_DEPLOYMENT]->(d:Deployment)
           -[:TARGETS]->(:Environment {{slug: {env_slug}}})
-    WHERE d.status IN ['pending', 'in_progress']
+    WHERE """
+        + scope
+        + """
           AND d.external_run_id IS NOT NULL
           AND d.origin = 'promote'
     RETURN d.external_run_id AS run_id,
@@ -5564,12 +5640,14 @@ async def _in_flight_deployment(
     ORDER BY d.created_at DESC
     LIMIT 1
     """
+    )
     rows = await db.execute(
         query,
         {
             'project_id': project_id,
             'release_id': release_id,
             'env_slug': env_slug,
+            'requested_at': requested_at,
         },
         ['run_id', 'run_url', 'status'],
     )
@@ -5603,6 +5681,7 @@ async def complete_promote_build(
     run_url: str | None = None,
     deploy: bool = True,
     valkey_client: typing.Any = None,
+    requested_at: str = '',
 ) -> DeploymentRun | None:
     """Finish a promote whose release build succeeded.
 
@@ -5731,6 +5810,7 @@ async def complete_promote_build(
         project_id=project_id,
         release_id=release_id,
         env_slug=to_environment,
+        requested_at=requested_at,
     )
     if in_flight is not None:
         # A reclaimed promote job re-runs this function from the top.
@@ -8161,6 +8241,14 @@ async def _assert_no_release_in_flight(
     if status.status not in ('building', 'deploying'):
         return
     if not status.tag or status.tag != tag:
+        return
+    # A stale status has no watcher, so it must not refuse the tag for
+    # all time.
+    if (
+        status.updated_at is not None
+        and datetime.datetime.now(datetime.UTC) - status.updated_at
+        > release_promote_service.PROMOTE_STALE_AFTER
+    ):
         return
     raise fastapi.HTTPException(
         status_code=409,

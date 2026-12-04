@@ -42,13 +42,19 @@ def _release_row(**overrides: typing.Any) -> dict[str, typing.Any]:
 
 
 def _upsert_row(
-    *, created: bool = True, unchanged: bool = False
+    *,
+    created: bool = True,
+    unchanged: bool = False,
+    status: str | None = None,
+    note: str | None = None,
 ) -> list[dict[str, typing.Any]]:
     """Row shape ``upsert_deployment`` reads back from its write."""
     return [
         {
             'id': 'deployment-node-id',
             'prior_created': None if created else '2026-04-20T10:00:00+00:00',
+            'status': status,
+            'note': note,
             'unchanged': unchanged,
         }
     ]
@@ -1424,6 +1430,68 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         # The webhook sends no performed_by; the refresh must keep the
         # stored deployer rather than blanking it.
         self.assertEqual(body['deployments'][0]['performed_by'], 'deployer')
+
+    def test_late_in_flight_report_returns_the_kept_status(self) -> None:
+        # A late in_progress for a finished run keeps success and its
+        # note on the node, so the response must show them too.
+        existing = [
+            {
+                'timestamp': '2026-04-20T10:00:00+00:00',
+                'status': 'success',
+                'note': 'done',
+                'external_run_id': 'run-99',
+            }
+        ]
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],
+            [{'env': self._env(), 'nodes': _as_nodes(existing)}],
+            _upsert_row(created=False, status='success', note='done'),
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.post(
+                self._url(f'/{RELEASE_ID}/environments/production'),
+                json={
+                    'status': 'in_progress',
+                    'external_run_id': 'run-99',
+                    'external_run_url': 'https://gh/runs/99',
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['current_status'], 'success')
+        self.assertEqual(body['deployments'][0]['status'], 'success')
+        self.assertEqual(body['deployments'][0]['note'], 'done')
+
+    def test_kept_status_comes_from_the_upsert_not_the_read(self) -> None:
+        # A concurrent success lands between this request's read
+        # (in_progress) and its late pending upsert.  The node keeps
+        # success, so the response must show it, not the stale read.
+        existing = [
+            {
+                'timestamp': '2026-04-20T10:00:00+00:00',
+                'status': 'in_progress',
+                'note': None,
+                'external_run_id': 'run-99',
+            }
+        ]
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],
+            [{'env': self._env(), 'nodes': _as_nodes(existing)}],
+            _upsert_row(created=False, status='success', note='done'),
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.post(
+                self._url(f'/{RELEASE_ID}/environments/production'),
+                json={'status': 'pending', 'external_run_id': 'run-99'},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['deployments'][0]['status'], 'success')
+        self.assertEqual(body['deployments'][0]['note'], 'done')
 
     def test_record_deployment_without_run_id_stays_append_only(self) -> None:
         # Without an external_run_id the endpoint keeps append-only

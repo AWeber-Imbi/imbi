@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import collections.abc
 import datetime
+import functools
 import logging
 import typing
 
@@ -120,6 +121,78 @@ def _is_write_conflict(exc: Exception) -> bool:
     return 'failed to be updated' in str(exc)
 
 
+#: A promote status older than this has no watcher: the watcher writes
+#: the status at each poll and stops after its timeouts (for example,
+#: Valkey lost the job).  Such a promote is not in flight.
+PROMOTE_STALE_AFTER = datetime.timedelta(
+    seconds=TIMEOUT_SECONDS + DEPLOY_TIMEOUT_SECONDS
+)
+
+
+def promote_in_flight(tag: typing.LiteralString) -> typing.LiteralString:
+    """Cypher: the promote of ``p`` for *tag* is building or deploying.
+
+    The query needs the ``{stale_before}`` parameter, from
+    :func:`stale_before`.
+    """
+    return (
+        "(COALESCE(p.promote_status, '') IN ['building', 'deploying']"
+        " AND COALESCE(p.promote_tag, '') = "
+        + tag
+        + " AND COALESCE(p.promote_at, '') >= {stale_before})"
+    )
+
+
+def stale_before() -> str:
+    """The ``{stale_before}`` parameter of :func:`promote_in_flight`."""
+    return (
+        datetime.datetime.now(datetime.UTC) - PROMOTE_STALE_AFTER
+    ).isoformat()
+
+
+_SET_STATUS: typing.LiteralString = """
+    SET p.promote_status = {status},
+        p.promote_at = {at},
+        p.promote_by = {by},
+        p.promote_tag = {tag},
+        p.promote_committish = {committish},
+        p.promote_environment = {environment},
+        p.promote_from_environment = {from_environment},
+        p.promote_run_id = {run_id},
+        p.promote_run_url = {run_url},
+        p.promote_error = {error}
+    RETURN p.id AS id
+"""
+
+
+def _status_params(
+    project_id: str,
+    *,
+    status: PromoteState,
+    tag: str,
+    committish: str,
+    environment: str,
+    from_environment: str,
+    artifact_run_id: str = '',
+    artifact_run_url: str = '',
+    requested_by: str,
+    error: str = '',
+) -> dict[str, typing.Any]:
+    return {
+        'project_id': project_id,
+        'status': status,
+        'at': now_iso(),
+        'by': requested_by,
+        'tag': tag,
+        'committish': committish,
+        'environment': environment,
+        'from_environment': from_environment,
+        'run_id': artifact_run_id,
+        'run_url': artifact_run_url,
+        'error': error[:_MAX_ERROR_LEN],
+    }
+
+
 async def set_status(
     db: graph.Graph,
     project_id: str,
@@ -134,7 +207,8 @@ async def set_status(
     requested_by: str = '',
     error: str = '',
     retry: bool = True,
-) -> None:
+    owner: str = '',
+) -> bool:
     """Persist promote state on the ``Project`` node (best-effort).
 
     *retry* re-attempts on AGE's transient concurrent-update conflict so
@@ -142,47 +216,58 @@ async def set_status(
     touches the project mid-write, exactly as
     :func:`imbi.api.deployment_sync.service.set_status` does.
 
-    There is deliberately no ``only_if_before`` guard here: unlike a
-    resync, a promote is not coalescable, so every transition in a single
-    promote's lifecycle is strictly ordered by the one worker driving it.
+    With *owner* (the ``requested_at`` of the promote that wrote it), the
+    write occurs only while the status holds *tag* and that promote owns
+    it.  A newer promote can take over a stale claim
+    (:func:`claim_build`), and the watcher of the old one must then not
+    overwrite it (#1393).  A node that holds *tag* but has no owner yet
+    (claimed before the owner existed) matches.
+
+    Returns ``False`` only when *owner* did not match and the status
+    holds the same *tag*: a newer promote of this tag took over.  When
+    the status holds another tag, the write is skipped and the result
+    is ``True``, so the caller still does the work for its own tag.
+
+    Without *owner*, a failed write is logged and returns ``True``.
+    With *owner*, a failed write raises: the ownership is not known, so
+    the watcher must stop before it finishes the release.  The queue
+    then retries the job.
     """
-    query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-    SET p.promote_status = {status},
-        p.promote_at = {at},
-        p.promote_by = {by},
-        p.promote_tag = {tag},
-        p.promote_committish = {committish},
-        p.promote_environment = {environment},
-        p.promote_from_environment = {from_environment},
-        p.promote_run_id = {run_id},
-        p.promote_run_url = {run_url},
-        p.promote_error = {error}
-    RETURN p.id AS id
-    """
-    params = {
-        'project_id': project_id,
-        'status': status,
-        'at': now_iso(),
-        'by': requested_by,
-        'tag': tag,
-        'committish': committish,
-        'environment': environment,
-        'from_environment': from_environment,
-        'run_id': artifact_run_id,
-        'run_url': artifact_run_url,
-        'error': error[:_MAX_ERROR_LEN],
-    }
+    query: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}})'
+        + (
+            " WHERE COALESCE(p.promote_tag, '') = {tag}"
+            ' AND COALESCE(p.promote_owner, {owner}) = {owner}'
+            if owner
+            else ''
+        )
+        + _SET_STATUS
+    )
+    params = _status_params(
+        project_id,
+        status=status,
+        tag=tag,
+        committish=committish,
+        environment=environment,
+        from_environment=from_environment,
+        artifact_run_id=artifact_run_id,
+        artifact_run_url=artifact_run_url,
+        requested_by=requested_by,
+        error=error,
+    ) | {'owner': owner}
     attempts = _STATUS_WRITE_RETRIES if retry else 1
     for attempt in range(attempts):
         try:
-            await db.execute(query, params, ['id'])
-            return
-        except Exception as exc:  # noqa: BLE001
+            if await db.execute(query, params, ['id']) or not owner:
+                return True
+            return not await superseded(db, project_id, tag=tag, owner=owner)
+        except Exception as exc:
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
                 await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
                 continue
+            if owner:
+                raise
             if conflict:
                 LOGGER.debug(
                     'release-promote status write for %s lost a concurrent '
@@ -196,7 +281,65 @@ async def set_status(
                     project_id,
                     exc_info=True,
                 )
-            return
+            return True
+    return True
+
+
+async def superseded(
+    db: graph.Graph, project_id: str, *, tag: str, owner: str
+) -> bool:
+    """A newer promote of *tag* owns the status, not *owner* (#1393).
+
+    ``False`` when the status holds another tag or has no owner.
+    """
+    return bool(
+        await db.execute(
+            'MATCH (p:Project {{id: {project_id}}})'
+            " WHERE COALESCE(p.promote_tag, '') = {tag}"
+            ' AND COALESCE(p.promote_owner, {owner}) <> {owner}'
+            ' RETURN p.id AS id',
+            {'project_id': project_id, 'tag': tag, 'owner': owner},
+            ['id'],
+        )
+    )
+
+
+async def claim_build(
+    db: graph.Graph,
+    project_id: str,
+    *,
+    tag: str,
+    committish: str,
+    environment: str,
+    from_environment: str,
+    requested_by: str,
+    owner: str,
+) -> bool:
+    """Set the promote to ``building`` for *tag* before its dispatch.
+
+    One statement does the check and the write, so of 2 requests for
+    one tag only one gets ``True`` and dispatches (SYN-8).  The winner
+    stores *owner* (its ``requested_at``), so the watcher of a promote
+    it took over stops (#1393, :func:`set_status`).
+    """
+    query: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}}) WHERE NOT '
+        + promote_in_flight('{tag}')
+        + ' SET p.promote_owner = {owner}'
+        + _SET_STATUS
+    )
+    params = _status_params(
+        project_id,
+        status='building',
+        tag=tag,
+        committish=committish,
+        environment=environment,
+        from_environment=from_environment,
+        requested_by=requested_by,
+    ) | {'stale_before': stale_before(), 'owner': owner}
+    # db.execute runs the statement again after a write conflict (for
+    # example, with the other claim), so the check sees what it wrote.
+    return bool(await db.execute(query, params, ['id']))
 
 
 def _opt_str(value: object) -> str | None:
@@ -294,6 +437,70 @@ class WatchJob(pydantic.BaseModel):
     #: Full sha of the promoted commit, resolved at request time; the
     #: dispatch gate checks it.  Empty in jobs queued before the field.
     approved_sha: str = ''
+    #: When the promote dispatched its build (ISO-8601).  A deployment
+    #: created after it is this job's, so a reclaimed job does not
+    #: dispatch it again.  Empty in jobs queued before the field.
+    requested_at: str = ''
+
+
+class Superseded(Exception):
+    """A newer promote of the same tag took over the status (#1393)."""
+
+
+class StatusWriteFailed(Exception):
+    """An owner-scoped status write failed after its retries.
+
+    The watcher must not change this into a normal return: the queue
+    then leaves the job pending, and a reclaim retries it.
+    """
+
+
+async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
+    """Block the release of *job.tag*, unless a newer promote owns it."""
+    from imbi.api.endpoints import project_deployments
+
+    if job.requested_at and await superseded(
+        db, job.project_id, tag=job.tag, owner=job.requested_at
+    ):
+        raise Superseded
+    await project_deployments.fail_promote_build(
+        db,
+        org_slug=job.org_slug,
+        project_id=job.project_id,
+        tag=job.tag,
+        reason=reason,
+        requested_by=job.requested_by,
+    )
+
+
+async def _mark(
+    db: graph.Graph,
+    job: WatchJob,
+    state: PromoteState,
+    *,
+    error: str = '',
+    run_url: str | None = None,
+) -> None:
+    """Persist *state*, carrying the job's identity on every write."""
+    try:
+        written = await set_status(
+            db,
+            job.project_id,
+            status=state,
+            tag=job.tag,
+            committish=job.committish,
+            environment=job.to_environment,
+            from_environment=job.from_environment,
+            artifact_run_id=job.run_id,
+            artifact_run_url=run_url if run_url is not None else job.run_url,
+            requested_by=job.requested_by,
+            error=error,
+            owner=job.requested_at,
+        )
+    except Exception as exc:
+        raise StatusWriteFailed from exc
+    if not written:
+        raise Superseded
 
 
 async def run_watch(
@@ -319,28 +526,23 @@ async def run_watch(
     watched.  That is not a build failure, so the release is *not*
     blocked: the state goes ``failed`` with an explanation and the tag is
     left shippable, because the build may well have succeeded.
+
+    Raises :class:`Superseded` when a newer promote of the same tag owns
+    the status.  The status write before ``complete_promote_build``
+    checks this, so a superseded watcher does not finish the release.
+    A failed build blocks its tag before the status write; only an
+    owner check (:func:`superseded`) comes first, so a superseded
+    watcher does not block the tag of the newer promote.  When the
+    status holds another tag, the watcher skips its status writes but
+    still blocks or finishes its own tag.
+
+    Raises :class:`StatusWriteFailed` when a status write fails, also in
+    the rollout phase, so the queue leaves the job pending.
     """
     from imbi.api.endpoints import project_deployments
 
     napper = sleep or asyncio.sleep
-
-    async def mark(
-        state: PromoteState, *, error: str = '', run_url: str | None = None
-    ) -> None:
-        """Persist *state*, carrying the job's identity on every write."""
-        await set_status(
-            db,
-            job.project_id,
-            status=state,
-            tag=job.tag,
-            committish=job.committish,
-            environment=job.to_environment,
-            from_environment=job.from_environment,
-            artifact_run_id=job.run_id,
-            artifact_run_url=run_url if run_url is not None else job.run_url,
-            requested_by=job.requested_by,
-            error=error,
-        )
+    mark = functools.partial(_mark, db, job)
 
     if not job.run_id:
         LOGGER.warning(
@@ -387,16 +589,11 @@ async def run_watch(
                 status,
             )
             minutes = int(timeout_seconds // 60)
-            await project_deployments.fail_promote_build(
+            await _block(
                 db,
-                org_slug=job.org_slug,
-                project_id=job.project_id,
-                tag=job.tag,
-                reason=(
-                    f'Release build did not finish within {minutes} minutes '
-                    f'(last seen {status})'
-                ),
-                requested_by=job.requested_by,
+                job,
+                f'Release build did not finish within {minutes} minutes '
+                f'(last seen {status})',
             )
             await mark(
                 'build_failed',
@@ -418,14 +615,7 @@ async def run_watch(
             job.tag,
             status,
         )
-        await project_deployments.fail_promote_build(
-            db,
-            org_slug=job.org_slug,
-            project_id=job.project_id,
-            tag=job.tag,
-            reason=f'Release build reported {status}',
-            requested_by=job.requested_by,
-        )
+        await _block(db, job, f'Release build reported {status}')
         await mark(
             'build_failed',
             error=(
@@ -437,6 +627,8 @@ async def run_watch(
         )
         return 'build_failed'
 
+    # This conditional write is also the ownership check that gates
+    # complete_promote_build.
     await mark('deploying' if job.deploy else 'success', run_url=run_url or '')
     try:
         deployment = await project_deployments.complete_promote_build(
@@ -454,6 +646,7 @@ async def run_watch(
             run_url=run_url,
             deploy=job.deploy,
             valkey_client=valkey_client,
+            requested_at=job.requested_at,
         )
     except Exception as exc:
         detail: object = getattr(exc, 'detail', None)
@@ -514,6 +707,8 @@ async def run_watch(
             napper=napper,
             timeout_seconds=deploy_timeout_seconds,
         )
+    except (Superseded, StatusWriteFailed):
+        raise
     except Exception as exc:
         LOGGER.exception(
             'release-promote rollout watch failed for project %s tag %s',

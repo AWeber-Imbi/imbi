@@ -32,12 +32,13 @@ import logging
 import os
 import socket
 import time
-import typing
 from collections import abc
 
 import pydantic
 from valkey import asyncio as valkey
 
+from imbi.api import streams
+from imbi.api.release_promote import service
 from imbi.api.release_promote.service import WatchJob, run_watch, set_status
 from imbi.common import deployments, graph
 from imbi.common.plugins.errors import PluginRateLimited
@@ -88,15 +89,6 @@ async def enqueue_release_promote(
     return True
 
 
-async def ensure_group(client: valkey.Valkey) -> None:
-    try:
-        await client.xgroup_create(STREAM, GROUP, id='$', mkstream=True)
-    except Exception as err:
-        if 'BUSYGROUP' not in str(err):
-            LOGGER.exception('xgroup_create failed')
-            raise
-
-
 def _decode_fields(
     raw: abc.Mapping[bytes | str, bytes | str],
 ) -> dict[str, str]:
@@ -136,7 +128,16 @@ async def _process_message(
         # Nothing to retry toward: a payload we can't parse will never
         # become parseable.  Ack it (the caller does) and move on.
         return
-    await run_watch(db, job, valkey_client=valkey_client)
+    try:
+        await run_watch(db, job, valkey_client=valkey_client)
+    except service.Superseded:
+        # A newer promote owns the status now (#1393).  Stop; the caller
+        # acks the message.
+        LOGGER.info(
+            'release-promote watch for project %s tag %s was superseded',
+            job.project_id,
+            job.tag,
+        )
 
 
 async def _paused_remaining(client: valkey.Valkey) -> float:
@@ -163,80 +164,13 @@ async def _pause_until(client: valkey.Valkey, retry_at: float) -> None:
         LOGGER.exception('failed to set release-promote pause marker')
 
 
-async def _claim_stale(
-    client: valkey.Valkey,
-    consumer: str,
-    count: int,
-) -> list[tuple[bytes, abc.Mapping[bytes | str, bytes | str]]]:
-    try:
-        result = await client.xautoclaim(
-            STREAM,
-            GROUP,
-            consumer,
-            min_idle_time=CLAIM_IDLE_MS,
-            start_id='0-0',
-            count=count,
-        )
-    except Exception as err:  # noqa: BLE001
-        LOGGER.debug('xautoclaim failed: %s', err)
-        return []
-    if isinstance(result, (list, tuple)) and len(result) >= 2:  # type: ignore[arg-type]
-        msgs: object = result[1]  # type: ignore[index]
-        if isinstance(msgs, list):
-            return msgs  # type: ignore[return-value]
-    return []
-
-
-async def _renew_claim(
-    client: valkey.Valkey,
-    consumer: str,
-    msg_id: bytes,
-) -> None:
-    """Reset *msg_id*'s idle clock while its job is still running.
-
-    ``JUSTID`` renews without re-reading the entry or bumping the
-    delivery counter, so renewal never pushes a healthy job toward the
-    dead-letter threshold.  Cancelled by :func:`_run_job` on completion.
-    """
-    while True:
-        await asyncio.sleep(CLAIM_RENEW_SECONDS)
-        try:
-            await client.xclaim(
-                STREAM,
-                GROUP,
-                consumer,
-                min_idle_time=0,
-                message_ids=[msg_id],
-                justid=True,
-            )
-        except Exception as err:  # noqa: BLE001
-            LOGGER.debug('claim renewal failed for %s: %s', msg_id, err)
-
-
 async def _maybe_dead_letter(
     client: valkey.Valkey,
     db: graph.Graph,
     msg_id: bytes,
     fields: dict[str, str],
 ) -> bool:
-    try:
-        info = await client.xpending_range(
-            STREAM, GROUP, min=msg_id, max=msg_id, count=1
-        )
-    except Exception:  # noqa: BLE001
-        return False
-    if not info:
-        return False
-    entry: object = info[0]  # type: ignore[index]
-    delivered: int | None = None
-    if isinstance(entry, dict):
-        raw_delivered = entry.get('times_delivered')  # type: ignore[union-attr]
-        if raw_delivered is not None:
-            delivered = int(raw_delivered)  # type: ignore[arg-type]
-    elif isinstance(entry, (list, tuple)) and len(entry) >= 4:  # type: ignore[arg-type]
-        raw_delivered = entry[3]  # type: ignore[index]
-        if raw_delivered is not None:
-            delivered = int(raw_delivered)  # type: ignore[arg-type]
+    delivered = await streams.delivery_count(client, STREAM, GROUP, msg_id)
     if delivered is not None and delivered >= MAX_DELIVERIES:
         await client.xadd(DLQ, fields)
         await client.xack(STREAM, GROUP, msg_id)
@@ -296,6 +230,7 @@ async def _mark_abandoned(db: graph.Graph, job: WatchJob) -> None:
             'failures. Check the workflow run on the remote; the tag was '
             'not blocked, so it can still be deployed once green.'
         ),
+        owner=job.requested_at,
     )
 
 
@@ -308,13 +243,18 @@ async def _run_job(
     valkey_client: valkey.Valkey | None,
 ) -> None:
     """Drive one watch job to completion, then ack it."""
-    renewer = asyncio.ensure_future(_renew_claim(client, consumer, msg_id))
     try:
-        await _process_message(db, fields, valkey_client)
+        async with streams.renewed_claim(
+            client, STREAM, GROUP, consumer, msg_id, CLAIM_RENEW_SECONDS
+        ):
+            await _process_message(db, fields, valkey_client)
     except PluginRateLimited as exc:
         # Don't ack: leave the job pending so a reclaim re-drives it once
         # the limit clears, and pause every worker until then.
         await _pause_until(client, exc.retry_at)
+        # A rate limit is not a failed delivery.  Set the delivery count
+        # to 0, so that pauses do not dead-letter a job that did not fail.
+        await streams.reset_deliveries(client, STREAM, GROUP, consumer, msg_id)
         LOGGER.warning(
             'release-promote paused ~%.0fs (remote rate limit); job left '
             'queued',
@@ -336,10 +276,6 @@ async def _run_job(
             job.tag if job else '<unparseable>',
         )
         return
-    finally:
-        renewer.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await renewer
     with contextlib.suppress(Exception):
         await client.xack(STREAM, GROUP, msg_id)
 
@@ -359,7 +295,7 @@ async def consume_release_promote(
     consumer = (
         consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
     )
-    await ensure_group(client)
+    await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info(
         'Release-promote consumer loop running (consumer=%s)', consumer
     )
@@ -387,36 +323,28 @@ async def consume_release_promote(
             if free <= 0:
                 await asyncio.sleep(IDLE_SLEEP_SECONDS)
                 continue
-            stale = await _claim_stale(client, consumer, free)
-            for msg_id, raw_fields in stale:
-                if await _maybe_dead_letter(
-                    client, db, msg_id, _decode_fields(raw_fields)
-                ):
-                    continue
-                _spawn(msg_id, raw_fields)
+            stale = await streams.claim_stale(
+                client, STREAM, GROUP, consumer, CLAIM_IDLE_MS, free
+            )
+            try:
+                for msg_id, raw_fields in stale:
+                    if await _maybe_dead_letter(
+                        client, db, msg_id, _decode_fields(raw_fields)
+                    ):
+                        continue
+                    _spawn(msg_id, raw_fields)
+            except Exception:
+                LOGGER.exception('release-promote stale-entry handling failed')
+                await asyncio.sleep(1)
+                continue
             free = MAX_CONCURRENT - len(in_flight)
             if free <= 0:
                 await asyncio.sleep(IDLE_SLEEP_SECONDS)
                 continue
-            try:
-                response = await client.xreadgroup(
-                    GROUP,
-                    consumer,
-                    {STREAM: '>'},
-                    count=free,
-                    block=2000,
-                )
-            except Exception:
-                LOGGER.exception('xreadgroup failed')
-                await asyncio.sleep(1)
-                continue
-            if not response:
-                continue
-            for _stream, entries in typing.cast(
-                'list[tuple[object, list[typing.Any]]]', response
+            for msg_id, raw_fields in await streams.read_new(
+                client, STREAM, GROUP, consumer, free, block=not stale
             ):
-                for msg_id, raw_fields in entries:
-                    _spawn(msg_id, raw_fields)
+                _spawn(msg_id, raw_fields)
     finally:
         for task in list(in_flight.values()):
             task.cancel()

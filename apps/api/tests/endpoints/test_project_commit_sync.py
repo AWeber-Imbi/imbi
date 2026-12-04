@@ -73,6 +73,8 @@ class CommitSyncEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(202, response.status_code)
         self.assertTrue(response.json()['enqueued'])
         self.assertEqual('queued', ss.await_args.kwargs['status'])
+        # SYN-7: a late queued write must not replace a finished run.
+        self.assertIsInstance(ss.await_args.kwargs['only_if_before'], str)
 
     def test_sync_debounced_skips_status(self) -> None:
         with (

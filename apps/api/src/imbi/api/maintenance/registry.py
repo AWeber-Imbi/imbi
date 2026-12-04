@@ -283,7 +283,10 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             description=(
                 'Delete releases whose tag never came to exist on the '
                 'remote: tagged, never built, never deployed, and the '
-                'remote positively confirms the tag is absent. Blockers '
+                'remote positively confirms the tag is absent. A release '
+                'whose promote is building or deploying is not deleted, '
+                'unless the promote status has had no update for 75 '
+                'minutes. Blockers '
                 'attached to them are removed too. Run Report Orphaned '
                 'Releases first and review the logs. Projects whose '
                 'integration cannot answer are skipped.'

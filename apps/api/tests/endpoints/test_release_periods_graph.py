@@ -2,6 +2,7 @@
 
 import datetime
 import types
+import typing
 import unittest
 import uuid
 import zoneinfo
@@ -474,6 +475,77 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(fastapi.HTTPException):
             await self.gate('production', FULL)
+
+    async def _stale(self, change: str) -> mock._patch[typing.Any]:
+        """Read the periods, then change the period behind the read."""
+        stale = await core.load(self.graph, self.org)
+        await self.graph.execute(
+            'MATCH (rp:ReleasePeriod {{org_id: {org}}}) ' + change,
+            {'org': self.org, 'today': _days(0)},
+        )
+        return mock.patch.object(
+            endpoints.periods_core, 'load', mock.AsyncMock(return_value=stale)
+        )
+
+    async def test_delete_refuses_a_period_that_started_since_the_read(
+        self,
+    ) -> None:
+        await self.create_period('Later', 3, 5, ['production'])
+        with (
+            await self._stale('SET rp.start_date = {today}'),
+            self.assertRaises(fastapi.HTTPException) as ctx,
+        ):
+            await endpoints.delete_release_period(
+                self.org,
+                'later',
+                self.graph,
+                self.auth,  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        org = await core.load(self.graph, self.org)
+        self.assertEqual([p.slug for p in org.periods], ['later'])
+
+    async def _patch(self, path: str, value: str) -> None:
+        await endpoints.patch_release_period(
+            self.org,
+            'later',
+            [json_patch.PatchOperation(op='replace', path=path, value=value)],
+            self.graph,
+            self.auth,  # type: ignore[arg-type]
+        )
+
+    async def test_patch_refuses_a_period_changed_since_the_read(
+        self,
+    ) -> None:
+        await self.create_period('Later', 3, 5, ['production'])
+        stale = await core.load(self.graph, self.org)
+        await self._patch('/description', 'by admin A')
+        with (
+            mock.patch.object(
+                endpoints.periods_core,
+                'load',
+                mock.AsyncMock(return_value=stale),
+            ),
+            self.assertRaises(fastapi.HTTPException) as ctx,
+        ):
+            await self._patch('/name', 'Renamed')
+        self.assertEqual(ctx.exception.status_code, 409)
+        org = await core.load(self.graph, self.org)
+        self.assertEqual(org.periods[0].description, 'by admin A')
+        self.assertEqual(org.periods[0].name, 'Later')
+
+    async def test_patch_after_patch_matches_the_stored_updated_at(
+        self,
+    ) -> None:
+        # The CAS compares the dump of the read updated_at with the
+        # stored string, so the 2 must be the same after a round trip.
+        await self.create_period('Later', 3, 5, ['production'])
+        await self._patch('/description', 'first')
+        await self._patch('/description', 'second')
+        await self._patch('/name', 'Third')
+        org = await core.load(self.graph, self.org)
+        self.assertEqual(org.periods[0].description, 'second')
+        self.assertEqual(org.periods[0].name, 'Third')
 
 
 class ResolveShaTestCase(unittest.IsolatedAsyncioTestCase):

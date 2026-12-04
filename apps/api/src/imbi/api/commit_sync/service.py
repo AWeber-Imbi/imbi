@@ -302,7 +302,7 @@ async def _resync_drift_verdicts(
         )
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat()
 
 
@@ -321,6 +321,7 @@ async def set_status(
     tags: int = 0,
     error: str = '',
     retry: bool = True,
+    only_if_before: str | None = None,
     only_if_pending: bool = False,
 ) -> None:
     """Persist last-sync state on the ``Project`` node (best-effort).
@@ -332,17 +333,24 @@ async def set_status(
     write: dropping that on conflict is correct, since the worker's newer
     ``running`` write must win rather than be clobbered back to ``queued``.
 
+    *only_if_before* skips the write when the stored ``commit_sync_at``
+    is already at or after this ISO-8601 time.  The enqueue endpoint
+    uses it, so that its optimistic ``queued`` write cannot replace the
+    status of a run that finished before the write executed.
+
     *only_if_pending* skips the write unless the stored status is still
     ``queued`` or ``running``. The dead-letter path uses it: a stale job
     that reaches its delivery limit after a newer run finished must not
     replace that run's terminal status.
     """
-    guard: typing.LiteralString = (
-        """
+    guard: typing.LiteralString = ''
+    if only_if_before is not None:
+        guard = """
+    WHERE p.commit_sync_at IS NULL
+       OR p.commit_sync_at < {only_if_before}"""
+    elif only_if_pending:
+        guard = """
     WHERE p.commit_sync_status IN ['queued', 'running']"""
-        if only_if_pending
-        else ''
-    )
     query: typing.LiteralString = (
         """
     MATCH (p:Project {{id: {project_id}}})"""
@@ -360,7 +368,8 @@ async def set_status(
     params = {
         'project_id': project_id,
         'status': status,
-        'at': _now_iso(),
+        'at': now_iso(),
+        'only_if_before': only_if_before,
         'by': requested_by,
         'commits': commits,
         'tags': tags,

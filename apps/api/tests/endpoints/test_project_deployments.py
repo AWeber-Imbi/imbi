@@ -382,6 +382,12 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         )
 
         self.mocks = {
+            'claim_build': self._start(
+                mock.patch(
+                    f'{_MODULE}.release_promote_service.claim_build',
+                    return_value=True,
+                )
+            ),
             'resolve_capability': self._start(
                 mock.patch(
                     f'{_MODULE}.resolve_capability',
@@ -3175,6 +3181,26 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         # The endpoint must not cut the tag itself any more.
         self.create_tag.assert_not_called()
 
+    def test_a_lost_claim_refuses_without_a_dispatch(self) -> None:
+        # SYN-8: another request claimed the tag after the read-only
+        # check.  This one must not dispatch, and must not delete the
+        # release node that the other request uses.
+        self._enable_dispatch()
+        self.mocks['claim_build'].return_value = False
+        response = self._promote()
+        self.assertEqual(409, response.status_code)
+        self.assertEqual([], _DispatchingDeploymentPlugin.dispatches)
+        self.assertEqual([], self._deletes())
+
+    def test_a_failed_dispatch_releases_the_claim(self) -> None:
+        self._enable_dispatch(handler=self._failing_dispatch())
+        with self.assertRaises(RuntimeError):
+            self._promote()
+        statuses = [
+            call.kwargs['status'] for call in self.set_status.await_args_list
+        ]
+        self.assertEqual(['failed'], statuses)
+
     def test_always_sends_the_commit_input(self) -> None:
         """release-tag.yaml tags the tip of main when ``commit`` is empty.
 
@@ -3259,6 +3285,8 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         self.assertEqual('rel1', job.release_id)
         self.assertTrue(job.deploy)
         self.assertEqual('admin@example.com', job.requested_by)
+        # SYN-2: the identity a reclaimed job finds its deployment by.
+        self.assertTrue(job.requested_at)
 
     def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
         """A ClickHouse error leaves the dispatch gate the short sha."""
@@ -4129,12 +4157,19 @@ class ReleaseInFlightGuardTestCase(ProjectDeploymentsTestCase):
         'tag': 'v6.5.0',
     }
 
-    def _in_flight(self, status: str, tag: str | None) -> None:
+    def _in_flight(
+        self,
+        status: str,
+        tag: str | None,
+        updated_at: datetime.datetime | None = None,
+    ) -> None:
         self._start(
             mock.patch(
                 f'{_MODULE}.release_promote_service.read_status',
                 return_value=release_promote_service.PromoteStatus(
-                    status=typing.cast(typing.Any, status), tag=tag
+                    status=typing.cast(typing.Any, status),
+                    tag=tag,
+                    updated_at=updated_at,
                 ),
             )
         )
@@ -4160,6 +4195,21 @@ class ReleaseInFlightGuardTestCase(ProjectDeploymentsTestCase):
     def test_cut_409_while_the_same_tag_is_deploying(self) -> None:
         self._in_flight('deploying', 'v6.5.0')
         self.assertEqual(409, self._cut().status_code)
+
+    def test_a_recent_status_still_gates(self) -> None:
+        self._in_flight(
+            'building', 'v6.5.0', datetime.datetime.now(datetime.UTC)
+        )
+        self.assertEqual(409, self._cut().status_code)
+
+    def test_a_status_older_than_any_watch_does_not_gate(self) -> None:
+        """SYN-1: a lost watch job must not refuse the tag for all time."""
+        self._in_flight(
+            'building',
+            'v6.5.0',
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2),
+        )
+        self.assertEqual(201, self._cut().status_code)
 
     def test_a_different_tag_is_allowed_through(self) -> None:
         """Not a mistake to refuse: an operator's judgement call.

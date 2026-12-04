@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import typing
 
+from imbi.api.release_promote import service as release_promote_service
 from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
@@ -34,9 +35,20 @@ class OrphanSummary(typing.NamedTuple):
     unresolved: int = 0
 
 
-_TAGGED_RELEASE_USAGE: typing.Final[typing.LiteralString] = """
-MATCH (:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
+# A promote writes the Release before its build creates the tag, so
+# while the build runs the tag is absent on the remote.  A release that
+# the project's promote is building or deploying is not an orphan.
+_PROMOTE_IN_FLIGHT: typing.Final[typing.LiteralString] = (
+    '\n  AND NOT ' + release_promote_service.promote_in_flight('r.tag') + '\n'
+)
+
+_TAGGED_RELEASE_USAGE: typing.Final[typing.LiteralString] = (
+    """
+MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
 WHERE r.tag IS NOT NULL
+"""
+    + _PROMOTE_IN_FLIGHT
+    + """
 OPTIONAL MATCH (r)-[dt:DEPLOYED_TO]->(:Environment)
 WITH r, count(dt) AS edges
 OPTIONAL MATCH (r)-[:HAS_DEPLOYMENT]->(dn:Deployment)
@@ -45,6 +57,7 @@ RETURN r.id AS id, r.tag AS tag,
        r.workflow_run_id AS run_id,
        edges AS edges, nodes AS nodes
 """
+)
 
 _ORPHAN_BLOCKERS: typing.Final[typing.LiteralString] = """
 MATCH (:Project {{id: {project_id}}})
@@ -58,10 +71,14 @@ RETURN b.id AS id
 # and RETURNs the id (aliased before the DELETE) so the caller knows
 # whether the delete actually happened -- the blockers come off only
 # then.
-_DELETE_ORPHAN_RELEASE: typing.Final[typing.LiteralString] = """
-MATCH (:Project {{id: {project_id}}})
+_DELETE_ORPHAN_RELEASE: typing.Final[typing.LiteralString] = (
+    """
+MATCH (p:Project {{id: {project_id}}})
       -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
 WHERE r.tag = {tag} AND COALESCE(r.workflow_run_id, '') = ''
+"""
+    + _PROMOTE_IN_FLIGHT
+    + """
 OPTIONAL MATCH (r)-[dt:DEPLOYED_TO]->(:Environment)
 WITH r, count(dt) AS edges
 OPTIONAL MATCH (r)-[:HAS_DEPLOYMENT]->(dn:Deployment)
@@ -71,6 +88,7 @@ WITH r, r.id AS rid
 DETACH DELETE r
 RETURN rid
 """
+)
 
 # Deleting the release detaches its BLOCKED_BY edges; this removes the
 # Blocker nodes it left behind, by the ids read before the delete.
@@ -127,7 +145,10 @@ async def purge_orphan_releases(
 
     rows = await db.execute(
         _TAGGED_RELEASE_USAGE,
-        {'project_id': project_id},
+        {
+            'project_id': project_id,
+            'stale_before': release_promote_service.stale_before(),
+        },
         ['id', 'tag', 'run_id', 'edges', 'nodes'],
     )
     tagged = 0
@@ -206,6 +227,7 @@ async def purge_orphan_releases(
                 'project_id': project_id,
                 'release_id': candidate.id,
                 'tag': candidate.tag,
+                'stale_before': release_promote_service.stale_before(),
             },
             ['rid'],
         )

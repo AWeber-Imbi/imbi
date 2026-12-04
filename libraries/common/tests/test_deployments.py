@@ -244,6 +244,83 @@ class UpsertTests(DeploymentNodeTestCase):
         self.assertIsNone(await self.upsert(release_id='nope'))
 
 
+class _RecordingAnnouncer:
+    def __init__(self) -> None:
+        self.statuses: list[str] = []
+
+    async def write(
+        self, execute: typing.Any, conn: typing.Any, event: typing.Any
+    ) -> bool:
+        del execute, conn
+        self.statuses.append(event.status)
+        return False
+
+    async def recorded(self, event: typing.Any) -> None:
+        del event
+
+
+class StatusOrderTests(DeploymentNodeTestCase):
+    """SYN-3: a late in-flight event does not move a status back."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.announcer = _RecordingAnnouncer()
+        deployments.register_announcer(self.announcer)
+        self.addCleanup(deployments.register_announcer, None)
+
+    async def test_late_in_progress_keeps_success(self) -> None:
+        await self.upsert(status='success', note='shipped', announce=True)
+        late = await self.upsert(
+            status='in_progress', note='started', announce=True
+        )
+        assert late is not None
+        self.assertEqual('noop', late.outcome)
+        nodes = await self.nodes()
+        self.assertEqual('success', nodes[0]['status'])
+        self.assertEqual('shipped', nodes[0]['note'])
+        self.assertEqual(['success'], self.announcer.statuses)
+
+    async def test_late_pending_keeps_in_progress(self) -> None:
+        await self.upsert(status='in_progress')
+        await self.upsert(status='pending')
+        self.assertEqual('in_progress', (await self.nodes())[0]['status'])
+
+    async def test_a_finished_status_can_still_change(self) -> None:
+        await self.upsert(status='success', announce=True)
+        await self.upsert(status='failed', announce=True)
+        nodes = await self.nodes()
+        self.assertEqual('failed', nodes[0]['status'])
+        self.assertEqual(['success', 'failed'], self.announcer.statuses)
+
+
+class UpsertLockTests(DeploymentNodeTestCase):
+    async def test_unannounced_upsert_waits_for_the_run_lock(
+        self,
+    ) -> None:
+        # SYN-9: a resync or sweeper write takes the same lock as the
+        # webhook write, so 2 MERGEs of one run cannot both create.
+        held = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(execute: typing.Any) -> None:
+            del execute
+            held.set()
+            await release.wait()
+
+        holder = asyncio.create_task(
+            self.graph.locked(f'deployment-upsert:{PROJECT_ID}:4242', hold)
+        )
+        await held.wait()
+        writer = asyncio.create_task(self.upsert(status='success'))
+        await asyncio.sleep(0.5)
+        self.assertFalse(writer.done())
+        release.set()
+        await holder
+        await writer
+        await self.upsert(status='success', announce=True)
+        self.assertEqual(1, len(await self.nodes()))
+
+
 class ReadTests(DeploymentNodeTestCase):
     async def test_node_renders_as_an_event(self) -> None:
         await self.upsert(

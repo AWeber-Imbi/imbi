@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import datetime
 import typing
 import unittest
 from unittest import mock
 
+import dotenv
+
 from imbi.api import orphan_releases
+from imbi.api.release_promote import service as release_promote_service
+from imbi.common import graph
 
 _RESOLVE = 'imbi.api.endpoints.project_deployments.resolve_remote_tags'
 
@@ -204,3 +209,84 @@ class PurgeOrphanReleasesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             ['b1', 'b2'], db.writes('RETURN bid')[0]['blocker_ids']
         )
+
+
+class PromoteInFlightTests(unittest.IsolatedAsyncioTestCase):
+    """SYN-4: the release of a running promote build is not an orphan.
+
+    Runs against the live graph: the guard is a Cypher filter.
+    """
+
+    _PROJECT = 'test-orphan-promote-project'
+    _RELEASE = 'test-orphan-promote-release'
+
+    async def asyncSetUp(self) -> None:
+        dotenv.load_dotenv()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        await self._cleanup()
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.graph.close()
+
+    async def _cleanup(self) -> None:
+        for label, value in (
+            ('Project', self._PROJECT),
+            ('Release', self._RELEASE),
+        ):
+            await self.graph.execute(
+                f'MATCH (n:{label} {{{{id: {{value}}}}}}) '
+                'DETACH DELETE n RETURN 1 AS ok',
+                {'value': value},
+                ['ok'],
+            )
+
+    async def _purge(
+        self, promote_status: str, promote_at: str | None = None
+    ) -> list[typing.Any]:
+        await self.graph.execute(
+            """
+            CREATE (p:Project {{id: {project_id},
+                                promote_status: {status},
+                                promote_at: {at},
+                                promote_tag: '1.0.0'}})
+            CREATE (p)-[:HAS_RELEASE]->(:Release {{id: {release_id},
+                                                  tag: '1.0.0'}})
+            RETURN p.id AS id
+            """,
+            {
+                'project_id': self._PROJECT,
+                'release_id': self._RELEASE,
+                'status': promote_status,
+                'at': promote_at or release_promote_service.now_iso(),
+            },
+            ['id'],
+        )
+        with mock.patch(
+            _RESOLVE, mock.AsyncMock(return_value={'1.0.0': 'absent'})
+        ):
+            await orphan_releases.purge_orphan_releases(
+                self.graph, self._PROJECT, org_slug='octo'
+            )
+        return await self.graph.execute(
+            'MATCH (r:Release {{id: {id}}}) RETURN r.id AS id',
+            {'id': self._RELEASE},
+            ['id'],
+        )
+
+    async def test_keeps_the_release_of_a_running_build(self) -> None:
+        self.assertEqual(1, len(await self._purge('building')))
+
+    async def test_deletes_it_once_the_promote_settled(self) -> None:
+        self.assertEqual([], await self._purge('build_failed'))
+
+    async def test_deletes_the_release_of_a_stale_promote(self) -> None:
+        # The watcher is gone (for example, Valkey lost the job), so the
+        # status stays at building for all time.
+        stale = (
+            datetime.datetime.now(datetime.UTC)
+            - release_promote_service.PROMOTE_STALE_AFTER
+            - datetime.timedelta(minutes=1)
+        ).isoformat()
+        self.assertEqual([], await self._purge('building', stale))

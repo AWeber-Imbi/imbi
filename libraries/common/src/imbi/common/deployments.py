@@ -73,6 +73,12 @@ class UpsertResult(typing.NamedTuple):
 
     id: str
     outcome: UpsertOutcome
+    #: The status the node has after the write.  A late in-flight
+    #: report does not move a deployment back, so it can differ from
+    #: the status the caller asked for.  ``None`` when not known.
+    status: DeploymentStatus | None = None
+    #: The note the node has after the write, kept with its status.
+    note: str | None = None
 
 
 # Identity is ``(project, external_run_id)``: a remote run id names one
@@ -85,9 +91,9 @@ class UpsertResult(typing.NamedTuple):
 # than left alongside the new one -- ``MERGE`` only ever adds.
 #
 # The whole upsert is one statement so concurrent writers cannot
-# interleave a check with an act.  As with the Release upsert this
-# narrows the race rather than closing it -- AGE has no unique
-# constraint -- but the window is a single MERGE wide.
+# interleave a check with an act.  AGE has no unique constraint, so
+# every upsert also takes a lock on the project: 2 MERGEs of one run
+# then run one at a time and converge on one node.
 #
 # AGE has no ``ON CREATE SET`` / ``ON MATCH SET``, so the pre-write
 # state is captured in ``WITH`` and the ``SET`` reads it from there:
@@ -147,12 +153,29 @@ _ONE_RELEASE: typing.Final[typing.LiteralString] = """
     WITH DISTINCT {carried}
 """
 
+# Webhook deliveries can arrive out of order, so a late ``pending`` or
+# ``in_progress`` must not move a deployment back.  ``next_status`` keeps
+# the stored status for such a write: a finished deployment does not go
+# back to in flight, and ``in_progress`` does not go back to
+# ``pending``.  A finished deployment can still move to another
+# finished status.  A write that does not apply also keeps the note.
 _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
     WITH d,
          d.created_at AS prior_created,
          COALESCE(d.status, '') AS prior_status,
-         (COALESCE(d.status, '') = {status}
-          AND COALESCE(d.note, '') = COALESCE({note}, '')
+         CASE
+           WHEN COALESCE(d.status, '') IN ['success', 'failed', 'rolled_back']
+                AND {status} IN {in_flight} THEN d.status
+           WHEN COALESCE(d.status, '') = 'in_progress'
+                AND {status} = 'pending' THEN d.status
+           ELSE {status}
+         END AS next_status
+    WITH d, prior_created, prior_status, next_status,
+         CASE WHEN next_status = {status}
+              THEN {note} ELSE d.note END AS next_note
+    WITH d, prior_created, prior_status, next_status, next_note,
+         (prior_status = next_status
+          AND COALESCE(d.note, '') = COALESCE(next_note, '')
           AND COALESCE(d.external_run_url, '')
               = COALESCE({external_run_url}, d.external_run_url, '')
           AND COALESCE(d.performed_by, '')
@@ -162,8 +185,8 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
     SET d.id = COALESCE(d.id, {id}),
         d.created_at = COALESCE(d.created_at, {timestamp}),
         d.origin = COALESCE(d.origin, {source}),
-        d.status = {status},
-        d.note = {note},
+        d.status = next_status,
+        d.note = next_note,
         d.external_run_url =
             COALESCE({external_run_url}, d.external_run_url),
         d.performed_by = COALESCE({performed_by}, d.performed_by),
@@ -173,13 +196,15 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
             COALESCE({release_committish}, d.release_committish),
         d.updated_at = CASE WHEN unchanged
             THEN COALESCE(d.updated_at, {timestamp}) ELSE {timestamp} END,
-        d.history = CASE WHEN prior_status = {status}
+        d.history = CASE WHEN prior_status = next_status
             THEN COALESCE(d.history, [])
-            ELSE COALESCE(d.history, []) + [{{status: {status},
+            ELSE COALESCE(d.history, []) + [{{status: next_status,
                  timestamp: {timestamp}, source: {source}}}] END
     RETURN d.id AS id,
            prior_created AS prior_created,
            prior_status AS prior_status,
+           next_status AS status,
+           next_note AS note,
            unchanged AS unchanged
 """
 
@@ -232,13 +257,15 @@ _UPSERT_COLUMNS: typing.Final[list[str]] = [
     'id',
     'prior_created',
     'prior_status',
+    'status',
+    'note',
     'unchanged',
 ]
 
 
-async def _upsert_announced(
+async def _upsert_locked(
     db: graph.Graph,
-    announcer: Announcer,
+    announcer: Announcer | None,
     query: str,
     params: dict[str, typing.Any],
     event: Recorded,
@@ -246,19 +273,27 @@ async def _upsert_announced(
     """Run the upsert and the announcer's outbox write in one
     transaction, then call the announcer when it wrote a row.
 
-    The transaction holds a lock on the project, so two writes of one
-    deployment cannot both see the old status and both write a row.
+    The transaction holds a lock on the run.  AGE has no unique
+    constraint, so 2 writers that MERGE one run at the same time each
+    create a node unless they run one at a time (SYN-9).  Also, 2 writes
+    of one deployment cannot both see the old status and both announce
+    it.  A write with no run id CREATEs a node, so it needs no lock; it
+    takes the project lock only for the announcer's transaction.
     """
+    run = params['external_run_id']
+    if not run and announcer is None:
+        return await db.execute(query, params, _UPSERT_COLUMNS)
 
     async def work(
         execute: graph.CypherExecute,
         conn: psycopg.AsyncConnection[typing.Any],
     ) -> tuple[list[dict[str, typing.Any]], Recorded | None]:
         rows = await execute(query, params, _UPSERT_COLUMNS)
-        if not rows:
+        if not rows or announcer is None:
             return rows, None
         prior = graph.parse_agtype(rows[0]['prior_status'])
-        if prior == event.status:
+        written_status = graph.parse_agtype(rows[0]['status'])
+        if prior == event.status or written_status != event.status:
             return rows, None
         written = dataclasses.replace(
             event, deployment_id=str(graph.parse_agtype(rows[0]['id']))
@@ -267,10 +302,11 @@ async def _upsert_announced(
             return rows, None
         return rows, written
 
+    key = f'{event.project_id}:{run}' if run else event.project_id
     rows, written = await db.locked_with_connection(
-        f'deployment-announce:{event.project_id}', work
+        f'deployment-upsert:{key}', work
     )
-    if written is not None:
+    if announcer is not None and written is not None:
         try:
             await announcer.recorded(written)
         except Exception:
@@ -400,37 +436,39 @@ async def upsert_deployment(
         'source': source,
         'id': nanoid.generate(),
         'timestamp': ts.isoformat(),
+        'in_flight': list(IN_FLIGHT_STATUSES),
     }
-    announcer = _announcer
-    if announce and announcer is not None:
-        rows = await _upsert_announced(
-            db,
-            announcer,
-            query,
-            params,
-            Recorded(
-                deployment_id='',
-                org_slug=org_slug,
-                project_id=project_id,
-                env_slug=env_slug,
-                status=status,
-                timestamp=ts,
-                performed_by=performed_by,
-            ),
-        )
-    else:
-        rows = await db.execute(query, params, _UPSERT_COLUMNS)
+    rows = await _upsert_locked(
+        db,
+        _announcer if announce else None,
+        query,
+        params,
+        Recorded(
+            deployment_id='',
+            org_slug=org_slug,
+            project_id=project_id,
+            env_slug=env_slug,
+            status=status,
+            timestamp=ts,
+            performed_by=performed_by,
+        ),
+    )
     if not rows:
         return None
     node_id = str(graph.parse_agtype(rows[0]['id']))
+    written = typing.cast(
+        'DeploymentStatus', graph.parse_agtype(rows[0]['status'])
+    )
     # Also on a noop: ``unchanged`` does not compare the environment, so
     # a replay can still move the deployment to another one.
     await refresh_deployment_state(db, project_id)
+    kept_note = graph.parse_agtype(rows[0].get('note'))
+    kept_note = None if kept_note is None else str(kept_note)
     if graph.parse_agtype(rows[0]['prior_created']) is None:
-        return UpsertResult(node_id, 'created')
+        return UpsertResult(node_id, 'created', written, kept_note)
     if graph.parse_agtype(rows[0]['unchanged']):
-        return UpsertResult(node_id, 'noop')
-    return UpsertResult(node_id, 'updated')
+        return UpsertResult(node_id, 'noop', written, kept_note)
+    return UpsertResult(node_id, 'updated', written, kept_note)
 
 
 def node_to_event(

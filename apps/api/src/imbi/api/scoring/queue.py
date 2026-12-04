@@ -27,6 +27,7 @@ from valkey import asyncio as valkey
 from valkey import exceptions as valkey_exceptions
 from valkey.asyncio import lock as valkey_lock
 
+from imbi.api import streams
 from imbi.common import blueprints, graph, models
 from imbi.common.scoring import (
     AgePolicy,
@@ -66,6 +67,8 @@ LOCK_SECONDS = 60
 LOCK_WAIT_SECONDS = 30
 MAX_DELIVERIES = 5
 CLAIM_IDLE_MS = 60_000
+#: How often a running entry renews its claim; well under CLAIM_IDLE_MS.
+CLAIM_RENEW_SECONDS = 20
 DAILY_TICK_KEY_PREFIX = 'imbi:score-recompute:daily'
 DAILY_TICK_HOUR_UTC = 6
 DAILY_TICK_POLL_SECONDS = 3600.0
@@ -171,15 +174,6 @@ async def enqueue_recompute_bulk(
         LOGGER.exception('enqueue_recompute_bulk failed (%d ids)', len(ids))
         return 0
     return len(accepted)
-
-
-async def ensure_group(client: valkey.Valkey) -> None:
-    try:
-        await client.xgroup_create(STREAM, GROUP, id='$', mkstream=True)
-    except Exception as err:  # noqa: BLE001
-        msg = str(err)
-        if 'BUSYGROUP' not in msg:
-            LOGGER.warning('xgroup_create failed: %s', err)
 
 
 async def affected_projects(
@@ -365,52 +359,12 @@ def _decode_fields(
     }
 
 
-async def _claim_stale(
-    client: valkey.Valkey,
-    consumer: str,
-) -> list[tuple[bytes, abc.Mapping[bytes | str, bytes | str]]]:
-    try:
-        result = await client.xautoclaim(
-            STREAM,
-            GROUP,
-            consumer,
-            min_idle_time=CLAIM_IDLE_MS,
-            start_id='0-0',
-            count=16,
-        )
-    except Exception as err:  # noqa: BLE001
-        LOGGER.debug('xautoclaim failed: %s', err)
-        return []
-    if isinstance(result, (list, tuple)) and len(result) >= 2:  # type: ignore[arg-type]
-        msgs: object = result[1]  # type: ignore[index]
-        if isinstance(msgs, list):
-            return msgs  # type: ignore[return-value]
-    return []
-
-
 async def _maybe_dead_letter(
     client: valkey.Valkey,
     msg_id: bytes,
     fields: dict[str, str],
 ) -> bool:
-    try:
-        info = await client.xpending_range(
-            STREAM, GROUP, min=msg_id, max=msg_id, count=1
-        )
-    except Exception:  # noqa: BLE001
-        return False
-    if not info:
-        return False
-    entry: object = info[0]  # type: ignore[index]
-    delivered: int | None = None
-    if isinstance(entry, dict):
-        raw_delivered = entry.get('times_delivered')  # type: ignore[union-attr]
-        if raw_delivered is not None:
-            delivered = int(raw_delivered)  # type: ignore[arg-type]
-    elif isinstance(entry, (list, tuple)) and len(entry) >= 4:  # type: ignore[arg-type]
-        raw_delivered = entry[3]  # type: ignore[index]
-        if raw_delivered is not None:
-            delivered = int(raw_delivered)  # type: ignore[arg-type]
+    delivered = await streams.delivery_count(client, STREAM, GROUP, msg_id)
     if delivered is not None and delivered >= MAX_DELIVERIES:
         await client.xadd(DLQ, fields)
         await client.xack(STREAM, GROUP, msg_id)
@@ -441,6 +395,7 @@ async def _handle_entries(
     client: valkey.Valkey,
     entries: list[tuple[bytes, abc.Mapping[bytes | str, bytes | str]]],
     db: graph.Graph,
+    consumer: str,
     check_dlq: bool = False,
 ) -> None:
     for msg_id, raw_fields in entries:
@@ -452,11 +407,21 @@ async def _handle_entries(
             # One recompute per project at a time, so an older job
             # cannot write its score after a newer one. On a lock
             # timeout the entry stays pending and is claimed again.
-            async with client.lock(
-                f'{LOCK_PREFIX}:{project_id}',
-                timeout=LOCK_SECONDS,
-                blocking_timeout=LOCK_WAIT_SECONDS,
-            ) as lock:
+            async with (
+                streams.renewed_claim(
+                    client,
+                    STREAM,
+                    GROUP,
+                    consumer,
+                    msg_id,
+                    CLAIM_RENEW_SECONDS,
+                ),
+                client.lock(
+                    f'{LOCK_PREFIX}:{project_id}',
+                    timeout=LOCK_SECONDS,
+                    blocking_timeout=LOCK_WAIT_SECONDS,
+                ) as lock,
+            ):
                 renew = asyncio.create_task(_renew_lock(lock))
                 try:
                     # Release the debounce key before the project state
@@ -480,30 +445,21 @@ async def consume_recompute(
     stop: asyncio.Event | None = None,
 ) -> None:
     """Run the recompute consumer loop until *stop* is set."""
-    await ensure_group(client)
+    await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info(
         'Score recompute consumer loop running (consumer=%s)', consumer
     )
     while stop is None or not stop.is_set():
-        stale = await _claim_stale(client, consumer)
+        stale = await streams.claim_stale(
+            client, STREAM, GROUP, consumer, CLAIM_IDLE_MS
+        )
         if stale:
-            await _handle_entries(client, stale, db, check_dlq=True)
-        try:
-            response = await client.xreadgroup(
-                GROUP,
-                consumer,
-                {STREAM: '>'},
-                count=16,
-                block=2000,
-            )
-        except Exception:
-            LOGGER.exception('xreadgroup failed')
-            await asyncio.sleep(1)
-            continue
-        if not response:
-            continue
-        for _stream, entries in response:
-            await _handle_entries(client, entries, db)
+            await _handle_entries(client, stale, db, consumer, check_dlq=True)
+        entries = await streams.read_new(
+            client, STREAM, GROUP, consumer, block=not stale
+        )
+        if entries:
+            await _handle_entries(client, entries, db, consumer)
 
 
 async def _enqueue_all(
