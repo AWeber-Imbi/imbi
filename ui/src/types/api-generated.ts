@@ -5560,6 +5560,11 @@ export interface paths {
          *     leaves the tag shippable (redeploy it once the cause is fixed);
          *     ``failed`` means Imbi lost track of the build or the rollout, so the
          *     outcome is unknown and the tag is likewise left shippable.
+         *
+         *     Without ``tag``, this is the last promote of the project: a promote
+         *     of another tag writes over it. With ``tag``, this is the last
+         *     promote of that tag, so a watcher of one promote can always see its
+         *     result.
          */
         get: operations["get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get"];
         put?: never;
@@ -38928,7 +38933,9 @@ export interface operations {
     };
     get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                tag?: string | null;
+            };
             header?: never;
             path: {
                 org_slug: string;

@@ -19,7 +19,7 @@ import { sanitizeHttpUrl } from '@/lib/utils'
  * The build-phase counterpart to `DeploymentRunStarted`. It carries no
  * run id because there is no Deployment yet — and won't be one the
  * browser ever sees, since the promote watcher creates it server-side.
- * The watcher polls `/deployments/promote-status` keyed on the project
+ * The watcher polls `/deployments/promote-status?tag=` for its tag
  * instead.
  */
 export interface ReleaseBuildStarted {
@@ -116,15 +116,13 @@ export function ReleaseBuildWatcher(props: ReleaseBuildWatcherProps): null {
 
   const query = useQuery<PromoteStatus>({
     enabled: !settledRef.current,
-    queryFn: ({ signal }) => getPromoteStatus(orgSlug, projectId, signal),
-    queryKey: ['promote-status', orgSlug, projectId],
+    // The record of this tag: a promote of another tag does not write
+    // over it, so this watcher always sees its own result.
+    queryFn: ({ signal }) => getPromoteStatus(orgSlug, projectId, signal, tag),
+    queryKey: ['promote-status', orgSlug, projectId, tag],
     refetchInterval: (q) => {
       if (settledRef.current) return false
-      const data = q.state.data
-      // Not ours yet (see the effect below) — a terminal status from
-      // someone else's promote must not stop this one's polling.
-      if (isForAnotherPromote(data, tag)) return 6000
-      const status = data?.status
+      const status = q.state.data?.status
       if (status && TERMINAL_STATES.has(status)) return false
       return 6000
     },
@@ -142,9 +140,6 @@ export function ReleaseBuildWatcher(props: ReleaseBuildWatcherProps): null {
     if (settledRef.current) return
     const data = query.data
     if (!data) return
-    // Keep the loading toast up and keep polling until the status is
-    // actually about this promote.
-    if (isForAnotherPromote(data, tag)) return
     // Both sides are plugin-reported, so neither is trusted to reach
     // `window.open` unchecked.
     const url =
@@ -256,24 +251,4 @@ export function ReleaseBuildWatcher(props: ReleaseBuildWatcherProps): null {
   }, [query.isError, notify, onTerminal, runUrl, tag, toastId])
 
   return null
-}
-
-/**
- * True when `data` describes a promote other than the one being watched.
- *
- * `promote-status` is *project*-scoped: it reports whichever promote ran
- * most recently, so between mounting and the server's first write this
- * watcher can be handed the previous promote's terminal status — from a
- * warm query cache, or from a read that lands before the dispatch's own
- * status write. Settling on it would report someone else's outcome
- * against this tag and tear the toast down seconds after the click.
- *
- * A blank tag is treated as ours: the server has written a status but
- * not yet a tag, which is a state of *this* promote, not another one.
- */
-function isForAnotherPromote(
-  data: PromoteStatus | undefined,
-  tag: string,
-): boolean {
-  return !!data?.tag && data.tag !== tag
 }

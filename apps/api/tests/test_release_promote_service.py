@@ -641,3 +641,58 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             ['id'],
         )
         self.assertTrue(await self._claim())
+
+
+class TagStatusTests(unittest.IsolatedAsyncioTestCase):
+    """UI-6: a promote of another tag does not hide a promote's result.
+
+    Runs against the live graph.
+    """
+
+    _PROJECT = 'test-tag-status-project'
+
+    async def asyncSetUp(self) -> None:
+        dotenv.load_dotenv()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        await self._cleanup()
+        await self.graph.execute(
+            'CREATE (p:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(:Release {{tag: '1.0.0'}}) "
+            "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.0.1'}}) "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.graph.close()
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) '
+            'OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release) '
+            'DETACH DELETE p, r RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+
+    async def test_each_tag_keeps_its_own_status(self) -> None:
+        # Promote 1 ends before a poll sees it; promote 2 starts after.
+        await service.set_status(
+            self.graph, self._PROJECT, status='success', tag='1.0.0'
+        )
+        await service.set_status(
+            self.graph, self._PROJECT, status='building', tag='1.0.1'
+        )
+
+        first = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual(('success', '1.0.0'), (first.status, first.tag))
+        # The project slot still shows the last promote.
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual(('building', '1.0.1'), (last.status, last.tag))
+
+    async def test_a_tag_with_no_promote_is_idle(self) -> None:
+        status = await service.read_status(self.graph, self._PROJECT, '9.9.9')
+        self.assertEqual('idle', status.status)

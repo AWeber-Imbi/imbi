@@ -3228,6 +3228,7 @@ async def get_promote_status(
             permissions.require_permission('project:deployment:read'),
         ),
     ],
+    tag: str | None = None,
 ) -> release_promote_service.PromoteStatus:
     """Return the project's in-flight (or last) promote state.
 
@@ -3242,9 +3243,14 @@ async def get_promote_status(
     leaves the tag shippable (redeploy it once the cause is fixed);
     ``failed`` means Imbi lost track of the build or the rollout, so the
     outcome is unknown and the tag is likewise left shippable.
+
+    Without ``tag``, this is the last promote of the project: a promote
+    of another tag writes over it. With ``tag``, this is the last
+    promote of that tag, so a watcher of one promote can always see its
+    result.
     """
     del org_slug
-    return await release_promote_service.read_status(db, project_id)
+    return await release_promote_service.read_status(db, project_id, tag)
 
 
 @project_deployments_router.get('/runs/{run_id}')

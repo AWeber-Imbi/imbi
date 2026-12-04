@@ -2642,6 +2642,26 @@ class ResyncEndpointTestCase(ProjectDeploymentsTestCase):
         self.assertEqual(data['observed'], 3)
         self.assertEqual(data['events_recorded'], 2)
 
+    def test_get_promote_status_of_a_tag(self) -> None:
+        # UI-6: a watcher reads the record of its own tag.
+        from imbi.api.release_promote import service as promote_service
+
+        read = mock.AsyncMock(
+            return_value=promote_service.PromoteStatus(
+                status='success', tag='1.0.0'
+            )
+        )
+        with mock.patch.object(promote_service, 'read_status', read):
+            with testclient.TestClient(self.test_app) as client:
+                response = client.get(
+                    '/organizations/myorg/projects/proj1/deployments'
+                    '/promote-status',
+                    params={'tag': '1.0.0'},
+                )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'success')
+        read.assert_awaited_once_with(mock.ANY, 'proj1', '1.0.0')
+
 
 class ReleaseNotesSystemTestCase(unittest.TestCase):
     """The system prompt links Imbi ticket keys to Imbi."""

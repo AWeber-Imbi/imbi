@@ -142,35 +142,19 @@ describe('ReleaseBuildWatcher', () => {
     expect(onTerminal).not.toHaveBeenCalled()
   })
 
-  it('ignores a terminal status left over from an earlier promote', async () => {
-    // `promote-status` is project-scoped, so a warm cache (or a read
-    // that beats the dispatch's own status write) can hand this watcher
-    // the *previous* promote's `success`. Settling on it would report
-    // that outcome against this tag and kill the toast on click.
-    getPromoteStatus.mockResolvedValue(
-      status({ status: 'success', tag: '0.1.9' }),
+  it('reads the status of its own tag, not the last promote (UI-6)', async () => {
+    // A later promote (0.1.11) wrote over the project status before a
+    // poll saw this promote's result. The record of its tag still has it.
+    getPromoteStatus.mockImplementation(
+      async (_org: string, _project: string, _signal: unknown, tag?: string) =>
+        tag === '0.1.10'
+          ? status({ status: 'success', tag: '0.1.10' })
+          : status({ status: 'building', tag: '0.1.11' }),
     )
     const { onTerminal } = renderWatcher({ tag: '0.1.10' })
-    await waitFor(() => {
-      expect(getPromoteStatus).toHaveBeenCalled()
-    })
-    expect(onTerminal).not.toHaveBeenCalled()
-    expect(toast.success).not.toHaveBeenCalled()
-  })
-
-  it('settles once the status catches up to its own tag', async () => {
-    getPromoteStatus
-      .mockResolvedValueOnce(status({ status: 'success', tag: '0.1.9' }))
-      .mockResolvedValue(status({ status: 'success', tag: '0.1.10' }))
-    const { onTerminal } = renderWatcher({ tag: '0.1.10' })
-    await waitFor(
-      () => {
-        expect(onTerminal).toHaveBeenCalled()
-      },
-      { timeout: 10_000 },
-    )
+    await waitFor(() => expect(onTerminal).toHaveBeenCalledTimes(1))
     expect(toast.success.mock.calls[0][0]).toMatch(/Released 0\.1\.10/)
-  }, 15_000)
+  })
 
   it('reports success', async () => {
     getPromoteStatus.mockResolvedValue(status({ status: 'success' }))

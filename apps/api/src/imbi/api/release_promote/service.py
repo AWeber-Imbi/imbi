@@ -15,7 +15,11 @@ the UI the promote was done while the rollout had not yet started.
 Progress is persisted as ``promote_*`` properties on the ``Project``
 node, mirroring :mod:`imbi.api.deployment_sync.service` -- the UI polls
 it through ``GET /deployments/promote-status`` rather than holding a
-connection open for the length of a build.
+connection open for the length of a build.  The ``Project`` properties
+are one slot: the last promote of the project writes over the others.
+So each write also goes on the ``Release`` nodes of the promote's tag,
+and ``promote-status?tag=`` reads that record, which no other promote
+changes (UI-6).
 
 Unlike the resync worker, the enqueueing user *is* used for attribution:
 a promote is something a person did, so ``requested_by`` reaches the
@@ -149,19 +153,30 @@ def stale_before() -> str:
     ).isoformat()
 
 
-_SET_STATUS: typing.LiteralString = """
-    SET p.promote_status = {status},
-        p.promote_at = {at},
-        p.promote_by = {by},
-        p.promote_tag = {tag},
-        p.promote_committish = {committish},
-        p.promote_environment = {environment},
-        p.promote_from_environment = {from_environment},
-        p.promote_run_id = {run_id},
-        p.promote_run_url = {run_url},
-        p.promote_error = {error}
-    RETURN p.id AS id
-"""
+def _set_status_of(node: typing.LiteralString) -> typing.LiteralString:
+    """Cypher: write the promote state on *node* and return its id."""
+    return (
+        f'SET {node}.promote_status = {{status}},'
+        f' {node}.promote_at = {{at}},'
+        f' {node}.promote_by = {{by}},'
+        f' {node}.promote_tag = {{tag}},'
+        f' {node}.promote_committish = {{committish}},'
+        f' {node}.promote_environment = {{environment}},'
+        f' {node}.promote_from_environment = {{from_environment}},'
+        f' {node}.promote_run_id = {{run_id}},'
+        f' {node}.promote_run_url = {{run_url}},'
+        f' {node}.promote_error = {{error}}'
+        f' RETURN {node}.id AS id'
+    )
+
+
+_SET_STATUS = ' ' + _set_status_of('p')
+
+#: The record of one promote: the ``Release`` nodes of its tag.
+_SET_TAG_STATUS: typing.LiteralString = (
+    'MATCH (:Project {{id: {project_id}}})'
+    '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}}) ' + _set_status_of('r')
+)
 
 
 def _status_params(
@@ -207,7 +222,10 @@ async def set_status(
     error: str = '',
     retry: bool = True,
 ) -> None:
-    """Persist promote state on the ``Project`` node (best-effort).
+    """Persist promote state (best-effort).
+
+    It goes on the ``Project`` node (the slot of the last promote) and on
+    the ``Release`` nodes of *tag* (the record of this promote).
 
     *retry* re-attempts on AGE's transient concurrent-update conflict so
     the worker's authoritative transitions still land when a webhook
@@ -218,9 +236,6 @@ async def set_status(
     resync, a promote is not coalescable, so every transition in a single
     promote's lifecycle is strictly ordered by the one worker driving it.
     """
-    query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}})' + _SET_STATUS
-    )
     params = _status_params(
         project_id,
         status=status,
@@ -233,30 +248,37 @@ async def set_status(
         requested_by=requested_by,
         error=error,
     )
+    queries: list[typing.LiteralString] = [
+        'MATCH (p:Project {{id: {project_id}}})' + _SET_STATUS
+    ]
+    if tag:
+        queries.append(_SET_TAG_STATUS)
     attempts = _STATUS_WRITE_RETRIES if retry else 1
-    for attempt in range(attempts):
-        try:
-            await db.execute(query, params, ['id'])
-            return
-        except Exception as exc:  # noqa: BLE001
-            conflict = _is_write_conflict(exc)
-            if retry and conflict and attempt + 1 < attempts:
-                await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
-                continue
-            if conflict:
-                LOGGER.debug(
-                    'release-promote status write for %s lost a concurrent '
-                    'update (status=%s); leaving the newer state in place',
-                    project_id,
-                    status,
-                )
-            else:
-                LOGGER.warning(
-                    'Failed to persist promote status for project %s',
-                    project_id,
-                    exc_info=True,
-                )
-            return
+    for query in queries:
+        for attempt in range(attempts):
+            try:
+                await db.execute(query, params, ['id'])
+                break
+            except Exception as exc:  # noqa: BLE001
+                conflict = _is_write_conflict(exc)
+                if retry and conflict and attempt + 1 < attempts:
+                    await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
+                    continue
+                if conflict:
+                    LOGGER.debug(
+                        'release-promote status write for %s lost a '
+                        'concurrent update (status=%s); leaving the newer '
+                        'state in place',
+                        project_id,
+                        status,
+                    )
+                else:
+                    LOGGER.warning(
+                        'Failed to persist promote status for project %s',
+                        project_id,
+                        exc_info=True,
+                    )
+                break
 
 
 async def claim_build(
@@ -315,21 +337,42 @@ def _opt_dt(value: object) -> datetime.datetime | None:
         return None
 
 
-async def read_status(db: graph.Graph, project_id: str) -> PromoteStatus:
-    """Read promote state from the ``Project`` node (``idle`` default)."""
-    query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-    RETURN p.promote_status AS status,
-           p.promote_at AS at,
-           p.promote_by AS requested_by,
-           p.promote_tag AS tag,
-           p.promote_committish AS committish,
-           p.promote_environment AS environment,
-           p.promote_from_environment AS from_environment,
-           p.promote_run_id AS run_id,
-           p.promote_run_url AS run_url,
-           p.promote_error AS error
+_RETURN_STATUS: typing.LiteralString = """
+    RETURN n.promote_status AS status,
+           n.promote_at AS at,
+           n.promote_by AS requested_by,
+           n.promote_tag AS tag,
+           n.promote_committish AS committish,
+           n.promote_environment AS environment,
+           n.promote_from_environment AS from_environment,
+           n.promote_run_id AS run_id,
+           n.promote_run_url AS run_url,
+           n.promote_error AS error
+"""
+
+
+async def read_status(
+    db: graph.Graph, project_id: str, tag: str | None = None
+) -> PromoteStatus:
+    """Read promote state (``idle`` default).
+
+    Without *tag*, the last promote of the project (the ``Project``
+    slot). With *tag*, the last promote of that tag, which a promote of
+    another tag does not change.
     """
+    params: dict[str, str] = {'project_id': project_id}
+    query: typing.LiteralString = (
+        'MATCH (n:Project {{id: {project_id}}})' + _RETURN_STATUS
+    )
+    if tag:
+        params['tag'] = tag
+        query = (
+            'MATCH (:Project {{id: {project_id}}})'
+            '-[:HAS_RELEASE]->(n:Release {{tag: {tag}}})'
+            ' WHERE n.promote_status IS NOT NULL'
+            + _RETURN_STATUS
+            + ' ORDER BY n.promote_at DESC LIMIT 1'
+        )
     keys = [
         'status',
         'at',
@@ -342,7 +385,7 @@ async def read_status(db: graph.Graph, project_id: str) -> PromoteStatus:
         'run_url',
         'error',
     ]
-    records = await db.execute(query, {'project_id': project_id}, keys)
+    records = await db.execute(query, params, keys)
     if not records:
         return PromoteStatus()
     row = {key: graph.parse_agtype(records[0].get(key)) for key in keys}

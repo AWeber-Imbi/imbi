@@ -3200,14 +3200,19 @@ export interface PromoteStatus {
   updated_at: null | string
 }
 
+/**
+ * The last promote of the project, or with `tag`, the last promote of
+ * that tag. A promote of another tag does not change the second.
+ */
 export const getPromoteStatus = (
   orgSlug: string,
   projectId: string,
   signal?: AbortSignal,
+  tag?: string,
 ): Promise<PromoteStatus> =>
   apiClient.get<PromoteStatus>(
     `${deploymentsBase(orgSlug, projectId)}/promote-status`,
-    undefined,
+    tag ? { tag } : undefined,
     signal,
   )
 
