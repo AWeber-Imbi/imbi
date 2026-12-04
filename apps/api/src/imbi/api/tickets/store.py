@@ -3591,6 +3591,47 @@ class TicketStore:
             )
             return await cursor.fetchall()
 
+    async def expire_requests(self, actor: Actor) -> int:
+        """Expire each open request past its ``expires_at``.
+
+        Each request gets the status ``expired`` and the event
+        ``request.expired``. A ``blocked`` ticket with no other open
+        request changes as for a resolve (:meth:`resolve_request`).
+        Return the number of requests expired.
+        """
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT t.organization_id, t.short_id, r.id'
+                ' FROM tickets.requests AS r'
+                ' JOIN tickets.tickets AS t ON t.id = r.ticket_id'
+                " WHERE r.status = 'open' AND r.expires_at <= NOW()"
+                " AND t.status <> 'closed'"
+            )
+            due = await cursor.fetchall()
+        expired = 0
+        for organization_id, short_id, request_id in due:
+            try:
+                async with self._write(organization_id, short_id) as write:
+                    cursor = await write.conn.execute(
+                        "UPDATE tickets.requests SET status = 'expired',"
+                        ' resolved_at = NOW()'
+                        " WHERE id = %s AND status = 'open'"
+                        ' AND expires_at <= NOW() RETURNING id',
+                        (request_id,),
+                    )
+                    if await cursor.fetchone() is None:
+                        continue  # Resolved or withdrawn after the read.
+                    await write.event(
+                        'request.expired',
+                        {'request_id': str(request_id), 'status': 'expired'},
+                        actor,
+                    )
+                    await _unblock(write, 'request_expired', actor)
+            except (TaskNotFound, TaskClosed):
+                continue
+            expired += 1
+        return expired
+
     async def take_overdue_requests(self) -> list[Row]:
         """Clear ``escalate_at`` of each open request past it, and return
         those requests.
@@ -3875,22 +3916,7 @@ class TicketStore:
                 },
                 actor,
             )
-            if task['status'] == 'blocked' and not await _request_open(
-                write.conn, task['id']
-            ):
-                if not await _session_open(write.conn, task['id']):
-                    await _set_status(
-                        write,
-                        _IDLE_STATUS[task['control']],
-                        'request_resolved',
-                        actor,
-                    )
-                else:
-                    # The harness works until its next boundary, where
-                    # it reads a pause or a cancel.
-                    await _set_status(
-                        write, 'running', 'request_resolved', actor
-                    )
+            await _unblock(write, 'request_resolved', actor)
         return write.task, request, True
 
     async def report_usage(
@@ -5048,13 +5074,36 @@ async def _gate_cycle(
 
 
 async def _request_open(conn: Conn, task_id: uuid.UUID) -> bool:
+    """Whether the task has an open request that is not expired. An
+    expired request waits for the sweeper to close it, but it does not
+    block the task."""
     cursor = await conn.execute(
         'SELECT EXISTS (SELECT 1 FROM tickets.requests'
-        " WHERE ticket_id = %s AND status = 'open')",
+        " WHERE ticket_id = %s AND status = 'open'"
+        ' AND (expires_at IS NULL OR expires_at > NOW()))',
         (task_id,),
     )
     row = await cursor.fetchone()
     return bool(row and row[0])
+
+
+async def _unblock(write: _Write, reason: str, actor: Actor) -> None:
+    """Move a ``blocked`` task on when no open request remains.
+
+    With a session open, the task goes to ``running``: the harness works
+    until its next boundary, where it reads a pause or a cancel. With no
+    session open, it goes to ``queued``, or ``paused`` when its control
+    value is ``pause``.
+    """
+    task = write.task
+    if task['status'] != 'blocked' or await _request_open(
+        write.conn, task['id']
+    ):
+        return
+    if await _session_open(write.conn, task['id']):
+        await _set_status(write, 'running', reason, actor)
+    else:
+        await _set_status(write, _IDLE_STATUS[task['control']], reason, actor)
 
 
 def _jsonb(value: typing.Any) -> pg_json.Jsonb | None:

@@ -64,7 +64,9 @@ def entry(
 
 
 #: The events that close a request, so that the slackbot closes its forms.
-CLOSED_EVENTS = frozenset({'request.resolved', 'request.withdrawn'})
+CLOSED_EVENTS = frozenset(
+    {'request.resolved', 'request.withdrawn', 'request.expired'}
+)
 
 
 def closed(short_id: str, event: Row) -> Row:

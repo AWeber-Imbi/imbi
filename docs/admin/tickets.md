@@ -765,11 +765,16 @@ from which channel.
 
 - When another person answers first, the request closes in place and shows
   who answered.
-- You cannot answer an expired request.
+- You cannot answer an expired request. A request expires only when the
+  client that opened it set `expires_at`. Within about a minute of that
+  time, Imbi marks the request **Expired** and closes its Slack form. An
+  expired request does not keep the ticket in **Needs input**: the ticket
+  changes as if the request was resolved.
 - An approval covers the exact artifacts of the request. When the artifacts
   change, the agent opens a new request.
 
-When the last open request is resolved, a **Needs input** ticket changes:
+When the last open request is resolved or expires, a **Needs input** ticket
+changes:
 
 - A runner holds it: it goes to **Running**. A pause or a cancel applies
   when the runner reads it.
