@@ -247,6 +247,15 @@ class PostTests(ValkeyTestCase):
             },
         )
         self.assertEqual(items[1]['label'], 'Status: in_progress')
+        self.assertEqual(items[2]['label'], 'Assignee: Agent')
+
+    async def test_the_context_bar_names_the_agent(self) -> None:
+        slack = FakeSlack()
+        value = entry(event('assignee.changed'))
+        value['ticket'] |= {'assignee_kind': 'agent', 'agent_name': 'Fixer'}
+        await code_channels.post(slack, value)
+        items = slack.calls[-1][1]['code_channel']['context_bar_items']
+        self.assertEqual(items[2]['label'], 'Assignee: Fixer')
 
     async def test_a_pull_request_link_is_a_view(self) -> None:
         slack = FakeSlack()

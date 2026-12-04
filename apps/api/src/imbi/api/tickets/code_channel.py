@@ -23,7 +23,7 @@ import typing
 import orjson
 
 from imbi.api.tickets import announce
-from imbi.common import slack_threads, valkey
+from imbi.common import graph, slack_threads, valkey
 
 LOGGER = logging.getLogger(__name__)
 
@@ -63,10 +63,27 @@ TICKET_FIELDS = (
     'owner',
 )
 
+#: The events that change the context bar of the channel; only an
+#: entry with one of them gets the agent name.
+CONTEXT_EVENTS = frozenset(
+    {
+        'slack_channel.connected',
+        'state.changed',
+        'handed_off',
+        'assignee.changed',
+        'owner.changed',
+    }
+)
+
 #: Seconds between two entries of one ticket that have only
 #: ``tool.called`` events. A tool call only keeps the session status at
 #: ``processing``, and Slack resets that status after one hour.
 TOOL_CALL_INTERVAL = 300
+
+_AGENT_NAME_QUERY: typing.LiteralString = """
+MATCH (a:Agent) WHERE a.id = {id}
+RETURN a.name AS name
+"""
 
 # ponytail: per process, so each API pod sends at most one tool call
 # entry per ticket per interval; a shared Valkey key if that is too many.
@@ -125,6 +142,9 @@ async def publish(ticket: Row, events: list[Row]) -> None:
     shown = _shown(ticket, events)
     if not shown:
         return
+    fields = {k: ticket.get(k) for k in TICKET_FIELDS}
+    if any(e['type'] in CONTEXT_EVENTS for e in shown):
+        fields['agent_name'] = await _agent_name(ticket)
     try:
         await valkey.get_client().xadd(
             valkey.TICKET_CONVERSATIONS_STREAM,
@@ -134,7 +154,7 @@ async def publish(ticket: Row, events: list[Row]) -> None:
                         'channel_id': ticket['slack_channel_id'],
                         'organization_id': ticket['organization_id'],
                         'short_id': ticket['short_id'],
-                        'ticket': {k: ticket.get(k) for k in TICKET_FIELDS},
+                        'ticket': fields,
                         'events': [_event(e) for e in shown],
                     }
                 )
@@ -149,6 +169,27 @@ async def publish(ticket: Row, events: list[Row]) -> None:
             'Could not send the events of %s to its code channel',
             ticket['short_id'],
         )
+
+
+async def _agent_name(ticket: Row) -> str | None:
+    """Return the name of the agent that works the ticket; ``None`` for
+    a person ticket, or when the graph is not open or fails."""
+    if ticket.get('assignee_kind') != 'agent' or not ticket.get('agent_id'):
+        return None
+    # Imported here: imbi.api.lifespans imports the tickets package.
+    from imbi.api import lifespans
+
+    db = lifespans.get_graph()
+    if db is None:
+        return None
+    try:
+        records = await db.execute(
+            _AGENT_NAME_QUERY, {'id': ticket['agent_id']}, ['name']
+        )
+    except Exception:
+        LOGGER.exception('Could not read the agent of %s', ticket['short_id'])
+        return None
+    return graph.parse_agtype(records[0]['name']) if records else None
 
 
 async def connect(ticket: Row) -> None:

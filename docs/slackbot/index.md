@@ -77,6 +77,7 @@ In the code channel:
 - A request for input or approval of the ticket goes to the channel as a
   form, not to your direct messages.
 - The context bar shows the ticket link, its status, assignee, and owner.
+  On an agent ticket, the assignee is the name of the agent.
 
 When the ticket closes, the bot closes the session and archives the
 channel. A ticket that reopens keeps its archived channel.
