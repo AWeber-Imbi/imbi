@@ -1060,6 +1060,47 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         self.assertNotIn('queued', self.executor.fired)
         await asyncio.wait_for(first, timeout=15)
 
+    async def test_a_cancel_while_queued_with_no_listener_is_honoured(
+        self,
+    ) -> None:
+        # No listener, so no NOTIFY reaches `_cancelling`. The cancel commits
+        # after the first flag check passed, while the run waits for a slot,
+        # so only the flag check after the semaphore can catch it.
+        queue_engine = engine_module.Engine(
+            self.tasks,
+            self.executor,  # type: ignore[arg-type]
+            settings.Scheduler(max_concurrent_runs=1),
+        )
+        self.executor.delay = 2
+        checked: set[uuid.UUID] = set()
+        cancel_requested = self.tasks.cancel_requested
+
+        async def recording(run_id: uuid.UUID) -> bool:
+            requested = await cancel_requested(run_id)
+            checked.add(run_id)
+            return requested
+
+        holder = await self.tasks.create(helpers.build_task(slug='holder'))
+        queued = await self.tasks.create(helpers.build_task(slug='queued'))
+        with mock.patch.object(self.tasks, 'cancel_requested', recording):
+            first = asyncio.create_task(queue_engine.run_now(holder))
+            await self._wait_for_slot('holder')
+            second = asyncio.create_task(queue_engine.run_now(queued))
+            await self._wait_for_lease(queued.id)
+            queued_run_id = await self._lease_run_id(queued.id)
+            for _ in range(500):
+                if queued_run_id in checked:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                self.fail('the first flag check did not run')
+            await self.tasks.request_cancel(str(queued_run_id))
+            run = await asyncio.wait_for(second, timeout=15)
+            await asyncio.wait_for(first, timeout=15)
+        self.assertEqual('cancelled', run.state)
+        self.assertIn('before the request was sent', run.error_message)
+        self.assertNotIn('queued', self.executor.fired)
+
     async def test_a_replica_not_running_the_job_does_nothing(self) -> None:
         # Every replica gets the NOTIFY; only the owner has a task to cancel.
         self.engine._cancel_local(str(uuid.uuid4()))

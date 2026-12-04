@@ -185,12 +185,19 @@ class Engine:
         # after the cancel commits, so the flag check below catches any cancel
         # that committed before this point, and `_cancelling` catches the rest:
         # during the check, while queued for a slot, or before the call.
+        # A NOTIFY is lost while the listener is down, so the flag is read
+        # again once the slot is granted: a run can wait in the semaphore for
+        # as long as the ceiling is saturated. `_cancelling` is checked after
+        # that read, so a NOTIFY that arrives during it is not lost.
         self._owned.add(key)
         try:
             if await self._tasks.cancel_requested(run_id):
                 return self._cancelled_run(task, moment, run_id, started=False)
             async with self._semaphore:
-                if key in self._cancelling:
+                if (
+                    await self._tasks.cancel_requested(run_id)
+                    or key in self._cancelling
+                ):
                     return self._cancelled_run(
                         task, moment, run_id, started=False
                     )
