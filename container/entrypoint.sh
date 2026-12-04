@@ -188,15 +188,14 @@ upload_sourcemaps() {
         return
     fi
     echo "Uploading source maps to Sentry..."
-    local args="--org $SENTRY_ORG --project $SENTRY_PROJECT"
+    # Sentry CLI 4 reads SENTRY_ORG, SENTRY_PROJECT, and SENTRY_URL from the
+    # environment. The image build already wrote the debug IDs.
+    local args="--no-rewrite --no-wait"
     if [ -n "${SENTRY_RELEASE:-}" ]; then
         args="$args --release $SENTRY_RELEASE"
     fi
-    if [ -n "${SENTRY_URL:-}" ]; then
-        args="$args --url $SENTRY_URL"
-    fi
     # shellcheck disable=SC2086  # $args holds multiple flags; intentional word-splitting
-    sentry-cli sourcemaps upload $args /srv/ui/assets/
+    sentry sourcemaps upload $args /srv/ui/assets/
     echo "Source maps uploaded."
 }
 

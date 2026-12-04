@@ -25,6 +25,14 @@ RUN set -eu; \
     install -m 755 "/tmp/posthog-cli-$target/posthog-cli" /usr/local/bin/posthog-cli
 
 # ---------------------------------------------------------------------------
+# Sentry CLI binary (UI source maps)
+# ---------------------------------------------------------------------------
+# Pinned by digest: the untagged image changes without notice (4.0 renamed
+# /bin/sentry-cli to /usr/local/bin/sentry). To upgrade, change the tag and
+# the digest together.
+FROM getsentry/sentry-cli:4.0.1@sha256:3e37557ec0abfedd9c8e6443bb67f8ee803ce7d3b15c71f6d9e9b21578712cc4 AS sentry-cli
+
+# ---------------------------------------------------------------------------
 # Stage 1: Build the UI
 # ---------------------------------------------------------------------------
 FROM node:${NODE_VERSION}-slim AS ui-builder
@@ -56,6 +64,15 @@ RUN --network=none \
     SSL_CERT_FILE=/tmp/ca-certificates.crt \
     POSTHOG_CLI_API_KEY=phx_offline_inject POSTHOG_CLI_PROJECT_ID=0 \
     posthog-cli sourcemap inject --directory dist/assets
+# Write a Sentry debug ID into each bundle and its source map. Sentry CLI 4
+# matches maps by debug ID only, and the runtime image cannot write to
+# /srv/ui, so the upload at start (entrypoint.sh) uses --no-rewrite. The
+# binary needs libatomic1, here and in the runtime image.
+RUN apt update \
+ && apt install -y --no-install-recommends libatomic1 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=sentry-cli /usr/local/bin/sentry /usr/local/bin/sentry
+RUN --network=none sentry sourcemaps inject dist/assets
 
 # ---------------------------------------------------------------------------
 # Stage 2: Build all Python services
@@ -98,11 +115,6 @@ RUN uv sync --frozen --no-dev --no-editable \
 FROM caddy:${CADDY_VERSION} AS caddy
 
 # ---------------------------------------------------------------------------
-# Stage 4: Sentry CLI binary
-# ---------------------------------------------------------------------------
-FROM getsentry/sentry-cli AS sentry-cli
-
-# ---------------------------------------------------------------------------
 # Stage 5: Final runtime image
 # ---------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim AS runtime
@@ -110,6 +122,7 @@ FROM python:${PYTHON_VERSION}-slim AS runtime
 # Install runtime dependencies
 RUN apt update \
  && apt install -y --no-install-recommends ca-certificates tini libcap2-bin \
+      libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 
 # The base image's pip ships in the image: use one whose CA bundle does
@@ -140,7 +153,7 @@ COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 RUN setcap -r /usr/local/bin/caddy
 
 # Copy Sentry CLI binary
-COPY --from=sentry-cli /bin/sentry-cli /usr/local/bin/sentry-cli
+COPY --from=sentry-cli /usr/local/bin/sentry /usr/local/bin/sentry
 
 # Copy PostHog CLI binary
 COPY --from=posthog-cli /usr/local/bin/posthog-cli /usr/local/bin/posthog-cli
