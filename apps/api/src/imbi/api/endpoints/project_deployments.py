@@ -8110,10 +8110,20 @@ def _owner_where(owner: str | None) -> typing.LiteralString:
     promote of the tag that takes over between a check and the write
     cannot get the blocker of the old one (#1393).  An ownerless promote
     (``''``) owns only a ``Release`` with no owner.
+
+    The ``SET`` writes the owner back unchanged.  A read takes no row
+    lock, so without a write a ``claim_build`` that commits during the
+    statement is not seen.  With the write, AGE fails the statement on
+    that conflict ("Entity failed to be updated"), the graph client
+    retries it, and the retry sees the new owner and matches no row.
     """
     if owner is None:
         return ''
-    return "    WHERE COALESCE(r.promote_owner, '') = {owner}\n"
+    return (
+        "    WHERE COALESCE(r.promote_owner, '') = {owner}\n"
+        '    SET r.promote_owner = r.promote_owner\n'
+        '    WITH r\n'
+    )
 
 
 async def _update_blocker(
