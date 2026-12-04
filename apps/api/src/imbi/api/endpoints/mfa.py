@@ -270,22 +270,25 @@ async def verify_and_enable_mfa(
     )
     if step is None and matched_backup_hash is None:
         raise invalid_code
-    # A TOTP code works one time: the code that turns MFA on cannot
-    # then sign in.
-    if step is not None and not await claim_totp_step(
-        db, auth.require_user.email, step
-    ):
-        raise invalid_code
-
-    now_str = datetime.datetime.now(datetime.UTC).isoformat()
-    # Each SET below matches only the secret that the code was checked
-    # against, while it is still pending. A setup that replaced it
-    # after the read must not get enabled with a code for the old
-    # secret: that would lock the user out.
+    # Each write below matches only the secret that the code was
+    # checked against. A setup that replaced it after the read must not
+    # get enabled with a code for the old secret: that would lock the
+    # user out.
     changed = fastapi.HTTPException(
         status_code=409,
         detail='MFA setup changed; scan the new code and verify again',
     )
+    # A TOTP code works one time: the code that turns MFA on cannot
+    # then sign in.
+    if step is not None and not await claim_totp_step(
+        db, auth.require_user.email, totp_data.get('id'), step
+    ):
+        current = await fetch_totp_secret(db, auth.require_user.email)
+        if current is None or current.get('id') != totp_data.get('id'):
+            raise changed
+        raise invalid_code
+
+    now_str = datetime.datetime.now(datetime.UTC).isoformat()
     params = {
         'email': auth.require_user.email,
         'id': totp_data.get('id'),
@@ -417,7 +420,9 @@ async def disable_mfa(
         # A TOTP code that signed in cannot also turn MFA off.
         if (step is None and backup_hash is None) or (
             step is not None
-            and not await claim_totp_step(db, auth.require_user.email, step)
+            and not await claim_totp_step(
+                db, auth.require_user.email, totp_data.get('id'), step
+            )
         ):
             raise fastapi.HTTPException(
                 status_code=401, detail='Invalid MFA code'

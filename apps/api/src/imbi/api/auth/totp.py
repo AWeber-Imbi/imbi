@@ -107,26 +107,35 @@ async def verify_totp_code(
 
 
 # The WHERE and the SET are one statement, so of 2 requests with the
-# same code, only 1 gets a row back.
+# same code, only 1 gets a row back. The match on the secret ID makes
+# sure that the step goes on the secret that the code was checked
+# against, not on a secret that a new setup put in its place. The
+# coalesce keeps a secret that has no ID, if one exists, usable.
 _CLAIM_TOTP_STEP: typing.LiteralString = """
 MATCH (u:User {{email: {email}}})<-[:MFA_FOR]-(t:TOTPSecret)
-WHERE coalesce(t.last_used_step, -1) < {step}
+WHERE coalesce(t.id, '') = coalesce({id}, '')
+  AND coalesce(t.last_used_step, -1) < {step}
 SET t.last_used = {now}, t.last_used_step = {step}
 RETURN t.last_used_step AS step
 """
 
 
-async def claim_totp_step(db: graph.Graph, email: str, step: int) -> bool:
+async def claim_totp_step(
+    db: graph.Graph, email: str, secret_id: str | None, step: int
+) -> bool:
     """Record that the TOTP code of ``step`` was used.
 
-    Return False when that code, or a later one, was used before: the
-    caller then refuses the code.
+    ``secret_id`` is the ID of the secret that the code was checked
+    against. Return False when that code, or a later one, was used
+    before, or when that secret is gone: the caller then refuses the
+    code.
     """
     return bool(
         await db.execute(
             _CLAIM_TOTP_STEP,
             {
                 'email': email,
+                'id': secret_id,
                 'step': step,
                 'now': datetime.datetime.now(datetime.UTC).isoformat(),
             },

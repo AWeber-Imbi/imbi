@@ -124,14 +124,18 @@ class _LiveUserTestCase(unittest.IsolatedAsyncioTestCase):
                 password_auth, 'hash_password', return_value='rehashed'
             ),
         ):
-            await inspect.unwrap(auth_endpoints.login)(
-                request=mock.MagicMock(spec=fastapi.Request),
-                response=fastapi.Response(),
-                db=self.graph,
-                email=self.email,
-                password='secret',
-                mfa_code=mfa_code,
-            )
+            await self._call_login(mfa_code)
+
+    async def _call_login(self, mfa_code: str | None) -> None:
+        """Call login with no patches: the caller sets them."""
+        await inspect.unwrap(auth_endpoints.login)(
+            request=mock.MagicMock(spec=fastapi.Request),
+            response=fastapi.Response(),
+            db=self.graph,
+            email=self.email,
+            password='secret',
+            mfa_code=mfa_code,
+        )
 
 
 class StaleUserWriteTestCase(_LiveUserTestCase):
@@ -182,6 +186,104 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         user = await self._user()
         self.assertFalse(user['is_active'])
         self.assertEqual(user['password_hash'], 'new-hash')
+
+    async def test_password_reset_during_self_change_stands(self) -> None:
+        gate = _Gate('new-hash')
+        user = models.User(
+            email=self.email,
+            display_name='Stale',
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        with (
+            mock.patch.object(
+                password_auth, 'verify_password', return_value=True
+            ),
+            mock.patch.object(password_auth, 'hash_password', new=gate),
+        ):
+            change = asyncio.create_task(
+                users_endpoints.change_password(
+                    self.email,
+                    domain_models.PasswordChangeRequest(
+                        current_password='old',
+                        new_password='N3w-Passw0rd!x',
+                    ),
+                    self.graph,
+                    permissions.AuthContext(user=user, auth_method='jwt'),
+                )
+            )
+            await gate.wait_entered()
+            # An admin resets the password after the current one was
+            # checked.
+            await self._set("u.password_hash = 'reset-hash'")
+            gate.release.set()
+            with self.assertRaises(fastapi.HTTPException) as ctx:
+                await change
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual((await self._user())['password_hash'], 'reset-hash')
+
+    async def _patch_during(
+        self,
+        op: json_patch.PatchOperation,
+        concurrent: typing.LiteralString,
+    ) -> None:
+        """Patch the user; run ``concurrent`` after the patch read."""
+        admin = models.User(
+            email='admin@example.com',
+            display_name='Admin',
+            is_admin=True,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        load = users_endpoints._load_user_memberships
+
+        async def gated_load(
+            db: graph.Graph, email: str
+        ) -> list[dict[str, typing.Any]]:
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+            return await load(db, email)
+
+        with mock.patch.object(
+            users_endpoints, '_load_user_memberships', new=gated_load
+        ):
+            patch = asyncio.create_task(
+                users_endpoints.patch_user(
+                    self.email,
+                    [op],
+                    self.graph,
+                    permissions.AuthContext(user=admin, auth_method='jwt'),
+                )
+            )
+            await asyncio.wait_for(entered.wait(), 10)
+            await self._set(concurrent)
+            release.set()
+            await patch
+
+    async def test_to_service_account_after_admin_grant(self) -> None:
+        await self._patch_during(
+            json_patch.PatchOperation(
+                op='replace', path='/is_service_account', value=True
+            ),
+            'u.is_admin = true',
+        )
+        user = await self._user()
+        self.assertTrue(user['is_service_account'])
+        self.assertFalse(user['is_admin'])
+
+    async def test_admin_grant_after_to_service_account(self) -> None:
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await self._patch_during(
+                json_patch.PatchOperation(
+                    op='replace', path='/is_admin', value=True
+                ),
+                'u.is_service_account = true',
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        user = await self._user()
+        self.assertTrue(user['is_service_account'])
+        self.assertFalse(user['is_admin'])
 
     async def test_patch_user_does_not_undo_other_changes(self) -> None:
         admin = models.User(
@@ -292,6 +394,40 @@ class TotpReplayTestCase(_LiveUserTestCase):
             await self._login(gate, rehash=False, mfa_code=code)
         self.assertEqual(ctx.exception.status_code, 401)
         self.assertEqual(ctx.exception.detail, 'Invalid MFA code')
+
+    async def test_totp_code_works_once_when_concurrent(self) -> None:
+        """Two logins with the same code at the same time: one only
+        gets in (SEC-6)."""
+        auth = settings.get_auth_settings()
+        code = pyotp.TOTP(
+            self.secret,
+            interval=auth.mfa_totp_period,
+            digits=auth.mfa_totp_digits,
+        ).now()
+        barrier = threading.Barrier(2, timeout=10)
+
+        def sync(*_args: typing.Any) -> bool:
+            barrier.wait()
+            return True
+
+        # One patch around both logins: two patch blocks that exit out
+        # of order could leave a patch in place.
+        with (
+            mock.patch.object(password_auth, 'verify_password', new=sync),
+            mock.patch.object(
+                password_auth, 'needs_rehash', return_value=False
+            ),
+        ):
+            results = await asyncio.gather(
+                *(self._call_login(code) for _ in range(2)),
+                return_exceptions=True,
+            )
+        failures = [r for r in results if isinstance(r, BaseException)]
+        self.assertEqual(len(failures), 1, results)
+        failure = failures[0]
+        assert isinstance(failure, fastapi.HTTPException), failure
+        self.assertEqual(failure.status_code, 401)
+        self.assertEqual(failure.detail, 'Invalid MFA code')
 
     async def test_login_code_cannot_disable_mfa(self) -> None:
         auth = settings.get_auth_settings()
@@ -493,11 +629,14 @@ class MfaVerifyRaceTestCase(_LiveUserTestCase):
             )
         self.assertEqual(ctx.exception.status_code, 409)
         rows = await self.graph.execute(
-            'MATCH (t:TOTPSecret {{id: {id}}}) RETURN t.enabled AS e',
+            'MATCH (t:TOTPSecret {{id: {id}}}) '
+            'RETURN t.enabled AS e, t.last_used_step AS s',
             {'id': f'new-{self.email}'},
-            ['e'],
+            ['e', 's'],
         )
         self.assertFalse(graph.parse_agtype(rows[0]['e']))
+        # The step of the old secret's code is not put on the new one.
+        self.assertIsNone(graph.parse_agtype(rows[0]['s']))
 
 
 class ServiceAccountPatchTestCase(unittest.IsolatedAsyncioTestCase):

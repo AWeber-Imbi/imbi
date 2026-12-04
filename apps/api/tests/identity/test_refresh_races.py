@@ -86,6 +86,36 @@ class RefreshRaceTestCase(unittest.IsolatedAsyncioTestCase):
             actor_user_id=self.user_id,
         )
 
+    async def _start(
+        self, handler: _GatedHandler
+    ) -> asyncio.Task[IdentityCredentials]:
+        """Start a refresh and wait, for a limited time, until it is
+        in ``handler.refresh``.
+
+        A refresh that fails before the gate raises its error here. A
+        cleanup releases the gate and ends the task before the graph
+        closes.
+        """
+        task = asyncio.create_task(self._refresh())
+
+        async def cleanup() -> None:
+            handler.release.set()
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+
+        self.addAsyncCleanup(cleanup)
+        entered = asyncio.create_task(handler.entered.wait())
+        done, _pending = await asyncio.wait(
+            {task, entered}, timeout=10, return_when=asyncio.FIRST_COMPLETED
+        )
+        entered.cancel()
+        if task in done and not handler.entered.is_set():
+            task.result()
+        if not done:
+            self.fail('The refresh did not get to the identity handler')
+        return task
+
     async def _connection(self) -> dict[str, typing.Any]:
         rows = await self.graph.execute(
             'MATCH (c:IdentityConnection {{integration_id: {i}, '
@@ -100,8 +130,7 @@ class RefreshRaceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_revoke_during_refresh_stays_revoked(self) -> None:
         handler = _GatedHandler()
         with self._handler(handler):
-            refresh = asyncio.create_task(self._refresh())
-            await handler.entered.wait()
+            refresh = await self._start(handler)
             await flows.revoke_connection(
                 self.graph,
                 integration_id=self.integration_id,
@@ -139,11 +168,9 @@ class RefreshRaceTestCase(unittest.IsolatedAsyncioTestCase):
         loser = _GatedHandler()
         loser.refresh_result = RuntimeError('invalid_grant')
         with self._handler(winner):
-            first = asyncio.create_task(self._refresh())
-            await winner.entered.wait()
+            first = await self._start(winner)
         with self._handler(loser):
-            second = asyncio.create_task(self._refresh())
-            await loser.entered.wait()
+            second = await self._start(loser)
         # Refresher 2 fails first, then refresher 1 writes.
         loser.release.set()
         with contextlib.suppress(errors.IdentityRefreshFailed):
@@ -158,11 +185,9 @@ class RefreshRaceTestCase(unittest.IsolatedAsyncioTestCase):
         loser = _GatedHandler()
         loser.refresh_result = RuntimeError('invalid_grant')
         with self._handler(winner):
-            first = asyncio.create_task(self._refresh())
-            await winner.entered.wait()
+            first = await self._start(winner)
         with self._handler(loser):
-            second = asyncio.create_task(self._refresh())
-            await loser.entered.wait()
+            second = await self._start(loser)
         winner.release.set()
         await first
         loser.release.set()

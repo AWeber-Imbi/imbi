@@ -254,6 +254,37 @@ class RefreshAvatarTestCase(unittest.TestCase):
         )
 
 
+class RecordLoginTestCase(unittest.IsolatedAsyncioTestCase):
+    """Test cases for the _record_login helper."""
+
+    async def test_password_login_does_not_write_read_avatar(self) -> None:
+        """The avatar from the login read is stale: do not write it."""
+        db = mock.AsyncMock()
+        user = RefreshAvatarTestCase._user('https://img.example.com/old.png')
+        now = datetime.datetime.now(datetime.UTC)
+        await auth_endpoints._record_login(db, user, now)
+        query, params = db.execute.await_args.args
+        self.assertNotIn('avatar_url', query)
+        self.assertEqual(
+            params, {'email': user.email, 'last_login': now.isoformat()}
+        )
+
+    async def test_writes_new_provider_avatar(self) -> None:
+        db = mock.AsyncMock()
+        user = RefreshAvatarTestCase._user()
+        url = auth_endpoints._refresh_avatar(
+            user, 'https://img.example.com/new.png'
+        )
+        await auth_endpoints._record_login(
+            db, user, datetime.datetime.now(datetime.UTC), url
+        )
+        query, params = db.execute.await_args.args
+        self.assertIn('u.avatar_url = {avatar_url}', query)
+        self.assertEqual(
+            params['avatar_url'], 'https://img.example.com/new.png'
+        )
+
+
 class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
     """Test cases for GET /auth/providers endpoint."""
 
@@ -1322,6 +1353,51 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         # The access cookie is refreshed too so <img> subresource loads of
         # the upload-serving endpoints keep working after rotation.
         self.assertIn('imbi_access_token=', set_cookie)
+
+    def test_refresh_legacy_token_lost_revoke_revokes_new_pair(
+        self,
+    ) -> None:
+        """A legacy token (no family_id) whose revoke matches nothing
+        gets its new pair revoked directly, before the 401: the family
+        cascade cannot find that pair."""
+        from imbi.api import models
+        from imbi.common.auth import core
+
+        auth_settings = settings.Auth(
+            jwt_secret='test-secret-key-min-32-chars-long',
+        )
+        refresh = core.create_refresh_token(
+            'test@example.com', auth_settings=auth_settings
+        )
+        self.mock_db.match.return_value = [
+            models.User(
+                email='test@example.com',
+                display_name='Test User',
+                is_active=True,
+                password_hash=None,
+                created_at=datetime.datetime.now(datetime.UTC),
+            )
+        ]
+        self.mock_db.execute.side_effect = [
+            [{'family_id': None}],  # live token, no family
+            [{'principal_count': 1}],  # issue_token_pair
+            [],  # issue_token_pair
+            [],  # _REVOKE_REFRESH lost the race
+            [],  # direct revoke of the new pair
+            [],  # reuse lookup
+        ]
+        with mock.patch(
+            'imbi.api.settings.get_auth_settings',
+            return_value=auth_settings,
+        ):
+            response = self.client.post(
+                '/auth/token/refresh',
+                json={'refresh_token': refresh},
+            )
+        self.assertEqual(response.status_code, 401)
+        query, params = self.mock_db.execute.await_args_list[4].args
+        self.assertIn('t.jti IN {jtis}', query)
+        self.assertEqual(len(params['jtis']), 2)
 
     def test_refresh_token_missing_returns_401(self) -> None:
         """No cookie and no body yields 401 rather than a 422."""

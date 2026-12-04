@@ -805,8 +805,9 @@ async def patch_user(
     Raises:
         fastapi.HTTPException: HTTP 400 if invalid patch, read-only
             path, or business logic violation. HTTP 403 if insufficient
-            privileges. HTTP 404 if user not found. HTTP 422 if patch
-            test failed.
+            privileges. HTTP 404 if user not found. HTTP 409 if an
+            admin grant meets a user that became a service account.
+            HTTP 422 if patch test failed.
 
     """
     email = urlparse.unquote(email)
@@ -911,11 +912,32 @@ async def patch_user(
     ]
     if changes.get('is_service_account'):
         assignments.append('u.password_hash = null')
+        # The admin check above used the read; a grant made since then
+        # must not stay on a service account.
+        if 'is_admin' not in changes:
+            assignments.append('u.is_admin = false')
+    # A grant of admin must not go on a user that became a service
+    # account after the read.
+    guard: typing.LiteralString = (
+        'WHERE NOT coalesce(u.is_service_account, false) '
+        if changes.get('is_admin') and 'is_service_account' not in changes
+        else ''
+    )
     if assignments:
-        await db.execute(
-            'MATCH (u:User {{email: {email}}}) SET ' + ', '.join(assignments),
+        rows = await db.execute(
+            'MATCH (u:User {{email: {email}}}) '
+            + guard
+            + 'SET '
+            + ', '.join(assignments)
+            + ' RETURN u.email AS email',
             {'email': email, **changes},
+            columns=['email'],
         )
+        if guard and not rows:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail='Service accounts cannot be admins',
+            )
 
     # Reconcile organization memberships if the patch changed them
     if memberships_changed:
@@ -1016,8 +1038,9 @@ async def change_password(
 
     Raises:
         fastapi.HTTPException: HTTP 401 if current password is wrong
-            (non-admin), HTTP 403 if not self or admin, or HTTP 404
-            if user not found.
+            (non-admin), HTTP 403 if not self or admin, HTTP 404
+            if user not found, or HTTP 409 if the password changed
+            after the current password was checked.
 
     """
     # URL decode email in case it's percent-encoded
@@ -1078,15 +1101,28 @@ async def change_password(
 
     # Set only the hash: a write of the full user would undo a
     # deactivation or role change made since the read above (SEC-2).
-    await db.execute(
-        'MATCH (u:User {{email: {email}}}) SET u.password_hash = {hash}',
-        {
-            'email': email,
-            'hash': await asyncio.to_thread(
-                password.hash_password, password_change.new_password
-            ),
-        },
+    new_hash = await asyncio.to_thread(
+        password.hash_password, password_change.new_password
     )
+    if not is_self:
+        await db.execute(
+            'MATCH (u:User {{email: {email}}}) SET u.password_hash = {hash}',
+            {'email': email, 'hash': new_hash},
+        )
+        return
+    # A self-service change replaces only the hash that it checked: a
+    # reset made since the check, for example by an admin after a
+    # compromise, must stay.
+    if not await db.execute(
+        'MATCH (u:User {{email: {email}}}) '
+        'WHERE u.password_hash = {old} '
+        'SET u.password_hash = {hash} RETURN u.email AS email',
+        {'email': email, 'old': user.password_hash, 'hash': new_hash},
+        columns=['email'],
+    ):
+        raise fastapi.HTTPException(
+            status_code=409, detail='Password changed concurrently'
+        )
 
 
 @users_router.delete('/{email}/mfa', status_code=204)

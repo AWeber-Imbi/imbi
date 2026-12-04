@@ -2,6 +2,7 @@
 
 import base64
 import datetime
+import typing
 from unittest import mock
 
 import pyotp
@@ -672,6 +673,57 @@ class MFAEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()['detail'], 'Invalid MFA code')
+
+    def _verify_after_lost_claim(
+        self, current: dict[str, typing.Any] | None
+    ) -> typing.Any:
+        """POST /mfa/verify with a TOTP code whose step claim fails.
+
+        execute() calls: TOTP read, step claim (no row), TOTP read
+        again (``current``).
+        """
+        secret = 'JBSWY3DPEHPK3PXP'
+        totp_data = {
+            'id': 'secret-a',
+            'secret': secret,
+            'enabled': False,
+            'backup_codes': [],
+        }
+        self.mock_db.execute.side_effect = [
+            [{'n': totp_data}],
+            [],
+            [{'n': current}] if current else [],
+        ]
+        with (
+            mock.patch(
+                'imbi.api.settings.get_auth_settings',
+            ) as mock_settings,
+            mock.patch(
+                'imbi.common.graph.parse_agtype',
+                side_effect=lambda x: x,
+            ),
+        ):
+            mock_settings.return_value = self.auth_settings
+            response = self.client.post(
+                '/mfa/verify',
+                json={'code': pyotp.TOTP(secret).now()},
+            )
+        claim_query, claim_params = self.mock_db.execute.await_args_list[
+            1
+        ].args
+        self.assertIn('coalesce(t.id', claim_query)
+        self.assertEqual(claim_params['id'], 'secret-a')
+        return response
+
+    def test_verify_mfa_replayed_code_returns_401(self) -> None:
+        """A step already used on the same secret is a replay."""
+        response = self._verify_after_lost_claim({'id': 'secret-a'})
+        self.assertEqual(response.status_code, 401)
+
+    def test_verify_mfa_replaced_secret_returns_409(self) -> None:
+        """A new setup that replaced the secret is a conflict."""
+        response = self._verify_after_lost_claim({'id': 'secret-b'})
+        self.assertEqual(response.status_code, 409)
 
     def test_disable_mfa_password_required(self) -> None:
         """Test MFA disable requires password."""

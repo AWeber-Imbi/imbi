@@ -13920,8 +13920,9 @@ export interface paths {
          *     Raises:
          *         fastapi.HTTPException: HTTP 400 if invalid patch, read-only
          *             path, or business logic violation. HTTP 403 if insufficient
-         *             privileges. HTTP 404 if user not found. HTTP 422 if patch
-         *             test failed.
+         *             privileges. HTTP 404 if user not found. HTTP 409 if an
+         *             admin grant meets a user that became a service account.
+         *             HTTP 422 if patch test failed.
          */
         patch: operations["patch_user_api_users__email__patch"];
         trace?: never;
@@ -13946,8 +13947,9 @@ export interface paths {
          *
          *     Raises:
          *         fastapi.HTTPException: HTTP 401 if current password is wrong
-         *             (non-admin), HTTP 403 if not self or admin, or HTTP 404
-         *             if user not found.
+         *             (non-admin), HTTP 403 if not self or admin, HTTP 404
+         *             if user not found, or HTTP 409 if the password changed
+         *             after the current password was checked.
          */
         post: operations["change_password_api_users__email__password_post"];
         delete?: never;

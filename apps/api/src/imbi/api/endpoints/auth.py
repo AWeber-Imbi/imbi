@@ -1145,24 +1145,30 @@ SET u.password_hash = {new}
 
 
 async def _record_login(
-    db: graph.Graph, user: models.User, issued_at: datetime.datetime
+    db: graph.Graph,
+    user: models.User,
+    issued_at: datetime.datetime,
+    avatar_url: pydantic.HttpUrl | None = None,
 ) -> None:
-    """Set ``last_login``, and ``avatar_url`` when ``user`` has one.
+    """Set ``last_login``, and ``avatar_url`` when one is given.
 
     Do not write the full ``user`` back: it is the copy that the login
     read at its start. A deactivation, password reset, or role change
     that came after that read would go back to the old values (SEC-2).
+    For the same reason, give ``avatar_url`` only when it is a new
+    value from the login provider, not the value that the read got.
     """
-    await db.execute(
-        'MATCH (u:User {{email: {email}}}) '
-        'SET u.last_login = {last_login}, '
-        'u.avatar_url = coalesce({avatar_url}, u.avatar_url)',
-        {
-            'email': user.email,
-            'last_login': issued_at.isoformat(),
-            'avatar_url': str(user.avatar_url) if user.avatar_url else None,
-        },
+    query: typing.LiteralString = (
+        'MATCH (u:User {{email: {email}}}) SET u.last_login = {last_login}'
     )
+    params: dict[str, typing.Any] = {
+        'email': user.email,
+        'last_login': issued_at.isoformat(),
+    }
+    if avatar_url is not None:
+        query += ', u.avatar_url = {avatar_url}'
+        params['avatar_url'] = str(avatar_url)
+    await db.execute(query, params)
 
 
 @auth_router.post('/login', response_model=auth_models.TokenResponse)
@@ -1267,7 +1273,9 @@ async def login(
             digits=auth_settings.mfa_totp_digits,
         )
         if step is not None:
-            if not await claim_totp_step(db, user.email, step):
+            if not await claim_totp_step(
+                db, user.email, totp_data.get('id'), step
+            ):
                 LOGGER.warning(
                     'MFA TOTP code already used for user %s',
                     _redact_email(user.email),
@@ -1949,14 +1957,17 @@ async def oauth_callback(
         )
 
 
-def _refresh_avatar(user: models.User, avatar_url: str | None) -> None:
+def _refresh_avatar(
+    user: models.User, avatar_url: str | None
+) -> pydantic.HttpUrl | None:
     """Copy the login provider's avatar onto an existing user.
 
     A provider that sends no picture leaves the stored avatar alone, and
     a malformed URL is logged and skipped so it never fails the login.
+    Return the new URL, or None when the avatar did not change.
     """
     if not avatar_url:
-        return
+        return None
     try:
         url = pydantic.HttpUrl(avatar_url)
     except pydantic.ValidationError:
@@ -1964,8 +1975,9 @@ def _refresh_avatar(user: models.User, avatar_url: str | None) -> None:
             'Ignoring invalid avatar URL from login provider for %s',
             _redact_email(user.email),
         )
-        return
+        return None
     user.avatar_url = url
+    return url
 
 
 async def _login_callback(
@@ -2002,6 +2014,9 @@ async def _login_callback(
 
     user_results = await db.match(models.User, {'email': profile.email})
     existing = user_results[0] if user_results else None
+    # The merge of a new user writes its avatar, so only a linked user
+    # needs one in the login record.
+    new_avatar: pydantic.HttpUrl | None = None
 
     if existing is not None:
         if not auth_settings.oauth_auto_link_by_email:
@@ -2016,7 +2031,7 @@ async def _login_callback(
                 'email_verified=true.'
             )
         user = existing
-        _refresh_avatar(user, profile.avatar_url)
+        new_avatar = _refresh_avatar(user, profile.avatar_url)
         LOGGER.info(
             'Linked login provider %s to existing user %s',
             provider,
@@ -2064,7 +2079,7 @@ async def _login_callback(
         principal_id=user.email,
         auth_settings=auth_settings,
     )
-    await _record_login(db, user, meta['issued_at'])
+    await _record_login(db, user, meta['issued_at'], new_avatar)
 
     # Access token via the URL fragment; refresh token via an HttpOnly
     # cookie (C2) so it is never exposed in the fragment.
