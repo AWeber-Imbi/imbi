@@ -1078,6 +1078,9 @@ def _run_for(
         ticket_state_changed.TYPE,
         ticket_commented.TYPE,
         ticket_fields_changed.TYPE,
+        # The retired closed-ticket trigger kinds (ADR 0028).
+        'task_completed',
+        'ticket_closed',
     )
     child = run['origin_kind'] == workflows.runs.CHILD_KIND
     task_content = (

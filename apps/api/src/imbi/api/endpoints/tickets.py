@@ -403,6 +403,9 @@ class AgentTaskOrigin(pydantic.BaseModel):
     #: ``ticket`` is the ADR 0028 name of ``task``. Release B writes
     #: the new name; rows of older releases have the old one (see
     #: :data:`imbi.api.tickets.store.CHILD_ORIGIN_KINDS`).
+    #: ``task_completed`` and ``ticket_closed`` are the retired
+    #: closed-ticket trigger kinds (ADR 0028). No code writes them now,
+    #: but tickets from their runs keep them.
     kind: typing.Literal[
         'human',
         'schedule',
@@ -416,6 +419,8 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'service_account',
         'workflow',
         'swarm_run',
+        'task_completed',
+        'ticket_closed',
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None
