@@ -44,10 +44,11 @@ LOGGER = logging.getLogger(__name__)
 #: Seconds of the first retry backoff; it doubles per attempt.
 RETRY_BACKOFF = 5
 
-#: Seconds between the calls of a step that gets no response from
-#: imbi-api at all (connection refused or reset, as while imbi-api
-#: restarts in a deploy). These calls do not use the retries of the step
-#: (#1366): an outage is not an error of the step.
+#: Seconds between the calls of a step that cannot connect to imbi-api
+#: (connection refused or connect timeout, as while imbi-api restarts in
+#: a deploy). These calls do not use the retries of the step (#1366): an
+#: outage is not an error of the step. The request was not sent, so a
+#: step with no retries also waits.
 UNREACHABLE_BACKOFF = 30
 
 #: The shortest time that a step waits for an unreachable imbi-api, in
@@ -743,6 +744,7 @@ class Engine:
                 e.code,
                 e.retry,
                 unreachable=e.unreachable,
+                unknown=e.unknown,
             )
         except TimeoutError:
             # Retry only when the lease, not the step timeout, ended the
@@ -808,10 +810,10 @@ class Engine:
         A retry keeps the agent task or the child run of the step; a
         failure cancels it first (best effort), so it does not outlive
         the step.
-        ``unreachable`` (no response from imbi-api) waits
-        ``UNREACHABLE_BACKOFF`` and does not use a retry, until the
-        outage is longer than the step timeout and ``UNREACHABLE_LIMIT``.
-        A step with no retries does not wait.
+        ``unreachable`` (no connection to imbi-api, so the request was
+        not sent) waits ``UNREACHABLE_BACKOFF`` and does not use a
+        retry, until the outage is longer than the step timeout and
+        ``UNREACHABLE_LIMIT``. A step with no retries also waits.
         ``unknown`` marks an error that does not tell whether the call
         acted, such as an exception in the engine.
         """
@@ -831,9 +833,7 @@ class Engine:
                 since = datetime.datetime.fromisoformat(first)
             outage = (_now() - since).total_seconds()
             fail = not (
-                retry
-                and retries > 0
-                and outage < max(timeout or 0, UNREACHABLE_LIMIT)
+                retry and outage < max(timeout or 0, UNREACHABLE_LIMIT)
             )
         else:
             fail = not (retry and step['attempt'] <= retries)

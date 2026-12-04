@@ -81,6 +81,9 @@ class FakeApi:
         #: Refuse this many calls of any kind with ``httpx.ConnectError``,
         #: as imbi-api does while it restarts.
         self.refused = 0
+        #: Fail this many calls of any kind with ``httpx.ReadTimeout``:
+        #: the request may have reached imbi-api.
+        self.read_timeouts = 0
         #: Answer this many token requests with ``503``.
         self.token_errors = 0
         #: Answer this many Slack calls with ``429 slack_ratelimited``.
@@ -217,6 +220,9 @@ class FakeApi:
         if self.refused:
             self.refused -= 1
             raise httpx.ConnectError('connection refused', request=request)
+        if self.read_timeouts:
+            self.read_timeouts -= 1
+            raise httpx.ReadTimeout('no response', request=request)
         return self(request)
 
     def __call__(
@@ -1554,6 +1560,64 @@ class CrashTestCase(EngineTestCase):
             )
             row = await cur.fetchone()
         self.assertEqual(row, (1,))
+
+    async def test_unreachable_api_step_with_no_retries_waits(
+        self,
+    ) -> None:
+        # update_ticket has no retries. A refused connection did not send
+        # the request, so the step waits for imbi-api and sends it once.
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json={'task_id': 'T-1'})
+
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'update_ticket', {'ticket': 'T-1'}),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        self.api.ticket_step = answer
+        self.api.refused = 3
+        with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
+            run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['ticket']['attempt'], 1)
+        self.assertEqual(len(seen), 1)
+
+    async def test_read_timeout_uses_the_retries(self) -> None:
+        # A read timeout may have sent the request, so it is not an
+        # outage: it uses a retry after RETRY_BACKOFF. With
+        # UNREACHABLE_BACKOFF at an hour, the outage wait would not
+        # retry within the drive.
+        self.api.read_timeouts = 1
+        with (
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 3600),
+        ):
+            run = await self._drive(
+                await self._start(await self._slack_workflow())
+            )
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['tell']['attempt'], 2)
+        self.assertEqual(len(self.api.slacks), 1)
+
+    async def test_read_timeout_fails_a_step_with_no_retries(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'update_ticket', {'ticket': 'T-1'}),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        self.api.read_timeouts = 1
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['steps']['ticket']['error'], 'ReadTimeout')
 
     async def test_unreachable_api_fails_after_the_limit(self) -> None:
         # The outage is longer than the step timeout and the limit.

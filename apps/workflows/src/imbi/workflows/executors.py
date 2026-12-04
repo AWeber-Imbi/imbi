@@ -144,14 +144,19 @@ _HTTP_SUCCESS = range(200, 300)
 #: whose method can change something retries them only when the node
 #: sets ``retries``.
 _HTTP_MAYBE_SENT = frozenset({'http_timeout', 'http_transport_error'})
+#: The errors after which the request did not reach imbi-api, so it is
+#: safe to send it again for each step type.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
 class StepError(Exception):
     """A step call failed. ``code`` is stored as the step's error.
 
-    ``unreachable`` marks a call that did not get an HTTP response from
-    imbi-api at all, such as a connection refused while imbi-api
-    restarts. The engine waits longer before it retries such a call.
+    ``unreachable`` marks a call that did not connect to imbi-api, such
+    as a connection refused while imbi-api restarts. The request was not
+    sent, so the engine waits for imbi-api and sends it again.
+    ``unknown`` marks a call that got no response after the request was
+    possibly sent, such as a read timeout. A retry sends the same key.
     """
 
     def __init__(
@@ -161,12 +166,14 @@ class StepError(Exception):
         retry: bool,
         detail: typing.Any = None,
         unreachable: bool = False,
+        unknown: bool = False,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.retry = retry
         self.detail = detail
         self.unreachable = unreachable
+        self.unknown = unknown
 
 
 @dataclasses.dataclass
@@ -283,10 +290,12 @@ class Api:
                 if wait_seconds is None
                 else wait_seconds,
             )
-        except httpx.TransportError as e:
+        except _NOT_SENT as e:
             raise StepError(
                 type(e).__name__, retry=True, unreachable=True
             ) from e
+        except httpx.TransportError as e:
+            raise StepError(type(e).__name__, retry=True, unknown=True) from e
         except httpx.HTTPError as e:
             raise StepError(type(e).__name__, retry=True) from e
         if response.status_code >= HTTP_CLIENT_ERROR:
@@ -1058,10 +1067,12 @@ class Executors:
                 token = await self.api.bearer()
         except TimeoutError:
             return resume
-        except httpx.TransportError as e:
+        except _NOT_SENT as e:
             raise StepError(
                 type(e).__name__, retry=True, unreachable=True
             ) from e
+        except httpx.TransportError as e:
+            raise StepError(type(e).__name__, retry=True, unknown=True) from e
         wait_seconds = (
             call.time_limit - (loop.time() - started)
             if call.time_limit
