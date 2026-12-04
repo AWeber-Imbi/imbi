@@ -13,12 +13,11 @@ import re
 import typing
 
 import psycopg
-import psycopg_pool
 import pydantic
 from pgvector.psycopg import register_vector_async
 from psycopg import rows, sql
 
-from imbi.common import models, settings
+from imbi.common import models, relational, settings
 from imbi.common.graph import chunk, cypher, embeddings
 
 LOGGER = logging.getLogger(__name__)
@@ -306,14 +305,7 @@ class Graph:
     def __init__(self) -> None:
         self.opened = False
         self.settings = settings.Postgres()
-        self.pool = psycopg_pool.AsyncConnectionPool(
-            conninfo=str(self.settings.url),
-            min_size=self.settings.min_pool_size,
-            max_size=self.settings.max_pool_size,
-            check=psycopg_pool.AsyncConnectionPool.check_connection,
-            configure=self._configure_connection,
-            open=False,
-        )
+        self.pool = relational.create_pool(self._configure_connection)
 
     @staticmethod
     async def _configure_connection(

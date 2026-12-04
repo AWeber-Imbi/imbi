@@ -17,7 +17,6 @@ import typing
 from collections import abc
 
 import fastapi
-import psycopg_pool
 
 from imbi.api.tickets import handoffs, log, sweeper
 from imbi.api.tickets.store import (
@@ -65,7 +64,6 @@ from imbi.api.tickets.store import (
     WrongAssigneeKind,
 )
 from imbi.common import lifespan, relational
-from imbi.common import settings as common_settings
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
@@ -86,14 +84,7 @@ async def initialize() -> None:
 
 def create_pool() -> Pool:
     """Return an unopened connection pool for the task store."""
-    postgres = common_settings.Postgres()
-    return psycopg_pool.AsyncConnectionPool(
-        conninfo=str(postgres.url),
-        min_size=postgres.min_pool_size,
-        max_size=postgres.max_pool_size,
-        check=psycopg_pool.AsyncConnectionPool.check_connection,
-        open=False,
-    )
+    return relational.create_pool()
 
 
 _pool: Pool | None = None

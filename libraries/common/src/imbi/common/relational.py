@@ -39,13 +39,43 @@ import logging
 import pathlib
 import tomllib
 import typing
+from collections import abc
 
 import psycopg
+import psycopg_pool
 from psycopg import sql
 
 from imbi.common import settings
 
 LOGGER = logging.getLogger(__name__)
+
+
+def create_pool(
+    configure: abc.Callable[
+        [psycopg.AsyncConnection[typing.Any]], abc.Awaitable[None]
+    ]
+    | None = None,
+) -> psycopg_pool.AsyncConnectionPool[psycopg.AsyncConnection[typing.Any]]:
+    """Return an unopened connection pool for the ``url`` in the settings.
+
+    The connections do not use server-side prepared statements
+    (``prepare_threshold=None``). A deploy changes tables while the pods
+    of the earlier release are still connected. A statement that such a
+    connection prepared before the change then fails with ``cached plan
+    must not change result type``. A transaction pooler (PgBouncer) can
+    also give each transaction a different server session, where a
+    prepared statement does not exist.
+    """
+    postgres = settings.Postgres()
+    return psycopg_pool.AsyncConnectionPool(
+        conninfo=str(postgres.url),
+        min_size=postgres.min_pool_size,
+        max_size=postgres.max_pool_size,
+        kwargs={'prepare_threshold': None},
+        check=psycopg_pool.AsyncConnectionPool.check_connection,
+        configure=configure,
+        open=False,
+    )
 
 
 def load_schemata(path: pathlib.Path) -> dict[str, typing.Any]:
