@@ -3987,6 +3987,7 @@ class ReleaseCutAnnounceTestCase(ProjectDeploymentsTestCase):
         *,
         create_tag: mock.AsyncMock | None = None,
         create_release: mock.AsyncMock | None = None,
+        status_code: int = 201,
     ) -> mock.AsyncMock:
         """Cut v6.5.0 and return the ``_announce_release`` mock."""
         handler = _ci_plugin('unknown')
@@ -4003,14 +4004,28 @@ class ReleaseCutAnnounceTestCase(ProjectDeploymentsTestCase):
             mock.patch(
                 f'{_MODULE}._announce_release', mock.AsyncMock()
             ) as announce,
-            testclient.TestClient(self.test_app) as client,
+            testclient.TestClient(
+                self.test_app, raise_server_exceptions=False
+            ) as client,
         ):
             response = client.post(
                 '/organizations/myorg/projects/proj1/deployments/releases/cut',
                 json={'committish': '1a9c610', 'tag': 'v6.5.0'},
             )
-        self.assertEqual(201, response.status_code)
+        self.assertEqual(status_code, response.status_code)
         return announce
+
+    def test_announces_before_the_bookkeeping_that_can_fail(self) -> None:
+        # A retry finds the tag and cannot announce it, so a failure
+        # after the cut must not lose the announcement.
+        self._start(
+            mock.patch(
+                f'{_MODULE}._set_release_ci_override',
+                mock.AsyncMock(side_effect=RuntimeError('db down')),
+            )
+        )
+        announce = self._cut_with(status_code=500)
+        announce.assert_awaited_once()
 
     def test_no_tag_and_no_release_announces_nothing(self) -> None:
         announce = self._cut_with(

@@ -7681,10 +7681,28 @@ async def cut_release(
     release_url = (release_info.html_url if release_info else None) or (
         release_info.url if release_info else None
     )
+    committish = body.committish[:7].lower()
+    # Announce only a tag this cut made, so the announced commit is the
+    # one the tag points to. When create_tag failed, a remote release
+    # makes its tag at the default branch head, not at ``committish``.
+    # A tag that already existed was announced when it was made (or was
+    # cut outside Imbi), so a second cut of it starts no runs. That is
+    # why this comes before the bookkeeping below that can fail: a retry
+    # finds the tag and cannot announce it.
+    if cut == 'created':
+        await _announce_release(
+            db,
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=ctx.project_slug,
+            tag=body.tag,
+            committish=committish,
+            release_url=release_url,
+            performed_by=auth.principal_name,
+        )
 
     await persist_link_writeback(db, ctx)
 
-    committish = body.committish[:7].lower()
     release_id = await _upsert_release_node(
         db,
         project_id=project_id,
@@ -7702,22 +7720,6 @@ async def cut_release(
         ci_status=ci_status,
         overridden_by=auth.principal_name,
     )
-    # Announce only a tag this cut made, so the announced commit is the
-    # one the tag points to. A tag that already existed was announced
-    # when it was made (or was cut outside Imbi), so a second cut of it
-    # starts no runs. When create_tag failed, a remote release creates
-    # its tag at the default branch head, not at ``committish``.
-    if cut == 'created':
-        await _announce_release(
-            db,
-            org_slug=org_slug,
-            project_id=project_id,
-            project_slug=ctx.project_slug,
-            tag=body.tag,
-            committish=committish,
-            release_url=release_url,
-            performed_by=auth.principal_name,
-        )
 
     LOGGER.info(
         'Release cut: project=%s tag=%s committish=%s plugin=%s actor=%s',
