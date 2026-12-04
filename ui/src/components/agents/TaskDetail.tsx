@@ -89,6 +89,7 @@ import {
   useTaskReply,
   useTicket,
   useTicketEvents,
+  useTicketLinks,
   useTicketMutation,
   useTicketRelations,
 } from './taskQueries'
@@ -168,6 +169,7 @@ export function TaskDetail({
   const live = !!task.data && task.data.status !== 'closed'
   const events = useTicketEvents(orgSlug, shortId, live)
   const relations = useTicketRelations(orgSlug, shortId)
+  const links = useTicketLinks(orgSlug, shortId)
   const now = useNow(live)
   const [lastTab, setLastTab] = useStoredState<RouteKey>(
     'imbi.task.tab',
@@ -270,6 +272,7 @@ export function TaskDetail({
       label: 'Associated projects',
     },
     {
+      count: links.data?.length || undefined,
       key: 'links',
       label: 'Links',
     },

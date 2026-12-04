@@ -499,6 +499,16 @@ describe('Links', () => {
     vi.mocked(endpoints.removeTicketLink).mockResolvedValue(undefined)
   })
 
+  it('shows the link count on the Links tab', async () => {
+    vi.mocked(endpoints.getTicket).mockResolvedValue(task())
+    vi.mocked(endpoints.listTicketEvents).mockResolvedValue([])
+    vi.mocked(endpoints.getTicketRelations).mockResolvedValue(RELATIONS)
+    vi.mocked(endpoints.listAgents).mockResolvedValue([agent()])
+    render(<TaskDetail orgSlug="acme" shortId="T-1" tab="links" />)
+    const tab = await screen.findByRole('tab', { name: /^Links/ })
+    await waitFor(() => expect(tab).toHaveTextContent('Links1'))
+  })
+
   it('lists, adds, and removes links', async () => {
     render(<TicketLinksTab orgSlug="acme" task={task()} />)
     const link = await screen.findByRole('link', { name: 'Fix the build' })
