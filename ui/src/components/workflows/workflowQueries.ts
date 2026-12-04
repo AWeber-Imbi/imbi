@@ -45,22 +45,24 @@ export function useActiveVersion(orgSlug: string, slug: string) {
 }
 
 /** How many runs of the org (or of the `workflow` slug) the last `days`
- * days have, with no limit (#769). With `poll`, refreshes while one is
- * open and not stuck. */
+ * days have, with no limit (#769), or how many match `search`. With
+ * `poll`, refreshes while one is open and not stuck. */
 export function useOrgRunCounts(
   orgSlug: string | undefined,
   days: number,
   workflow?: string,
   poll = true,
+  search?: string,
 ) {
   const canRead = useHasPermission('workflow:read', orgSlug)
   return useQuery({
     enabled: !!orgSlug && canRead,
     queryFn: ({ signal }) =>
-      countWorkflowOrgRuns(orgSlug!, days, workflow, signal),
+      countWorkflowOrgRuns(orgSlug!, days, workflow, signal, search),
     queryKey: [
       ...queryKeys.workflowOrgRuns(orgSlug ?? '', days, workflow),
       'counts',
+      ...(search ? [search] : []),
     ],
     refetchInterval: (query) =>
       poll && query.state.data?.some((c) => isOpen(c.status) && !c.stuck)
@@ -70,13 +72,14 @@ export function useOrgRunCounts(
 }
 
 /** The runs of the org (or of the `workflow` slug) in the last `days`
- * days, and their counts, on one poll (#1336): the list refreshes while
- * a run is open and not stuck, and the counts refresh when the list
- * changes. */
+ * days, and their counts (of the runs that match `search`), on one poll
+ * (#1336): the list refreshes while a run is open and not stuck, and
+ * the counts refresh when the list changes. */
 export function useOrgRuns(
   orgSlug: string | undefined,
   days: number,
   workflow?: string,
+  search?: string,
 ) {
   const canRead = useHasPermission('workflow:read', orgSlug)
   const runs = useQuery({
@@ -93,7 +96,7 @@ export function useOrgRuns(
   // The counts poll only when the list does not: an open run can be
   // older than the list limit, or close between the two first reads.
   const listPolls = !!runs.data?.some((r) => isOpen(r.status) && !r.stuck)
-  const counts = useOrgRunCounts(orgSlug, days, workflow, !listPolls)
+  const counts = useOrgRunCounts(orgSlug, days, workflow, !listPolls, search)
   // Structural sharing keeps the reference of a list that did not
   // change. A refetch cancels a pending counts read, which can start
   // before a run fails, also after the last open run closes. A new key

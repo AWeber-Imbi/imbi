@@ -159,20 +159,6 @@ export function failureCauses(counts: OrgRunCount[]): FailureCause[] {
     .sort((a, b) => b.count - a.count || b.last.localeCompare(a.last))
 }
 
-/**
- * Why a run failed: the reason of the agent task of the failed step,
- * the error of the step, or the error of the run. `null` for a run
- * that did not fail.
- */
-export function failureReason(run: {
-  error: null | string
-  failure?: null | { error: null | string; reason?: null | string }
-  status: RunStatus
-}): null | string {
-  if (!isFailed(run.status)) return null
-  return run.failure?.reason ?? run.failure?.error ?? run.error ?? run.status
-}
-
 export function formatDuration(ms: null | number): string {
   if (ms === null) return '—'
   if (ms < 1000) return `${ms} ms`

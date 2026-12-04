@@ -311,6 +311,7 @@ export function orgRun(
       task_id: 'T-9',
       title: 'Review',
     },
+    reason,
     status: 'failed',
     stuck: false,
     workflow_name: 'Deploy guard',

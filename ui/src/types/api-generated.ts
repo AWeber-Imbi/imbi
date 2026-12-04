@@ -10005,8 +10005,8 @@ export interface paths {
          * @description Count the runs of ``GET /`` with no limit: by workflow, origin
          *     kind, status, ``stuck``, and the failure of a failed run.
          *
-         *     The ``reason`` of a failed run is the one that a client takes from
-         *     the run in ``GET /``.
+         *     The ``reason`` of a failed run is the ``reason`` of the run in
+         *     ``GET /``.
          */
         get: operations["count_org_runs_api_organizations__org_slug__workflow_runs_counts_get"];
         put?: never;
@@ -21611,6 +21611,11 @@ export interface components {
             stuck: boolean;
             /** @description ``None`` when the run did not fail, when no step failed (a timeout), or when the archived step records are not available. */
             failure: components["schemas"]["RunFailure"] | null;
+            /**
+             * Reason
+             * @description For a failed or timed-out run: the reason of the agent task of the failed step, else the error of the step, the error of the run, or the status. ``None`` for other runs.
+             */
+            reason?: string | null;
         };
         /**
          * OrgRunCount
@@ -25193,6 +25198,11 @@ export interface components {
             duplicate_of: string | null;
             /** Steps */
             steps: components["schemas"]["StepRun"][];
+            /**
+             * Reason
+             * @description For a failed or timed-out run: the reason of the agent task of the failed step, else the error of the step, the error of the run, or the status. ``None`` for other runs.
+             */
+            reason?: string | null;
         };
         /**
          * RunDraft
@@ -45734,6 +45744,8 @@ export interface operations {
                 days?: number;
                 /** @description Only this workflow (slug). */
                 workflow?: string | null;
+                /** @description Only the runs whose id, workflow name, origin id, failed step title, task id, or ``reason`` contains this text (case is ignored). */
+                search?: string | null;
             };
             header?: never;
             path: {

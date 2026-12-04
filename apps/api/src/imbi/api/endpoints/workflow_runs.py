@@ -196,8 +196,18 @@ class Run(pydantic.BaseModel):
     )
 
 
+#: Why a run failed, as :func:`_reason` gives it.
+_REASON = pydantic.Field(
+    default=None,
+    description='For a failed or timed-out run: the reason of the '
+    'agent task of the failed step, else the error of the step, the '
+    'error of the run, or the status. ``None`` for other runs.',
+)
+
+
 class RunDetail(Run):
     steps: list[StepRun]
+    reason: str | None = _REASON
 
 
 class RunFailure(pydantic.BaseModel):
@@ -243,6 +253,7 @@ class OrgRun(Run):
         'failed (a timeout), or when the archived step records are not '
         'available.'
     )
+    reason: str | None = _REASON
 
 
 class OrgRunCount(pydantic.BaseModel):
@@ -254,12 +265,7 @@ class OrgRunCount(pydantic.BaseModel):
     origin_kind: str
     status: RunStatus
     stuck: bool
-    reason: str | None = pydantic.Field(
-        default=None,
-        description='For a failed or timed-out run: the reason of the '
-        'agent task of the failed step, else the error of the step, the '
-        'error of the run, or the status. ``None`` for other runs.',
-    )
+    reason: str | None = _REASON
     outcome: str | None = pydantic.Field(
         default=None,
         description='The agent task outcome of the failed step.',
@@ -1404,7 +1410,28 @@ async def get_run(
                 status_code=503, detail='The run history is not available'
             ) from e
     steps = [{**s, 'child_run': _child_run(s)} for s in steps]
-    return _run_for(auth, row, steps)
+    run = _run_for(auth, row, steps)
+    failed = [s for s in run['steps'] if s['status'] == 'failed']
+    last = max(
+        failed,
+        key=lambda s: (s['finished_at'] is not None, s['finished_at'] or ''),
+        default=None,
+    )
+    output: dict[str, typing.Any] = (
+        last['output'] if last and last['node_type'] == 'agent' else None
+    ) or {}
+    step_error, run_error = last and last['error'], run['error']
+    if not _can_read_tasks(auth):
+        # The same reason as the list and the counts give this caller.
+        step_error, run_error = _error_code(step_error), _error_code(run_error)
+    return {
+        **run,
+        'reason': _reason(
+            run['status'],
+            last and {'reason': output.get('reason'), 'error': step_error},
+            run_error,
+        ),
+    }
 
 
 @workflow_runs_router.post(
@@ -1499,9 +1526,13 @@ async def list_org_runs(
     run's log is archived. When ClickHouse is not available, an archived
     run has no ``failure``.
     """
-    return await _with_failures(
+    found = await _with_failures(
         org_id, runs, auth, await runs.org_runs(org_id, days, limit, workflow)
     )
+    return [
+        {**r, 'reason': _reason(r['status'], r['failure'], r['error'])}
+        for r in found
+    ]
 
 
 @workflow_attention_router.get('/counts', response_model=list[OrgRunCount])
@@ -1513,14 +1544,23 @@ async def count_org_runs(
     workflow: typing.Annotated[
         str | None, fastapi.Query(description='Only this workflow (slug).')
     ] = None,
+    search: typing.Annotated[
+        str | None,
+        fastapi.Query(
+            description='Only the runs whose id, workflow name, origin id, '
+            'failed step title, task id, or ``reason`` contains this text '
+            '(case is ignored).'
+        ),
+    ] = None,
 ) -> list[dict[str, typing.Any]]:
     """Count the runs of ``GET /`` with no limit: by workflow, origin
     kind, status, ``stuck``, and the failure of a failed run.
 
-    The ``reason`` of a failed run is the one that a client takes from
-    the run in ``GET /``.
+    The ``reason`` of a failed run is the ``reason`` of the run in
+    ``GET /``.
     """
-    found = await runs.org_run_counts(org_id, days, workflow)
+    q = (search or '').strip().lower()
+    found = await runs.org_run_counts(org_id, days, workflow, by_run=bool(q))
     archived = [str(r['archived_id']) for r in found if r['archived_id']]
     from_archive: dict[str, dict[str, typing.Any]] = {}
     if archived:
@@ -1533,7 +1573,6 @@ async def count_org_runs(
     task_content = _can_read_tasks(auth)
     groups: dict[tuple[typing.Any, ...], dict[str, typing.Any]] = {}
     for row in found:
-        failed = row['status'] in ('failed', 'timed_out')
         archived_id = row.pop('archived_id')
         if archived_id is not None:
             row |= _step_cause(from_archive.get(str(archived_id)))
@@ -1543,18 +1582,25 @@ async def count_org_runs(
             row['reason'] = None
             step_error = _error_code(step_error)
             run_error = _error_code(run_error)
-        # As ``failureReason`` in ui/src/components/workflows/runs.ts.
-        if failed:
-            row['reason'] = next(
-                value
-                for value in (
-                    row['reason'],
-                    step_error,
-                    run_error,
-                    row['status'],
-                )
-                if value is not None
-            )
+        row['reason'] = _reason(
+            row['status'],
+            {'reason': row['reason'], 'error': step_error},
+            run_error,
+        )
+        run_id, origin_id, task_id = (
+            row.pop(k, None) for k in ('id', 'origin_id', 'task_id')
+        )
+        # The text that the Runs tab searches in a listed run.
+        text = (
+            run_id,
+            row['workflow_name'],
+            origin_id,
+            row['title'],
+            task_id,
+            row['reason'],
+        )
+        if q and q not in ' '.join(str(v or '') for v in text).lower():
+            continue
         count, last = row.pop('count'), row.pop('last')
         group = groups.setdefault(
             tuple(row.values()), {**row, 'count': 0, 'last': last}
@@ -1568,7 +1614,9 @@ def _step_cause(step: dict[str, typing.Any] | None) -> dict[str, typing.Any]:
     """Return the columns of :meth:`RunStore.org_run_counts` for the
     failed ``step`` of an archived run."""
     if step is None:
-        return dict.fromkeys(('title', 'step_error', 'reason', 'outcome'))
+        return dict.fromkeys(
+            ('title', 'step_error', 'reason', 'outcome', 'task_id')
+        )
     output: dict[str, typing.Any] = (
         step['output']
         if step['node_type'] == 'agent' and step['output']
@@ -1579,7 +1627,30 @@ def _step_cause(step: dict[str, typing.Any] | None) -> dict[str, typing.Any]:
         'step_error': step['error'],
         'reason': output.get('reason'),
         'outcome': output.get('outcome'),
+        'task_id': output.get('task_id'),
     }
+
+
+def _reason(
+    status: str,
+    failure: dict[str, typing.Any] | None,
+    error: str | None,
+) -> str | None:
+    """Return why a run failed: the agent task ``reason`` of its failed
+    step, the ``error`` of that step, the run ``error``, or the status.
+    Return ``None`` for a run that did not fail. Give the values that
+    the caller can see."""
+    if status not in ('failed', 'timed_out'):
+        return None
+    failure = failure or {}
+    return next(
+        (
+            value
+            for value in (failure.get('reason'), failure.get('error'), error)
+            if value is not None
+        ),
+        status,
+    )
 
 
 async def _with_failures(

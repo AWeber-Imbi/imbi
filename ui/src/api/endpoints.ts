@@ -4757,16 +4757,18 @@ export const listWorkflowOrgRuns = async (
   return Array.isArray(response) ? response : []
 }
 
-/** How many runs `listWorkflowOrgRuns` finds, with no limit (#769). */
+/** How many runs `listWorkflowOrgRuns` finds, with no limit (#769), or
+ * how many of them match `search` (#1336). */
 export const countWorkflowOrgRuns = async (
   orgSlug: string,
   days: number,
   workflow?: string,
   signal?: AbortSignal,
+  search?: string,
 ): Promise<OrgRunCount[]> => {
   const response = await apiClient.get<OrgRunCount[]>(
     `/organizations/${encodeURIComponent(orgSlug)}/workflow-runs/counts`,
-    { days, workflow },
+    { days, search, workflow },
     signal,
   )
   return Array.isArray(response) ? response : []

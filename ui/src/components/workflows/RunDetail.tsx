@@ -30,7 +30,6 @@ import { StatusBadge } from './RunPanel'
 import {
   childRunPath,
   durationMs,
-  failureReason,
   formatDuration,
   isFailed,
   isOpen,
@@ -320,7 +319,7 @@ function History({
             />
           </span>
           <span className="text-danger font-mono text-sm break-all">
-            {failureReason(r)}
+            {r.reason}
           </span>
         </Link>
       ))}
@@ -638,10 +637,6 @@ function WhyCard({
   output: AgentOutput | null
   run: WorkflowRunDetail
 }) {
-  const reason = failureReason({
-    ...run,
-    failure: failed && { error: failed.error, reason: output?.reason },
-  })
   return (
     <Card
       border="border-danger"
@@ -657,7 +652,7 @@ function WhyCard({
         <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4">
           <Field label="Reason">
             <span className="text-danger font-mono text-sm break-all">
-              {reason}
+              {run.reason}
             </span>
           </Field>
           {output?.outcome && (

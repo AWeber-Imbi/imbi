@@ -45,6 +45,7 @@ describe('useOrgRuns', () => {
       7,
       'deploy-guard',
       expect.anything(),
+      undefined,
     )
 
     // The first list reads the counts again.

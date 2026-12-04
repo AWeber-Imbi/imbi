@@ -2178,7 +2178,12 @@ The list comes from `GET /organizations/{org}/workflow-runs/`, which
 returns at most 500 runs by default (`limit`, up to 1000). The status
 counts, the failure causes, and **Failed 7d** come from
 `GET /organizations/{org}/workflow-runs/counts`, which counts every run in
-the time window. A search counts only the listed runs. Both take
+the time window. With a search, the counts take `search=<text>` and
+count every run in the window that matches, not only the listed runs.
+The search matches the run id, the workflow name, the origin id, the
+failed step title, the task id, and the reason. Each run in the list
+has its `reason`, which is the same reason that the counts group by.
+Both take
 `workflow=<slug>` to return only the runs of one workflow: the
 **Workflow** filter and the run page use it. While a run is open, the
 list refreshes every 15 seconds, and the counts refresh only when the
