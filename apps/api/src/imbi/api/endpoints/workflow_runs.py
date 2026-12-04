@@ -1420,12 +1420,16 @@ async def get_run(
     output: dict[str, typing.Any] = (
         last['output'] if last and last['node_type'] == 'agent' else None
     ) or {}
+    step_error, run_error = last and last['error'], run['error']
+    if not _can_read_tasks(auth):
+        # The same reason as the list and the counts give this caller.
+        step_error, run_error = _error_code(step_error), _error_code(run_error)
     return {
         **run,
         'reason': _reason(
             run['status'],
-            last and {'reason': output.get('reason'), 'error': last['error']},
-            run['error'],
+            last and {'reason': output.get('reason'), 'error': step_error},
+            run_error,
         ),
     }
 

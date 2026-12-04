@@ -814,6 +814,28 @@ class OrgRunsTestCase(RunHistoryTestCase):
         self.assertEqual(detail.status_code, 200, detail.text)
         self.assertEqual(detail.json()['reason'], 'logzio_api_unauthorized')
 
+    async def test_detail_reason_is_the_error_code(self) -> None:
+        """For a caller who cannot read agent tasks, the run detail of a
+        run without task content gives the error code as its reason, as
+        the list and the counts do. Its steps keep the full error."""
+        error = 'request_failed: upstream unavailable'
+        url = await self._workflow()
+        run_id = await self._start(url)
+        await self._fail(run_id)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET error = %s WHERE id = %s',
+                (error, run_id),
+            )
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET node_type = 'http',"
+                ' error = %s WHERE run_id = %s',
+                (error, run_id),
+            )
+        detail = (await self.client.get(f'{url}/runs/{run_id}')).json()
+        self.assertEqual(detail['reason'], 'request_failed')
+        self.assertEqual(detail['steps'][-1]['error'], error)
+
     async def test_counts_search(self) -> None:
         """#1336: ``search`` counts every matching run, not only the
         listed ones, by the fields that the Runs tab searches."""

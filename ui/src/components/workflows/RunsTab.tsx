@@ -78,11 +78,12 @@ export function RunsTab({
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
   const q = search.trim().toLowerCase()
+  const debounced = useDebouncedValue(q, 300)
   const { counts: totals, runs } = useOrgRuns(
     orgSlug,
     days,
     workflow || undefined,
-    useDebouncedValue(q, 300) || undefined,
+    debounced || undefined,
   )
 
   const base = useMemo(() => {
@@ -104,13 +105,14 @@ export function RunsTab({
     )
   }, [q, runs.data, trigger])
   // The counts take every run (#769), also with a search (#1336).
-  // Until they load, count the listed runs.
+  // Until they load for the current search, count the listed runs.
+  const current = totals.data && debounced === q ? totals.data : null
   const groups = useMemo(
     () =>
-      totals.data
-        ? totals.data.filter((g) => !trigger || g.origin_kind === trigger)
+      current
+        ? current.filter((g) => !trigger || g.origin_kind === trigger)
         : base.map(asCount),
-    [base, totals.data, trigger],
+    [base, current, trigger],
   )
   const causes = useMemo(() => failureCauses(groups), [groups])
   // A picked cause that the other filters left out filters nothing.
