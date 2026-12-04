@@ -16,7 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError } from '../../api/client'
+import { ApiError, ApiUnavailableError } from '../../api/client'
 import * as endpoints from '../../api/endpoints'
 import { BootstrapGate } from '../../components/BootstrapGate'
 import { useAuthStore } from '../../stores/authStore'
@@ -220,15 +220,16 @@ describe('useAuth', () => {
     expect(useAuthStore.getState().accessToken).toBe(newToken)
   })
 
-  it('expired access + valid refresh fails: clears tokens, redirects with saved path (including search)', async () => {
+  it('expired access + valid refresh fails: redirects with saved path (including search)', async () => {
     setExpiredAccess()
     vi.mocked(endpoints.refreshToken).mockRejectedValue(new Error('nope'))
 
     const { Wrapper } = setupEnv('/projects?filter=x')
     renderHook(() => useAuth(), { wrapper: Wrapper })
 
+    // requestRefresh clears the tokens (see api/__tests__/client.test.ts);
+    // the refreshToken endpoint is a mock here.
     await waitFor(() => expect(latestLocation.pathname).toBe('/login'))
-    expect(useAuthStore.getState().accessToken).toBeNull()
     expect(sessionStorage.getItem('imbi_redirect_after_login')).toBe(
       '/projects?filter=x',
     )
@@ -434,7 +435,7 @@ describe('useAuth', () => {
     expect(useAuthStore.getState().accessToken).toBe(newToken)
   })
 
-  it('refreshToken mutation failure on a protected route: clears tokens, redirects with saved path', async () => {
+  it('refreshToken mutation failure on a protected route: redirects with saved path', async () => {
     setValidAccess()
     vi.mocked(endpoints.getCurrentUser).mockResolvedValue(validUser as never)
     vi.mocked(endpoints.refreshToken).mockRejectedValue(new Error('boom'))
@@ -449,10 +450,48 @@ describe('useAuth', () => {
     })
 
     await waitFor(() => expect(latestLocation.pathname).toBe('/login'))
-    expect(useAuthStore.getState().accessToken).toBeNull()
     expect(sessionStorage.getItem('imbi_redirect_after_login')).toBe(
       '/projects',
     )
+  })
+
+  it('refreshToken mutation failure on /reset-password: stays, never saves the reset token', async () => {
+    setValidAccess()
+    vi.mocked(endpoints.getCurrentUser).mockResolvedValue(validUser as never)
+    vi.mocked(endpoints.refreshToken).mockRejectedValue(new Error('boom'))
+
+    const { Wrapper } = setupEnv('/reset-password?token=secret')
+    const { result } = renderHook(() => useAuth(), { wrapper: Wrapper })
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true))
+
+    await act(async () => {
+      await expect(result.current.refreshToken()).rejects.toThrow()
+    })
+
+    expect(latestLocation.pathname).toBe('/reset-password')
+    expect(sessionStorage.getItem('imbi_redirect_after_login')).toBeNull()
+  })
+
+  it('refreshToken mutation failure while imbi-api is down: keeps the session', async () => {
+    const token = setValidAccess()
+    vi.mocked(endpoints.getCurrentUser).mockResolvedValue(validUser as never)
+    vi.mocked(endpoints.refreshToken).mockRejectedValue(
+      new ApiUnavailableError(),
+    )
+
+    const { Wrapper } = setupEnv('/projects')
+    const { result } = renderHook(() => useAuth(), { wrapper: Wrapper })
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true))
+
+    await act(async () => {
+      await expect(result.current.refreshToken()).rejects.toThrow()
+    })
+
+    expect(latestLocation.pathname).toBe('/projects')
+    expect(useAuthStore.getState().accessToken).toBe(token)
+    expect(sessionStorage.getItem('imbi_redirect_after_login')).toBeNull()
   })
 
   // ── Redirect-key invariant (HB-2) ───────────────────────────────────
