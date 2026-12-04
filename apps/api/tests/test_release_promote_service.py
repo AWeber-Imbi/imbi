@@ -568,3 +568,11 @@ class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
         kwargs = harness.complete.await_args.kwargs
         self.assertEqual('', kwargs['approved_sha'])
         self.assertEqual('abc1234', kwargs['committish'])
+
+    async def test_passes_requested_at_to_the_completion(self) -> None:
+        # SYN-2: the completion matches its own deployment on it.
+        job = _job().model_copy(update={'requested_at': '2026-12-04T12:00'})
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(mock.AsyncMock(), job, sleep=harness.sleep)
+        kwargs = harness.complete.await_args.kwargs
+        self.assertEqual('2026-12-04T12:00', kwargs['requested_at'])

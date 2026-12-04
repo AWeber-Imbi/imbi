@@ -3259,6 +3259,8 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         self.assertEqual('rel1', job.release_id)
         self.assertTrue(job.deploy)
         self.assertEqual('admin@example.com', job.requested_by)
+        # SYN-2: the identity a reclaimed job finds its deployment by.
+        self.assertTrue(job.requested_at)
 
     def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
         """A ClickHouse error leaves the dispatch gate the short sha."""

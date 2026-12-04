@@ -294,6 +294,10 @@ class WatchJob(pydantic.BaseModel):
     #: Full sha of the promoted commit, resolved at request time; the
     #: dispatch gate checks it.  Empty in jobs queued before the field.
     approved_sha: str = ''
+    #: When the promote dispatched its build (ISO-8601).  A deployment
+    #: created after it is this job's, so a reclaimed job does not
+    #: dispatch it again.  Empty in jobs queued before the field.
+    requested_at: str = ''
 
 
 async def run_watch(
@@ -454,6 +458,7 @@ async def run_watch(
             run_url=run_url,
             deploy=job.deploy,
             valkey_client=valkey_client,
+            requested_at=job.requested_at,
         )
     except Exception as exc:
         detail: object = getattr(exc, 'detail', None)

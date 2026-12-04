@@ -4173,6 +4173,7 @@ async def _dispatch_release_build(
         ctx.capability_options.get('artifact_workflow') or ''
     ).strip()
     await _assert_workflow_exists(handler, ctx, credentials, workflow)
+    requested_at = release_promote_service.now_iso()
     # Whether this call is the one that creates the node decides whether a
     # failed dispatch may delete it: re-promoting a tag lands on the
     # release the earlier promote created, and that one is not ours to
@@ -4311,6 +4312,7 @@ async def _dispatch_release_build(
         requested_by=auth.principal_name,
         deploy=deploy,
         approved_sha=approved_sha,
+        requested_at=requested_at,
     )
     watched = bool(artifact.run_id) and (
         await release_promote_queue.enqueue_release_promote(valkey_client, job)
@@ -5537,25 +5539,40 @@ async def _in_flight_deployment(
     project_id: str,
     release_id: str,
     env_slug: str,
+    requested_at: str = '',
 ) -> DeploymentRun | None:
     """Return the deployment this promote already started, if any.
 
     Only a deployment carrying a run id counts: without one there is
     nothing for the watcher to poll, so reusing it would strand the
-    promote rather than resume it.  Terminal deployments are ignored --
-    a redeploy of the same release into the same environment is a real
-    request, not a duplicate.
+    promote rather than resume it.
+
+    With *requested_at* (when this promote dispatched its build), a
+    deployment created after it is this promote's, in any status.  A
+    webhook can set it to ``success`` before a reclaimed job gets here,
+    and a status filter then dispatched the same tag again (SYN-2).
+    Without it (a job queued before the field), terminal deployments
+    are ignored -- a redeploy of the same release into the same
+    environment is a real request, not a duplicate.
 
     Scoped to deployments a promote created (``origin``): an in-flight
     direct deploy of the same release is somebody else's rollout, and
     adopting it would skip the promote's own dispatch and audit row.
     """
-    query: typing.LiteralString = """
+    scope: typing.LiteralString = (
+        'd.created_at >= {requested_at}'
+        if requested_at
+        else "d.status IN ['pending', 'in_progress']"
+    )
+    query: typing.LiteralString = (
+        """
     MATCH (:Project {{id: {project_id}}})
           -[:HAS_RELEASE]->(:Release {{id: {release_id}}})
           -[:HAS_DEPLOYMENT]->(d:Deployment)
           -[:TARGETS]->(:Environment {{slug: {env_slug}}})
-    WHERE d.status IN ['pending', 'in_progress']
+    WHERE """
+        + scope
+        + """
           AND d.external_run_id IS NOT NULL
           AND d.origin = 'promote'
     RETURN d.external_run_id AS run_id,
@@ -5564,12 +5581,14 @@ async def _in_flight_deployment(
     ORDER BY d.created_at DESC
     LIMIT 1
     """
+    )
     rows = await db.execute(
         query,
         {
             'project_id': project_id,
             'release_id': release_id,
             'env_slug': env_slug,
+            'requested_at': requested_at,
         },
         ['run_id', 'run_url', 'status'],
     )
@@ -5603,6 +5622,7 @@ async def complete_promote_build(
     run_url: str | None = None,
     deploy: bool = True,
     valkey_client: typing.Any = None,
+    requested_at: str = '',
 ) -> DeploymentRun | None:
     """Finish a promote whose release build succeeded.
 
@@ -5731,6 +5751,7 @@ async def complete_promote_build(
         project_id=project_id,
         release_id=release_id,
         env_slug=to_environment,
+        requested_at=requested_at,
     )
     if in_flight is not None:
         # A reclaimed promote job re-runs this function from the top.
