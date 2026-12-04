@@ -348,25 +348,6 @@ async def claim_build(
     return bool(await db.execute(query, params, ['id']))
 
 
-async def _owns_release(
-    db: graph.Graph, project_id: str, tag: str, owner: str
-) -> bool:
-    """Return ``True`` when *owner* owns the ``Release`` of *tag*.
-
-    An ownerless job (``''``, queued before the owner existed) owns only
-    a ``Release`` with no owner.  With no ``Release`` of *tag*, the
-    result is ``False``.
-    """
-    query: typing.LiteralString = (
-        'MATCH (:Project {{id: {project_id}}})'
-        '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
-        " WHERE COALESCE(r.promote_owner, '') = {owner}"
-        ' RETURN r.id AS id'
-    )
-    params = {'project_id': project_id, 'tag': tag, 'owner': owner}
-    return bool(await db.execute(query, params, ['id']))
-
-
 def _opt_str(value: object) -> str | None:
     text = str(value) if value is not None else ''
     return text or None
@@ -503,22 +484,22 @@ class StatusWriteFailed(Exception):
 async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
     """Block the release of *job*'s failed build.
 
-    Check the owner first: when a newer promote of the tag owns the
-    build, or the ``Release`` of the tag is gone, raise
-    :class:`Superseded` and do not block.
+    The owner check and the blocker write are one statement.  When a
+    newer promote of the tag owns the build, or the ``Release`` of the
+    tag is gone, nothing is blocked and :class:`Superseded` is raised.
     """
     from imbi.api.endpoints import project_deployments
 
-    if not await _owns_release(db, job.project_id, job.tag, job.requested_at):
-        raise Superseded
-    await project_deployments.fail_promote_build(
+    if not await project_deployments.fail_promote_build(
         db,
         org_slug=job.org_slug,
         project_id=job.project_id,
         tag=job.tag,
         reason=reason,
         requested_by=job.requested_by,
-    )
+        owner=job.requested_at,
+    ):
+        raise Superseded
 
 
 async def _mark(

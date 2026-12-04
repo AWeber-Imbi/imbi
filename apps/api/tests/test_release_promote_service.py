@@ -11,6 +11,7 @@ from unittest import mock
 import dotenv
 import fastapi
 
+from imbi.api.endpoints import project_deployments
 from imbi.api.release_promote import queue, service
 from imbi.common import graph
 from imbi.common.plugins import base as plugin_base
@@ -74,7 +75,13 @@ class _Harness:
         self.poll_rollout = mock.AsyncMock(
             side_effect=[_deployment(status) for status in rollout]
         )
-        self.fail = mock.AsyncMock()
+        # On the live graph the real blocker write runs: it holds the
+        # owner check.
+        self.fail = (
+            mock.AsyncMock(return_value=True)
+            if patch_status
+            else mock.AsyncMock(wraps=project_deployments.fail_promote_build)
+        )
         self.append = mock.AsyncMock(return_value=(mock.Mock(), 'appended'))
         self.complete_opslog = mock.AsyncMock(return_value=True)
         self.set_status = mock.AsyncMock()
@@ -112,14 +119,9 @@ class _Harness:
             ),
         ]
         if self.patch_status:
-            self._patches += [
-                mock.patch.object(service, 'set_status', self.set_status),
-                mock.patch.object(
-                    service,
-                    '_owns_release',
-                    mock.AsyncMock(return_value=True),
-                ),
-            ]
+            self._patches.append(
+                mock.patch.object(service, 'set_status', self.set_status)
+            )
         for patch in self._patches:
             patch.start()
         return self
@@ -686,6 +688,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
     """
 
     _PROJECT = 'test-claim-build-project'
+    _ORG = 'test-claim-build-org'
 
     async def asyncSetUp(self) -> None:
         dotenv.load_dotenv()
@@ -693,12 +696,15 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         await self.graph.open()
         await self._cleanup()
         # The promote writes the Release of the tag before the claim.
+        # The Team and Organization let a failed build file its blocker.
         await self.graph.execute(
-            'CREATE (p:Project {{id: {id}}})'
+            'CREATE (o:Organization {{slug: {org}}})'
+            '<-[:BELONGS_TO]-(t:Team {{slug: {org}}})'
+            '<-[:OWNED_BY]-(p:Project {{id: {id}}})'
             "-[:HAS_RELEASE]->(:Release {{tag: '1.0.0'}}) "
             "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.0.1'}}) "
             'RETURN p.id AS id',
-            {'id': self._PROJECT},
+            {'id': self._PROJECT, 'org': self._ORG},
             ['id'],
         )
 
@@ -710,10 +716,27 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         await self.graph.execute(
             'MATCH (p:Project {{id: {id}}}) '
             'OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release) '
-            'DETACH DELETE p, r RETURN 1 AS ok',
+            'OPTIONAL MATCH (r)-[:BLOCKED_BY]->(b:Blocker) '
+            'OPTIONAL MATCH (p)-[:OWNED_BY]->(t:Team)'
+            '-[:BELONGS_TO]->(o:Organization) '
+            'DETACH DELETE p, r, b, t, o RETURN 1 AS ok',
             {'id': self._PROJECT},
             ['ok'],
         )
+
+    def _job(self, **overrides: typing.Any) -> service.WatchJob:
+        return _job(project_id=self._PROJECT, org_slug=self._ORG, **overrides)
+
+    async def _blockers(self, tag: str = '1.0.0') -> int:
+        """Count the blockers on the ``Release`` of *tag*."""
+        rows = await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            '-[:HAS_RELEASE]->(:Release {{tag: {tag}}})'
+            '-[:BLOCKED_BY]->(b:Blocker) RETURN count(b) AS n',
+            {'id': self._PROJECT, 'tag': tag},
+            ['n'],
+        )
+        return int(graph.parse_agtype(rows[0]['n'])) if rows else 0
 
     async def _claim(self, tag: str = '1.0.0', owner: str = 'a') -> bool:
         return await service.claim_build(
@@ -776,7 +799,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             ['id'],
         )
         self.assertTrue(await self._claim('1.2.3', owner='new'))
-        old = _job(project_id=self._PROJECT, requested_at='old')
+        old = self._job(requested_at='old')
         with _Harness('success', patch_status=False) as harness:
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, old, sleep=harness.sleep)
@@ -787,13 +810,14 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual('building', status.status)
             self.assertIsNone(status.artifact_run_id)
         # The owner's own watcher still writes.
-        new = _job(project_id=self._PROJECT, requested_at='new')
+        new = self._job(requested_at='new')
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, new, sleep=harness.sleep
             )
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
+        self.assertEqual(1, await self._blockers('1.2.3'))
 
     async def test_a_superseded_failed_watcher_does_not_write_the_new_promote(
         self,
@@ -811,15 +835,51 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             ['id'],
         )
         self.assertTrue(await self._claim('1.0.0', owner='new'))
-        old = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='old')
+        old = self._job(tag='1.0.0', requested_at='old')
         with _Harness('failure', patch_status=False) as harness:
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, old, sleep=harness.sleep)
-        harness.fail.assert_not_awaited()
+        self.assertEqual(0, await self._blockers())
         for tag in (None, '1.0.0'):
             status = await service.read_status(self.graph, self._PROJECT, tag)
             self.assertEqual('building', status.status)
             self.assertIsNone(status.error)
+
+    async def test_a_takeover_between_the_check_and_the_block_does_not_block(
+        self,
+    ) -> None:
+        """#1393: a newer promote takes over just before the block write.
+
+        The owner check and the blocker write are one statement, so the
+        old watcher cannot block the tag that the newer promote builds.
+        The takeover runs in ``_list_blockers``: after any check before
+        the write, and before the write.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='old'))
+        list_blockers = project_deployments._list_blockers
+
+        async def take_over(*args: typing.Any, **kwargs: typing.Any) -> object:
+            await self.graph.execute(
+                'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+                "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
+                {'id': self._PROJECT},
+                ['id'],
+            )
+            self.assertTrue(await self._claim('1.0.0', owner='new'))
+            return await list_blockers(*args, **kwargs)
+
+        old = self._job(tag='1.0.0', requested_at='old')
+        with (
+            _Harness('failure', patch_status=False) as harness,
+            mock.patch.object(
+                project_deployments, '_list_blockers', take_over
+            ),
+        ):
+            with self.assertRaises(service.Superseded):
+                await service.run_watch(self.graph, old, sleep=harness.sleep)
+        self.assertEqual(0, await self._blockers())
+        status = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual(('building', None), (status.status, status.error))
 
     async def test_a_claim_of_another_tag_does_not_supersede(self) -> None:
         """The owner is per tag: claim B does not take over A.
@@ -829,7 +889,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         """
         self.assertTrue(await self._claim('1.0.0', owner='a'))
         self.assertTrue(await self._claim('1.0.1', owner='b'))
-        job_a = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        job_a = self._job(tag='1.0.0', requested_at='a')
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, job_a, sleep=harness.sleep
@@ -837,6 +897,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
         self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        self.assertEqual(1, await self._blockers('1.0.0'))
         a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
         self.assertEqual('build_failed', a.status)
         b = await service.read_status(self.graph, self._PROJECT, '1.0.1')
@@ -851,7 +912,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         and the Release of the other tag keeps its own record.
         """
         self.assertTrue(await self._claim('1.0.0', owner='a'))
-        job = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        job = self._job(tag='1.0.0', requested_at='a')
         with _Harness('in_progress', 'failure', patch_status=False) as harness:
 
             async def claim_other_tag(_seconds: float) -> None:
@@ -885,7 +946,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             {'id': self._PROJECT, 'at': service.now_iso()},
             ['id'],
         )
-        job = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        job = self._job(tag='1.0.0', requested_at='a')
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, job, sleep=harness.sleep
@@ -908,7 +969,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             {'id': self._PROJECT},
             ['ok'],
         )
-        job = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        job = self._job(tag='1.0.0', requested_at='a')
         with _Harness('success', patch_status=False) as harness:
             # Returns without an error, so _run_job acks the message.
             await queue._process_message(
@@ -931,11 +992,10 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             {'id': self._PROJECT},
             ['ok'],
         )
-        job = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        job = self._job(tag='1.0.0', requested_at='a')
         with _Harness('failure', patch_status=False) as harness:
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, job, sleep=harness.sleep)
-        harness.fail.assert_not_awaited()
         last = await service.read_status(self.graph, self._PROJECT)
         self.assertEqual(('building', None), (last.status, last.error))
 
@@ -951,7 +1011,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             {'id': self._PROJECT, 'at': service.now_iso()},
             ['id'],
         )
-        job = _job(project_id=self._PROJECT, tag='1.0.0')
+        job = self._job(tag='1.0.0')
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, job, sleep=harness.sleep
@@ -959,6 +1019,7 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
         self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        self.assertEqual(1, await self._blockers('1.0.0'))
         a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
         self.assertEqual('build_failed', a.status)
 

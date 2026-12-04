@@ -5271,12 +5271,17 @@ async def fail_promote_build(
     tag: str,
     reason: str,
     requested_by: str = '',
-) -> None:
+    owner: str | None = None,
+) -> bool:
     """File a ``build-failure`` blocker after the release build failed.
 
     Scoped to the tag (see :func:`_create_blocker`): the build failed for
     this version, and the ordinary fix is to promote a bumped version off
     the same commit, which a commit-wide blocker would refuse.
+
+    With *owner*, block only while that promote owns the ``Release`` of
+    the tag (#1393).  Returns ``False`` when nothing was blocked: no
+    ``Release`` of the tag, or another owner.
     """
     blocked = await _create_blocker(
         db,
@@ -5288,24 +5293,26 @@ async def fail_promote_build(
         created_by=requested_by or principals.RELEASE_PROMOTE,
         external_ref=BUILD_FAILURE_REF,
         scope='tag',
+        owner=owner,
     )
     if blocked is None:
         # The promote creates the node before dispatching, so this means
-        # someone deleted it mid-build.  Nothing to block; the warning is
-        # the whole remedy.
+        # someone deleted it mid-build, or a newer promote owns it.
+        # Nothing to block; the warning is the whole remedy.
         LOGGER.warning(
-            'release-promote could not block tag %s on project %s: no '
-            'Release node found',
+            'release-promote did not block tag %s on project %s: no '
+            'Release node found for this promote',
             tag,
             project_id,
         )
-        return
+        return False
     LOGGER.info(
         'release-promote blocked tag %s on project %s: %s',
         tag,
         project_id,
         reason,
     )
+    return True
 
 
 async def _release_committish(
@@ -8023,6 +8030,7 @@ async def _create_blocker(
     created_by: str,
     external_ref: str | None = None,
     scope: typing.Literal['commit', 'tag'] = 'commit',
+    owner: str | None = None,
 ) -> ReleaseBlocker | None:
     """File a blocker against ``tag``.
 
@@ -8035,6 +8043,10 @@ async def _create_blocker(
     a second one.  Without a reference every call files a new blocker,
     because two people can legitimately block the same release for two
     different reasons.
+
+    With *owner*, the write occurs only while that promote owns the
+    ``Release`` (``promote_owner``; see :func:`_owner_where`).  Else the
+    result is ``None``.
     """
     if external_ref:
         existing = await _list_blockers(
@@ -8054,9 +8066,11 @@ async def _create_blocker(
                 blocker_id=existing[0].id,
                 blocker_type=blocker_type,
                 description=description,
+                owner=owner,
             )
     query: typing.LiteralString = (
         _RELEASE_FOR_BLOCKER
+        + _owner_where(owner)
         + """
     CREATE (r)-[:BLOCKED_BY]->(b:Blocker {{id: {id},
                                            type: {type},
@@ -8082,10 +8096,24 @@ async def _create_blocker(
             'scope': scope,
             'created_by': created_by,
             'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            'owner': owner,
         },
         ['blocker'],
     )
     return _blockers(rows)[0] if rows else None
+
+
+def _owner_where(owner: str | None) -> typing.LiteralString:
+    """Cypher: *owner* owns the ``Release`` ``r`` (no check for ``None``).
+
+    The check is in the statement that writes the blocker, so a newer
+    promote of the tag that takes over between a check and the write
+    cannot get the blocker of the old one (#1393).  An ownerless promote
+    (``''``) owns only a ``Release`` with no owner.
+    """
+    if owner is None:
+        return ''
+    return "    WHERE COALESCE(r.promote_owner, '') = {owner}\n"
 
 
 async def _update_blocker(
@@ -8097,10 +8125,15 @@ async def _update_blocker(
     blocker_id: str,
     blocker_type: BlockerType | None,
     description: str | None,
+    owner: str | None = None,
 ) -> ReleaseBlocker | None:
-    """Change a blocker's type or wording, leaving its history alone."""
+    """Change a blocker's type or wording, leaving its history alone.
+
+    *owner* is as for :func:`_create_blocker`.
+    """
     query: typing.LiteralString = (
         _RELEASE_FOR_BLOCKER
+        + _owner_where(owner)
         + """
     MATCH (r)-[:BLOCKED_BY]->(b:Blocker {{id: {blocker_id}}})
     SET b.type = COALESCE({type}, b.type),
@@ -8119,6 +8152,7 @@ async def _update_blocker(
             'type': blocker_type,
             'description': description,
             'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            'owner': owner,
         },
         ['blocker'],
     )
