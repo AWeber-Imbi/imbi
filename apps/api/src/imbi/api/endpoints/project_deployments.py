@@ -4026,7 +4026,7 @@ def _explain_dispatch_failure(
 
 
 async def _delete_release_node(
-    db: graph.Graph, *, project_id: str, release_id: str
+    db: graph.Graph, *, project_id: str, release_id: str, owner: str
 ) -> None:
     """Undo the ``Release`` node write a failed dispatch orphaned.
 
@@ -4040,11 +4040,13 @@ async def _delete_release_node(
 
     Not called for a node that already existed when the dispatch probed
     for one -- re-promoting a tag lands on the earlier release, and
-    deleting that would discard a real one.  The probe is a read, so two
-    promotes of the same ``(tag, committish)`` racing between it and the
-    upsert could still have the loser delete the winner's node; nothing
-    serializes concurrent promotes of one tag today, and closing that
-    would take a lock rather than a wider ``WHERE``.
+    deleting that would discard a real one.
+
+    The delete occurs only while *owner* owns the node.  Another promote
+    of the tag can claim the node after the failed dispatch ends its
+    claim; that node is not deleted.  The ``SET`` before the delete
+    takes the row lock, as in :func:`_owner_where`: a claim that commits
+    during the statement makes it fail and run again.
 
     Best-effort: a promote that already has an error to report should
     report *that*, not a cleanup failure stacked on top of it.
@@ -4052,11 +4054,20 @@ async def _delete_release_node(
     query: typing.LiteralString = """
     MATCH (:Project {{id: {project_id}}})
           -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
+    WHERE COALESCE(r.promote_owner, {owner}) = {owner}
+    SET r.promote_owner = r.promote_owner
+    WITH r
     DETACH DELETE r
     """
     try:
         await db.execute(
-            query, {'project_id': project_id, 'release_id': release_id}, []
+            query,
+            {
+                'project_id': project_id,
+                'release_id': release_id,
+                'owner': owner,
+            },
+            [],
         )
     except Exception:  # noqa: BLE001
         LOGGER.warning(
@@ -4360,7 +4371,10 @@ async def _dispatch_release_build(
             )
         elif existing_release_id is None:
             await _delete_release_node(
-                db, project_id=project_id, release_id=release_id
+                db,
+                project_id=project_id,
+                release_id=release_id,
+                owner=requested_at,
             )
 
     await _claim_release_build(

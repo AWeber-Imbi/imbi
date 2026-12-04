@@ -1224,6 +1224,42 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             status = await service.read_status(self.graph, self._PROJECT, tag)
             self.assertEqual('build_failed', status.status)
 
+    async def test_a_failed_dispatch_does_not_delete_a_newer_claim(
+        self,
+    ) -> None:
+        """A's dispatch failed and ended its claim; B then claimed.
+
+        The cleanup of A must not delete the node that B builds.
+        """
+        await self._set_release_id('1.0.0', 'new-node')
+        self.assertTrue(await self._claim(owner='a'))
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertTrue(await self._claim(owner='b'))
+        await project_deployments._delete_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='new-node',
+            owner='a',
+        )
+        self.assertEqual([['building', 'b']], await self._release_states())
+        self.assertFalse(await self._claim(owner='c'))
+        # The owner can still delete its own node.
+        await project_deployments._delete_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='new-node',
+            owner='b',
+        )
+        self.assertEqual([], await self._release_states())
+
     async def test_an_untag_leaves_the_claim_of_another_owner(self) -> None:
         await self._set_release_id('1.0.0', 'adopted')
         self.assertTrue(await self._claim('1.0.0', owner='b'))

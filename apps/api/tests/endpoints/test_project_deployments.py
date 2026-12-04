@@ -3512,6 +3512,8 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         deletes = self._deletes()
         self.assertEqual(1, len(deletes))
         self.assertEqual('rel1', deletes[0]['release_id'])
+        # Only while this promote owns the node.
+        self.assertTrue(deletes[0]['owner'])
 
     def _untags(self) -> list[dict[str, typing.Any]]:
         """Params of every tag-removal that ran."""
