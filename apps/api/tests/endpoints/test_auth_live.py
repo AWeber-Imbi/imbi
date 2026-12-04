@@ -187,6 +187,33 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         self.assertFalse(user['is_active'])
         self.assertEqual(user['password_hash'], 'new-hash')
 
+    async def test_admin_reset_refused_after_to_service_account(self) -> None:
+        gate = _Gate('new-hash')
+        admin = models.User(
+            email='admin@example.com',
+            display_name='Admin',
+            is_admin=True,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        with mock.patch.object(password_auth, 'hash_password', new=gate):
+            change = asyncio.create_task(
+                users_endpoints.change_password(
+                    self.email,
+                    domain_models.PasswordChangeRequest(
+                        new_password='N3w-Passw0rd!x'
+                    ),
+                    self.graph,
+                    permissions.AuthContext(user=admin, auth_method='jwt'),
+                )
+            )
+            await gate.wait_entered()
+            await self._set('u.is_service_account = true')
+            gate.release.set()
+            with self.assertRaises(fastapi.HTTPException) as ctx:
+                await change
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual((await self._user())['password_hash'], 'old-hash')
+
     async def test_password_reset_during_self_change_stands(self) -> None:
         gate = _Gate('new-hash')
         user = models.User(
@@ -256,10 +283,15 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
                     permissions.AuthContext(user=admin, auth_method='jwt'),
                 )
             )
-            await asyncio.wait_for(entered.wait(), 10)
-            await self._set(concurrent)
-            release.set()
-            await patch
+            # Bound the wait, and always release and await the patch, so
+            # that a patch that fails early shows its error and does not
+            # hang the test.
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                await self._set(concurrent)
+            finally:
+                release.set()
+                await patch
 
     async def test_to_service_account_after_admin_grant(self) -> None:
         await self._patch_during(
@@ -286,49 +318,13 @@ class StaleUserWriteTestCase(_LiveUserTestCase):
         self.assertFalse(user['is_admin'])
 
     async def test_patch_user_does_not_undo_other_changes(self) -> None:
-        admin = models.User(
-            email='admin@example.com',
-            display_name='Admin',
-            is_admin=True,
-            created_at=datetime.datetime.now(datetime.UTC),
+        # Another admin deactivates the user; a reset sets a new password.
+        await self._patch_during(
+            json_patch.PatchOperation(
+                op='replace', path='/display_name', value='Renamed'
+            ),
+            "u.password_hash = 'reset-hash', u.is_active = false",
         )
-        entered = asyncio.Event()
-        release = asyncio.Event()
-        load = users_endpoints._load_user_memberships
-
-        async def gated_load(
-            db: graph.Graph, email: str
-        ) -> list[dict[str, typing.Any]]:
-            if not entered.is_set():
-                entered.set()
-                await release.wait()
-            return await load(db, email)
-
-        with mock.patch.object(
-            users_endpoints, '_load_user_memberships', new=gated_load
-        ):
-            patch = asyncio.create_task(
-                users_endpoints.patch_user(
-                    self.email,
-                    [
-                        json_patch.PatchOperation(
-                            op='replace',
-                            path='/display_name',
-                            value='Renamed',
-                        )
-                    ],
-                    self.graph,
-                    permissions.AuthContext(user=admin, auth_method='jwt'),
-                )
-            )
-            await entered.wait()
-            # Another admin deactivates the user; a reset sets a new
-            # password.
-            await self._set(
-                "u.password_hash = 'reset-hash', u.is_active = false"
-            )
-            release.set()
-            await patch
         user = await self._user()
         self.assertEqual(user['display_name'], 'Renamed')
         self.assertEqual(user['password_hash'], 'reset-hash')

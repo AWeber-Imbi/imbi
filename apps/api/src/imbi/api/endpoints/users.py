@@ -1105,10 +1105,18 @@ async def change_password(
         password.hash_password, password_change.new_password
     )
     if not is_self:
-        await db.execute(
-            'MATCH (u:User {{email: {email}}}) SET u.password_hash = {hash}',
+        # A user made a service account since the read must not get
+        # a password.
+        if not await db.execute(
+            'MATCH (u:User {{email: {email}}}) '
+            'WHERE NOT coalesce(u.is_service_account, false) '
+            'SET u.password_hash = {hash} RETURN u.email AS email',
             {'email': email, 'hash': new_hash},
-        )
+            columns=['email'],
+        ):
+            raise fastapi.HTTPException(
+                status_code=409, detail='User became a service account'
+            )
         return
     # A self-service change replaces only the hash that it checked: a
     # reset made since the check, for example by an admin after a
