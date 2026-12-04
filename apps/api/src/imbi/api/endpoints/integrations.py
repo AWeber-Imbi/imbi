@@ -3,6 +3,7 @@
 import json
 import logging
 import typing
+from collections import abc
 
 import fastapi
 import nanoid
@@ -377,7 +378,9 @@ async def _identity_integration_ids(
     db: graph.Graph,
     org_slug: str,
     plugin_slug: str,
-    capabilities: dict[str, models.CapabilityToggle],
+    capabilities: abc.Mapping[
+        str, models.CapabilityToggle | models.CapabilityToggleUpdate
+    ],
 ) -> dict[str, str | None]:
     """Return the identity Integration id of each capability that sends
     ``identity_integration_slug``, by kind. ``None`` clears it.
@@ -456,7 +459,9 @@ def merged_update_props(
         for kind, toggle in (data.capabilities or {}).items():
             current: dict[str, typing.Any] = merged_caps.get(kind) or {}
             merged_caps[kind] = {
-                'enabled': toggle.enabled,
+                'enabled': bool(current.get('enabled'))
+                if toggle.enabled is None
+                else toggle.enabled,
                 'options': {
                     **(current.get('options') or {}),
                     **toggle.options,

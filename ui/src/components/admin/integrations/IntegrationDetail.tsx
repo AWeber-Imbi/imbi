@@ -170,9 +170,7 @@ export function IntegrationDetail({
     mutationFn: (data: Parameters<typeof updateIntegration>[2]) =>
       updateIntegration(orgSlug!, slug, data),
     onError: (err) => toast.error(`Save failed: ${extractApiErrorDetail(err)}`),
-    // Awaited so the mutation stays pending until the refetch lands. The
-    // identity picker sends ``enabled`` from the cache, so a stale value
-    // after a disable would enable the capability again.
+    // Awaited so the mutation stays pending until the refetch lands.
     onSuccess: invalidate,
   })
 
@@ -463,16 +461,14 @@ export function IntegrationDetail({
                                   `${cap.label} identity integration`,
                                   toggle?.identity_integration_slug,
                                   (identitySlug) =>
+                                    // Only the identity: the server keeps the
+                                    // stored ``enabled`` and options, so a
+                                    // stale cache can not revert them.
                                     patchMutation.mutate({
                                       capabilities: {
                                         [cap.kind]: {
-                                          enabled,
                                           identity_integration_slug:
                                             identitySlug,
-                                          // Empty: the server keeps stored
-                                          // options, so a stale cache can
-                                          // not revert a recent option save.
-                                          options: {},
                                         },
                                       },
                                     }),

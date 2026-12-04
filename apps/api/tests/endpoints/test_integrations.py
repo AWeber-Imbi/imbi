@@ -640,6 +640,37 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
                     expected,
                 )
 
+    def test_update_integration_omitted_enabled_keeps_stored(self) -> None:
+        for stored in (True, False):
+            existing = _node(
+                capabilities={'logs': {'enabled': stored, 'options': {}}}
+            )
+            self.mock_db.execute.return_value = [{'integration': existing}]
+            with (
+                self.subTest(stored=stored),
+                self._patch_plugin(),
+                self._patch_identity_lookup(),
+                self._patch_identity_slug(),
+            ):
+                response = self.client.patch(
+                    '/organizations/myorg/integrations/logzio-prod',
+                    json={
+                        'capabilities': {
+                            'logs': {'identity_integration_slug': 'idp'}
+                        }
+                    },
+                )
+                self.assertEqual(response.status_code, 200)
+                params = self.mock_db.execute.call_args.args[1]
+                self.assertEqual(
+                    params['capabilities']['logs'],
+                    {
+                        'enabled': stored,
+                        'options': {},
+                        'identity_integration_id': 'idp-id',
+                    },
+                )
+
     def test_update_integration_team_reassignment(self) -> None:
         existing = _node()
         updated = _node(team={'slug': 'team-b'})

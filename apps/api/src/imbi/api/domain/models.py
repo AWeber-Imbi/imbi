@@ -27,6 +27,7 @@ __all__ = [
     'CapabilityAssignment',
     'CapabilityAssignmentsUpdate',
     'CapabilityToggle',
+    'CapabilityToggleUpdate',
     'ClientCredential',
     'ClientCredentialCreate',
     'ClientCredentialCreateResponse',
@@ -650,6 +651,18 @@ class CapabilityToggle(pydantic.BaseModel):
     identity_integration_slug: str | None = None
 
 
+class CapabilityToggleUpdate(pydantic.BaseModel):
+    """Per-capability patch on an Integration.
+
+    When ``enabled`` is not in the request, the stored value stays. Thus
+    a change to the identity only can not enable a capability again.
+    """
+
+    enabled: bool | None = None
+    options: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
+    identity_integration_slug: str | None = None
+
+
 class IntegrationCreate(pydantic.BaseModel):
     """Request model for creating an Integration (a plugin instance)."""
 
@@ -701,7 +714,7 @@ class IntegrationUpdate(pydantic.BaseModel):
     category: str | None = None
     status: _VALID_INTEGRATION_STATUSES | None = None
     options: dict[str, typing.Any] | None = None
-    capabilities: dict[str, CapabilityToggle] | None = None
+    capabilities: dict[str, CapabilityToggleUpdate] | None = None
     links: dict[str, str] | None = None
     identifiers: dict[str, int | str] | None = None
 

@@ -170,7 +170,7 @@ describe('IntegrationDetail assignments', () => {
     )
   })
 
-  it('saves the identity integration of a capability that requires one', async () => {
+  it('saves only the identity integration of a capability that requires one', async () => {
     const withLogs = {
       ...integration,
       capabilities: { logs: { enabled: true, options: {} } },
@@ -202,16 +202,19 @@ describe('IntegrationDetail assignments', () => {
       await screen.findByRole('option', { name: 'GitHub Identity' }),
     )
 
+    // No ``enabled``: a stale cached value can not re-enable the capability.
     await waitFor(() =>
-      expect(updateIntegration).toHaveBeenCalledWith('acme', 'github', {
-        capabilities: {
-          logs: {
-            enabled: true,
-            identity_integration_slug: 'github-identity',
-            options: {},
+      expect(vi.mocked(updateIntegration).mock.calls).toStrictEqual([
+        [
+          'acme',
+          'github',
+          {
+            capabilities: {
+              logs: { identity_integration_slug: 'github-identity' },
+            },
           },
-        },
-      }),
+        ],
+      ]),
     )
   })
 
