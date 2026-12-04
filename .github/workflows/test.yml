@@ -57,6 +57,7 @@ jobs:
       image: ${{ steps.diff.outputs.image }}
       harness: ${{ steps.diff.outputs.harness }}
       proxy: ${{ steps.diff.outputs.proxy }}
+      helm: ${{ steps.diff.outputs.helm }}
     steps:
       - uses: "actions/checkout@v7"
         with:
@@ -83,6 +84,7 @@ jobs:
           ui=(ui/package.json ui/package-lock.json ui/.npmrc ui/vite.config.ts ui/index.html 'ui/tsconfig*.json')
           echo "image=$(changed "${shared[@]}" container "${ui[@]}")" >> "$GITHUB_OUTPUT"
           echo "harness=$(changed "${shared[@]}" apps/harness helm/imbi-harness proxy)" >> "$GITHUB_OUTPUT"
+          echo "helm=$(changed .github/workflows/test.yml helm scripts/helm-check.sh)" >> "$GITHUB_OUTPUT"
           # A base that git cannot read (a new branch) counts as changed.
           if git diff --quiet "${BASE:-$BEFORE}" HEAD -- proxy .moon .github/workflows/test.yml; then
             echo "proxy=false" >> "$GITHUB_OUTPUT"
@@ -221,6 +223,21 @@ jobs:
             VITE_GIT_REF=${{ github.sha }}
           cache-from: type=gha,scope=linux-amd64
           cache-to: type=gha,mode=max,scope=linux-amd64
+  helm:
+    # Renders the charts under helm/ (scripts/helm-check.sh) and checks the
+    # guards that must refuse a render, without a cluster.
+    name: "Helm chart"
+    needs: "changes"
+    if: needs.changes.outputs.helm == 'true'
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@v7"
+        with:
+          persist-credentials: false
+      - uses: "azure/setup-helm@v5"
+        with:
+          version: "v4.3.2"
+      - run: "scripts/helm-check.sh"
   harness-isolation:
     # The P5a gate of the agent harness (ADR 0022): the runner pod in a kind
     # cluster, with the pod security settings of production, against a fake
