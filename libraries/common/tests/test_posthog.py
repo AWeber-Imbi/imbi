@@ -196,6 +196,18 @@ class PostHogTestCase(unittest.TestCase):
             'Use bearer "C:\\" password="xyz" now': (
                 'Use bearer [redacted] password=[redacted] now'
             ),
+            'Use password="C:\\" then token="xyz" now': (
+                'Use password=[redacted] token=[redacted] now'
+            ),
+            "Use password='C:\\' then token='xyz' now": (
+                'Use password=[redacted] token=[redacted] now'
+            ),
+            'Use bearer "C:\\" then password="xyz" now': (
+                'Use bearer [redacted] password=[redacted] now'
+            ),
+            'Use password="abc token="xyz" now': (
+                'Use password=[redacted] token=[redacted] now'
+            ),
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),
@@ -257,6 +269,16 @@ class PostHogTestCase(unittest.TestCase):
             value = quote + ('ab\\' + quote + 'cd ') * 20
             intent = padding + prefix + value
             self.assertGreater(len(intent), 2048)
+            message = {'properties': {'$mcp_intent': intent}}
+            self.assertEqual(
+                posthog._scrub(message)['properties']['$mcp_intent'],
+                padding + prefix + '[redacted]',
+                intent,
+            )
+            # The cut lands on the backslash of an escape.
+            head = padding + prefix + quote + 'ab\\' + quote
+            head += 's' * (2047 - len(head))
+            intent = head + '\\more' + quote
             message = {'properties': {'$mcp_intent': intent}}
             self.assertEqual(
                 posthog._scrub(message)['properties']['$mcp_intent'],

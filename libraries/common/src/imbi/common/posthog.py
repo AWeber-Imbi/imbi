@@ -55,12 +55,21 @@ _CREDENTIAL_KEY = r'[\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
 #: redacted separately.
 _ESCAPE = r'\\(?!["\']\W*(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=])[\s\S]'
 
-#: A quoted value with escapes, then a value with escapes that
-#: truncation cut before its closing quote, then the same two values
-#: without escapes.
+#: The start of the next credential assignment. A quoted value with
+#: escapes does not continue past it, so the next credential is
+#: redacted separately.
+_NEXT_KEY = r'\s*\b(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=]'
+
+#: The body of a quoted value with escapes, for each quote style.
+_DOUBLE_BODY = r'(?:(?!' + _NEXT_KEY + r')(?:' + _ESCAPE + r'|[^"\\]))*'
+_SINGLE_BODY = r'(?:(?!' + _NEXT_KEY + r')(?:' + _ESCAPE + r'|[^\'\\]))*'
+
+#: A quoted value with escapes that ends at its closing quote, at the
+#: next credential key, or at the end of truncated text (which can cut
+#: an escape after its backslash), then the same values without escapes.
 _QUOTED = (
-    r'"(?:' + _ESCAPE + r'|[^"\\])*"|\'(?:' + _ESCAPE + r'|[^\'\\])*\''
-    r'|"(?:' + _ESCAPE + r'|[^"\\])*$|\'(?:' + _ESCAPE + r'|[^\'\\])*$'
+    r'"' + _DOUBLE_BODY + r'(?:"|(?=' + _NEXT_KEY + r')|\\?$)'
+    r'|\'' + _SINGLE_BODY + r'(?:\'|(?=' + _NEXT_KEY + r')|\\?$)'
     r'|"[^"]*"|\'[^\']*\'|"[^"]*$|\'[^\']*$'
 )
 
