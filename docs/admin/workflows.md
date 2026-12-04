@@ -1848,7 +1848,8 @@ For **One run per key**, the **Concurrency key** is a
 
 More rules for **One run per key**:
 
-- Each **Manual run** trigger must declare each input that the key uses.
+- Each **Manual run** trigger must declare an input for each reference
+  in the key.
 - You cannot use it with a **Schedule** trigger.
 - When a run has no value for the key, Imbi refuses it with
   `422 concurrency_key_missing` and makes no run.
@@ -1869,6 +1870,26 @@ webhook trigger's body is under `trigger.payload`. Filters such as
 Each reference must name a value, not a list or an object. The key is the
 template with each reference replaced by its value, for example
 `octo/imbi:4f2a9c1`.
+
+A number in a reference names an item of a list:
+`{{ trigger.payload.workflow_run.pull_requests.0.number }}`.
+
+A reference can name alternatives joined by `or`, and takes the value of
+the first one that has a value. Use it when different events hold the
+same value at different paths. For example, a GitHub review carries a
+pull request's number in `pull_request.number`, a comment on it in
+`issue.number`, and a failed Actions run in
+`workflow_run.pull_requests`:
+
+```text
+{{ trigger.payload.repository.full_name }}#{{ trigger.payload.pull_request.number or trigger.payload.issue.number or trigger.payload.workflow_run.pull_requests.0.number }}
+```
+
+Each of those events on pull request 257 makes the key
+`octo/imbi#257`. GitHub sends an empty `workflow_run.pull_requests` for a
+run on a pull request from a fork, so that run has no key. A missing, empty, or blank value, a list, or an object
+counts as no value. When no alternative of a reference has a value, the
+run has no key.
 
 ## Dedupe
 
