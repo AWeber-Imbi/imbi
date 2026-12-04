@@ -6585,7 +6585,9 @@ export interface paths {
          * List Operation Logs
          * @description List the operations log entries of the organization (newest
          *     first, keyset paginated). Set ``has_environment`` to keep only the
-         *     entries that name an environment.
+         *     entries that name an environment. Set ``include_metrics`` to false
+         *     to get no ``metrics`` (they are an aggregate of all the matching
+         *     entries).
          */
         get: operations["list_operation_logs_api_organizations__org_slug__operations_log__get"];
         put?: never;
@@ -40428,6 +40430,7 @@ export interface operations {
                 since?: string | null;
                 until?: string | null;
                 has_environment?: boolean;
+                include_metrics?: boolean;
             };
             header?: never;
             path: {

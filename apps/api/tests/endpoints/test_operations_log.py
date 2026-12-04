@@ -435,6 +435,15 @@ class ListEntriesTests(_OpsLogTestBase):
         sql = self.mock_query.await_args_list[0].args[0]
         self.assertNotIn("environment_slug != ''", sql)
 
+    def test_list_include_metrics_false_runs_only_the_page(self) -> None:
+        # The recent-deployments widget does not show the metrics, so it
+        # must not pay for their aggregates (#1297).
+        self._stub_list([])
+        response = self.client.get(f'{ORG_LOG}/?include_metrics=false')
+        self.assertEqual(response.status_code, 200)
+        self.mock_query.assert_awaited_once()
+        self.assertIsNone(response.json()['metrics'])
+
     def test_list_since_until(self) -> None:
         self._stub_list([])
         since = '2026-04-01T00:00:00Z'

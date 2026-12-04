@@ -132,6 +132,17 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    so a message that the sink did not read before its expiry can be lost.
    Iggy deletes whole segments, so a message can stay longer than the
    expiry (see [Apache Iggy](operations.md#apache-iggy)).
+1. After you deploy imbi-api, run **Repair Release-Action Entries**
+   (`opslog-released-backfill`, before named **Mark Library Release
+   Actions as Released**) again from **Admin > Global Admin >
+   Maintenance** (#1300). It now also repairs the old
+   release-action entries of services (and of other projects that are
+   not libraries): a blocker removal becomes a **Released** entry, and
+   a cut or a publish is deleted, because the **Deployed** entry of the
+   deployment records it. A project with no **Deployed** entry in an
+   environment keeps all its entries as **Released**. Before, these entries stayed **Deployed** with
+   no environment, so the operations log, the deployment counts and the
+   user activity showed them as deployments. Safe to re-run.
 1. Graph indexes: at the first start after the upgrade, imbi-api builds
    new indexes with `CREATE INDEX` (#1326): `project_id_idx`,
    `release_id_idx`, and a GIN index `<label>_properties_gin` for
