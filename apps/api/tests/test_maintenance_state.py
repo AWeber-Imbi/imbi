@@ -6,6 +6,7 @@ import contextlib
 import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 from valkey import asyncio as valkey_asyncio
@@ -133,19 +134,55 @@ class StartRunTests(ValkeyTestCase):
     async def test_a_failure_cannot_leave_a_lock_without_a_run(
         self,
     ) -> None:
-        # MNT-1: the lock and the run hash are written together, or not
-        # at all. A lock without a run blocked each start for 12 hours.
-        with (
-            mock.patch.object(
-                self.client,
-                'pipeline',
-                side_effect=ConnectionError('connection reset'),
-            ),
-            contextlib.suppress(ConnectionError),
-        ):
-            await state.start_run(self.client, self.slug, ['p1'], 'alice')
-        lock, run_id, _ = await self._lock_and_run()
-        self.assertEqual(lock, run_id)
+        # MNT-1: the connection fails after the first command of the
+        # start (the SET NX before), or at once. The lock and the run hash
+        # are written together, or not at all: a lock without a run
+        # blocked each start for 12 hours.
+        for sent in (0, 1):
+            with self.subTest(commands_before_the_failure=sent):
+                await self.client.delete(
+                    *(state._key(self.slug, part) for part in PARTS)
+                )
+                with (
+                    _fail_after(sent),
+                    contextlib.suppress(ConnectionError),
+                ):
+                    await state.start_run(
+                        self.client, self.slug, ['p1'], 'alice'
+                    )
+                lock, run_id, _ = await self._lock_and_run()
+                self.assertEqual(lock, run_id)
+
+
+@contextlib.contextmanager
+def _fail_after(sent: int) -> abc.Iterator[None]:
+    """Let `sent` Valkey commands (or pipelines) through, then raise
+    ``ConnectionError`` for each one after, as a lost connection does."""
+    calls = 0
+
+    def wrap(original: typing.Any) -> typing.Any:
+        async def call(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+            nonlocal calls
+            calls += 1
+            if calls > sent:
+                raise ConnectionError('connection reset')
+            return await original(*args, **kwargs)
+
+        return call
+
+    with (
+        mock.patch.object(
+            valkey_asyncio.Valkey,
+            'execute_command',
+            wrap(valkey_asyncio.Valkey.execute_command),
+        ),
+        mock.patch.object(
+            valkey_asyncio.client.Pipeline,
+            'execute',
+            wrap(valkey_asyncio.client.Pipeline.execute),
+        ),
+    ):
+        yield
 
 
 class CheckoutTests(unittest.IsolatedAsyncioTestCase):
