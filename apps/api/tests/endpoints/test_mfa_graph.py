@@ -90,6 +90,7 @@ class SetupMFAGraphTestCase(unittest.IsolatedAsyncioTestCase):
         The gate holds each create until both setups reach it. With
         the per-user lock the second setup cannot reach it, so the
         gate times out and the setups run one after the other.
+        Without the lock both reach it in milliseconds.
         """
         barrier = asyncio.Barrier(2)
         execute_on = self.graph._execute_on
@@ -97,7 +98,7 @@ class SetupMFAGraphTestCase(unittest.IsolatedAsyncioTestCase):
         async def gated(conn, query, *args, **kwargs):
             if query.startswith('MERGE (n:TOTPSecret'):
                 try:
-                    async with asyncio.timeout(2):
+                    async with asyncio.timeout(0.3):
                         await barrier.wait()
                 except (TimeoutError, asyncio.BrokenBarrierError):
                     pass

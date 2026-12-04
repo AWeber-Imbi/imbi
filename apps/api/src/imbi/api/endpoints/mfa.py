@@ -20,7 +20,11 @@ import qrcode
 
 from imbi.api import models, settings
 from imbi.api.auth import password, permissions
-from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
+from imbi.api.auth.totp import (
+    FETCH_TOTP_QUERY,
+    fetch_totp_secret,
+    verify_totp_code,
+)
 from imbi.api.middleware import rate_limit
 from imbi.common import graph
 from imbi.common.auth import encryption
@@ -37,11 +41,7 @@ WHERE NOT coalesce(t.enabled, false)
 DETACH DELETE t
 """
 
-_HAS_TOTP_QUERY: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})
-      <-[:MFA_FOR]-(t:TOTPSecret)
-RETURN t.id AS id
-"""
+_MFA_ENABLED = 'MFA is already enabled; disable it first'
 
 
 class MFASetupResponse(pydantic.BaseModel):
@@ -162,6 +162,13 @@ async def setup_mfa(
             an MFA code.
 
     """
+    email = auth.require_user.email
+    # Fast refusal before the expensive work. The check under the lock
+    # below is the one that counts.
+    existing = await fetch_totp_secret(db, email)
+    if existing and existing.get('enabled', False):
+        raise fastapi.HTTPException(status_code=409, detail=_MFA_ENABLED)
+
     auth_settings = settings.get_auth_settings()
 
     # Generate TOTP secret (base32-encoded)
@@ -175,7 +182,7 @@ async def setup_mfa(
 
     # Generate provisioning URI for authenticator apps
     provisioning_uri = totp.provisioning_uri(  # pyright: ignore[reportUnknownMemberType]
-        name=auth.require_user.email,
+        name=email,
         issuer_name=auth_settings.mfa_issuer_name,
     )
 
@@ -209,21 +216,17 @@ async def setup_mfa(
         user=auth.require_user,
     )
     totp_secret.set_encrypted_secret(secret, encryptor)
-    email = auth.require_user.email
 
     async def replace_pending(execute: graph.CypherExecute) -> None:
         """Replace the pending secret, but never an enabled one.
 
         The delete runs before the check. If a verify enables the
         pending secret first, the secret stays and the setup fails.
-        If a verify comes after the delete, it finds no secret.
+        A secret that stays after the delete is thus an enabled one.
         """
         await execute(_DELETE_PENDING_TOTP_QUERY, {'email': email})
-        if await execute(_HAS_TOTP_QUERY, {'email': email}, ['id']):
-            raise fastapi.HTTPException(
-                status_code=409,
-                detail='MFA is already enabled; disable it first',
-            )
+        if await execute(FETCH_TOTP_QUERY, {'email': email}):
+            raise fastapi.HTTPException(status_code=409, detail=_MFA_ENABLED)
         for stmt in graph_cypher.merge(totp_secret):
             await execute(stmt.cypher, stmt.params)
 
@@ -231,10 +234,7 @@ async def setup_mfa(
     # so only one TOTPSecret node stays.
     await db.locked(f'mfa-setup:{email}', replace_pending)
 
-    LOGGER.info(
-        'MFA setup initiated for user %s',
-        auth.require_user.email,
-    )
+    LOGGER.info('MFA setup initiated for user %s', email)
 
     return MFASetupResponse(
         secret=secret,

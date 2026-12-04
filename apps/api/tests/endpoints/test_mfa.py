@@ -198,9 +198,7 @@ class MFAEndpointsTestCase(support.SharedAppTestCase):
         """Test successful MFA setup."""
         # No TOTP secret stays after the delete of pending secrets
         self.mock_db.execute.return_value = []
-        self.mock_db.locked.side_effect = lambda _key, work: work(
-            self.mock_db.execute
-        )
+        support.lock_on_execute(self.mock_db)
 
         # Mock QR code generation
         mock_qr = mock.Mock()
