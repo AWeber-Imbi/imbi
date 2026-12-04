@@ -201,7 +201,9 @@ for an MFA code if the user has no password.
 
 When MFA is on, the sign-in page asks for a code after the password is
 correct. The user enters the code from the authenticator app, or one of the
-backup codes. Each backup code works one time.
+backup codes. Each backup code works one time. An app code also works one
+time only, for a sign-in, to turn MFA on, or to turn it off: a second use of
+the same code fails, so the user waits for the next code.
 
 ### Reset a user's MFA
 

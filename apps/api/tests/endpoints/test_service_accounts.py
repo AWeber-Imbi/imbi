@@ -453,7 +453,10 @@ class ServiceAccountsEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data['display_name'], 'New Name')
-        self.mock_db.merge.assert_called_once()
+        # Only the changed field is written: no full-node merge.
+        self.mock_db.merge.assert_not_called()
+        _query, params = self.mock_db.execute.await_args.args
+        self.assertEqual(params, {'slug': 'my-sa', 'display_name': 'New Name'})
 
     def test_patch_service_account_not_found(self) -> None:
         """Test patching a non-existent service account returns 404."""

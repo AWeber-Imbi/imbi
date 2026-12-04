@@ -672,7 +672,28 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
 
             self.assertEqual(response.status_code, 204)
             mock_hash.assert_called_once_with('NewSecure123!@#')
-            self.mock_db.merge.assert_called_once()
+            self.mock_db.merge.assert_not_called()
+            query, params = self.mock_db.execute.await_args.args
+            self.assertIn('WHERE u.password_hash = {old}', query)
+            self.assertEqual(
+                params,
+                {
+                    'email': 'test@example.com',
+                    'old': '$argon2id$hashed',
+                    'hash': '$argon2id$newhash',
+                },
+            )
+
+            # A reset after the check leaves no row to match: 409.
+            self.mock_db.execute.return_value = []
+            response = self.client.post(
+                '/users/test@example.com/password',
+                json={
+                    'current_password': 'OldPass123!@#',
+                    'new_password': 'NewSecure123!@#',
+                },
+            )
+            self.assertEqual(response.status_code, 409)
 
         self.auth_context.user.email = 'admin@example.com'
         self.auth_context.user.is_admin = True
@@ -853,7 +874,12 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
             is_service_account=False,
             created_at=datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC),
         )
-        self.mock_db.match.return_value = [existing_user]
+        stored_user = existing_user.model_copy(
+            update={'display_name': 'New Name'}
+        )
+        # The first match is the read; the second is the re-read after
+        # the write, which the response is built from.
+        self.mock_db.match.side_effect = [[existing_user], [stored_user]]
         self.mock_db.merge.return_value = None
 
         response = self.client.patch(
@@ -1098,8 +1124,41 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        merged_user = self.mock_db.merge.call_args.args[0]
-        self.assertIsNone(merged_user.password_hash)
+        self.mock_db.merge.assert_not_called()
+        query, params = self.mock_db.execute.await_args_list[1].args
+        self.assertIn('u.password_hash = null', query)
+        # An admin grant made after the read must not stay.
+        self.assertIn('u.is_admin = false', query)
+        self.assertEqual(
+            params, {'email': 'svc@example.com', 'is_service_account': True}
+        )
+
+    def test_patch_user_admin_grant_refused_on_new_service_account(
+        self,
+    ) -> None:
+        """An admin grant does not go on a user that became a service
+        account after the read."""
+        existing_user = models.User(
+            email='u@example.com',
+            display_name='U',
+            password_hash='$argon2id$hashed',
+            is_active=True,
+            is_admin=False,
+            is_service_account=False,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        self.mock_db.match.return_value = [existing_user]
+        # Membership read, then the guarded SET that matches no row.
+        self.mock_db.execute.side_effect = [[], []]
+
+        response = self.client.patch(
+            '/users/u%40example.com',
+            json=[{'op': 'replace', 'path': '/is_admin', 'value': True}],
+        )
+
+        self.assertEqual(response.status_code, 409)
+        query, _params = self.mock_db.execute.await_args_list[1].args
+        self.assertIn('WHERE NOT coalesce(u.is_service_account, false)', query)
 
     def test_reset_mfa_success(self) -> None:
         """Admin reset deletes the user's TOTP secret."""

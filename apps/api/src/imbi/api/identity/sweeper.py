@@ -119,9 +119,12 @@ async def _refresh_one(
         # ``flows.refresh_connection`` flips status to ``expired`` only
         # for plugin-level refresh failures; the missing-refresh-token
         # branch raises before reaching that code path.  Mark the
-        # connection here so we do not retry it every poll.  Guard the
-        # lookup so a transient graph error does not abort the sweeper
-        # iteration over remaining rows.
+        # connection here so we do not retry it every poll.  Only a row
+        # with no refresh token: a row with one belongs to the flow,
+        # which can lose the expired mark to a parallel refresh that
+        # stored good tokens (SEC-4).  Guard the lookup so a transient
+        # graph error does not abort the sweeper iteration over
+        # remaining rows.
         try:
             connection = await repository.load_connection(
                 db, integration_id, user_id
@@ -135,7 +138,11 @@ async def _refresh_one(
                 exc_info=True,
             )
             return
-        if connection is not None and connection.status != 'expired':
+        if (
+            connection is not None
+            and connection.status != 'expired'
+            and not connection.refresh_token
+        ):
             try:
                 await repository.mark_status(
                     db, connection.connection_id, 'expired'

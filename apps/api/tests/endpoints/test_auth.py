@@ -254,6 +254,37 @@ class RefreshAvatarTestCase(unittest.TestCase):
         )
 
 
+class RecordLoginTestCase(unittest.IsolatedAsyncioTestCase):
+    """Test cases for the _record_login helper."""
+
+    async def test_password_login_does_not_write_read_avatar(self) -> None:
+        """The avatar from the login read is stale: do not write it."""
+        db = mock.AsyncMock()
+        user = RefreshAvatarTestCase._user('https://img.example.com/old.png')
+        now = datetime.datetime.now(datetime.UTC)
+        await auth_endpoints._record_login(db, user, now)
+        query, params = db.execute.await_args.args
+        self.assertNotIn('avatar_url', query)
+        self.assertEqual(
+            params, {'email': user.email, 'last_login': now.isoformat()}
+        )
+
+    async def test_writes_new_provider_avatar(self) -> None:
+        db = mock.AsyncMock()
+        user = RefreshAvatarTestCase._user()
+        url = auth_endpoints._refresh_avatar(
+            user, 'https://img.example.com/new.png'
+        )
+        await auth_endpoints._record_login(
+            db, user, datetime.datetime.now(datetime.UTC), url
+        )
+        query, params = db.execute.await_args.args
+        self.assertIn('u.avatar_url = {avatar_url}', query)
+        self.assertEqual(
+            params['avatar_url'], 'https://img.example.com/new.png'
+        )
+
+
 class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
     """Test cases for GET /auth/providers endpoint."""
 
@@ -596,15 +627,16 @@ class LoginPasswordRehashTestCase(support.SharedAppTestCase):
 
         # db.match returns user
         self.mock_db.match.return_value = [test_user]
-        # db.execute is called for the MFA/TOTP check (no TOTP -> [])
-        # and for the atomic MATCH/CREATE inside issue_token_pair that
-        # both persists token metadata and returns principal_count.
+        # db.execute: the rehash, the TOTP fetch (none), the
+        # issue_token_pair MATCH/CREATE, its membership check, and the
+        # last_login update.
         self.mock_db.execute.side_effect = [
             [],
+            [],
             [{'principal_count': 1}],
+            [],
+            [],
         ]
-        # db.merge returns None (void)
-        self.mock_db.merge.return_value = None
 
         with (
             mock.patch(
@@ -635,10 +667,17 @@ class LoginPasswordRehashTestCase(support.SharedAppTestCase):
             self.assertEqual(response.status_code, 200)
             mock_needs_rehash.assert_called_once()
             mock_hash.assert_called_once_with('password123')
-            # Verify merge was called (for rehash + tokens)
-            self.assertTrue(
-                self.mock_db.merge.called,
+            # The new hash replaces only the hash that login checked.
+            _query, params = self.mock_db.execute.await_args_list[0].args
+            self.assertEqual(
+                params,
+                {
+                    'email': 'test@example.com',
+                    'old': 'old-hash-format',
+                    'new': 'new-hashed-password',
+                },
             )
+            self.mock_db.merge.assert_not_called()
 
 
 class LoginMFATestCase(support.SharedAppTestCase):
@@ -753,15 +792,16 @@ class LoginMFATestCase(support.SharedAppTestCase):
         }
 
         self.mock_db.match.return_value = [test_user]
-        # execute(): TOTP fetch, TOTP last_used update, then the
-        # atomic MATCH/CREATE inside issue_token_pair that returns
-        # principal_count.
+        # execute(): TOTP fetch, TOTP last_used_step claim (a row: the
+        # code was not used before), then the atomic MATCH/CREATE inside
+        # issue_token_pair that returns principal_count.
         self.mock_db.execute.side_effect = [
             [{'n': totp_data}],
-            [],
+            [{'step': 1}],
             [{'principal_count': 1}],
+            [],
+            [],
         ]
-        self.mock_db.merge.return_value = None
 
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -812,8 +852,9 @@ class LoginMFATestCase(support.SharedAppTestCase):
             [{'n': totp_data}],
             [{'remaining': 1}],
             [{'principal_count': 1}],
+            [],
+            [],
         ]
-        self.mock_db.merge.return_value = None
 
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1065,8 +1106,14 @@ class LoginLocalAuthToggleTestCase(support.SharedAppTestCase):
             return [self.user]
 
         self.mock_db.match.side_effect = fake_match
-        # No TOTP, then issue_token_pair's principal_count
-        self.mock_db.execute.side_effect = [[], [{'principal_count': 1}]]
+        # No TOTP, issue_token_pair's principal_count and membership
+        # check, then last_login
+        self.mock_db.execute.side_effect = [
+            [],
+            [{'principal_count': 1}],
+            [],
+            [],
+        ]
         return self.client.post(
             '/auth/login',
             json={'email': 'test@example.com', 'password': 'password123'},
@@ -1132,17 +1179,16 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
             auth_settings=auth_settings,
         )
 
-        # Token metadata lookup is folded into the atomic revoke, so
-        # only the user match remains.
         self.mock_db.match.return_value = [test_user]
-        # execute() is called twice: first for the atomic revoke
-        # (returns the parent's family_id so the rotated pair can
-        # inherit it), then for the MATCH/CREATE inside
-        # issue_token_pair that persists token metadata and returns
-        # principal_count.
+        # execute(): the read of the parent's family_id (so the rotated
+        # pair can inherit it), the MATCH/CREATE inside issue_token_pair
+        # that returns principal_count, its membership check, then the
+        # atomic revoke of the parent.
         self.mock_db.execute.side_effect = [
             [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [],
+            [{'jti': 'parent'}],
         ]
 
         with mock.patch(
@@ -1195,6 +1241,7 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [
             [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [{'jti': 'parent'}],
         ]
 
         with mock.patch(
@@ -1244,6 +1291,8 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
                     [{'family_id': 'fam-test'}],
                     orgs,
                     [{'principal_count': 1}],
+                    [],
+                    [{'jti': 'parent'}],
                 ]
                 with mock.patch(
                     'imbi.api.settings.get_auth_settings',
@@ -1283,6 +1332,8 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [
             [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [],
+            [{'jti': 'parent'}],
         ]
         with mock.patch(
             'imbi.api.settings.get_auth_settings',
@@ -1302,6 +1353,51 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         # The access cookie is refreshed too so <img> subresource loads of
         # the upload-serving endpoints keep working after rotation.
         self.assertIn('imbi_access_token=', set_cookie)
+
+    def test_refresh_legacy_token_lost_revoke_revokes_new_pair(
+        self,
+    ) -> None:
+        """A legacy token (no family_id) whose revoke matches nothing
+        gets its new pair revoked directly, before the 401: the family
+        cascade cannot find that pair."""
+        from imbi.api import models
+        from imbi.common.auth import core
+
+        auth_settings = settings.Auth(
+            jwt_secret='test-secret-key-min-32-chars-long',
+        )
+        refresh = core.create_refresh_token(
+            'test@example.com', auth_settings=auth_settings
+        )
+        self.mock_db.match.return_value = [
+            models.User(
+                email='test@example.com',
+                display_name='Test User',
+                is_active=True,
+                password_hash=None,
+                created_at=datetime.datetime.now(datetime.UTC),
+            )
+        ]
+        self.mock_db.execute.side_effect = [
+            [{'family_id': None}],  # live token, no family
+            [{'principal_count': 1}],  # issue_token_pair
+            [],  # issue_token_pair
+            [],  # _REVOKE_REFRESH lost the race
+            [],  # direct revoke of the new pair
+            [],  # reuse lookup
+        ]
+        with mock.patch(
+            'imbi.api.settings.get_auth_settings',
+            return_value=auth_settings,
+        ):
+            response = self.client.post(
+                '/auth/token/refresh',
+                json={'refresh_token': refresh},
+            )
+        self.assertEqual(response.status_code, 401)
+        query, params = self.mock_db.execute.await_args_list[4].args
+        self.assertIn('t.jti IN {jtis}', query)
+        self.assertEqual(len(params['jtis']), 2)
 
     def test_refresh_token_missing_returns_401(self) -> None:
         """No cookie and no body yields 401 rather than a 422."""
@@ -2310,10 +2406,11 @@ class IdentityPluginLoginFlowTestCase(support.SharedAppTestCase):
         # No existing user
         self.mock_db.match.return_value = []
         self.mock_db.merge.return_value = None
-        # execute(): the principal_count query inside issue_token_pair
-        # then the SET last_login update — both for the new user.
+        # execute(): the principal_count query inside issue_token_pair,
+        # its membership check, then the SET last_login update.
         self.mock_db.execute.side_effect = [
             [{'principal_count': 1}],
+            [],
             [],
         ]
 
@@ -2397,9 +2494,9 @@ class IdentityPluginLoginFlowTestCase(support.SharedAppTestCase):
         )
 
         self.mock_db.match.return_value = [existing]
-        self.mock_db.merge.return_value = None
         self.mock_db.execute.side_effect = [
             [{'principal_count': 1}],
+            [],
             [],
         ]
 
@@ -2434,15 +2531,12 @@ class IdentityPluginLoginFlowTestCase(support.SharedAppTestCase):
         self.assertTrue(location.startswith('/dashboard#'))
         self.assertIn('access_token=', location)
         self.assertIn('token_type=bearer', location)
-        # The provider's picture is persisted onto the existing user.
-        merged = [
-            c.args[0]
-            for c in self.mock_db.merge.call_args_list
-            if isinstance(c.args[0], api_models.User)
-        ]
+        # The provider's picture is persisted onto the existing user,
+        # with no write of the full user.
+        self.mock_db.merge.assert_not_called()
+        _query, params = self.mock_db.execute.await_args_list[-1].args
         self.assertEqual(
-            str(merged[-1].avatar_url),
-            'https://img.example.com/existing.png',
+            params['avatar_url'], 'https://img.example.com/existing.png'
         )
 
     @mock.patch.dict(

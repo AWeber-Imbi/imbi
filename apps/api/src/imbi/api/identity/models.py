@@ -76,6 +76,9 @@ class IdentityCredentialsInternal(pydantic.BaseModel):
     subject: str
     access_token: str
     refresh_token: str | None = None
+    #: The stored ciphertext of ``refresh_token``. A refresh writes its
+    #: result only while the row still has this value (compare-and-set).
+    refresh_token_encrypted: str | None = None
     expires_at: datetime.datetime | None = None
     scopes: list[str] = []
     status: typing.Literal['active', 'revoked', 'expired']

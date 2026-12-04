@@ -2235,7 +2235,9 @@ export interface paths {
          *         auth: Current authenticated user context
          *
          *     Raises:
-         *         HTTPException: 404 if MFA not setup, 401 if code is invalid
+         *         HTTPException: 404 if MFA not setup, 401 if code is invalid,
+         *             409 if MFA is already on, or if a new setup replaced the
+         *             secret, or MFA was turned on, after a TOTP code was checked
          */
         post: operations["verify_and_enable_mfa_api_mfa_verify_post"];
         delete?: never;
@@ -13929,8 +13931,9 @@ export interface paths {
          *     Raises:
          *         fastapi.HTTPException: HTTP 400 if invalid patch, read-only
          *             path, or business logic violation. HTTP 403 if insufficient
-         *             privileges. HTTP 404 if user not found. HTTP 422 if patch
-         *             test failed.
+         *             privileges. HTTP 404 if user not found. HTTP 409 if an
+         *             admin grant meets a user that became a service account.
+         *             HTTP 422 if patch test failed.
          */
         patch: operations["patch_user_api_users__email__patch"];
         trace?: never;
@@ -13955,8 +13958,10 @@ export interface paths {
          *
          *     Raises:
          *         fastapi.HTTPException: HTTP 401 if current password is wrong
-         *             (non-admin), HTTP 403 if not self or admin, or HTTP 404
-         *             if user not found.
+         *             (non-admin), HTTP 403 if not self or admin, or if a
+         *             non-admin targets an admin, HTTP 404 if user not found, or
+         *             HTTP 409 if the password changed after the current password
+         *             was checked or the user became a service account.
          */
         post: operations["change_password_api_users__email__password_post"];
         delete?: never;
@@ -19341,6 +19346,17 @@ export interface components {
             organization: components["schemas"]["Organization-Output"];
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ErrorDetail
+         * @description The JSON body of an ``HTTPException`` response.
+         *
+         *     Use as the ``model`` of an error entry in a route ``responses``
+         *     declaration, so that typed clients can read ``detail``.
+         */
+        ErrorDetail: {
+            /** Detail */
+            detail: string;
         };
         /** EvalMetric */
         EvalMetric: {
@@ -33602,6 +33618,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description MFA is already on, or a new setup replaced the secret, or MFA was turned on, after the TOTP code was checked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -51852,6 +51877,15 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
+            /** @description An admin grant met a user that became a service account after the read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -51884,6 +51918,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The password changed after the current password was checked, or the user became a service account. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
             };
             /** @description Validation Error */
             422: {

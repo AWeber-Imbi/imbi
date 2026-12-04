@@ -78,7 +78,11 @@ class GitHubIdentity(IdentityCapability):
   once the device code has expired, raise
   [`IdentityAuthorizationExpired`][imbi.common.plugins.IdentityAuthorizationExpired].
 - **`refresh`** — exchange a stored refresh token for fresh
-  `IdentityCredentials`.
+  `IdentityCredentials`. If the refresh fails, the host sets the
+  connection to `expired`. Some providers rotate the refresh token. If
+  the provider rotated it and the refresh then fails, the host cannot
+  try the refresh again: the stored token is not valid. The user must
+  connect the identity again.
 - **`revoke`** — optional best-effort revocation; the default is a no-op
   for IdPs without a revoke endpoint.
 - **`materialize`** — optional hook for capabilities that must exchange

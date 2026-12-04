@@ -95,8 +95,10 @@ the card. The dismissal is kept in your browser only.
 Imbi refreshes a token before it expires, so you do not usually need
 **Refresh**.
 
-**Disconnect** asks you to confirm. Imbi revokes the connection at the
-provider when the provider allows it, and then removes it from Imbi.
+**Disconnect** asks you to confirm. Imbi revokes the refresh token and the
+access token at the provider when the provider allows it, and then removes
+the connection from Imbi. A refresh that is in progress at that time does not
+connect it again.
 
 Connections need the `me:identities:manage` permission. The `admin`,
 `developer`, `default`, and `readonly` roles have it.
@@ -172,8 +174,9 @@ when you sign in with a password. To turn it on:
 4. Enter the code from the app and click **Turn on**.
 
 The tab then shows **On** and the number of backup codes that remain. When
-you sign in, Imbi asks for the code after your password. A backup code also
-works there, one time each.
+you sign in, Imbi asks for the code after your password. Each app code works
+for one sign-in only; to sign in again at once, wait for the next code. A
+backup code also works there, one time each.
 
 To turn MFA off, click **Turn off** and enter your password. A user with no
 password (SSO only) enters a code from the app or a backup code.

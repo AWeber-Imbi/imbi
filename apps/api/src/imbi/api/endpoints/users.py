@@ -774,7 +774,28 @@ async def get_user(
     )
 
 
-@users_router.patch('/{email}', response_model=models.UserResponse)
+_PATCHABLE_USER_FIELDS: tuple[typing.LiteralString, ...] = (
+    'display_name',
+    'is_active',
+    'is_admin',
+    'is_service_account',
+    'email_notifications',
+)
+
+
+@users_router.patch(
+    '/{email}',
+    response_model=models.UserResponse,
+    responses={
+        409: {
+            'model': _helpers.ErrorDetail,
+            'description': (
+                'An admin grant met a user that became a service account '
+                'after the read.'
+            ),
+        },
+    },
+)
 async def patch_user(
     email: str,
     operations: list[json_patch.PatchOperation],
@@ -796,8 +817,9 @@ async def patch_user(
     Raises:
         fastapi.HTTPException: HTTP 400 if invalid patch, read-only
             path, or business logic violation. HTTP 403 if insufficient
-            privileges. HTTP 404 if user not found. HTTP 422 if patch
-            test failed.
+            privileges. HTTP 404 if user not found. HTTP 409 if an
+            admin grant meets a user that became a service account.
+            HTTP 422 if patch test failed.
 
     """
     email = urlparse.unquote(email)
@@ -864,15 +886,9 @@ async def patch_user(
             detail='Service accounts cannot be admins',
         )
 
-    # Preserve existing password_hash; clear if becoming service account
-    password_hash = existing_user.password_hash
-    if patched.get('is_service_account', existing_user.is_service_account):
-        password_hash = None
-
     updated_user = models.User(
         email=patched['email'],
         display_name=patched.get('display_name', existing_user.display_name),
-        password_hash=password_hash,
         is_active=patched.get('is_active', existing_user.is_active),
         is_admin=patched.get('is_admin', existing_user.is_admin),
         is_service_account=patched.get(
@@ -893,24 +909,73 @@ async def patch_user(
         (o['organization_slug'], o['role']) for o in new_orgs
     } != {(o['organization_slug'], o['role']) for o in existing_orgs}
 
-    await db.merge(updated_user, match_on=['email'])
+    # Set only the fields that this patch changes. A write of the full
+    # user, or of fields that the patch did not change, would put back
+    # values read above and undo a change made since, for example a
+    # deactivation by another admin (SEC-2). A service account has no
+    # password, so its hash is removed.
+    changes: dict[typing.LiteralString, typing.Any] = {
+        field: getattr(updated_user, field)
+        for field in _PATCHABLE_USER_FIELDS
+        if getattr(updated_user, field) != getattr(existing_user, field)
+    }
+    assignments: list[typing.LiteralString] = [
+        f'u.{field} = {{{field}}}' for field in changes
+    ]
+    if changes.get('is_service_account'):
+        assignments.append('u.password_hash = null')
+        # The admin check above used the read; a grant made since then
+        # must not stay on a service account.
+        if 'is_admin' not in changes:
+            assignments.append('u.is_admin = false')
+    # A grant of admin must not go on a user that became a service
+    # account after the read.
+    guard: typing.LiteralString = (
+        'WHERE NOT coalesce(u.is_service_account, false) '
+        if changes.get('is_admin') and 'is_service_account' not in changes
+        else ''
+    )
+    if assignments:
+        rows = await db.execute(
+            'MATCH (u:User {{email: {email}}}) '
+            + guard
+            + 'SET '
+            + ', '.join(assignments)
+            + ' RETURN u.email AS email',
+            {'email': email, **changes},
+            columns=['email'],
+        )
+        if guard and not rows:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail='Service accounts cannot be admins',
+            )
 
     # Reconcile organization memberships if the patch changed them
     if memberships_changed:
         await _reconcile_user_memberships(db, email, existing_orgs, new_orgs)
 
-    # Return the user with the post-reconciliation memberships
+    # Return the stored user, not the values read before the write: a
+    # change made since the read to a field this patch did not set
+    # stays, and the response must show it.
+    stored = await db.match(models.User, {'email': email})
+    if not stored:
+        raise fastapi.HTTPException(
+            status_code=404,
+            detail=f'User with email {email!r} not found',
+        )
+    stored_user = stored[0]
     final_orgs = await _load_user_memberships(db, email)
     return models.UserResponse(
-        email=updated_user.email,
-        display_name=updated_user.display_name,
-        is_active=updated_user.is_active,
-        is_admin=updated_user.is_admin,
-        is_service_account=updated_user.is_service_account,
-        created_at=updated_user.created_at,
-        last_login=updated_user.last_login,
-        avatar_url=updated_user.avatar_url,
-        email_notifications=updated_user.email_notifications,
+        email=stored_user.email,
+        display_name=stored_user.display_name,
+        is_active=stored_user.is_active,
+        is_admin=stored_user.is_admin,
+        is_service_account=stored_user.is_service_account,
+        created_at=stored_user.created_at,
+        last_login=stored_user.last_login,
+        avatar_url=stored_user.avatar_url,
+        email_notifications=stored_user.email_notifications,
         organizations=[
             models.OrgMembership(
                 organization_name=m['organization_name'],
@@ -975,7 +1040,19 @@ async def delete_user(
     await db.locked_with_connection(preferences.lock_key(email), delete)
 
 
-@users_router.post('/{email}/password', status_code=204)
+@users_router.post(
+    '/{email}/password',
+    status_code=204,
+    responses={
+        409: {
+            'model': _helpers.ErrorDetail,
+            'description': (
+                'The password changed after the current password was '
+                'checked, or the user became a service account.'
+            ),
+        },
+    },
+)
 async def change_password(
     email: str,
     password_change: models.PasswordChangeRequest,
@@ -994,8 +1071,10 @@ async def change_password(
 
     Raises:
         fastapi.HTTPException: HTTP 401 if current password is wrong
-            (non-admin), HTTP 403 if not self or admin, or HTTP 404
-            if user not found.
+            (non-admin), HTTP 403 if not self or admin, or if a
+            non-admin targets an admin, HTTP 404 if user not found, or
+            HTTP 409 if the password changed after the current password
+            was checked or the user became a service account.
 
     """
     # URL decode email in case it's percent-encoded
@@ -1054,11 +1133,51 @@ async def change_password(
                 detail='Current password is incorrect',
             )
 
-    # Update password
-    user.password_hash = await asyncio.to_thread(
+    # Set only the hash: a write of the full user would undo a
+    # deactivation or role change made since the read above (SEC-2).
+    new_hash = await asyncio.to_thread(
         password.hash_password, password_change.new_password
     )
-    await db.merge(user, match_on=['email'])
+    if not is_self:
+        # A user made a service account since the read must not get
+        # a password. A user made an admin since the read keeps the
+        # admin check above.
+        caller_is_admin = auth.require_user.is_admin
+        if not await db.execute(
+            'MATCH (u:User {{email: {email}}}) '
+            'WHERE NOT coalesce(u.is_service_account, false) '
+            'AND ({caller_is_admin} OR NOT coalesce(u.is_admin, false)) '
+            'SET u.password_hash = {hash} RETURN u.email AS email',
+            {
+                'email': email,
+                'hash': new_hash,
+                'caller_is_admin': caller_is_admin,
+            },
+            columns=['email'],
+        ):
+            current = await db.match(models.User, {'email': email})
+            if current and current[0].is_admin and not caller_is_admin:
+                raise fastapi.HTTPException(
+                    status_code=403,
+                    detail='Only admins can change an admin password',
+                )
+            raise fastapi.HTTPException(
+                status_code=409, detail='User became a service account'
+            )
+        return
+    # A self-service change replaces only the hash that it checked: a
+    # reset made since the check, for example by an admin after a
+    # compromise, must stay.
+    if not await db.execute(
+        'MATCH (u:User {{email: {email}}}) '
+        'WHERE u.password_hash = {old} '
+        'SET u.password_hash = {hash} RETURN u.email AS email',
+        {'email': email, 'old': user.password_hash, 'hash': new_hash},
+        columns=['email'],
+    ):
+        raise fastapi.HTTPException(
+            status_code=409, detail='Password changed concurrently'
+        )
 
 
 @users_router.delete('/{email}/mfa', status_code=204)

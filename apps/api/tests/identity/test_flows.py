@@ -611,17 +611,17 @@ class RefreshConnectionTestCase(unittest.IsolatedAsyncioTestCase):
             _patch_load_handler(handler),
             mock.patch.object(
                 flows.repository,
-                'mark_status',
-                new=mock.AsyncMock(),
-            ) as mark,
+                'expire_connection',
+                new=mock.AsyncMock(return_value=True),
+            ) as expire,
         ):
             with self.assertRaises(errors.IdentityRefreshFailed):
                 await flows.refresh_connection(
                     db, integration_id='p', actor_user_id='u'
                 )
-        mark.assert_awaited_once_with(db, 'conn-1', 'expired')
+        expire.assert_awaited_once_with(db, connection)
 
-    async def test_happy_path_upserts_new_credentials(self) -> None:
+    async def test_happy_path_stores_new_credentials(self) -> None:
         db = mock.AsyncMock()
         connection = mock.MagicMock()
         connection.refresh_token = 'rt'
@@ -642,15 +642,15 @@ class RefreshConnectionTestCase(unittest.IsolatedAsyncioTestCase):
             _patch_load_handler(handler),
             mock.patch.object(
                 flows.repository,
-                'upsert_connection',
-                new=mock.AsyncMock(return_value='conn-1'),
-            ) as upsert,
+                'apply_refresh',
+                new=mock.AsyncMock(return_value=True),
+            ) as apply_refresh,
         ):
             result = await flows.refresh_connection(
                 db, integration_id='p', actor_user_id='u'
             )
         self.assertEqual(result, new_credentials)
-        upsert.assert_awaited_once()
+        apply_refresh.assert_awaited_once_with(db, connection, new_credentials)
 
 
 class RevokeConnectionTestCase(unittest.IsolatedAsyncioTestCase):
@@ -730,6 +730,7 @@ class RevokeConnectionTestCase(unittest.IsolatedAsyncioTestCase):
         db = mock.AsyncMock()
         connection = mock.MagicMock()
         connection.access_token = 'at'
+        connection.refresh_token = 'rt'
         handler = mock.MagicMock(spec=flows.IdentityCapability)
         handler.revoke = mock.AsyncMock()
         with (
@@ -753,7 +754,9 @@ class RevokeConnectionTestCase(unittest.IsolatedAsyncioTestCase):
             outcome = await flows.revoke_connection(
                 db, integration_id='p', actor_user_id='u'
             )
-        handler.revoke.assert_awaited_once()
+        self.assertEqual(
+            [c.args[2] for c in handler.revoke.await_args_list], ['rt', 'at']
+        )
         revoke.assert_awaited_once_with(db, 'p', 'u')
         self.assertTrue(outcome['idp_revoked'])
         self.assertIsNone(outcome['idp_error'])

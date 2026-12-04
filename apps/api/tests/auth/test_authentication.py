@@ -185,14 +185,15 @@ class LoginEndpointTestCase(support.SharedAppTestCase):
         """Test successful login."""
         # match() returns the user
         self.mock_db.match.return_value = [self.test_user]
-        # merge() for token metadata and last_login update
-        self.mock_db.merge.return_value = None
-        # execute() is called twice during login: MFA check (no MFA ->
-        # []) and the atomic MATCH/CREATE inside issue_token_pair that
-        # both persists token metadata and returns principal_count.
+        # execute(): MFA check (no MFA -> []), the atomic MATCH/CREATE
+        # inside issue_token_pair that persists token metadata and
+        # returns principal_count, its membership check, and the
+        # last_login update.
         self.mock_db.execute.side_effect = [
             [],
             [{'principal_count': 1}],
+            [],
+            [],
         ]
 
         response = self.client.post(
@@ -212,7 +213,7 @@ class LoginEndpointTestCase(support.SharedAppTestCase):
 
         # Verify graph calls
         self.mock_db.match.assert_called()
-        self.mock_db.merge.assert_called()
+        self.mock_db.merge.assert_not_called()
 
     def test_login_invalid_email(self) -> None:
         """Test login with invalid email."""
@@ -335,16 +336,16 @@ class TokenRefreshEndpointTestCase(support.SharedAppTestCase):
             self.test_user.email, auth_settings=self.auth_settings
         )
 
-        # Token metadata lookup is folded into the atomic revoke, so
-        # only the user match remains.
         self.mock_db.match.return_value = [self.test_user]
-        # execute() is called twice: first for the atomic revoke
-        # (revoked_count=1 means the row was unrevoked and is now
-        # revoked), then for the MATCH/CREATE inside issue_token_pair
-        # that persists token metadata and returns principal_count.
+        # execute(): the read of the parent's family_id, the
+        # MATCH/CREATE inside issue_token_pair that returns
+        # principal_count, its membership check, then the atomic
+        # revoke of the parent (a row: it was not revoked before).
         self.mock_db.execute.side_effect = [
-            [{'revoked_count': 1}],
+            [{'family_id': 'fam-test'}],
             [{'principal_count': 1}],
+            [],
+            [{'jti': 'parent'}],
         ]
 
         with mock.patch(

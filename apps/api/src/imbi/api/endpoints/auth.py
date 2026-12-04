@@ -27,7 +27,11 @@ from imbi.api.auth import (
 )
 from imbi.api.auth import models as auth_models
 from imbi.api.auth import password as password_auth
-from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
+from imbi.api.auth.totp import (
+    claim_totp_step,
+    fetch_totp_secret,
+    verify_totp_code,
+)
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import _request_urls, users
 from imbi.api.identity import flows as identity_flows
@@ -1131,6 +1135,42 @@ async def confirm_password_reset(
         raise invalid
 
 
+# Set the new hash only while the stored hash is the one that login
+# checked. A password change or reset that came after the check stays.
+_REHASH_PASSWORD: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+WHERE u.password_hash = {old}
+SET u.password_hash = {new}
+"""
+
+
+async def _record_login(
+    db: graph.Graph,
+    user: models.User,
+    issued_at: datetime.datetime,
+    avatar_url: pydantic.HttpUrl | None = None,
+) -> None:
+    """Set ``last_login``, and ``avatar_url`` when one is given.
+
+    Do not write the full ``user`` back: it is the copy that the login
+    read at its start. A deactivation, password reset, or role change
+    that came after that read would go back to the old values (SEC-2).
+    For the same reason, give ``avatar_url`` only when it is a new
+    value from the login provider, not the value that the read got.
+    """
+    query: typing.LiteralString = (
+        'MATCH (u:User {{email: {email}}}) SET u.last_login = {last_login}'
+    )
+    params: dict[str, typing.Any] = {
+        'email': user.email,
+        'last_login': issued_at.isoformat(),
+    }
+    if avatar_url is not None:
+        query += ', u.avatar_url = {avatar_url}'
+        params['avatar_url'] = str(avatar_url)
+    await db.execute(query, params)
+
+
 @auth_router.post('/login', response_model=auth_models.TokenResponse)
 @rate_limit.limiter.limit(  # type: ignore[untyped-decorator]
     lambda: settings.get_auth_settings().rate_limit_login
@@ -1200,10 +1240,13 @@ async def login(
 
     # Check if password needs rehashing
     if await asyncio.to_thread(password_auth.needs_rehash, user_hash):
-        user.password_hash = await asyncio.to_thread(
+        new_hash = await asyncio.to_thread(
             password_auth.hash_password, password
         )
-        await db.merge(user, match_on=['email'])
+        await db.execute(
+            _REHASH_PASSWORD,
+            {'email': user.email, 'old': user_hash, 'new': new_hash},
+        )
         LOGGER.info('Rehashed password for user %s', _redact_email(user.email))
 
     # Phase 5: Check if MFA is enabled
@@ -1219,35 +1262,30 @@ async def login(
             )
 
         auth_settings = settings.get_auth_settings()
-        is_valid, matched_backup_hash = await verify_totp_code(
+        invalid_code = fastapi.HTTPException(
+            status_code=401,
+            detail='Invalid MFA code',
+        )
+        step, matched_backup_hash = await verify_totp_code(
             totp_data,
             mfa_code,
             period=auth_settings.mfa_totp_period,
             digits=auth_settings.mfa_totp_digits,
         )
-        if not is_valid:
-            raise fastapi.HTTPException(
-                status_code=401,
-                detail='Invalid MFA code',
-            )
-
-        now_str = datetime.datetime.now(datetime.UTC).isoformat()
-        if matched_backup_hash is None:
-            # TOTP path: refresh last_used.
-            update_q: typing.LiteralString = """
-            MATCH (u:User {{email: {email}}})
-                  <-[:MFA_FOR]-(t:TOTPSecret)
-            SET t.last_used = {now}
-            """
-            await db.execute(
-                update_q,
-                {'email': user.email, 'now': now_str},
-            )
+        if step is not None:
+            if not await claim_totp_step(
+                db, user.email, totp_data.get('id'), step
+            ):
+                LOGGER.warning(
+                    'MFA TOTP code already used for user %s',
+                    _redact_email(user.email),
+                )
+                raise invalid_code
             LOGGER.info(
                 'MFA verified via TOTP for user %s',
                 _redact_email(user.email),
             )
-        else:
+        elif matched_backup_hash is not None:
             # Backup-code path: atomically remove the used code. The
             # ``WHERE {used_hash} IN t.backup_codes`` guard + list
             # comprehension is the H6 race fix -- if a parallel login
@@ -1273,14 +1311,13 @@ async def login(
                     'MFA backup code already consumed for user %s (race)',
                     _redact_email(user.email),
                 )
-                raise fastapi.HTTPException(
-                    status_code=401,
-                    detail='Invalid MFA code',
-                )
+                raise invalid_code
             LOGGER.info(
                 'MFA verified via backup code for user %s',
                 _redact_email(user.email),
             )
+        else:
+            raise invalid_code
 
     # Create tokens
     auth_settings = settings.get_auth_settings()
@@ -1291,9 +1328,7 @@ async def login(
         auth_settings=auth_settings,
     )
 
-    # Update last login timestamp
-    user.last_login = meta['issued_at']
-    await db.merge(user, match_on=['email'])
+    await _record_login(db, user, meta['issued_at'])
 
     LOGGER.info('User %s logged in successfully', _redact_email(user.email))
 
@@ -1304,6 +1339,9 @@ async def login(
         refresh_token=refresh_token,
         expires_in=auth_settings.access_token_expire_seconds,
     )
+
+
+_REFRESH_RACE_WINDOW = datetime.timedelta(seconds=10)
 
 
 async def _handle_refresh_reuse(
@@ -1325,10 +1363,11 @@ async def _handle_refresh_reuse(
     """
     lookup: typing.LiteralString = (
         'MATCH (n:TokenMetadata {{jti: {jti}}}) '
-        'RETURN n.revoked AS revoked, n.family_id AS family_id'
+        'RETURN n.revoked AS revoked, n.family_id AS family_id, '
+        'n.revoked_at AS revoked_at'
     )
     rows = await db.execute(
-        lookup, {'jti': jti}, columns=['revoked', 'family_id']
+        lookup, {'jti': jti}, columns=['revoked', 'family_id', 'revoked_at']
     )
     if not rows:
         LOGGER.warning('Token refresh failed: token not found (jti=%s)', jti)
@@ -1383,15 +1422,58 @@ async def _handle_refresh_reuse(
     if cascade_rows:
         raw = graph.parse_agtype(cascade_rows[0].get('revoked_count'))
         cascaded = int(raw or 0)
-    # Zero siblings means the family was already revoked: usually two
-    # tabs that sent the same cookie, not a leaked token.
+    # Zero siblings means the family was already revoked. A token that
+    # was revoked only seconds ago is usually two tabs that sent the
+    # same cookie at once (each rotation creates its pair before the
+    # revoke, so siblings exist then), or a logout during the refresh:
+    # not a leaked token, so not an error.
+    revoked_at_raw = graph.parse_agtype(rows[0].get('revoked_at'))
+    recent = (
+        isinstance(revoked_at_raw, str)
+        and (
+            datetime.datetime.fromisoformat(revoked_at_iso)
+            - datetime.datetime.fromisoformat(revoked_at_raw)
+        )
+        < _REFRESH_RACE_WINDOW
+    )
     LOGGER.log(
-        logging.ERROR if cascaded else logging.WARNING,
+        logging.ERROR if cascaded and not recent else logging.WARNING,
         'Refresh-token reuse detected (jti=%s, family_id=%s); '
         'revoked %d sibling tokens',
         jti,
         family_id_val,
         cascaded,
+    )
+
+
+_LIVE_REFRESH_FAMILY: typing.LiteralString = (
+    'MATCH (n:TokenMetadata {{jti: {jti}}}) '
+    "WHERE n.revoked = false AND n.token_type = 'refresh' "
+    'RETURN n.family_id AS family_id'
+)
+_REVOKE_REFRESH: typing.LiteralString = (
+    'MATCH (n:TokenMetadata {{jti: {jti}}}) '
+    "WHERE n.revoked = false AND n.token_type = 'refresh' "
+    'SET n.revoked = true, n.revoked_at = {revoked_at} '
+    'RETURN n.jti AS jti'
+)
+
+
+async def _reject_refresh(
+    db: graph.Graph, jti: str, revoked_at_iso: str
+) -> typing.NoReturn:
+    """Refuse a refresh token that is unknown, revoked, or not a refresh
+    token.
+
+    If it exists and was already revoked, that is refresh-token reuse,
+    the canonical signal of a leaked/stolen refresh: revoke every
+    un-revoked token in the same family, so an attacker who already
+    rotated tokens is logged out alongside the victim.
+    """
+    await _handle_refresh_reuse(db, jti=jti, revoked_at_iso=revoked_at_iso)
+    raise fastapi.HTTPException(
+        status_code=401,
+        detail='Refresh token has been revoked',
     )
 
 
@@ -1431,42 +1513,16 @@ async def _rotate_refresh_token(
             status_code=401, detail='Invalid token type'
         )
 
-    # Atomically revoke the refresh token AND capture its family_id
-    # for the rotated pair. Matching on ``revoked = false`` in the
-    # same statement as the SET closes the TOCTOU gap between the
-    # check and the write: when two refreshes race on the same token
-    # only the first matches; the second gets an empty result and
-    # falls through to the reuse-detect branch below.
+    # Read the family_id of the presented token for the rotated pair.
+    # The revoke of the presented token comes after the new pair
+    # exists (see below), so this read is not the guard.
     revoked_at_iso = datetime.datetime.now(datetime.UTC).isoformat()
-    revoke_query: typing.LiteralString = (
-        'MATCH (n:TokenMetadata {{jti: {jti}}}) '
-        "WHERE n.revoked = false AND n.token_type = 'refresh' "
-        'SET n.revoked = true, n.revoked_at = {revoked_at} '
-        'RETURN n.family_id AS family_id'
+    family_records = await db.execute(
+        _LIVE_REFRESH_FAMILY, {'jti': payload['jti']}, columns=['family_id']
     )
-    revoke_records = await db.execute(
-        revoke_query,
-        {
-            'jti': payload['jti'],
-            'revoked_at': revoked_at_iso,
-        },
-        columns=['family_id'],
-    )
-    if not revoke_records:
-        # Either the token doesn't exist, was already revoked, or has
-        # the wrong token_type. If it exists and was already revoked,
-        # that's refresh-token reuse — the canonical signal of a
-        # leaked/stolen refresh. Kill every un-revoked token in the
-        # same family so an attacker who already rotated tokens is
-        # logged out alongside the victim.
-        await _handle_refresh_reuse(
-            db, jti=payload['jti'], revoked_at_iso=revoked_at_iso
-        )
-        raise fastapi.HTTPException(
-            status_code=401,
-            detail='Refresh token has been revoked',
-        )
-    family_id_raw = graph.parse_agtype(revoke_records[0].get('family_id'))
+    if not family_records:
+        await _reject_refresh(db, payload['jti'], revoked_at_iso)
+    family_id_raw = graph.parse_agtype(family_records[0].get('family_id'))
     parent_family_id = (
         family_id_raw if isinstance(family_id_raw, str) else None
     )
@@ -1528,7 +1584,7 @@ async def _rotate_refresh_token(
     # Mint rotated access+refresh pair, inheriting the parent's
     # family_id so a future reuse of any token in this chain can be
     # detected and the whole chain revoked.
-    access_token, new_refresh_token, _ = await tokens.issue_token_pair(
+    access_token, new_refresh_token, meta = await tokens.issue_token_pair(
         db,
         principal_type=principal_type,
         principal_id=principal_id,
@@ -1536,6 +1592,32 @@ async def _rotate_refresh_token(
         extra_claims=extra_claims,
         family_id=parent_family_id,
     )
+
+    # Revoke the presented token only now, after its successor exists.
+    # A logout of all sessions, or a reuse cascade, that runs during
+    # the rotation then finds the successor and revokes it too: either
+    # it revokes the presented token first, so this statement matches
+    # nothing, or it comes after and sees the new pair (SEC-5).
+    # Matching on ``revoked = false`` in the same statement as the SET
+    # also makes sure that of 2 refreshes with the same token, only 1
+    # matches.
+    if not await db.execute(
+        _REVOKE_REFRESH,
+        {'jti': payload['jti'], 'revoked_at': revoked_at_iso},
+        columns=['jti'],
+    ):
+        if parent_family_id is None:
+            # A legacy token: the family revoke below cannot find the
+            # new pair, so revoke it here.
+            await db.execute(
+                'MATCH (t:TokenMetadata) WHERE t.jti IN {jtis} '
+                'SET t.revoked = true, t.revoked_at = {revoked_at}',
+                {
+                    'jtis': [meta['access_jti'], meta['refresh_jti']],
+                    'revoked_at': revoked_at_iso,
+                },
+            )
+        await _reject_refresh(db, payload['jti'], revoked_at_iso)
 
     LOGGER.info(
         'Token refreshed for %s (rotated refresh token)',
@@ -1875,14 +1957,17 @@ async def oauth_callback(
         )
 
 
-def _refresh_avatar(user: models.User, avatar_url: str | None) -> None:
+def _refresh_avatar(
+    user: models.User, avatar_url: str | None
+) -> pydantic.HttpUrl | None:
     """Copy the login provider's avatar onto an existing user.
 
     A provider that sends no picture leaves the stored avatar alone, and
     a malformed URL is logged and skipped so it never fails the login.
+    Return the new URL, or None when the avatar did not change.
     """
     if not avatar_url:
-        return
+        return None
     try:
         url = pydantic.HttpUrl(avatar_url)
     except pydantic.ValidationError:
@@ -1890,8 +1975,9 @@ def _refresh_avatar(user: models.User, avatar_url: str | None) -> None:
             'Ignoring invalid avatar URL from login provider for %s',
             _redact_email(user.email),
         )
-        return
+        return None
     user.avatar_url = url
+    return url
 
 
 async def _login_callback(
@@ -1928,6 +2014,9 @@ async def _login_callback(
 
     user_results = await db.match(models.User, {'email': profile.email})
     existing = user_results[0] if user_results else None
+    # The merge of a new user writes its avatar, so only a linked user
+    # needs one in the login record.
+    new_avatar: pydantic.HttpUrl | None = None
 
     if existing is not None:
         if not auth_settings.oauth_auto_link_by_email:
@@ -1942,7 +2031,7 @@ async def _login_callback(
                 'email_verified=true.'
             )
         user = existing
-        _refresh_avatar(user, profile.avatar_url)
+        new_avatar = _refresh_avatar(user, profile.avatar_url)
         LOGGER.info(
             'Linked login provider %s to existing user %s',
             provider,
@@ -1990,8 +2079,7 @@ async def _login_callback(
         principal_id=user.email,
         auth_settings=auth_settings,
     )
-    user.last_login = meta['issued_at']
-    await db.merge(user, match_on=['email'])
+    await _record_login(db, user, meta['issued_at'], new_avatar)
 
     # Access token via the URL fragment; refresh token via an HttpOnly
     # cookie (C2) so it is never exposed in the fragment.

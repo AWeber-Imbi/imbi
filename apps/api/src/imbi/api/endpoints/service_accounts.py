@@ -323,10 +323,6 @@ async def patch_service_account(
                 if 'avatar_url' in patched
                 else existing.avatar_url
             ),
-            # None keeps org_id out of the MERGE SET clause. A PATCH
-            # must not write back an owner that a concurrent
-            # membership change removed.
-            org_id=None,
             created_at=existing.created_at,
             last_authenticated=existing.last_authenticated,
         )
@@ -336,7 +332,24 @@ async def patch_service_account(
             detail=f'Validation error: {e.errors()}',
         ) from e
 
-    await db.merge(updated, match_on=['slug'])
+    # Set only the fields that this patch changes. A write of the full
+    # service account would put back values read above (for example
+    # is_active, org_id or last_authenticated) and undo a change made
+    # since (SEC-2).
+    changes: dict[typing.LiteralString, typing.Any] = {
+        field: getattr(updated, field)
+        for field in ('display_name', 'description', 'is_active', 'avatar_url')
+        if getattr(updated, field) != getattr(existing, field)
+    }
+    if changes:
+        assignments: list[typing.LiteralString] = [
+            f's.{field} = {{{field}}}' for field in changes
+        ]
+        await db.execute(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) SET '
+            + ', '.join(assignments),
+            {'slug': slug, **changes},
+        )
 
     return models.ServiceAccountResponse(
         slug=updated.slug,
