@@ -227,6 +227,47 @@ class PostHogTestCase(unittest.TestCase):
                 intent,
             )
 
+    def test_scrub_never_leaks_a_credential_value(self) -> None:
+        values = (
+            'SECRET1',
+            '"SECRET1"',
+            "'SECRET1'",
+            '"a\nSECRET1"',
+            "'a\nSECRET1'",
+            '"a\\"SECRET1"',
+            '\nSECRET1',
+        )
+        keys = (
+            'password',
+            'passwd',
+            'secret',
+            'token',
+            'api_key',
+            'api-key',
+            'bearer',
+            'bearer_token',
+            'BearerToken',
+            'bearerAuth',
+            'x_password',
+            'Authorization',
+        )
+        prefixes = [
+            key + separator
+            for key in keys
+            for separator in ('=', ':', ': ', '" : ', "': ")
+        ]
+        prefixes += ['Authorization: Bearer ', 'Authorization: Basic ']
+        prefixes.append('Bearer ')
+        for prefix in prefixes:
+            for value in values:
+                intent = prefix + value
+                with self.subTest(intent=intent):
+                    message = {'properties': {'$mcp_intent': intent}}
+                    self.assertNotIn(
+                        'SECRET1',
+                        posthog._scrub(message)['properties']['$mcp_intent'],
+                    )
+
     def test_scrub_truncates_long_text_before_redaction(self) -> None:
         hostile = 'password: "' + ('\\"' + '-' * 20) * 930
         self.assertGreater(len(hostile), 20_000)
