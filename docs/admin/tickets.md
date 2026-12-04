@@ -68,7 +68,8 @@ A ticket also has a control value: `run`, `pause`, or `cancel`. People change
 it. When a runner holds the ticket, the runner reads the control value and
 stops or pauses. When no runner holds the ticket, the change applies at once.
 A cancel then closes the ticket with `cancelled_by_human` and the reason
-`cancelled_without_session`.
+`cancelled_without_session`. A cancel that waits on the runner closes the
+ticket with the reason `cancelled` when the runner stops.
 
 ## Outcomes
 
@@ -83,7 +84,7 @@ reason. The reason is a short slug, for example `project_not_found`.
 | `failed_at_gate` | Failed | The agent reports that it could not do the work |
 | `partial_capped` | Partly done | The agent used all of its turns (`max_turns`) |
 | `exceeded_ceiling` | Over budget | The cost went over the budget (`budget`), or the ticket ran longer than the task timeout (`task_timeout`) |
-| `cancelled_by_human` | Cancelled | A person cancelled the ticket |
+| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it because its workflow agent step ended (`step_ended`) |
 | `unhandled_no_actor` | Unhandled | The agent has no service account (`service_account_missing`) |
 | `no_reason_to_run`, `request_expired`, `interrupted_by_operator`, `superseded`, `suppressed_duplicate`, `unmapped_subject`, `refused_rate_ceiling` | Not needed, Request expired, Interrupted, Superseded, Duplicate, Unmapped, Refused | Part of the contract. A harness can report them. Imbi and its runner do not set them in this release |
 

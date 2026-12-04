@@ -171,7 +171,11 @@ async def cancel_orphan_agent_tasks(
     for task in await store.orphan_agent_tasks():
         try:
             await tasks.set_control(
-                task['organization_id'], task['short_id'], 'cancel', actor
+                task['organization_id'],
+                task['short_id'],
+                'cancel',
+                actor,
+                task_store.STEP_ENDED,
             )
         except (
             tickets.TaskNotFound,
