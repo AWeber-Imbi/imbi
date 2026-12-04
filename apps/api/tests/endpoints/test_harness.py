@@ -1659,6 +1659,25 @@ class FencingTests(RunnerTestCase):
         self.assertIsNone(bad['fencers_ok_at'])
         self.assertIsNotNone(good['fencers_ok_at'])
 
+    async def test_finish_fences_a_claim_made_after_its_auth(self) -> None:
+        # HAR-1: /finish reads the idle runner, then a claim pins a
+        # chain to it before the finish transaction starts.
+        self.act_as_user()
+        await self.create_task()
+        self.act_as(self.account)
+        runner = await self.register()
+        stale = await self.harness.runner_by_credential(
+            uuid.UUID(runner['runner_id']), runner['runner_token']
+        )
+        assert stale is not None
+        claim = await self.claim(runner)
+        assert claim is not None
+        await self.harness.finish(stale)
+        chain = await self.harness.chain(uuid.UUID(claim['chain_id']))
+        assert chain is not None
+        self.assertEqual(chain['state'], 'fencing')
+        self.assertEqual(chain['runner_state'], 'fenced')
+
     async def test_finish_after_all_tasks_close_is_done(self) -> None:
         response = await self.as_agent(
             self.token, 'POST', 'T-1/outcome', {'outcome': 'done_acted'}

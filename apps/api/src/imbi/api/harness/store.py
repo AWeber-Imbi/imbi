@@ -611,16 +611,27 @@ class HarnessStore:
         A chain with no open task is ``done``. A chain with an open
         task goes to ``fencing``, as if the lease expired, so it goes
         back to the queue only after the fencers succeed.
+
+        The runner row is read again under a lock: a claim can pin a
+        chain to the runner after ``runner`` was read (HAR-1).
         """
         async with self._pool.connection() as conn, conn.transaction():
+            live = await _fetch_one(
+                conn,
+                'SELECT chain_id FROM harness.runners WHERE id = %s'
+                " AND state IN ('idle', 'busy') FOR UPDATE",
+                (runner['id'],),
+            )
+            if live is None:
+                return None
             chain: Row | None = None
             state: RunnerState = 'offline'
-            if runner['chain_id'] is not None:
+            if live['chain_id'] is not None:
                 chain = await _fetch_one(
                     conn,
                     'SELECT * FROM harness.chains WHERE root_ticket_id = %s'
                     " AND runner_id = %s AND state = 'running' FOR UPDATE",
-                    (runner['chain_id'], runner['id']),
+                    (live['chain_id'], runner['id']),
                 )
             if chain is not None:
                 if await _chain_open(conn, chain['root_ticket_id']):
