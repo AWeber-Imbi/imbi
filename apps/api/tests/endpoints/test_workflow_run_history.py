@@ -715,6 +715,33 @@ class OrgRunsTestCase(RunHistoryTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([r['id'] for r in response.json()], [fresh, stuck])
 
+    async def test_workflow_filter(self) -> None:
+        """#1336: ``workflow`` limits the list and the counts to the
+        runs of one workflow, stuck runs too."""
+        mine = await self._start(await self._workflow())
+        other = await self._start(await self._workflow(name='Other'))
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.runs SET status = 'running',"
+                " due_at = NOW() - INTERVAL '10 minutes' WHERE id = %s",
+                (other,),
+            )
+        base = f'/organizations/{self.org}/workflow-runs'
+        for params, expected in (
+            ({}, {mine, other}),
+            ({'workflow': 'deploy-guard'}, {mine}),
+            ({'workflow': 'other'}, {other}),
+            ({'workflow': 'missing'}, set()),
+        ):
+            listed = await self.client.get(f'{base}/', params=params)
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual({r['id'] for r in listed.json()}, expected)
+            counts = await self.client.get(f'{base}/counts', params=params)
+            self.assertEqual(counts.status_code, 200, counts.text)
+            self.assertEqual(
+                sum(c['count'] for c in counts.json()), len(expected)
+            )
+
     async def test_counts_have_no_limit(self) -> None:
         """#769: the counts take every run, also past the list limit."""
         url = await self._workflow()

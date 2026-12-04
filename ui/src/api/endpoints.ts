@@ -4741,15 +4741,17 @@ export const previewScript = (orgSlug: string, body: ScriptPreviewRequest) =>
 export const testRunWorkflow = (orgSlug: string, slug: string) =>
   apiClient.post<TestRunResult>(`${workflowPath(orgSlug, slug)}/test-runs`, {})
 
-/** The runs of every workflow made in the last `days` days, and the stuck runs. */
+/** The runs of every workflow (or of the `workflow` slug) made in the
+ * last `days` days, and the stuck runs. */
 export const listWorkflowOrgRuns = async (
   orgSlug: string,
   days: number,
+  workflow?: string,
   signal?: AbortSignal,
 ): Promise<OrgRun[]> => {
   const response = await apiClient.get<OrgRun[]>(
     `/organizations/${encodeURIComponent(orgSlug)}/workflow-runs/`,
-    { days },
+    { days, workflow },
     signal,
   )
   return Array.isArray(response) ? response : []
@@ -4759,11 +4761,12 @@ export const listWorkflowOrgRuns = async (
 export const countWorkflowOrgRuns = async (
   orgSlug: string,
   days: number,
+  workflow?: string,
   signal?: AbortSignal,
 ): Promise<OrgRunCount[]> => {
   const response = await apiClient.get<OrgRunCount[]>(
     `/organizations/${encodeURIComponent(orgSlug)}/workflow-runs/counts`,
-    { days },
+    { days, workflow },
     signal,
   )
   return Array.isArray(response) ? response : []

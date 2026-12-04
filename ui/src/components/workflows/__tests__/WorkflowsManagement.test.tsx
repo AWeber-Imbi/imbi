@@ -336,6 +336,7 @@ describe('WorkflowsManagement', () => {
     expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledWith(
       'acme',
       7,
+      undefined,
       expect.anything(),
     )
   })
@@ -445,6 +446,15 @@ describe('WorkflowsManagement', () => {
     expect(
       screen.getByText('2 steps: 1 failed, 1 not reached'),
     ).toBeInTheDocument()
+    // The 7-day panel reads the runs of this workflow only (#1336).
+    for (const read of [
+      endpoints.listWorkflowOrgRuns,
+      endpoints.countWorkflowOrgRuns,
+    ]) {
+      expect(vi.mocked(read).mock.calls.map((c) => c.slice(0, 3))).toEqual([
+        ['acme', 7, 'deploy-guard'],
+      ])
+    }
 
     vi.mocked(endpoints.retryWorkflowStep).mockResolvedValue(undefined)
     fireEvent.click(screen.getByRole('button', { name: 'Retry step' }))

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -27,7 +27,7 @@ import {
   originLabel,
 } from './runs'
 import type { OrgRun, OrgRunCount, WorkflowSummary } from './types'
-import { useOrgRunCounts, useOrgRuns } from './workflowQueries'
+import { useOrgRuns } from './workflowQueries'
 
 type Segment = 'all' | 'failed' | 'open' | 'stuck' | 'succeeded'
 
@@ -77,21 +77,16 @@ export function RunsTab({
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
-  const runs = useOrgRuns(orgSlug, days)
-  const totals = useOrgRunCounts(orgSlug, days)
-  // The counts refresh each time the list does, also after the last open
-  // run of the list closes. A pending counts read can start before a run
-  // fails, so the refresh cancels it and starts a new read.
-  const refetchTotals = totals.refetch
-  useEffect(() => {
-    if (runs.dataUpdatedAt) void refetchTotals()
-  }, [refetchTotals, runs.dataUpdatedAt])
+  const { counts: totals, runs } = useOrgRuns(
+    orgSlug,
+    days,
+    workflow || undefined,
+  )
   const q = search.trim().toLowerCase()
 
   const base = useMemo(() => {
     return (runs.data ?? []).filter(
       (r) =>
-        (!workflow || r.workflow_slug === workflow) &&
         (!trigger || r.origin_kind === trigger) &&
         (!q ||
           [
@@ -106,19 +101,15 @@ export function RunsTab({
             .toLowerCase()
             .includes(q)),
     )
-  }, [q, runs.data, trigger, workflow])
+  }, [q, runs.data, trigger])
   // The counts take every run (#769). A search finds runs by fields
   // that the counts do not have, so it counts the listed runs.
   const groups = useMemo(
     () =>
       q || !totals.data
         ? base.map(asCount)
-        : totals.data.filter(
-            (g) =>
-              (!workflow || g.workflow_slug === workflow) &&
-              (!trigger || g.origin_kind === trigger),
-          ),
-    [base, q, totals.data, trigger, workflow],
+        : totals.data.filter((g) => !trigger || g.origin_kind === trigger),
+    [base, q, totals.data, trigger],
   )
   const causes = useMemo(() => failureCauses(groups), [groups])
   // A picked cause that the other filters left out filters nothing.

@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode } from 'react'
 
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
@@ -10,17 +10,11 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { cn } from '@/lib/utils'
 
 import { RunDetail } from './RunDetail'
-import { workflowFailures } from './runs'
 import { RunsTab } from './RunsTab'
 import { StaleSideEffects } from './StaleSideEffects'
 import { WorkflowEditor } from './WorkflowEditor'
 import { WorkflowList } from './WorkflowList'
-import {
-  useOrgRunCounts,
-  useStepTypes,
-  useWorkflow,
-  useWorkflowList,
-} from './workflowQueries'
+import { useStepTypes, useWorkflow, useWorkflowList } from './workflowQueries'
 
 /** A tab of a page view, as a link. */
 export function ViewTab({
@@ -68,12 +62,6 @@ export function WorkflowsManagement() {
   const canCreate = useHasPermission('workflow:create', orgSlug)
   const list = useWorkflowList(orgSlug)
   const stepTypes = useStepTypes(orgSlug)
-  const recent = useOrgRunCounts(orgSlug, 7)
-  // `null` until the run history loads: no history is not "no failures".
-  const failures = useMemo(
-    () => (recent.data ? workflowFailures(recent.data) : null),
-    [recent.data],
-  )
 
   if (!orgSlug) {
     return (
@@ -131,8 +119,6 @@ export function WorkflowsManagement() {
       ) : (
         <WorkflowList
           error={list.error}
-          failures={failures}
-          failuresError={recent.error}
           loading={list.isLoading}
           stepTypes={stepTypes.data ?? []}
           workflows={list.data ?? []}

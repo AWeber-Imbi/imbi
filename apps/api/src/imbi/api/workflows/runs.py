@@ -51,6 +51,7 @@ _ORG_RUNS_WHERE = (
     'WHERE r.organization_id = %s'
     ' AND (r.created_at > NOW() - make_interval(days => %s)'
     f' OR {_STUCK})'
+    ' AND w.slug = COALESCE(%s, w.slug)'
 )
 _ORG_RUNS = (
     'FROM workflow_runtime.runs AS r'
@@ -445,10 +446,15 @@ class RunStore:
         )
 
     async def org_runs(
-        self, organization_id: str, days: int, limit: int
+        self,
+        organization_id: str,
+        days: int,
+        limit: int,
+        workflow: str | None = None,
     ) -> list[store.Row]:
         """Return the runs of an organization made in the last ``days``
-        days, and its stuck runs of any age, newest first.
+        days, and its stuck runs of any age, newest first. ``workflow``
+        is a workflow slug: only the runs of that workflow.
 
         ``stuck`` is as in :meth:`attention`. ``limit`` applies only to
         the runs that are not stuck, so an old stuck run is always in
@@ -463,11 +469,11 @@ class RunStore:
             f' {_ORG_RUNS}'
             ') AS x WHERE x.stuck OR x.n <= %s'
             ' ORDER BY x.created_at DESC, x.id',
-            (organization_id, days, limit),
+            (organization_id, days, workflow, limit),
         )
 
     async def org_run_counts(
-        self, organization_id: str, days: int
+        self, organization_id: str, days: int, workflow: str | None = None
     ) -> list[store.Row]:
         """Count the runs of :meth:`org_runs`, with no limit, by workflow,
         origin kind, status, and ``stuck``.
@@ -501,7 +507,7 @@ class RunStore:
             ' END AS f) AS s ON TRUE'
             f' {_ORG_RUNS_WHERE}'
             ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11',
-            (organization_id, days),
+            (organization_id, days, workflow),
         )
 
     async def failed_steps(
