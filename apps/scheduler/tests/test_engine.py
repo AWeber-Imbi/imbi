@@ -289,13 +289,15 @@ class MisfireTests(EngineTestCase):
         self.assertEqual(['succeeded'], [run.state for run in fired])
 
     async def test_beyond_grace_is_skipped(self) -> None:
-        await self.tasks.create(
+        task = await self.tasks.create(
             helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
         )
         fired = await self.engine.tick(utc(2026, 7, 28, 7))
         self.assertEqual(['skipped'], [run.state for run in fired])
         self.assertIn('misfired', fired[0].error_message)
         self.assertEqual([], self.executor.fired)
+        # The lease of the claim goes with the misfire.
+        self.assertEqual([], await self._lease_rows(task.id))
 
     async def test_disabled_grace_never_misfires(self) -> None:
         await self.tasks.create(
@@ -379,6 +381,8 @@ class InstanceLimitTests(EngineTestCase):
         await first
         self.assertEqual(['skipped'], [run.state for run in second])
         self.assertEqual([], other._executor.fired)  # type: ignore[attr-defined]
+        # The lease of the declined claim does not stay.
+        self.assertEqual([], await self._lease_rows(task.id))
 
     async def test_second_overlapping_run_is_skipped(self) -> None:
         release = self.executor.release = asyncio.Event()

@@ -100,6 +100,20 @@ _JSON_COLUMNS = frozenset({'trigger', 'identity', 'target', 'execution'})
 
 DEFAULT_CLAIM_LIMIT = 100
 
+#: How long the lease that a claim takes holds before the engine takes it
+#: over. Only a replica that dies between the two reaches it.
+CLAIM_LEASE_TTL = datetime.timedelta(minutes=5)
+
+
+def claim_run_id(task: models.Task) -> uuid.UUID:
+    """Return the run ID of the firing that a claim of `task` starts.
+
+    `task` is as :meth:`Tasks.claim_due` returns it: its ``next_run_at``
+    is the occurrence that the claim took. One ID per occurrence, so the
+    engine finds the lease of the claim without one more read.
+    """
+    return uuid.uuid5(task.id, str(task.next_run_at))
+
 
 class Tasks:
     """Repository over ``<schema>.tasks``."""
@@ -451,6 +465,11 @@ class Tasks:
         same due timestamp. Execution happens after the transaction commits;
         a slow target must never hold a row lock. A paused scheduler
         (ADR 0034) claims nothing.
+
+        Each claim also takes a lease for :func:`claim_run_id` in the same
+        transaction, which :meth:`acquire_lease` then takes over. The drain
+        count of a paused scheduler reads the leases, and a claim that
+        committed before the pause still fires, so it must count (SCH-5).
         """
         statement = sql.SQL(
             'SELECT {columns} FROM {table}'
@@ -472,6 +491,21 @@ class Tasks:
             await cursor.execute(statement, (now, limit))
             claimed = [_as_task(row) for row in await cursor.fetchall()]
             await self._advance(cursor, claimed, now)
+            await cursor.executemany(
+                sql.SQL(
+                    'INSERT INTO {leases} (id, task_id, run_id, expires_at)'
+                    ' VALUES (%s, %s, %s, NOW() + %s) ON CONFLICT DO NOTHING'
+                ).format(leases=self._leases),
+                [
+                    (
+                        claim_run_id(task),
+                        task.id,
+                        claim_run_id(task),
+                        CLAIM_LEASE_TTL,
+                    )
+                    for task in claimed
+                ],
+            )
         return claimed
 
     async def _advance(
@@ -590,6 +624,8 @@ class Tasks:
 
         `run_id` is recorded because the row is also the answer to "what is
         running right now" — :meth:`request_cancel` finds a firing by it.
+        A lease that already has `run_id` (the lease of a claim) is taken
+        over, and it is deleted when no slot is free.
 
         Expired leases are cleared here rather than by a sweeper: this is the
         only code that cares whether a slot is free, and the delete is bounded
@@ -631,21 +667,31 @@ class Tasks:
             )
             await cursor.execute(
                 sql.SQL(
-                    'SELECT COUNT(*) FROM {leases} WHERE task_id = %s'
+                    'SELECT COUNT(*) FROM {leases}'
+                    ' WHERE task_id = %s AND run_id <> %s'
                 ).format(leases=self._leases),
-                (task_id,),
+                (task_id, run_id),
             )
             row = await cursor.fetchone()
             if row is not None and row[0] >= limit:
+                await cursor.execute(
+                    sql.SQL('DELETE FROM {leases} WHERE run_id = %s').format(
+                        leases=self._leases
+                    ),
+                    (run_id,),
+                )
                 return None
             await cursor.execute(
                 sql.SQL(
                     'INSERT INTO {leases} (id, task_id, run_id, expires_at)'
-                    ' VALUES (%s, %s, %s, %s)'
+                    ' VALUES (%s, %s, %s, %s) ON CONFLICT (run_id)'
+                    ' DO UPDATE SET expires_at = EXCLUDED.expires_at'
+                    ' RETURNING id'
                 ).format(leases=self._leases),
                 (lease, task_id, run_id, expires_at),
             )
-        return lease
+            row = await cursor.fetchone()
+        return row[0] if row is not None else lease
 
     async def renew_lease(
         self, lease: uuid.UUID, ttl: datetime.timedelta

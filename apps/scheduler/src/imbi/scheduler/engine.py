@@ -98,11 +98,18 @@ class Engine:
     async def _fire(
         self, task: models.Task, moment: datetime.datetime
     ) -> runs.Run | None:
-        """Fire one claimed task, recording whatever happens."""
+        """Fire one claimed task, recording whatever happens.
+
+        The claim took a lease for this run ID (SCH-5): the firing takes it
+        over, and a misfire releases it.
+        """
+        run_id = tasks_repo.claim_run_id(task)
         misfire = self._misfire_reason(task, moment)
         if misfire is not None:
-            return await self._decline(task, moment, misfire)
-        return await self._fire_under_lease(task, moment)
+            run = await self._decline(task, moment, misfire)
+            await self._release(run_id, run_id)
+            return run
+        return await self._fire_under_lease(task, moment, run_id=run_id)
 
     async def run_now(
         self, task: models.Task, *, accountable: str | None = None
@@ -140,14 +147,15 @@ class Engine:
         task: models.Task,
         moment: datetime.datetime,
         accountable: str | None = None,
+        run_id: uuid.UUID | None = None,
     ) -> runs.Run | None:
         """Take a slot, execute, and record, whatever the outcome.
 
-        The run_id is minted here rather than inside the executor because the
-        lease row carries it: a cancel request has to be able to name a
-        firing before that firing has written anything.
+        The run_id is minted here, or by the claim, rather than inside the
+        executor because the lease row carries it: a cancel request has to
+        be able to name a firing before that firing has written anything.
         """
-        run_id = uuid.uuid4()
+        run_id = run_id or uuid.uuid4()
         ttl = self._lease_ttl(task)
         lease = await self._tasks.acquire_lease(
             task.id,
@@ -175,12 +183,15 @@ class Engine:
             return await self._record(task, run)
         finally:
             renewing.cancel()
-            try:
-                await self._tasks.release_lease(lease)
-            except Exception:
-                LOGGER.exception(
-                    'Failed to release the lease of run %s', run_id
-                )
+            await self._release(lease, run_id)
+
+    async def _release(self, lease: uuid.UUID, run_id: uuid.UUID) -> None:
+        """Release `lease`, and only log a failure: the lease expires at
+        its TTL."""
+        try:
+            await self._tasks.release_lease(lease)
+        except Exception:
+            LOGGER.exception('Failed to release the lease of run %s', run_id)
 
     async def _renew(self, lease: uuid.UUID, ttl: datetime.timedelta) -> None:
         """Keep `lease` live while its run continues (SCH-4).

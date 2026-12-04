@@ -626,6 +626,18 @@ class ClaimTests(StoreTestCase):
         self.assertEqual(now, stored.last_run_at)
         self.assertEqual(utc(2026, 7, 29, 6), stored.next_run_at)
 
+    async def test_a_claim_holds_a_lease(self) -> None:
+        # SCH-5: the drain count of a paused scheduler reads the leases.
+        # A claim that has no lease yet still fires, so it must count.
+        task = await self.tasks.create(
+            helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
+        )
+        (claimed,) = await self.tasks.claim_due(utc(2026, 7, 28, 6, 0, 30))
+        self.assertEqual(
+            [tasks_repo.claim_run_id(claimed)],
+            await self._lease_rows(task.id),
+        )
+
     async def test_does_not_reclaim_after_advancing(self) -> None:
         now = utc(2026, 7, 28, 6, 0, 30)
         await self.tasks.create(
