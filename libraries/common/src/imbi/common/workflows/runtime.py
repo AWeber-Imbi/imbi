@@ -41,26 +41,35 @@ async def pause_bindings(
     await conn.execute(f'NOTIFY {BINDINGS_CHANNEL}')
 
 
+#: The failed step that finished last of the run ``r``, as stored in
+#: ``runs.failed_step``, or NULL when no step failed. Only an agent step
+#: keeps its ``output``: the run lists read only its ``task_id``,
+#: ``outcome``, ``reason``, and ``summary``.
+FAILED_STEP = (
+    "(SELECT jsonb_build_object('node_key', fs.node_key,"
+    " 'title', fs.title, 'node_type', fs.node_type,"
+    " 'attempt', fs.attempt, 'error', fs.error,"
+    " 'output', CASE WHEN fs.node_type = 'agent' THEN fs.output END)"
+    ' FROM workflow_runtime.step_runs AS fs'
+    " WHERE fs.run_id = r.id AND fs.status = 'failed'"
+    ' ORDER BY fs.finished_at DESC NULLS LAST LIMIT 1)'
+)
+
+
 async def store_failed_step(
     conn: psycopg.AsyncConnection[typing.Any], run_id: uuid.UUID
 ) -> None:
-    """Copy the failed step that finished last to the run's
-    ``failed_step``, or ``{}`` when no step failed. Call it in the
-    transaction that closes the run ``failed`` or ``timed_out``.
-
-    Only an agent step keeps its ``output``: the run lists read only
-    its ``task_id``, ``outcome``, ``reason``, and ``summary``.
+    """Copy :data:`FAILED_STEP` to the run's ``failed_step``, or ``{}``
+    when no step failed, if the run is ``failed`` or ``timed_out`` and
+    has none yet. Call it in the transaction that closes the run, or
+    that deletes its step rows.
     """
     await conn.execute(
-        'UPDATE workflow_runtime.runs SET failed_step = COALESCE(('
-        "SELECT jsonb_build_object('node_key', node_key, 'title', title,"
-        " 'node_type', node_type, 'attempt', attempt, 'error', error,"
-        " 'output', CASE WHEN node_type = 'agent' THEN output END)"
-        ' FROM workflow_runtime.step_runs'
-        " WHERE run_id = %s AND status = 'failed'"
-        " ORDER BY finished_at DESC NULLS LAST LIMIT 1), '{}')"
-        ' WHERE id = %s',
-        (run_id, run_id),
+        'UPDATE workflow_runtime.runs AS r'  # noqa: S608
+        f" SET failed_step = COALESCE({FAILED_STEP}, '{{}}')"
+        " WHERE r.id = %s AND r.status IN ('failed', 'timed_out')"
+        ' AND r.failed_step IS NULL',
+        (run_id,),
     )
 
 

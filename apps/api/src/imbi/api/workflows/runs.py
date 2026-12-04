@@ -489,23 +489,16 @@ class RunStore:
             f' CASE WHEN {_FAILED} THEN r.error END AS error,'
             f' CASE WHEN {_FAILED} AND r.log_archived_at IS NOT NULL'
             ' AND r.failed_step IS NULL THEN r.id END AS archived_id,'
-            " COALESCE(r.failed_step->>'title', s.title) AS title,"
-            " COALESCE(r.failed_step->>'error', s.error) AS step_error,"
-            " COALESCE(r.failed_step->'output'->>'reason',"
-            " CASE WHEN s.node_type = 'agent'"
-            " THEN s.output->>'reason' END) AS reason,"
-            " COALESCE(r.failed_step->'output'->>'outcome',"
-            " CASE WHEN s.node_type = 'agent'"
-            " THEN s.output->>'outcome' END) AS outcome,"
+            " s.f->>'title' AS title, s.f->>'error' AS step_error,"
+            " s.f->'output'->>'reason' AS reason,"
+            " s.f->'output'->>'outcome' AS outcome,"
             ' COUNT(*) AS count, MAX(r.created_at) AS last'
             ' FROM workflow_runtime.runs AS r'
             ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
             ' LEFT JOIN workflow_runtime.leases AS l ON l.run_id = r.id'
-            ' LEFT JOIN LATERAL (SELECT title, node_type, error, output'
-            ' FROM workflow_runtime.step_runs'
-            f" WHERE run_id = r.id AND status = 'failed' AND {_FAILED}"
-            ' AND r.failed_step IS NULL'
-            ' ORDER BY finished_at DESC NULLS LAST LIMIT 1) AS s ON TRUE'
+            f' LEFT JOIN LATERAL (SELECT CASE WHEN {_FAILED}'
+            f' THEN COALESCE(r.failed_step, {runtime.FAILED_STEP})'
+            ' END AS f) AS s ON TRUE'
             f' {_ORG_RUNS_WHERE}'
             ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11',
             (organization_id, days),
@@ -696,6 +689,9 @@ class RunStore:
             )
             if not cur.rowcount:
                 return False
+            # A run closed before failed_step existed: keep its failed
+            # step on the run, so the run lists need not read ClickHouse.
+            await runtime.store_failed_step(conn, run_id)
             await conn.execute(
                 'DELETE FROM workflow_runtime.run_events WHERE run_id = %s',
                 (run_id,),

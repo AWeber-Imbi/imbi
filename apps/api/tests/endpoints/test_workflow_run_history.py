@@ -437,6 +437,57 @@ class OrgRunsTestCase(RunHistoryTestCase):
             (2, 'Review', 'failed_external'),
         )
 
+    async def test_archive_stores_the_failed_step(self) -> None:
+        """#1336: the archive keeps the failed step of a run closed
+        before ``failed_step`` on the run. A run archived before that
+        still reads it from ClickHouse."""
+        url = await self._workflow()
+        with support.sink_to_clickhouse():
+            run_id = await self._start(url)
+            await self._fail(run_id, held=False)
+            with mock.patch.object(
+                sweeper, '_try_sweep_lock', return_value=True
+            ):
+                await sweeper.sweep_once(self.runs)
+                await sweeper.sweep_once(self.runs)
+
+        async def stored() -> typing.Any:
+            async with self.pool.connection() as conn:
+                cur = await conn.execute(
+                    'SELECT failed_step FROM workflow_runtime.runs'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+                row = await cur.fetchone()
+            assert row is not None
+            return row[0]
+
+        self.assertEqual((await stored())['node_key'], 'review')
+        with mock.patch.object(
+            history,
+            'archived_failed_steps',
+            wraps=history.archived_failed_steps,
+        ) as from_ch:
+            self.assertEqual(
+                (await self._list())[run_id]['failure']['title'], 'Review'
+            )
+            from_ch.assert_not_called()
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET failed_step = NULL'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+            self.assertEqual(
+                (await self._list())[run_id]['failure']['title'], 'Review'
+            )
+            response = await self.client.get(
+                f'/organizations/{self.org}/workflow-runs/counts'
+            )
+            self.assertEqual(from_ch.call_count, 2)
+        [count] = response.json()
+        self.assertEqual(count['title'], 'Review')
+
     async def test_attention_run_has_the_failed_step(self) -> None:
         url = await self._workflow()
         run_id = await self._start(url)
