@@ -245,6 +245,34 @@ class OrgRun(Run):
     )
 
 
+class OrgRunCount(pydantic.BaseModel):
+    """How many runs of a workflow have one origin kind and status and,
+    for a failed or timed-out run, one failure."""
+
+    workflow_slug: str
+    workflow_name: str
+    origin_kind: str
+    status: RunStatus
+    stuck: bool
+    reason: str | None = pydantic.Field(
+        default=None,
+        description='For a failed or timed-out run: the reason of the '
+        'agent task of the failed step, else the error of the step, the '
+        'error of the run, or the status. ``None`` for other runs.',
+    )
+    outcome: str | None = pydantic.Field(
+        default=None,
+        description='The agent task outcome of the failed step.',
+    )
+    title: str | None = pydantic.Field(
+        default=None, description='The title of the failed step.'
+    )
+    count: int
+    last: datetime.datetime = pydantic.Field(
+        description='When the newest of the runs was made.'
+    )
+
+
 class StaleSideEffect(pydantic.BaseModel):
     """A side effect of a run that started and did not finish."""
 
@@ -1468,6 +1496,81 @@ async def list_org_runs(
     return await _with_failures(
         org_id, runs, auth, await runs.org_runs(org_id, days, limit)
     )
+
+
+@workflow_attention_router.get('/counts', response_model=list[OrgRunCount])
+async def count_org_runs(
+    org_id: OrgId,
+    runs: workflows.Runs,
+    auth: ReadAuth,
+    days: typing.Annotated[int, fastapi.Query(ge=1, le=90)] = 7,
+) -> list[dict[str, typing.Any]]:
+    """Count the runs of ``GET /`` with no limit: by workflow, origin
+    kind, status, ``stuck``, and the failure of a failed run.
+
+    The ``reason`` of a failed run is the one that a client takes from
+    the run in ``GET /``.
+    """
+    found = await runs.org_run_counts(org_id, days)
+    archived = [str(r['archived_id']) for r in found if r['archived_id']]
+    from_archive: dict[str, dict[str, typing.Any]] = {}
+    if archived:
+        try:
+            from_archive = await history.archived_failed_steps(
+                org_id, archived
+            )
+        except Exception:
+            LOGGER.exception('Could not read archived failed steps')
+    task_content = _can_read_tasks(auth)
+    groups: dict[tuple[typing.Any, ...], dict[str, typing.Any]] = {}
+    for row in found:
+        failed = row['status'] in ('failed', 'timed_out')
+        archived_id = row.pop('archived_id')
+        if archived_id is not None:
+            row |= _step_cause(from_archive.get(str(archived_id)))
+        step_error = row.pop('step_error')
+        run_error = row.pop('error')
+        if not task_content:
+            row['reason'] = None
+            step_error = _error_code(step_error)
+            run_error = _error_code(run_error)
+        # As ``failureReason`` in ui/src/components/workflows/runs.ts.
+        if failed:
+            row['reason'] = next(
+                value
+                for value in (
+                    row['reason'],
+                    step_error,
+                    run_error,
+                    row['status'],
+                )
+                if value is not None
+            )
+        count, last = row.pop('count'), row.pop('last')
+        group = groups.setdefault(
+            tuple(row.values()), {**row, 'count': 0, 'last': last}
+        )
+        group['count'] += count
+        group['last'] = max(group['last'], last)
+    return list(groups.values())
+
+
+def _step_cause(step: dict[str, typing.Any] | None) -> dict[str, typing.Any]:
+    """Return the columns of :meth:`RunStore.org_run_counts` for the
+    failed ``step`` of an archived run."""
+    if step is None:
+        return dict.fromkeys(('title', 'step_error', 'reason', 'outcome'))
+    output: dict[str, typing.Any] = (
+        step['output']
+        if step['node_type'] == 'agent' and step['output']
+        else {}
+    )
+    return {
+        'title': step['title'],
+        'step_error': step['error'],
+        'reason': output.get('reason'),
+        'outcome': output.get('outcome'),
+    }
 
 
 async def _with_failures(

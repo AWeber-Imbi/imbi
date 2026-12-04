@@ -16,7 +16,7 @@ import { StaleSideEffects } from './StaleSideEffects'
 import { WorkflowEditor } from './WorkflowEditor'
 import { WorkflowList } from './WorkflowList'
 import {
-  useOrgRuns,
+  useOrgRunCounts,
   useStepTypes,
   useWorkflow,
   useWorkflowList,
@@ -68,7 +68,7 @@ export function WorkflowsManagement() {
   const canCreate = useHasPermission('workflow:create', orgSlug)
   const list = useWorkflowList(orgSlug)
   const stepTypes = useStepTypes(orgSlug)
-  const recent = useOrgRuns(orgSlug, 7)
+  const recent = useOrgRunCounts(orgSlug, 7)
   // `null` until the run history loads: no history is not "no failures".
   const failures = useMemo(
     () => (recent.data ? workflowFailures(recent.data) : null),

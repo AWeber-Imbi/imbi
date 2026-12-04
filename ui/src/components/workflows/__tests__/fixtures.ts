@@ -1,5 +1,6 @@
 import type {
   OrgRun,
+  OrgRunCount,
   StepType,
   Workflow,
   WorkflowNode,
@@ -312,6 +313,27 @@ export function orgRun(
     },
     status: 'failed',
     stuck: false,
+    workflow_name: 'Deploy guard',
+    workflow_slug: 'deploy-guard',
+    ...overrides,
+  }
+}
+
+/** A count of failed runs of `deploy-guard` whose agent step gave
+ * `reason`. */
+export function runCount(
+  reason: null | string,
+  overrides: Partial<OrgRunCount> = {},
+): OrgRunCount {
+  return {
+    count: 1,
+    last: RUN.created_at,
+    origin_kind: RUN.origin_kind,
+    outcome: reason ? 'failed_external' : null,
+    reason,
+    status: 'failed',
+    stuck: false,
+    title: reason ? 'Review' : null,
     workflow_name: 'Deploy guard',
     workflow_slug: 'deploy-guard',
     ...overrides,

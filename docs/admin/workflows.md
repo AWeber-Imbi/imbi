@@ -2174,9 +2174,12 @@ is running again, has a cancel request, or another run with its
 concurrency key is running, or when the step took its `Failed`
 connection.
 
-The list comes from `GET /organizations/{org}/workflow-runs/`. If
-ClickHouse is not available, the archived runs in the list have no failed
-step.
+The list comes from `GET /organizations/{org}/workflow-runs/`, which
+returns at most 500 runs by default (`limit`, up to 1000). The status
+counts, the failure causes, and **Failed 7d** come from
+`GET /organizations/{org}/workflow-runs/counts`, which counts every run in
+the time window. A search counts only the listed runs. If ClickHouse is
+not available, the archived runs have no failed step.
 
 ### Failures, timeouts, and retries
 

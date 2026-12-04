@@ -17,7 +17,7 @@ import {
   windowSeconds,
   workflowFailures,
 } from '../runs'
-import { node, orgRun, RUN, TYPES } from './fixtures'
+import { node, orgRun, RUN, runCount, TYPES } from './fixtures'
 
 const CHILD = {
   ...RUN,
@@ -59,29 +59,43 @@ describe('runs', () => {
     expect(failureReason({ ...run, status: 'succeeded' })).toBeNull()
   })
 
+  it('takes the outcome of the newest failure of a reason', () => {
+    const [cause] = failureCauses([
+      runCount('checkout_refused', {
+        last: '2026-10-12T01:00:00Z',
+        outcome: 'failed_external',
+      }),
+      runCount('checkout_refused', {
+        last: '2026-10-12T02:00:00Z',
+        outcome: 'failed_internal',
+      }),
+    ])
+    expect(cause.outcome).toBe('failed_internal')
+  })
+
   it('groups failed runs by reason, the most frequent first', () => {
     const runs = [
-      orgRun('model_key_unavailable', { created_at: '2026-10-12T03:00:00Z' }),
-      orgRun('checkout_refused', { created_at: '2026-10-12T02:00:00Z' }),
-      orgRun('checkout_refused', {
-        created_at: '2026-10-12T01:00:00Z',
-        failure: {
-          ...orgRun('').failure!,
-          reason: 'checkout_refused',
-          title: 'Writer',
-        },
+      runCount('model_key_unavailable', { last: '2026-10-12T03:00:00Z' }),
+      runCount('checkout_refused', {
+        count: 2,
+        last: '2026-10-12T02:00:00Z',
+      }),
+      runCount('checkout_refused', {
+        last: '2026-10-12T01:00:00Z',
+        title: 'Writer',
         workflow_name: 'Standards',
         workflow_slug: 'standards',
       }),
-      orgRun(null, { status: 'succeeded' }),
+      // More runs than the list returns (#769).
+      runCount(null, { count: 600, status: 'succeeded' }),
     ]
     expect(failureCauses(runs)).toEqual([
       {
-        count: 2,
+        count: 3,
         last: '2026-10-12T02:00:00Z',
         outcome: 'failed_external',
         reason: 'checkout_refused',
-        steps: 'Review ×1, Writer ×1',
+        steps: 'Review ×2, Writer ×1',
         workflows: ['Deploy guard', 'Standards'],
       },
       {
@@ -95,11 +109,11 @@ describe('runs', () => {
     ])
     expect(workflowFailures(runs)).toEqual({
       'deploy-guard': {
-        failed: 2,
+        failed: 3,
         others: 1,
-        top: 'model_key_unavailable',
-        topCount: 1,
-        total: 3,
+        top: 'checkout_refused',
+        topCount: 2,
+        total: 603,
       },
       standards: {
         failed: 1,
@@ -113,7 +127,7 @@ describe('runs', () => {
 
   it('finds no inherited value for a slug such as constructor', () => {
     const found = workflowFailures([
-      orgRun('checkout_refused', { workflow_slug: 'constructor' }),
+      runCount('checkout_refused', { workflow_slug: 'constructor' }),
     ])
     expect(found.constructor.failed).toBe(1)
     expect(workflowFailures([])['toString']).toBeUndefined()

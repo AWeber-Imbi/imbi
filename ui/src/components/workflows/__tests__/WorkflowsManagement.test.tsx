@@ -14,6 +14,7 @@ import {
   node,
   orgRun,
   RUN,
+  runCount,
   STEP_TYPES,
   stepType,
   workflow,
@@ -23,6 +24,7 @@ import {
 vi.mock('@/api/endpoints', () => ({
   activateWorkflow: vi.fn(),
   cancelWorkflowRun: vi.fn(),
+  countWorkflowOrgRuns: vi.fn(),
   createPrompt: vi.fn(),
   createPromptVersion: vi.fn(),
   createWorkflow: vi.fn(),
@@ -163,6 +165,7 @@ describe('WorkflowsManagement', () => {
     vi.mocked(endpoints.listTeams).mockResolvedValue([])
     vi.mocked(endpoints.validateWorkflow).mockResolvedValue({ issues: [] })
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([])
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([])
     vi.mocked(endpoints.listWorkflowRuns).mockResolvedValue([])
     vi.mocked(endpoints.listStaleSideEffects).mockResolvedValue([])
   })
@@ -317,9 +320,10 @@ describe('WorkflowsManagement', () => {
         runs_30d: 12,
       },
     ])
-    vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([
-      orgRun('model_key_unavailable'),
-      orgRun('model_key_unavailable', { id: 'other' }),
+    // More runs than the list returns (#769).
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
+      runCount('model_key_unavailable', { count: 2 }),
+      runCount(null, { count: 700, status: 'succeeded' }),
     ])
     renderAt('/agents/workflows')
     const row = (await screen.findByText('Ships and checks a deploy.')).closest(
@@ -327,9 +331,9 @@ describe('WorkflowsManagement', () => {
     )!
     await waitFor(() => expect(row).toHaveTextContent('12'))
     expect(row).toHaveTextContent('Failed')
-    await waitFor(() => expect(row).toHaveTextContent('2 of 2 failed'))
+    await waitFor(() => expect(row).toHaveTextContent('2 failed'))
     expect(row).toHaveTextContent('model_key_unavailable ×2')
-    expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledWith(
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledWith(
       'acme',
       7,
       expect.anything(),
@@ -343,9 +347,19 @@ describe('WorkflowsManagement', () => {
       orgRun('marketplace_fetch_failed', { id: 'run-bbbb-2' }),
       orgRun(null, { id: 'run-cccc-1', status: 'succeeded' }),
     ])
+    // The counts take runs past the list limit (#769).
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
+      runCount('logzio_api_unauthorized'),
+      runCount('marketplace_fetch_failed', { count: 702 }),
+      runCount(null, { status: 'succeeded' }),
+    ])
     renderAt('/agents/workflows?view=runs')
-    expect(await screen.findByText('Failure causes')).toBeInTheDocument()
-    expect(screen.getByText('3 failed runs, 2 causes.', { exact: false }))
+    expect(
+      await screen.findByText('703 failed runs, 2 causes.', { exact: false }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Failed/ })).toHaveTextContent(
+      '703',
+    )
     expect(screen.getByText('3 in the last 7 days')).toBeInTheDocument()
 
     fireEvent.click(

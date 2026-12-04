@@ -4,7 +4,7 @@ import { isRecord } from '@/lib/json'
 import { NO_MATCH } from './conditions'
 import { portsOf, type StepTypes } from './graph'
 import type {
-  OrgRun,
+  OrgRunCount,
   RunStatus,
   StepRun,
   StepRunStatus,
@@ -118,30 +118,35 @@ export function durationMs(
 }
 
 /** Failed runs grouped by reason, the most frequent first. */
-export function failureCauses(runs: OrgRun[]): FailureCause[] {
+export function failureCauses(counts: OrgRunCount[]): FailureCause[] {
   const found = new Map<
     string,
     FailureCause & { titles: Map<string, number> }
   >()
-  for (const run of runs) {
-    const reason = failureReason(run)
+  for (const group of counts) {
+    const reason = group.reason
     if (!reason) continue
     const cause = found.get(reason) ?? {
       count: 0,
-      last: run.created_at,
-      outcome: run.failure?.outcome ?? null,
+      last: group.last,
+      outcome: group.outcome ?? null,
       reason,
       steps: '',
       titles: new Map<string, number>(),
       workflows: [],
     }
-    cause.count += 1
-    if (run.created_at > cause.last) cause.last = run.created_at
-    if (!cause.workflows.includes(run.workflow_name)) {
-      cause.workflows.push(run.workflow_name)
+    cause.count += group.count
+    if (group.last > cause.last) {
+      cause.last = group.last
+      cause.outcome = group.outcome ?? null
     }
-    const title = run.failure?.title
-    if (title) cause.titles.set(title, (cause.titles.get(title) ?? 0) + 1)
+    if (!cause.workflows.includes(group.workflow_name)) {
+      cause.workflows.push(group.workflow_name)
+    }
+    const title = group.title
+    if (title) {
+      cause.titles.set(title, (cause.titles.get(title) ?? 0) + group.count)
+    }
     found.set(reason, cause)
   }
   return [...found.values()]
@@ -320,15 +325,15 @@ export function windowSeconds(days: string): null | number | undefined {
 
 /** The failed runs of each workflow, by slug. Skipped runs not counted. */
 export function workflowFailures(
-  runs: OrgRun[],
+  counts: OrgRunCount[],
 ): Record<string, WorkflowFailures> {
   // A Map: a slug such as `constructor` must not find an inherited value.
-  const bySlug = new Map<string, OrgRun[]>()
-  for (const run of runs) {
-    if (run.status !== 'skipped') {
-      const mine = bySlug.get(run.workflow_slug) ?? []
-      mine.push(run)
-      bySlug.set(run.workflow_slug, mine)
+  const bySlug = new Map<string, OrgRunCount[]>()
+  for (const group of counts) {
+    if (group.status !== 'skipped') {
+      const mine = bySlug.get(group.workflow_slug) ?? []
+      mine.push(group)
+      bySlug.set(group.workflow_slug, mine)
     }
   }
   // Prototype-free, so that a lookup by such a slug finds nothing.
@@ -341,7 +346,7 @@ export function workflowFailures(
       others: causes.length - 1,
       top: causes[0].reason,
       topCount: causes[0].count,
-      total: mine.length,
+      total: mine.reduce((n, g) => n + g.count, 0),
     }
   }
   return found
