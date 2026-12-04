@@ -134,7 +134,18 @@ async def get_mfa_status(
     )
 
 
-@mfa_router.post('/setup', response_model=MFASetupResponse)
+@mfa_router.post(
+    '/setup',
+    response_model=MFASetupResponse,
+    responses={
+        409: {
+            'description': (
+                'MFA is already enabled. Disable MFA first '
+                '(DELETE /mfa/disable).'
+            ),
+        },
+    },
+)
 async def setup_mfa(
     db: graph.Pool,
     auth: typing.Annotated[

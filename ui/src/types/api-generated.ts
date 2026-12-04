@@ -33551,6 +33551,13 @@ export interface operations {
                     "application/json": components["schemas"]["MFASetupResponse"];
                 };
             };
+            /** @description MFA is already enabled. Disable MFA first (DELETE /mfa/disable). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     verify_and_enable_mfa_api_mfa_verify_post: {
