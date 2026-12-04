@@ -7,6 +7,9 @@ sweeper after the agent's response SLA, and the slackbot posts it to
 ``slack_channel``. It also posts there when the direct message fails.
 An entry with ``resolved`` set tells the slackbot that the request is
 resolved (in the UI or in Slack) or withdrawn (by a hand-off or a close).
+An entry with ``swarm_run`` set is not a request: it tells the owner
+team of a swarm, in ``slack_channel``, that a run finished or paused
+(:func:`imbi.api.swarms.service.notify`).
 """
 
 import logging
@@ -111,7 +114,7 @@ async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> bool:
         LOGGER.exception(
             'Could not announce request %s of %s',
             value.get('request_id'),
-            value['short_id'],
+            value.get('short_id') or value.get('run_id'),
         )
         return False
     return True

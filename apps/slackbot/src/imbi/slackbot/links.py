@@ -99,6 +99,13 @@ def ticket_url(org: str, short_id: str) -> str | None:
     return f'{ui_url}/tickets/{org}/{short_id}' if ui_url else None
 
 
+def swarm_run_url(swarm_slug: str, run_id: str) -> str | None:
+    """Return the UI link of a swarm run; ``None`` without ``IMBI_UI_URL``."""
+    ui_url = settings.get_slackbot_settings().ui_url
+    slug = urllib.parse.quote(swarm_slug, '')
+    return f'{ui_url}/agents/swarms/{slug}/runs/{run_id}' if ui_url else None
+
+
 def project_path(project: dict[str, typing.Any]) -> str:
     """``/projects/<slug>/<id>``, as ``projectPath`` in the UI builds it.
 

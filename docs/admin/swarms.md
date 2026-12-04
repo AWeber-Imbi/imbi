@@ -292,6 +292,13 @@ A run pauses by itself when its cost reaches `cost_limit` (reason
 `model_not_configured`. With `exit_on_error`, a failed project run
 cancels the project runs that are not claimed.
 
+When a run finishes or pauses (for any reason, also a pause by a
+person), the Slack bot posts one notice to the channel of the owner
+team: the team's Slack channel, else a channel with the slug of the
+team. The notice names the swarm and links the run, and shows the
+reason of a pause, the number of project runs in each state, and the
+cost. A run that fails or that a person cancels sends no notice.
+
 The start refuses a model that the runner cannot call
 (`unsupported_driver`).
 

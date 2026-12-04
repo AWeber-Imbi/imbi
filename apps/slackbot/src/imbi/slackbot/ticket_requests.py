@@ -19,6 +19,9 @@ who answered. The API checks ``ticket:resolve`` and records the
 
 An entry with ``handoff`` set is not a request: it tells the person
 that a ticket was handed to them (:mod:`imbi.slackbot.handoffs`).
+An entry with ``swarm_run`` set is not a request either: it tells the
+owner team of a swarm, in ``slack_channel``, that a run finished or
+paused (:func:`post_swarm_run`).
 
 """
 
@@ -37,7 +40,14 @@ from slack_sdk import errors
 from slackwright import forms, render
 
 from imbi.common import valkey
-from imbi.slackbot import blocks, code_channels, handoffs, identity, streams
+from imbi.slackbot import (
+    blocks,
+    code_channels,
+    handoffs,
+    identity,
+    links,
+    streams,
+)
 
 SlackClient = typing.Any
 type Entry = dict[str, typing.Any]
@@ -160,6 +170,8 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
             LOGGER.info(
                 'Skipping a request of organization %s', value.get('org_slug')
             )
+        elif value.get('swarm_run'):
+            await post_swarm_run(slack, value)
         elif value.get('code_channel'):
             await code_channels.start(slack, value)
         else:
@@ -269,6 +281,74 @@ async def post(
             entry['short_id'],
             response.get('error'),
         )
+
+
+async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
+    """Post the notice of a swarm run that finished or paused to the
+    channel of the owner team."""
+    name = entry.get('slack_channel')
+    try:
+        # In the try, so that a rate limit of the channel lookup also
+        # keeps the entry. No message is posted yet.
+        channel = name and await _channel_id(slack, name)
+        if not channel:
+            LOGGER.warning(
+                'No Slack channel %r for run %s', name, entry['run_id']
+            )
+            return
+        await slack.chat_postMessage(
+            channel=channel,
+            text=f'Swarm run {blocks.escape(entry["state"])}',
+            blocks=swarm_run_blocks(entry),
+        )
+    except errors.SlackApiError as err:
+        response: typing.Any = err.response
+        # HTTP 429 is a definite rejection that remains after the retry
+        # of the client. Keep the entry: it is claimed again after
+        # CLAIM_IDLE_MS, which is longer than a usual Retry-After.
+        if getattr(response, 'status_code', 200) == 429:
+            raise _Retry(
+                f'Slack rate limit for run {entry["run_id"]}'
+            ) from err
+        if response.get('error') not in _NO_CHANNEL:
+            raise
+        LOGGER.warning(
+            'Cannot post to Slack channel %r for run %s: %s',
+            name,
+            entry['run_id'],
+            response.get('error'),
+        )
+
+
+#: The most characters of a header block.
+_HEADER_TEXT = 150
+
+
+def swarm_run_blocks(entry: Entry) -> list[Entry]:
+    """Return the blocks of a swarm run notice: the swarm, the run, its
+    state, and the number of project runs in each state. The swarm name
+    is text of a person, so it is plain text: it makes no links,
+    formatting, or mentions. The other values are escaped."""
+    state = entry['state']
+    if entry.get('reason'):
+        state = f'{state} ({entry["reason"]})'
+    counts = (
+        ', '.join(f'{n} {s}' for s, n in sorted(entry['counts'].items()))
+        or 'no project runs'
+    )
+    url = links.swarm_run_url(entry['swarm_slug'], entry['run_id'])
+    text = (
+        f'Run {blocks.link(url, entry["run_id"])} {blocks.escape(state)}.\n'
+        f'Project runs: {blocks.escape(counts)}. '
+        f'Cost: ${blocks.escape(entry["cost"])}.'
+    )
+    return [
+        {
+            'type': 'header',
+            'text': blocks.plain(entry['swarm_name'], _HEADER_TEXT),
+        },
+        blocks.section(text),
+    ]
 
 
 async def _post_to_code_channel(
