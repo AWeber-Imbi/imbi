@@ -48,8 +48,8 @@ Register the Imbi callback URL with the provider. See
   provider that does not send `email_verified: true` cannot sign in a user
   that already exists. See
   [First sign-in](../admin/authentication.md#first-sign-in).
-- When a user disconnects the identity, Imbi sends the token to the
-  revocation endpoint, if there is one.
+- When a user disconnects the identity, Imbi sends the refresh token and
+  then the access token to the revocation endpoint, if there is one.
 
 ## Doctor checks
 

@@ -388,15 +388,56 @@ async def refresh_connection(
         await repository.mark_status(db, connection.connection_id, 'expired')
         raise errors.IdentityRefreshFailed(str(exc)) from exc
 
-    profile = IdentityProfile(subject=connection.subject)
-    await repository.upsert_connection(
-        db,
-        integration_id,
-        actor_user_id,
-        profile,
-        new_credentials,
+    if await repository.apply_refresh(db, connection, new_credentials):
+        return new_credentials
+    # The row changed during the IdP call (SEC-3). Keep that change: a
+    # blind write would make a revoked connection active again.
+    current = await repository.load_connection(
+        db, integration_id, actor_user_id
     )
-    return new_credentials
+    if current is not None and current.status == 'active':
+        # Another refresh or a new connect stored newer tokens.
+        return IdentityCredentials(
+            access_token=current.access_token,
+            refresh_token=current.refresh_token,
+            expires_at=current.expires_at,
+            scopes=current.scopes,
+        )
+    # The user revoked the connection: revoke the new tokens too.
+    await _revoke_at_idp(
+        handler,
+        ctx,
+        credentials,
+        new_credentials.refresh_token,
+        new_credentials.access_token,
+    )
+    raise errors.IdentityRefreshFailed(
+        'The connection was revoked during the refresh'
+    )
+
+
+async def _revoke_at_idp(
+    handler: IdentityCapability,
+    ctx: PluginContext,
+    credentials: dict[str, str],
+    *tokens: str | None,
+) -> str | None:
+    """Revoke each token at the IdP, best effort.
+
+    Revoke the refresh token too: many IdPs keep the grant alive when
+    only the access token is revoked. Return the first error as text,
+    or None.
+    """
+    error: str | None = None
+    for token in tokens:
+        if not token:
+            continue
+        try:
+            await handler.revoke(ctx, credentials, token)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning('IdP revoke failed', exc_info=True)
+            error = error or f'{type(exc).__name__}: {exc}'
+    return error
 
 
 class RevokeOutcome(typing.TypedDict):
@@ -458,17 +499,12 @@ async def revoke_connection(
     )
     idp_error: str | None = None
     if connection is not None:
-        try:
-            ctx = _build_ctx(integration, actor_user_id=actor_user_id)
-            await handler.revoke(ctx, credentials, connection.access_token)
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning(
-                'IdP revoke failed for integration_id=%s user_id=%s; '
-                'marking connection revoked anyway',
-                integration_id,
-                actor_user_id,
-                exc_info=True,
-            )
-            idp_error = f'{type(exc).__name__}: {exc}'
+        idp_error = await _revoke_at_idp(
+            handler,
+            _build_ctx(integration, actor_user_id=actor_user_id),
+            credentials,
+            connection.refresh_token,
+            connection.access_token,
+        )
     await repository.revoke(db, integration_id, actor_user_id)
     return {'idp_revoked': idp_error is None, 'idp_error': idp_error}

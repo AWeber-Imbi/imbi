@@ -95,8 +95,10 @@ the card. The dismissal is kept in your browser only.
 Imbi refreshes a token before it expires, so you do not usually need
 **Refresh**.
 
-**Disconnect** asks you to confirm. Imbi revokes the connection at the
-provider when the provider allows it, and then removes it from Imbi.
+**Disconnect** asks you to confirm. Imbi revokes the refresh token and the
+access token at the provider when the provider allows it, and then removes
+the connection from Imbi. A refresh that is in progress at that time does not
+connect it again.
 
 Connections need the `me:identities:manage` permission. The `admin`,
 `developer`, `default`, and `readonly` roles have it.

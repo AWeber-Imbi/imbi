@@ -210,6 +210,11 @@ async def load_connection(
         )
         return None
     refresh = _decrypt(row.get('refresh'))
+    refresh_raw = (
+        graph.parse_agtype(row['refresh'])
+        if row.get('refresh') is not None
+        else None
+    )
 
     expires_raw = (
         graph.parse_agtype(row['expires_at'])
@@ -232,11 +237,62 @@ async def load_connection(
         subject=graph.parse_agtype(row['subject']),
         access_token=access,
         refresh_token=refresh,
+        refresh_token_encrypted=refresh_raw,
         expires_at=expires_at,
         scopes=scopes,
         status=graph.parse_agtype(row['status']),
         metadata=_parse_metadata(row.get('metadata')),
     )
+
+
+async def apply_refresh(
+    db: graph.Graph,
+    connection: IdentityCredentialsInternal,
+    credentials: IdentityCredentials,
+) -> bool:
+    """Store the tokens of a refresh of ``connection``.
+
+    The write occurs only while the row still has the refresh token
+    that the refresh used, and is not revoked. Return False when it
+    does not occur: a revoke, a new connect, or another refresh changed
+    the row after ``connection`` was loaded, and that change stays.
+    """
+    encryption = TokenEncryption.get_instance()
+    query: typing.LiteralString = """
+    MATCH (c:IdentityConnection {{id: {id}}})
+    WHERE c.status IN ['active', 'expired']
+      AND c.refresh_token_encrypted = {expected}
+    SET c.access_token_encrypted = {access},
+        c.refresh_token_encrypted = {refresh},
+        c.expires_at = {expires_at},
+        c.scopes = {scopes},
+        c.status = 'active',
+        c.last_used_at = {now},
+        c.updated_at = {now}
+    RETURN c.id AS id
+    """
+    records = await db.execute(
+        query,
+        {
+            'id': connection.connection_id,
+            'expected': connection.refresh_token_encrypted,
+            'access': encryption.encrypt(credentials.access_token),
+            'refresh': (
+                encryption.encrypt(credentials.refresh_token)
+                if credentials.refresh_token
+                else None
+            ),
+            'expires_at': (
+                credentials.expires_at.isoformat()
+                if credentials.expires_at
+                else None
+            ),
+            'scopes': credentials.scopes,
+            'now': _now_iso(),
+        },
+        ['id'],
+    )
+    return bool(records)
 
 
 async def mark_status(
