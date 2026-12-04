@@ -2998,6 +2998,26 @@ class TicketStore:
         async with self._pool.connection() as conn:
             return await _session_open(conn, task_id)
 
+    async def workflow_run_status(
+        self, organization_id: str, task: Row
+    ) -> str | None:
+        """Return the status of the workflow run that made ``task``
+        (``origin.workflow_run_id``); ``None`` when no run of the
+        organization made it."""
+        origin: dict[str, typing.Any] = task.get('origin') or {}
+        try:
+            run_id = uuid.UUID(str(origin.get('workflow_run_id')))
+        except ValueError:
+            return None
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT status FROM workflow_runtime.runs'
+                ' WHERE organization_id = %s AND id = %s',
+                (organization_id, run_id),
+            )
+            found = await cursor.fetchone()
+        return found[0] if found else None
+
     async def links(
         self, organization_id: str, task_id: uuid.UUID
     ) -> list[Row]:

@@ -29579,6 +29579,8 @@ export interface components {
              * @default false
              */
             session_open: boolean;
+            /** Workflow Run Status */
+            workflow_run_status?: string | null;
             /** Pull Requests */
             pull_requests?: components["schemas"]["PullRequest"][];
         };
