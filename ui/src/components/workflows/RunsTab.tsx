@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -78,12 +78,13 @@ export function RunsTab({
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
   const runs = useOrgRuns(orgSlug, days)
-  // The counts refresh while the list shows a run that is open.
-  const totals = useOrgRunCounts(
-    orgSlug,
-    days,
-    runs.data?.some((r) => isOpen(r.status) && !r.stuck),
-  )
+  const totals = useOrgRunCounts(orgSlug, days)
+  // The counts refresh each time the list does, also after the last open
+  // run of the list closes.
+  const refetchTotals = totals.refetch
+  useEffect(() => {
+    if (runs.dataUpdatedAt) void refetchTotals({ cancelRefetch: false })
+  }, [refetchTotals, runs.dataUpdatedAt])
   const q = search.trim().toLowerCase()
 
   const base = useMemo(() => {
