@@ -2357,6 +2357,25 @@ class RaceTests(SwarmTestCase):
         self.assertNotEqual(ticket['status'], 'paused')
         self.assertEqual(ticket['control'], 'run')
 
+    async def test_no_manifest_write_after_the_swarm_is_deleted(
+        self,
+    ) -> None:
+        # SWM-8: the upload ends after the delete; the caller must clean.
+        run, project_run = await self.dispatched()
+        await self.swarms.set_run_state(
+            run['id'], 'cancelled', None, ('running',)
+        )
+        swarm = await self.swarms.get(self.org, 'bump')
+        assert swarm is not None
+        self.assertEqual(
+            await self.swarms.delete(
+                self.org, swarm, mock.AsyncMock(return_value=[])
+            ),
+            'deleted',
+        )
+        with self.assertRaises(LookupError):
+            await self.swarms.set_workspace(project_run['id'], {'key': 'k'})
+
 
 class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:

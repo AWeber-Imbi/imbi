@@ -979,7 +979,8 @@ class SwarmStore:
 
         Raises:
             LookupError: A later attempt of the project exists. A resume
-                can have copied the current key, so it stays.
+                can have copied the current key, so it stays. Or the
+                project run is gone (its swarm was deleted).
 
         """
         async with self._pool.connection() as conn, conn.transaction():
@@ -989,6 +990,8 @@ class SwarmStore:
                 ' FROM swarms.project_runs WHERE id = %s FOR UPDATE',
                 (project_run_id,),
             )
+            if found is None:
+                raise LookupError(f'No project run {project_run_id}')
             # A statement of its own, after the lock: its snapshot then
             # has an attempt that committed while this write waited.
             if await _one(
@@ -1005,7 +1008,7 @@ class SwarmStore:
                 ' updated_at = NOW() WHERE id = %s',
                 (pg_json.Jsonb(manifest), project_run_id),
             )
-            if found and found['key'] not in (None, manifest['key']):
+            if found['key'] not in (None, manifest['key']):
                 await _orphan(conn, found['organization_id'], [found['key']])
 
     async def orphan_archives(
