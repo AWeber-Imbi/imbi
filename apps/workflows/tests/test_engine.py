@@ -2297,6 +2297,31 @@ class CancelTestCase(EngineTestCase):
         self.assertFalse(await self.runs.cancel(run_id))
 
 
+class DeletedVersionTestCase(EngineTestCase):
+    async def test_run_fails_after_one_tick(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1h'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        run_id = await self._start(workflow_id)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflows.workflows WHERE id = %s', (workflow_id,)
+            )
+        self.assertTrue(await self.engine.tick())
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status, error FROM workflow_runtime.runs'
+                ' WHERE id = %s',
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        self.assertEqual(row, ('failed', 'workflow_version_missing'))
+
+
 class ForEachTestCase(EngineTestCase):
     """The for_each step runs its body once per item, one at a time."""
 

@@ -154,9 +154,10 @@ class Store:
                     {'claimed': claimed_due_at, 'new': due_at, 'id': run_id},
                 )
 
-    async def load(self, run: Row) -> tuple[dict[str, Row], Row]:
+    async def load(self, run: Row) -> tuple[dict[str, Row], Row | None]:
         """Return the step rows by node id, and the pinned version with
-        the workflow's slug and owner team."""
+        the workflow's slug and owner team. The version is ``None`` when
+        the workflow or the version was deleted."""
         async with (
             self.pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
@@ -174,11 +175,6 @@ class Store:
                 (run['workflow_id'], run['version']),
             )
             version = await cur.fetchone()
-        if version is None:
-            raise LookupError(
-                f'Workflow {run["workflow_id"]} has no version '
-                f'{run["version"]}'
-            )
         return steps, version
 
     async def run_status(

@@ -182,6 +182,12 @@ class Engine:
     ) -> datetime.datetime | None:
         """Do the next thing for ``run``. Return when it is due again."""
         steps, version = await self.store.load(run)
+        if version is None:
+            # The workflow or its version was deleted while the run was
+            # open (WFL-2). A retry cannot find it again.
+            LOGGER.warning('Run %s: its workflow version is gone', run['id'])
+            await self._close(run, steps, 'failed', 'workflow_version_missing')
+            return None
         wf_graph = wf.Graph.model_validate(version['graph'])
         wf_settings = wf.Settings.model_validate(version['settings'])
         if run['cancel_requested']:
