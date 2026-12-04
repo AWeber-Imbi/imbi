@@ -2266,7 +2266,9 @@ class TicketStore:
         handed off (``period_started_at`` is set), and its subtree: it
         is no longer the work of ``task`` (ADR 0028). ``task`` itself is
         not skipped, so an explicit cancel of a reopened ticket still
-        cancels it.
+        cancels it. But when ``task`` has a new period since the caller
+        read it (a person reopened it), the walk does nothing: the
+        caller's decision was about the old period.
 
         A ticket with a cancel makes no more children (:meth:`create`).
         A child that an agent made after a walk read the tree, before
@@ -2313,7 +2315,8 @@ class TicketStore:
 
         The descendants that another workflow run owns, and theirs, are
         left out when ``task`` is the ticket of a workflow step. So are
-        the reopened or handed-off descendants, and theirs.
+        the reopened or handed-off descendants, and theirs. When
+        ``task`` has a new ``period_started_at``, the result is empty.
         """
         step = workflow_step_origin(task)
         run_id = step[0] if step else None
@@ -2321,7 +2324,8 @@ class TicketStore:
             cursor = await conn.execute(
                 'WITH RECURSIVE down (organization_id, id, depth) AS ('
                 ' SELECT organization_id, id, 0 FROM tickets.tickets'
-                ' WHERE id = %s'
+                ' WHERE id = %s AND period_started_at IS NOT DISTINCT FROM'
+                ' %s::timestamptz'
                 ' UNION SELECT t.organization_id, t.id, down.depth + 1'
                 ' FROM tickets.tickets AS t JOIN down'
                 ' ON t.organization_id = down.organization_id'
@@ -2334,7 +2338,7 @@ class TicketStore:
                 " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
                 " AND t.control <> 'cancel'"
                 ' ORDER BY down.depth, t.created_at, t.id',
-                (task['id'], run_id, run_id),
+                (task['id'], task['period_started_at'], run_id, run_id),
             )
             return [str(row[0]) for row in await cursor.fetchall()]
 

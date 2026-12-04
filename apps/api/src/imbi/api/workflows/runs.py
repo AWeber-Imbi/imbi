@@ -618,8 +618,8 @@ class RunStore:
             ' WHERE NOT up.stop'
             " AND (up.run_id IS NULL OR p.origin->>'workflow_run_id'"
             " IS NULL OR p.origin->>'workflow_run_id' = up.run_id))"
-            ' SELECT t.id, t.organization_id, t.short_id, t.origin'
-            ' FROM tickets.tickets AS t'
+            ' SELECT t.id, t.organization_id, t.short_id, t.origin,'
+            ' t.period_started_at FROM tickets.tickets AS t'
             ' LEFT JOIN workflow_runtime.runs AS r'
             " ON r.id::text = t.origin->>'workflow_run_id'"
             ' AND r.organization_id = t.organization_id'
