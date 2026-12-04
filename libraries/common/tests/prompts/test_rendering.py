@@ -275,7 +275,7 @@ class RenderTextTestCase(unittest.TestCase):
             '{% for i in range(1000) %}{% for j in range(1000) %}'
             '{% endfor %}{% endfor %}',
             "{{ 'a' * 10**8 }}",
-            "{{ ([0] * 10**5) | join('x' * 1000) }}",
+            "{{ ([0] * 10**4) | join('x' * 1000) }}",
             '{% macro m() %}{% endmacro %}',
         ):
             with (
