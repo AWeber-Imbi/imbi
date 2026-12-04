@@ -148,6 +148,20 @@ class ResolveTests(ActionTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['task']['status'], 'running')
 
+    async def test_resolve_with_a_session_open_and_a_pause_runs(
+        self,
+    ) -> None:
+        # TIK-2: the harness works until its next boundary, so the task
+        # does not stay blocked with no open request.
+        await self.open_session()
+        opened = await self.open_request(FEEDBACK)
+        await self.as_user('POST', 'T-1/pause')
+        response = await self.resolve(
+            opened['request']['id'], status='answered', answer='a'
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['task']['status'], 'running')
+
     async def test_cancel_with_no_session_withdraws_the_request(
         self,
     ) -> None:

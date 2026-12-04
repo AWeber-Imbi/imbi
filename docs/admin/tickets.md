@@ -771,8 +771,8 @@ from which channel.
 
 When the last open request is resolved, a **Needs input** ticket changes:
 
-- A runner holds it and its control value is `run`: it goes to
-  **Running**.
+- A runner holds it: it goes to **Running**. A pause or a cancel applies
+  when the runner reads it.
 - No runner holds it: it goes to **Queued**, or to **Paused** when its
   control value is `pause`.
 

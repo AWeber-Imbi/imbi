@@ -3745,8 +3745,8 @@ class TicketStore:
         Return the task, the request, and whether this call resolved
         it. The same actor that sends the same resolution again gets the
         request back unchanged (I4). When no open request remains, a
-        ``blocked`` task goes back to ``running`` if a session is open
-        and the control value is ``run``; with no session open, it goes
+        ``blocked`` task goes back to ``running`` if a session is open,
+        whatever the control value; with no session open, it goes
         to ``queued`` (``paused`` when the control value is ``pause``).
 
         Raises:
@@ -3843,7 +3843,9 @@ class TicketStore:
                         'request_resolved',
                         actor,
                     )
-                elif task['control'] == 'run':
+                else:
+                    # The harness works until its next boundary, where
+                    # it reads a pause or a cancel.
                     await _set_status(
                         write, 'running', 'request_resolved', actor
                     )
