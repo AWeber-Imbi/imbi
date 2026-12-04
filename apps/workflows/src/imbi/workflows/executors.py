@@ -232,6 +232,9 @@ class Api:
         self._token: str | None = None
         self._expires_at = _now()
         self._lock = asyncio.Lock()
+        #: When imbi-api last sent a response, so a later connection
+        #: error starts a new outage.
+        self.answered_at: datetime.datetime | None = None
 
     async def bearer(self) -> str:
         async with self._lock:
@@ -248,6 +251,7 @@ class Api:
                     'client_secret': secret.get_secret_value(),
                 },
             )
+            self.answered_at = _now()
             if response.status_code != HTTP_OK:
                 raise StepError(
                     f'token_http_{response.status_code}',
@@ -307,6 +311,7 @@ class Api:
             raise StepError(type(e).__name__, retry=True, unknown=True) from e
         except httpx.HTTPError as e:
             raise StepError(type(e).__name__, retry=True) from e
+        self.answered_at = _now()
         if response.status_code >= HTTP_CLIENT_ERROR:
             try:
                 body: typing.Any = response.json()

@@ -836,7 +836,13 @@ class Engine:
         since = _now()
         if unreachable:
             first = step['state'].get('unreachable_since')
-            if first:
+            answered = self.steps.api.answered_at
+            # A response from imbi-api after the outage started (for
+            # example, a token refresh) ends it, so this error starts a
+            # new outage.
+            if first and not (
+                answered and answered > datetime.datetime.fromisoformat(first)
+            ):
                 since = datetime.datetime.fromisoformat(first)
             outage = (_now() - since).total_seconds()
             fail = not (

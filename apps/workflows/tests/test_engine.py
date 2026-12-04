@@ -565,12 +565,13 @@ class EngineTestCase(unittest.IsolatedAsyncioTestCase):
         self.fail(f'Run {run_id} did not get there: {await self._run(run_id)}')
 
     async def _refuse_then(
-        self, run_id: uuid.UUID, node_id: str
+        self, run_id: uuid.UUID, node_id: str, *, refresh: bool = False
     ) -> dict[str, typing.Any]:
         """Drive to the first refused call of ``node_id``, move the start
         of the outage one hour back, then drive the run to its end with
         no backoff. A refusal that counts from that start fails the
-        step; a refusal that starts a new outage waits."""
+        step; a refusal that starts a new outage waits. ``refresh``
+        makes the next call get a new token first."""
         await self._drive(
             run_id,
             until=lambda r: (
@@ -591,6 +592,11 @@ class EngineTestCase(unittest.IsolatedAsyncioTestCase):
                 ' WHERE id = %s',
                 (run_id,),
             )
+        # The last response moves back with the start of the outage.
+        api = self.engine.steps.api
+        api.answered_at = None
+        if refresh:
+            api._token = None
         with (
             mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0),
             mock.patch.object(engine, 'RETRY_BACKOFF', 0),
@@ -5656,6 +5662,21 @@ class HttpStepTestCase(EngineTestCase):
         self.assertEqual(step['status'], 'succeeded', run)
         self.assertEqual(step['attempt'], 2)
         self.assertEqual(len(self.calls), 4)
+
+    async def test_token_refresh_ends_the_outage(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets a new token from imbi-api, so that outage ended, and then
+        # is refused: a new outage starts, so the step waits and call 3
+        # succeeds.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [refused, refused, self._response()]
+        run = await self._refuse_then(
+            await self._fetch(), 'fetch', refresh=True
+        )
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'succeeded', run)
+        self.assertEqual(step['attempt'], 1)
+        self.assertEqual(len(self.calls), 3)
 
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
