@@ -58,7 +58,10 @@ export function useOrgRunCounts(
     enabled: !!orgSlug && canRead,
     queryFn: ({ signal }) =>
       countWorkflowOrgRuns(orgSlug!, days, workflow, signal),
-    queryKey: [...orgRunsKey(orgSlug, days, workflow), 'counts'],
+    queryKey: [
+      ...queryKeys.workflowOrgRuns(orgSlug ?? '', days, workflow),
+      'counts',
+    ],
     refetchInterval: (query) =>
       poll && query.state.data?.some((c) => isOpen(c.status) && !c.stuck)
         ? LIST_MS
@@ -80,7 +83,7 @@ export function useOrgRuns(
     enabled: !!orgSlug && canRead,
     queryFn: ({ signal }) =>
       listWorkflowOrgRuns(orgSlug!, days, workflow, signal),
-    queryKey: orgRunsKey(orgSlug, days, workflow),
+    queryKey: queryKeys.workflowOrgRuns(orgSlug ?? '', days, workflow),
     // A stuck run is open but does not change.
     refetchInterval: (query) =>
       query.state.data?.some((r) => isOpen(r.status) && !r.stuck)
@@ -90,15 +93,18 @@ export function useOrgRuns(
   const counts = useOrgRunCounts(orgSlug, days, workflow, false)
   // Structural sharing keeps the reference of a list that did not
   // change. A refetch cancels a pending counts read, which can start
-  // before a run fails, also after the last open run closes.
-  const seen = useRef(runs.data)
+  // before a run fails, also after the last open run closes. A new key
+  // (another filter) reads its own counts.
+  const key = `${orgSlug}/${days}/${workflow ?? ''}`
+  const seen = useRef({ data: runs.data, key })
   const refetchCounts = counts.refetch
   useEffect(() => {
-    if (runs.data && seen.current && runs.data !== seen.current) {
+    const last = seen.current
+    if (runs.data && last.data && last.key === key && runs.data !== last.data) {
       void refetchCounts()
     }
-    seen.current = runs.data
-  }, [refetchCounts, runs.data])
+    seen.current = { data: runs.data, key }
+  }, [key, refetchCounts, runs.data])
   return { counts, runs }
 }
 
@@ -337,12 +343,4 @@ export function workflowVersionQuery(
     // A version never changes.
     staleTime: Infinity,
   })
-}
-
-function orgRunsKey(
-  orgSlug: string | undefined,
-  days: number,
-  workflow?: string,
-) {
-  return [...queryKeys.workflowOrgRuns(orgSlug ?? '', days), workflow ?? null]
 }

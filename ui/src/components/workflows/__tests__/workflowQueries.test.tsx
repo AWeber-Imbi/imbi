@@ -32,14 +32,7 @@ describe('useOrgRuns', () => {
     vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
       runCount(null, { status: 'running' }),
     ])
-    const client = new QueryClient({
-      defaultOptions: { queries: { gcTime: 0, retry: false } },
-    })
-    const { result } = renderHook(() => useOrgRuns('acme', 7, 'deploy-guard'), {
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
-    })
+    const { result } = render('deploy-guard')
     await waitFor(() => expect(result.current.counts.data).toHaveLength(1))
     expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledWith(
       'acme',
@@ -70,4 +63,41 @@ describe('useOrgRuns', () => {
     expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(3)
     expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
   })
+
+  it('reads the counts once when the filter goes back to a cached list', async () => {
+    vi.useRealTimers()
+    vi.mocked(endpoints.listWorkflowOrgRuns).mockImplementation(
+      async (_org, _days, workflow) => [
+        orgRun('x', { workflow_slug: workflow }),
+      ],
+    )
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([])
+    const { rerender, result } = render('deploy-guard')
+    await waitFor(() => expect(result.current.counts.isSuccess).toBe(true))
+    rerender({ workflow: 'other' })
+    await waitFor(() => expect(result.current.counts.isSuccess).toBe(true))
+    rerender({ workflow: 'deploy-guard' })
+    await waitFor(() =>
+      expect(result.current.runs.data?.[0].workflow_slug).toBe('deploy-guard'),
+    )
+    // Let an extra refetch, if any, start.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    // The first read, one on the switch to `other`, one on the switch back.
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(3)
+  })
 })
+
+function render(workflow: string) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return renderHook(
+    (props: { workflow: string }) => useOrgRuns('acme', 7, props.workflow),
+    {
+      initialProps: { workflow },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  )
+}

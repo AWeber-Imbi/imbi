@@ -51,7 +51,6 @@ _ORG_RUNS_WHERE = (
     'WHERE r.organization_id = %s'
     ' AND (r.created_at > NOW() - make_interval(days => %s)'
     f' OR {_STUCK})'
-    ' AND w.slug = COALESCE(%s, w.slug)'
 )
 _ORG_RUNS = (
     'FROM workflow_runtime.runs AS r'
@@ -60,6 +59,12 @@ _ORG_RUNS = (
     f' {_ORG_RUNS_WHERE}'
 )
 _FAILED = "r.status IN ('failed', 'timed_out')"
+#: Appended to :data:`_ORG_RUNS_WHERE`: the runs of one workflow, by
+#: organization and slug. An id, so ``runs_workflow_created_idx`` applies.
+_ONE_WORKFLOW = (
+    ' AND r.workflow_id = (SELECT id FROM workflows.workflows'
+    ' WHERE organization_id = %s AND slug = %s)'
+)
 
 #: The principal of the engine: the slug of its service account
 #: (``auth/internal_services.py``).
@@ -466,10 +471,15 @@ class RunStore:
             f' COALESCE({_STUCK}, FALSE) AS stuck,'
             f' ROW_NUMBER() OVER (PARTITION BY COALESCE({_STUCK}, FALSE)'
             ' ORDER BY r.created_at DESC, r.id) AS n'
-            f' {_ORG_RUNS}'
+            f' {_ORG_RUNS}{_ONE_WORKFLOW if workflow else ""}'
             ') AS x WHERE x.stuck OR x.n <= %s'
             ' ORDER BY x.created_at DESC, x.id',
-            (organization_id, days, workflow, limit),
+            (
+                organization_id,
+                days,
+                *((organization_id, workflow) if workflow else ()),
+                limit,
+            ),
         )
 
     async def org_run_counts(
@@ -505,9 +515,13 @@ class RunStore:
             f' LEFT JOIN LATERAL (SELECT CASE WHEN {_FAILED}'
             f' THEN COALESCE(r.failed_step, {runtime.FAILED_STEP})'
             ' END AS f) AS s ON TRUE'
-            f' {_ORG_RUNS_WHERE}'
+            f' {_ORG_RUNS_WHERE}{_ONE_WORKFLOW if workflow else ""}'
             ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11',
-            (organization_id, days, workflow),
+            (
+                organization_id,
+                days,
+                *((organization_id, workflow) if workflow else ()),
+            ),
         )
 
     async def failed_steps(

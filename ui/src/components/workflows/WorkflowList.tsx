@@ -93,7 +93,6 @@ export function WorkflowList({
     () => (recent.data ? workflowFailures(recent.data) : null),
     [recent.data],
   )
-  const failuresError = recent.error
   const queryClient = useQueryClient()
   // The workflow whose manual trigger asks for inputs before a run.
   const [asking, setAsking] = useState<null | {
@@ -330,7 +329,7 @@ export function WorkflowList({
             render: (w) =>
               failures ? (
                 <FailedCell failures={failures[w.slug]} slug={w.slug} />
-              ) : failuresError ? (
+              ) : recent.error ? (
                 <span className="text-danger text-sm">Unavailable</span>
               ) : (
                 <span className="text-tertiary text-sm">—</span>
