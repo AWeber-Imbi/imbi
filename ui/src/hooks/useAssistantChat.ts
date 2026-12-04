@@ -309,8 +309,9 @@ export function useCurrentConversationSync(poll: boolean) {
       const conv = await getCurrentConversation(orgSlug, signal)
       // A local switch cancels this poll; its answer is out of date. While
       // a switch is not written, the server pointer is out of date too.
-      if (!signal.aborted && !unwritten.has(orgSlug))
-        followCurrentConversation(orgSlug, conv)
+      if (signal.aborted) return conv
+      if (!unwritten.has(orgSlug)) followCurrentConversation(orgSlug, conv)
+      else restoreUnwritten(orgSlug, unwritten.get(orgSlug) ?? null)
       return conv
     },
     queryKey: [...CURRENT_KEY, orgSlug],
@@ -387,6 +388,17 @@ async function loadConversation(orgSlug: string, id: string, request: number) {
 function resetConversation() {
   openRequest += 1
   useAssistantStore.getState().clearConversation()
+}
+
+// A change of organization clears the store, also of a switch that is not
+// written yet. Open that switch again; it stays in `unwritten`, so the
+// next poll writes it again. A kept new conversation stays empty.
+function restoreUnwritten(orgSlug: string, id: null | string) {
+  const store = useAssistantStore.getState()
+  if (!id || store.isStreaming || store.currentConversationId === id) return
+  loadConversation(orgSlug, id, ++openRequest).catch((err) =>
+    console.error('[Assistant] Failed to restore conversation:', err),
+  )
 }
 
 function shareCurrentConversation(orgSlug: string, id: null | string) {

@@ -448,6 +448,42 @@ describe('useCurrentConversationSync', () => {
     expect(useAssistantStore.getState().currentConversationId).toBe('c-1')
   })
 
+  it('restores an unwritten switch on return to its organization', async () => {
+    vi.mocked(assistant.setCurrentConversation).mockRejectedValue(
+      new Error('network down'),
+    )
+    vi.mocked(assistant.getCurrentConversation).mockResolvedValue(null)
+    vi.mocked(assistant.getConversation).mockResolvedValue(stored('c-1', 't1'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await openAssistantConversation('acme', 'c-1')
+    const { rerender } = renderHook(() => useCurrentConversationSync(false), {
+      wrapper: syncWrapper,
+    })
+    await waitFor(() =>
+      expect(assistant.getCurrentConversation).toHaveBeenCalled(),
+    )
+
+    org.slug = 'other'
+    try {
+      rerender()
+      await waitFor(() =>
+        expect(useAssistantStore.getState().currentConversationId).toBeNull(),
+      )
+    } finally {
+      org.slug = 'acme'
+    }
+    // Back to acme: the retry fails again, so the kept switch opens.
+    rerender()
+    await waitFor(() =>
+      expect(useAssistantStore.getState().currentConversationId).toBe('c-1'),
+    )
+    expect(vi.mocked(assistant.setCurrentConversation).mock.calls).toEqual([
+      ['acme', 'c-1'],
+      ['acme', 'c-1'],
+      ['acme', 'c-1'],
+    ])
+  })
+
   it('does not write a failed switch over a newer one', async () => {
     let fail: (err: Error) => void = () => {}
     vi.mocked(assistant.setCurrentConversation).mockReturnValueOnce(

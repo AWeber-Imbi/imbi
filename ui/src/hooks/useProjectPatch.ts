@@ -39,6 +39,11 @@ export function useProjectPatch(
   // PATCHes in flight per path; a path stays pending until its last one
   // settles.
   const inFlight = useRef(new Map<string, number>())
+  // Per path with a PATCH in flight: the project as it was before the
+  // first of those PATCHes, or after the last one the server accepted.
+  // A failed PATCH undoes its field to this value, not to its own
+  // snapshot, which can hold the value of an earlier failed PATCH.
+  const accepted = useRef(new Map<string, Project>())
   const scoreRefreshTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
   const scoreRefreshAttempt = useRef(0)
 
@@ -95,6 +100,8 @@ export function useProjectPatch(
       const snapshot = qc.getQueryData<Project>(key)
       let optimistic: Project | undefined
 
+      if (snapshot && !inFlight.current.has(path))
+        accepted.current.set(path, snapshot)
       inFlight.current.set(path, (inFlight.current.get(path) ?? 0) + 1)
       setPendingPaths((paths) => new Set(paths).add(path))
 
@@ -123,6 +130,7 @@ export function useProjectPatch(
         // they're not silent; ``ok``/``skipped`` results are noise from
         // the operator's perspective.
         reportLifecycleFailures(response.lifecycle_results)
+        if (optimistic) accepted.current.set(path, optimistic)
         // The server PATCH response may echo fields in a different shape than
         // GET returns (e.g. environments as a map vs. an array). Invalidate
         // so the next read comes from the canonical GET.
@@ -147,11 +155,15 @@ export function useProjectPatch(
         // optimistic value. A restore of the whole snapshot would erase
         // the values of other patches.
         const current = qc.getQueryData<Project>(key)
-        if (snapshot && optimistic && current) {
+        const base = accepted.current.get(path)
+        if (base && optimistic && current) {
+          // Only the top-level member of this path: the base can be older
+          // than other patches that settled since.
+          const member = `/${path.split('/')[1]}`
           const revert = buildDiffPatch(
             optimistic as unknown as Record<string, unknown>,
-            snapshot as unknown as Record<string, unknown>,
-          )
+            base as unknown as Record<string, unknown>,
+          ).filter((r) => r.path === member)
           const changed = buildDiffPatch(
             optimistic as unknown as Record<string, unknown>,
             current as unknown as Record<string, unknown>,
@@ -175,6 +187,7 @@ export function useProjectPatch(
         if (left > 0) inFlight.current.set(path, left)
         else {
           inFlight.current.delete(path)
+          accepted.current.delete(path)
           setPendingPaths((paths) => {
             const next = new Set(paths)
             next.delete(path)

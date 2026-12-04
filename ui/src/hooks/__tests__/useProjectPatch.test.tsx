@@ -341,6 +341,33 @@ describe('useProjectPatch', () => {
     expect(cached()).toEqual({ ...baseProject, description: 'new desc' })
   })
 
+  it('does not restore a rejected value when two PATCHes of a path fail and the read fails', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    readFails = true
+    await act(() => first.reject(conflict()))
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual(baseProject)
+  })
+
+  it('keeps the cache and toasts when a PATCH fails after a skipped optimistic update', async () => {
+    vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    readFails = true
+    await act(() => patch('/team/slug', 'new-team'))
+    expect(cached()).toEqual(baseProject)
+    expect(toast.error).toHaveBeenCalledWith('Save failed: no')
+  })
+
   it('reads the project again before the failure reaches the caller', async () => {
     vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
     const { result } = setup()
