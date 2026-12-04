@@ -321,6 +321,33 @@ class MisfireTests(EngineTestCase):
 
 
 class InstanceLimitTests(EngineTestCase):
+    async def test_the_lease_outlives_its_ttl_while_running(self) -> None:
+        # SCH-4: a run that takes longer than the lease TTL (many retries,
+        # a long wait for a slot) keeps its slot, so a second firing does
+        # not start while it runs.
+        release = self.executor.release = asyncio.Event()
+        task = await self.tasks.create(
+            helpers.build_task(
+                next_run_at=utc(2026, 7, 28, 6),
+                execution=models.ExecutionPolicy(
+                    max_running_instances=1, misfire_grace_time=None
+                ),
+            )
+        )
+        ttl = datetime.timedelta(seconds=0.6)
+        with unittest.mock.patch.object(
+            self.engine, '_lease_ttl', return_value=ttl
+        ):
+            first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
+            await asyncio.wait_for(self.executor.started.wait(), timeout=10)
+            await asyncio.sleep(3 * ttl.total_seconds())
+            lease = await self.tasks.acquire_lease(
+                task.id, run_id=uuid.uuid4(), limit=1, ttl=ttl
+            )
+            release.set()
+            await first
+        self.assertIsNone(lease)
+
     async def test_the_limit_holds_across_replicas(self) -> None:
         # The reason the limit is a lease in Postgres rather than a counter in
         # the process: a second replica claims the next firing while the first

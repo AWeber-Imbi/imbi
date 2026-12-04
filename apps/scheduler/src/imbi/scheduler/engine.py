@@ -148,11 +148,12 @@ class Engine:
         firing before that firing has written anything.
         """
         run_id = uuid.uuid4()
+        ttl = self._lease_ttl(task)
         lease = await self._tasks.acquire_lease(
             task.id,
             run_id=run_id,
             limit=task.execution.max_running_instances,
-            ttl=self._lease_ttl(task),
+            ttl=ttl,
         )
         if lease is None:
             # Two causes since the existence check landed, and they send an
@@ -168,16 +169,33 @@ class Engine:
         # Record before the release, and do not let a failed release stop
         # the record: the run would stay `running` in the history (SCH-2).
         # A lease that is not released expires at its TTL.
+        renewing = asyncio.create_task(self._renew(lease, ttl))
         try:
             run = await self._execute(task, moment, run_id, accountable)
             return await self._record(task, run)
         finally:
+            renewing.cancel()
             try:
                 await self._tasks.release_lease(lease)
             except Exception:
                 LOGGER.exception(
                     'Failed to release the lease of run %s', run_id
                 )
+
+    async def _renew(self, lease: uuid.UUID, ttl: datetime.timedelta) -> None:
+        """Keep `lease` live while its run continues (SCH-4).
+
+        The TTL is not a bound on one firing: the backoff between attempts,
+        a re-authentication, and the wait for a slot are all outside it.
+        Without a renewal, a long run lost its lease, and a second firing
+        started while it ran. Only a replica that dies stops renewing.
+        """
+        while True:
+            await asyncio.sleep(ttl.total_seconds() / 3)
+            try:
+                await self._tasks.renew_lease(lease, ttl)
+            except Exception:
+                LOGGER.exception('Failed to renew lease %s', lease)
 
     async def _execute(
         self,
@@ -311,11 +329,10 @@ class Engine:
                 self._cancel_local(run_id)
 
     def _lease_ttl(self, task: models.Task) -> datetime.timedelta:
-        """Return how long a slot stays reserved without being released.
+        """Return how long a slot stays reserved without a renewal.
 
-        An upper bound on one firing rather than a guess: every attempt can
-        spend the full timeout, and the backoff between them is bounded by the
-        same. Only a replica that dies mid-run ever reaches it.
+        :meth:`_renew` moves the expiry while the run continues, so only a
+        replica that dies mid-run ever reaches it.
         """
         attempts = task.execution.retries + 1
         return datetime.timedelta(

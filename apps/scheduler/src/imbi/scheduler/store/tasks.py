@@ -647,6 +647,18 @@ class Tasks:
             )
         return lease
 
+    async def renew_lease(
+        self, lease: uuid.UUID, ttl: datetime.timedelta
+    ) -> None:
+        """Move the expiry of `lease` to `ttl` from now."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                sql.SQL(
+                    'UPDATE {leases} SET expires_at = %s WHERE id = %s'
+                ).format(leases=self._leases),
+                (datetime.datetime.now(datetime.UTC) + ttl, lease),
+            )
+
     async def release_lease(self, lease: uuid.UUID) -> None:
         """Free the slot `lease` reserved."""
         async with self._pool.connection() as conn:
