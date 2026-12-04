@@ -200,6 +200,25 @@ class UserFilterClauseTestCase(unittest.TestCase):
             ' | sort ts asc',
         )
 
+    def test_histogram_bin_stays_within_unit_limit(self) -> None:
+        # Logs Insights rejects more than 60 of one unit, e.g. bin(3600s).
+        cases = {
+            1: '1s',
+            60: '60s',
+            61: '2m',
+            90: '2m',
+            3600: '60m',
+            3601: '2h',
+            86400: '24h',
+            86401: '2d',
+        }
+        for seconds, expected in cases.items():
+            with self.subTest(seconds=seconds):
+                q = query.build_histogram_query(
+                    base_filter=None, filters=[], bin_seconds=seconds
+                )
+                self.assertIn(f'bin({expected}) as ts', q)
+
 
 class CursorTestCase(unittest.TestCase):
     def test_round_trip(self) -> None:

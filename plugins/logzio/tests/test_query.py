@@ -5,7 +5,7 @@ import datetime
 import pytest
 
 from imbi.common.plugins.base import LogFilter, LogQuery
-from imbi.common.plugins.errors import CursorExpiredError
+from imbi.common.plugins.errors import CursorExpiredError, PluginQueryInvalid
 from imbi.plugins.logzio.query import (
     _seconds_to_fixed_interval,
     build_histogram_body,
@@ -118,7 +118,7 @@ def test_contains_on_other_field_uses_wildcard() -> None:
 
 
 def test_contains_leading_wildcard_raises() -> None:
-    with pytest.raises(ValueError, match='leading wildcard'):
+    with pytest.raises(PluginQueryInvalid, match='leading wildcard'):
         build_query_body(
             _make_query(
                 filters=[LogFilter(field='host', op='contains', value='*web')]
@@ -131,7 +131,7 @@ def test_contains_leading_wildcard_raises() -> None:
 
 
 def test_contains_leading_question_raises() -> None:
-    with pytest.raises(ValueError, match='leading wildcard'):
+    with pytest.raises(PluginQueryInvalid, match='leading wildcard'):
         build_query_body(
             _make_query(
                 filters=[LogFilter(field='host', op='contains', value='?web')]
@@ -172,7 +172,7 @@ def test_regex_filter() -> None:
 
 
 def test_regex_leading_dotstar_raises() -> None:
-    with pytest.raises(ValueError, match='leading wildcard'):
+    with pytest.raises(PluginQueryInvalid, match='leading wildcard'):
         build_query_body(
             _make_query(
                 filters=[LogFilter(field='host', op='regex', value='.*web')]
@@ -185,7 +185,7 @@ def test_regex_leading_dotstar_raises() -> None:
 
 
 def test_regex_leading_star_raises() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(PluginQueryInvalid):
         build_query_body(
             _make_query(
                 filters=[LogFilter(field='host', op='regex', value='*web')]
@@ -473,7 +473,7 @@ def test_histogram_body_with_environment_field() -> None:
 
 
 def test_histogram_body_regex_leading_wildcard_raises() -> None:
-    with pytest.raises(ValueError, match='leading wildcard'):
+    with pytest.raises(PluginQueryInvalid, match='leading wildcard'):
         build_histogram_body(
             _make_hist_query(
                 filters=[LogFilter(field='host', op='regex', value='.*bad')]

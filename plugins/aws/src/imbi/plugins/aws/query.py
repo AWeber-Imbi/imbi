@@ -121,6 +121,21 @@ def _levels_clause(
     return f'filter {field} like /(?i)^({pattern})$/'
 
 
+def _bin_width(seconds: int) -> str:
+    """Return a Logs Insights ``bin()`` width for ``seconds``.
+
+    Logs Insights rejects more than 60 of one unit (``bin(3600s)``), so
+    use the smallest unit that holds the width in at most 60 (24 for
+    hours). Round up, so that the bucket count does not increase.
+    """
+    value = max(1, int(seconds))
+    for unit, size, limit in (('s', 1, 60), ('m', 60, 60), ('h', 3600, 24)):
+        count = -(-value // size)  # ceiling division
+        if count <= limit:
+            return f'{count}{unit}'
+    return f'{-(-value // 86400)}d'
+
+
 def build_histogram_query(
     *,
     base_filter: str | None,
@@ -141,7 +156,7 @@ def build_histogram_query(
     if user_filter:
         parts.append(user_filter)
     parts.extend(filter_clause(f) for f in filters)
-    bin_clause = f'bin({max(1, int(bin_seconds))}s) as ts'
+    bin_clause = f'bin({_bin_width(bin_seconds)}) as ts'
     if level_field:
         # Alias to ``level`` so the parser doesn't have to know what the
         # operator named the source field on the log line.
