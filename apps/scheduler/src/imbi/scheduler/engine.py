@@ -34,6 +34,10 @@ LOGGER = logging.getLogger(__name__)
 LISTEN_RETRY_MIN_DELAY = 1.0
 LISTEN_RETRY_MAX_DELAY = 30.0
 
+#: How long `listening()` waits for its `LISTEN`s to be live before it gives
+#: up waiting. Bounded so a replica still starts while Postgres is down.
+LISTEN_READY_TIMEOUT = 5.0
+
 
 class Engine:
     """Claims due tasks and fires them."""
@@ -57,6 +61,10 @@ class Engine:
         # not tell a requested cancellation from the loop being torn down or
         # the caller going away, and would report either as "cancelled".
         self._cancelling: set[str] = set()
+        # Runs this replica has started on, from the first cancel check until
+        # they end. A cancel for one that is not yet in `_in_flight` has no
+        # task to cancel, so `_cancel_local` marks it in `_cancelling`.
+        self._owned: set[str] = set()
 
     async def tick(
         self, now: datetime.datetime | None = None
@@ -171,50 +179,66 @@ class Engine:
         accountable: str | None = None,
     ) -> runs.Run:
         """Run the firing as a cancellable task, and classify how it ended."""
-        if await self._tasks.cancel_requested(run_id):
-            # Cancelled between taking the lease and starting: the NOTIFY had
-            # nothing to find in `_in_flight` yet, so catch it here.
-            return self._cancelled_run(task, moment, run_id, started=False)
         key = str(run_id)
-        async with self._semaphore:
-            # Checked again after the slot is granted, not only before. A run
-            # can sit queued here for as long as the concurrency ceiling is
-            # saturated, and a cancel arriving in that window finds nothing in
-            # `_in_flight` to interrupt, so the gate above has already passed.
+        # From here on, a cancel NOTIFY for this run is kept in `_cancelling`
+        # even before the run is in `_in_flight`. Postgres sends a NOTIFY only
+        # after the cancel commits, so the flag check below catches any cancel
+        # that committed before this point, and `_cancelling` catches the rest:
+        # during the check, while queued for a slot, or before the call.
+        # A NOTIFY is lost while the listener is down, so the flag is read
+        # again once the slot is granted: a run can wait in the semaphore for
+        # as long as the ceiling is saturated. `_cancelling` is checked after
+        # that read, so a NOTIFY that arrives during it is not lost.
+        self._owned.add(key)
+        try:
             if await self._tasks.cancel_requested(run_id):
                 return self._cancelled_run(task, moment, run_id, started=False)
-            pending = asyncio.create_task(
-                self._executor.execute(
-                    task, moment, run_id=run_id, accountable=accountable
+            async with self._semaphore:
+                if (
+                    await self._tasks.cancel_requested(run_id)
+                    or key in self._cancelling
+                ):
+                    return self._cancelled_run(
+                        task, moment, run_id, started=False
+                    )
+                pending = asyncio.create_task(
+                    self._executor.execute(
+                        task, moment, run_id=run_id, accountable=accountable
+                    )
                 )
-            )
-            self._in_flight[key] = pending
-            try:
-                return await pending
-            except asyncio.CancelledError:
-                if key not in self._cancelling:
-                    # Not a cancel request: the loop is being torn down, or
-                    # whoever awaited this went away. Swallowing it would
-                    # report a phantom cancellation and break the caller's
-                    # cancellation, so it propagates.
-                    raise
-                LOGGER.info('Run %s cancelled while firing %s', key, task.slug)
-                return self._cancelled_run(task, moment, run_id, started=True)
-            except Exception:
-                # A crash here would silently drop the firing, so record it as
-                # a failure rather than letting the gather propagate.
-                LOGGER.exception('Unhandled error firing %s', task.slug)
-                return runs.finish(
-                    runs.start(task, moment, run_id=run_id),
-                    'failed',
-                    runs.Outcome(
-                        error_type='internal',
-                        error_message='unhandled scheduler error',
-                    ),
-                )
-            finally:
-                self._in_flight.pop(key, None)
-                self._cancelling.discard(key)
+                self._in_flight[key] = pending
+                try:
+                    return await pending
+                except asyncio.CancelledError:
+                    if key not in self._cancelling:
+                        # Not a cancel request: the loop is being torn down, or
+                        # whoever awaited this went away. Swallowing it would
+                        # report a phantom cancellation and break the caller's
+                        # cancellation, so it propagates.
+                        raise
+                    LOGGER.info(
+                        'Run %s cancelled while firing %s', key, task.slug
+                    )
+                    return self._cancelled_run(
+                        task, moment, run_id, started=True
+                    )
+                except Exception:
+                    # A crash here would silently drop the firing, so record it
+                    # as a failure rather than letting the gather propagate.
+                    LOGGER.exception('Unhandled error firing %s', task.slug)
+                    return runs.finish(
+                        runs.start(task, moment, run_id=run_id),
+                        'failed',
+                        runs.Outcome(
+                            error_type='internal',
+                            error_message='unhandled scheduler error',
+                        ),
+                    )
+                finally:
+                    self._in_flight.pop(key, None)
+        finally:
+            self._owned.discard(key)
+            self._cancelling.discard(key)
 
     def _cancelled_run(
         self,
@@ -260,12 +284,13 @@ class Engine:
         Marked as ours before it is cancelled, so ``_execute`` can tell this
         apart from a cancellation it did not ask for.
         """
-        pending = self._in_flight.get(run_id)
-        if pending is None:
+        if run_id not in self._owned:
             return
-        LOGGER.info('Cancelling in-flight run %s', run_id)
         self._cancelling.add(run_id)
-        pending.cancel()
+        pending = self._in_flight.get(run_id)
+        if pending is not None:
+            LOGGER.info('Cancelling in-flight run %s', run_id)
+            pending.cancel()
 
     def _lease_ttl(self, task: models.Task) -> datetime.timedelta:
         """Return how long a slot stays reserved without being released.
@@ -469,7 +494,12 @@ class Engine:
         task channel's backlog. Each is a direct connection (``session_url``),
         not one from the pool: ``LISTEN`` does not work through PgBouncer in
         transaction mode.
+
+        The block starts only once both ``LISTEN``s are live, because a
+        ``NOTIFY`` sent before then is lost. The wait is bounded by
+        `LISTEN_READY_TIMEOUT`.
         """
+        ready = [asyncio.Event(), asyncio.Event()]
         watchers = [
             asyncio.create_task(
                 self._subscribe(
@@ -478,6 +508,7 @@ class Engine:
                     # Losing this one degrades latency, not correctness: the
                     # bounded sleep keeps polling.
                     'Task change listener stopped',
+                    ready[0],
                 )
             ),
             asyncio.create_task(
@@ -488,10 +519,19 @@ class Engine:
                     # recorded and never enforced.
                     'Cancel listener stopped; cancel requests reaching this '
                     'replica will be recorded but not enforced',
+                    ready[1],
                 )
             ),
         ]
         try:
+            try:
+                async with asyncio.timeout(LISTEN_READY_TIMEOUT):
+                    await asyncio.gather(*(event.wait() for event in ready))
+            except TimeoutError:
+                LOGGER.warning(
+                    'LISTEN not live after %ss; starting anyway',
+                    LISTEN_READY_TIMEOUT,
+                )
             yield
         finally:
             for watcher in watchers:
@@ -505,8 +545,11 @@ class Engine:
         channel: str,
         handler: 'abc.Callable[[str], None]',
         failure_message: str,
+        ready: asyncio.Event | None = None,
     ) -> None:
         """Call `handler` with each payload delivered on `channel`.
+
+        Sets `ready`, if given, once the first ``LISTEN`` is live.
 
         Reconnects rather than returning on failure. Swallowing the error and
         stopping meant one transient Postgres blip ended the subscription for
@@ -535,6 +578,8 @@ class Engine:
                     # Reset only once the subscription is actually live, so a
                     # connection that fails during `LISTEN` still backs off.
                     delay = LISTEN_RETRY_MIN_DELAY
+                    if ready is not None:
+                        ready.set()
                     async for notice in conn.notifies():
                         handler(notice.payload)
             except asyncio.CancelledError:

@@ -942,7 +942,9 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         task = await self.tasks.create(helpers.build_task())
         async with self.engine.listening():
             firing = asyncio.create_task(self.engine.run_now(task))
-            await self._wait_for_lease(task.id)
+            # The call, not just the lease: the lease is taken first, and a
+            # cancel in between ends the run before the request is sent.
+            await self._wait_for_slot(task.slug)
             run_id = await self._lease_run_id(task.id)
             self.assertTrue(await self.engine.cancel(str(run_id)))
             run = await asyncio.wait_for(firing, timeout=10)
@@ -971,6 +973,63 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         self.assertIn('before the request was sent', run.error_message)
         self.assertEqual([], self.executor.fired)
 
+    async def test_a_cancel_during_the_flag_check_is_honoured(self) -> None:
+        # The NOTIFY can arrive while the flag check is still in flight: the
+        # check read the flag before the cancel committed, and the run is not
+        # yet in `_in_flight`. The cancel must not be lost, or the run fires
+        # anyway.
+        task = await self.tasks.create(helpers.build_task())
+        run_id = uuid.uuid4()
+        await self.tasks.acquire_lease(
+            task.id,
+            run_id=run_id,
+            limit=5,
+            ttl=datetime.timedelta(minutes=1),
+        )
+        checks = 0
+
+        async def cancel_requested(_run_id: uuid.UUID) -> bool:
+            nonlocal checks
+            checks += 1
+            if checks == 1:
+                self.engine._cancel_local(str(run_id))
+            return False
+
+        with mock.patch.object(
+            self.tasks, 'cancel_requested', cancel_requested
+        ):
+            run = await self.engine._execute(
+                task, datetime.datetime.now(datetime.UTC), run_id
+            )
+        self.assertEqual('cancelled', run.state)
+        self.assertIn('before the request was sent', run.error_message)
+        self.assertEqual([], self.executor.fired)
+
+    async def test_a_cancel_sent_on_entering_listening_is_enforced(
+        self,
+    ) -> None:
+        # `listening()` must not return before its `LISTEN` is open: a NOTIFY
+        # sent before then is lost, and the run sits out its timeout.
+        connect = engine_module.psycopg.AsyncConnection.connect
+
+        async def slow_connect(*args: typing.Any, **kwargs: typing.Any):
+            await asyncio.sleep(0.5)
+            return await connect(*args, **kwargs)
+
+        self.executor.delay = 30
+        task = await self.tasks.create(helpers.build_task())
+        firing = asyncio.create_task(self.engine.run_now(task))
+        await self._wait_for_slot(task.slug)
+        with mock.patch.object(
+            engine_module.psycopg.AsyncConnection, 'connect', slow_connect
+        ):
+            async with self.engine.listening():
+                await self.engine.cancel(
+                    str(await self._lease_run_id(task.id))
+                )
+                run = await asyncio.wait_for(firing, timeout=10)
+        self.assertEqual('cancelled', run.state)
+
     async def test_a_cancel_while_queued_for_a_slot_is_honoured(self) -> None:
         # With the ceiling saturated, a leased run waits inside the semaphore.
         # A cancel arriving in that window finds nothing in `_in_flight` to
@@ -982,23 +1041,74 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
             self.executor,  # type: ignore[arg-type]
             settings.Scheduler(max_concurrent_runs=1),
         )
-        self.executor.delay = 2
+        # `holder` keeps the only slot until the cancel commits, so `queued`
+        # cannot get the slot first.
+        release = self.executor.release = asyncio.Event()
         holder = await self.tasks.create(helpers.build_task(slug='holder'))
         queued = await self.tasks.create(helpers.build_task(slug='queued'))
-        first = asyncio.create_task(queue_engine.run_now(holder))
-        # The slot, not just the lease: the lease is taken before the semaphore
-        # is requested, so waiting on it alone leaves the ceiling up for grabs
-        # and `queued` could win it and fire.
-        await self._wait_for_slot('holder')
-        second = asyncio.create_task(queue_engine.run_now(queued))
-        await self._wait_for_lease(queued.id)
-        queued_run_id = await self._lease_run_id(queued.id)
-        await self.tasks.request_cancel(str(queued_run_id))
-        run = await asyncio.wait_for(second, timeout=15)
+        async with queue_engine.listening():
+            first = asyncio.create_task(queue_engine.run_now(holder))
+            try:
+                # The slot, not just the lease: the lease is taken before the
+                # semaphore is requested, so waiting on it alone leaves the
+                # ceiling up for grabs and `queued` could win it and fire.
+                await self._wait_for_slot('holder')
+                second = asyncio.create_task(queue_engine.run_now(queued))
+                await self._wait_for_lease(queued.id)
+                queued_run_id = await self._lease_run_id(queued.id)
+                await queue_engine.cancel(str(queued_run_id))
+            finally:
+                release.set()
+            run = await asyncio.wait_for(second, timeout=15)
         self.assertEqual('cancelled', run.state)
         self.assertIn('before the request was sent', run.error_message)
         self.assertNotIn('queued', self.executor.fired)
         await asyncio.wait_for(first, timeout=15)
+
+    async def test_a_cancel_while_queued_with_no_listener_is_honoured(
+        self,
+    ) -> None:
+        # No listener, so no NOTIFY reaches `_cancelling`. The cancel commits
+        # after the first flag check passed, while the run waits for a slot,
+        # so only the flag check after the semaphore can catch it.
+        queue_engine = engine_module.Engine(
+            self.tasks,
+            self.executor,  # type: ignore[arg-type]
+            settings.Scheduler(max_concurrent_runs=1),
+        )
+        # `holder` keeps the only slot until the cancel commits.
+        release = self.executor.release = asyncio.Event()
+        checked: set[uuid.UUID] = set()
+        cancel_requested = self.tasks.cancel_requested
+
+        async def recording(run_id: uuid.UUID) -> bool:
+            requested = await cancel_requested(run_id)
+            checked.add(run_id)
+            return requested
+
+        holder = await self.tasks.create(helpers.build_task(slug='holder'))
+        queued = await self.tasks.create(helpers.build_task(slug='queued'))
+        with mock.patch.object(self.tasks, 'cancel_requested', recording):
+            first = asyncio.create_task(queue_engine.run_now(holder))
+            try:
+                await self._wait_for_slot('holder')
+                second = asyncio.create_task(queue_engine.run_now(queued))
+                await self._wait_for_lease(queued.id)
+                queued_run_id = await self._lease_run_id(queued.id)
+                for _ in range(500):
+                    if queued_run_id in checked:
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    self.fail('the first flag check did not run')
+                await self.tasks.request_cancel(str(queued_run_id))
+            finally:
+                release.set()
+            run = await asyncio.wait_for(second, timeout=15)
+            await asyncio.wait_for(first, timeout=15)
+        self.assertEqual('cancelled', run.state)
+        self.assertIn('before the request was sent', run.error_message)
+        self.assertNotIn('queued', self.executor.fired)
 
     async def test_a_replica_not_running_the_job_does_nothing(self) -> None:
         # Every replica gets the NOTIFY; only the owner has a task to cancel.
