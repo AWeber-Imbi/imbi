@@ -134,6 +134,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    safeguard: an object that a failed delete left before this release
    has no record, and an upload whose manifest write and cleanup both
    fail while the database is not available cannot be recorded.
+1. Scheduler: task templates now render in the prompt CMS sandbox
+   (#179), with its
+   [render limits](../common/api/prompts.md#render-limits). Before, a
+   template such as a large nested loop stalled imbi-scheduler. A
+   template that uses a filter, a `str` method, a global (for example
+   `namespace`), or a macro that the sandbox does not allow now fails
+   to render, and its run is `failed`. Before you deploy, use the dry
+   run of each task to find these templates.
 1. Workflows: the lineage cap of 25 runs now also counts the swarm runs
    of `run_swarm` steps, and each run of a lineage is counted under a
    lock, so runs that start at the same time cannot pass the cap

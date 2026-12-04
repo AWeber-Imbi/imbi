@@ -261,6 +261,37 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [1])
 
 
+class RenderTextTestCase(unittest.TestCase):
+    """The sync entry point keeps the limits of the async one."""
+
+    def test_renders(self) -> None:
+        self.assertEqual(
+            'a,b',
+            rendering.render_text("{{ x | join(',') }}\n", {'x': ['a', 'b']}),
+        )
+
+    def test_limits(self) -> None:
+        for template in (
+            '{% for i in range(1000) %}{% for j in range(1000) %}'
+            '{% endfor %}{% endfor %}',
+            "{{ 'a' * 10**8 }}",
+            "{{ ([0] * 10**5) | join('x' * 1000) }}",
+            '{% macro m() %}{% endmacro %}',
+        ):
+            with (
+                self.subTest(template=template),
+                self.assertRaises(rendering.RenderError),
+            ):
+                rendering.render_text(template, {})
+
+    def test_shared_work_budget(self) -> None:
+        work = [1000]
+        loop = '{% for i in range(3) %}{% endfor %}'
+        rendering.render_text(loop, {}, work)
+        with self.assertRaises(rendering.RenderError):
+            rendering.render_text(loop, {}, work)
+
+
 class CheckTestCase(unittest.TestCase):
     def test_syntax_error_names_the_field(self) -> None:
         with self.assertRaisesRegex(rendering.RenderError, 'messages\\[0\\]'):

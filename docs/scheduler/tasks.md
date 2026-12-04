@@ -247,6 +247,13 @@ are treated as untrusted input rather than as code. A template that fails to
 render is a `failed` run and no request is made — a broken template is the
 definition's fault, not the target's.
 
+Templates render in the prompt CMS sandbox, with the same
+[render limits](../common/api/prompts.md#render-limits): a work budget,
+`range()` up to 1000 items, loops nested at most 2 deep, a size limit on each
+value, and only the allowed filters and `str` methods. Macros are not allowed.
+The scheduler renders on its event loop, so a template that breaks a limit is a
+`failed` run, not a stalled scheduler.
+
 ## Execution policy
 
 | Field | Default | Meaning |

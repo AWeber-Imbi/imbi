@@ -438,6 +438,19 @@ def _safe_replace(
     return jinja2.filters.do_replace(eval_ctx, text, old, new, count)
 
 
+def _sync_safe_join(
+    eval_ctx: jinja2.nodes.EvalContext,
+    value: object,
+    d: str = '',
+    attribute: str | int | None = None,
+) -> str:
+    items = list(typing.cast('collections.abc.Iterable[object]', value))
+    size = _measure(items) + len(d) * max(len(items) - 1, 0)
+    if size > MAX_OUTPUT:
+        raise _too_large(size)
+    return jinja2.filters.sync_do_join(eval_ctx, items, d, attribute)
+
+
 async def _safe_join(
     eval_ctx: jinja2.nodes.EvalContext,
     value: object,
@@ -446,18 +459,13 @@ async def _safe_join(
 ) -> str:
     # In async mode a filter can receive an async iterable.
     if isinstance(value, collections.abc.AsyncIterable):
-        items: list[object] = [
+        value = [
             item
             async for item in typing.cast(
                 'collections.abc.AsyncIterable[object]', value
             )
         ]
-    else:
-        items = list(typing.cast('collections.abc.Iterable[object]', value))
-    size = _measure(items) + len(d) * max(len(items) - 1, 0)
-    if size > MAX_OUTPUT:
-        raise _too_large(size)
-    return jinja2.filters.sync_do_join(eval_ctx, items, d, attribute)
+    return _sync_safe_join(eval_ctx, value, d, attribute)
 
 
 def _safe_string(value: object) -> str:
@@ -621,12 +629,14 @@ class _Sandbox(jinja2.sandbox.ImmutableSandboxedEnvironment):
         return super().is_safe_attribute(obj, attr, value)
 
 
-def _environment() -> _Sandbox:
+def _environment(
+    *, enable_async: bool = True, keep_trailing_newline: bool = True
+) -> _Sandbox:
     env = _Sandbox(
-        enable_async=True,
+        enable_async=enable_async,
         undefined=jinja2.StrictUndefined,
         autoescape=False,
-        keep_trailing_newline=True,
+        keep_trailing_newline=keep_trailing_newline,
         finalize=_finalize,
     )
     # The stubs type these mappings by their default values only.
@@ -638,7 +648,9 @@ def _environment() -> _Sandbox:
         del env_filters[name]
     env_globals['range'] = _safe_range
     env_filters['indent'] = _safe_indent
-    env_filters['join'] = jinja2.pass_eval_context(_safe_join)
+    env_filters['join'] = jinja2.pass_eval_context(
+        _safe_join if enable_async else _sync_safe_join
+    )
     env_filters['replace'] = jinja2.pass_eval_context(_safe_replace)
     env_filters['string'] = _safe_string
     env_filters['tojson'] = jinja2.pass_eval_context(_safe_tojson)
@@ -661,6 +673,10 @@ def _environment() -> _Sandbox:
 
 
 _ENV = _environment()
+
+#: The same sandbox for a caller that cannot await (:func:`render_text`).
+#: A trailing newline is dropped, as in a default Jinja environment.
+_SYNC_ENV = _environment(enable_async=False, keep_trailing_newline=False)
 
 _TYPES: dict[str, tuple[type, ...]] = {
     'str': (str,),
@@ -713,8 +729,8 @@ def _check_structure(node: jinja2.nodes.Node, depth: int = 0) -> None:
         _check_structure(child, depth)
 
 
-def _parse(source: str) -> jinja2.nodes.Template:
-    tree = _ENV.parse(source)
+def _parse(source: str, env: _Sandbox = _ENV) -> jinja2.nodes.Template:
+    tree = env.parse(source)
     _check_structure(tree)
     # Send each loop's iterable through ``checked_iter``, so that every
     # iteration takes from the work budget.
@@ -994,6 +1010,51 @@ async def render_sources_local(
         raise RenderError(
             f'Render took longer than {RENDER_TIMEOUT} seconds'
         ) from e
+    finally:
+        _work.reset(token)
+
+
+@functools.lru_cache(maxsize=512)
+def _compile_sync(source: str) -> jinja2.Template:
+    # The same source compiles to the same template, so callers that
+    # render one template many times do not compile it each time.
+    return _SYNC_ENV.from_string(_parse(source, _SYNC_ENV))
+
+
+def render_text(
+    source: str,
+    context: collections.abc.Mapping[str, object],
+    work: list[int] | None = None,
+) -> str:
+    """Render one template synchronously, under the same limits.
+
+    For a caller that cannot await, such as imbi-scheduler. The work
+    budget limits the CPU time, so no timeout is necessary.
+
+    Parameters:
+        source: The template.
+        context: The template variables.
+        work: The work budget, as a one-item list that the render
+            decreases. Give the same list to each call that must share
+            one budget. When not given, the render has a new budget of
+            :data:`MAX_WORK`.
+
+    Raises:
+        RenderError: The template breaks a limit or uses a construct
+            that is not allowed.
+        Exception: Other template errors propagate unchanged.
+
+    """
+    token = _work.set([MAX_WORK] if work is None else work)
+    try:
+        parts: list[str] = []
+        size = 0
+        for chunk in _compile_sync(source).generate(context):
+            size += len(chunk)
+            if size > MAX_OUTPUT:
+                raise _too_large(size)
+            parts.append(chunk)
+        return ''.join(parts)
     finally:
         _work.reset(token)
 

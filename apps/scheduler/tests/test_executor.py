@@ -1,5 +1,8 @@
 import collections.abc
+import contextlib
 import datetime
+import signal
+import time
 import unittest
 
 import httpx
@@ -339,6 +342,28 @@ class ApiTargetTests(ExecutorTestCase):
             )
         )
         run = await self.executor.execute(task, FIRED_AT)
+        self.assertEqual('failed', run.state)
+        self.assertEqual('render', run.error_type)
+        self.assertFalse(route.called)
+
+    async def test_runaway_template_fails_with_no_request(self) -> None:
+        route = self.mock.post(f'{API_URL}/scoring/recompute-all').mock(
+            return_value=httpx.Response(202)
+        )
+        task = helpers.build_task(
+            target=models.ApiTarget(
+                method='POST',
+                path='/scoring/recompute-all',
+                body={
+                    'x': '{% for i in range(10**5) %}'
+                    '{% for j in range(10**5) %}{% endfor %}{% endfor %}'
+                },
+            )
+        )
+        started = time.monotonic()
+        with _deadline(5):
+            run = await self.executor.execute(task, FIRED_AT)
+        self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual('failed', run.state)
         self.assertEqual('render', run.error_type)
         self.assertFalse(route.called)
@@ -1024,6 +1049,85 @@ class PathTraversalTests(unittest.TestCase):
                         render.Renderer({'escape': value}),
                         GATEWAY_URL,
                     )
+
+
+class _DeadlineExceeded(BaseException):
+    # Not an `Exception`: `Renderer.text` would turn it into a RenderError.
+    pass
+
+
+@contextlib.contextmanager
+def _deadline(seconds: int) -> collections.abc.Generator[None]:
+    """Fail, rather than hang, when the block runs too long."""
+
+    def expire(_signum: int, _frame: object) -> None:
+        raise _DeadlineExceeded(f'still running after {seconds}s')
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class RenderBudgetTests(unittest.TestCase):
+    """A template cannot stall the event loop it renders on (#179)."""
+
+    def test_runaway_templates_fail_fast(self) -> None:
+        renderer = render.Renderer({})
+        for template in (
+            # Jinja's own sandbox already refused this one (MAX_RANGE).
+            '{% for i in range(10000000000) %}{% endfor %}',
+            '{% for i in range(10**5) %}{% for j in range(10**5) %}'
+            '{% endfor %}{% endfor %}',
+            # Within the range cap: only the iteration budget stops it.
+            '{% for i in range(1000) %}{% for j in range(1000) %}'
+            '{% endfor %}{% endfor %}',
+            "{{ 'a' * 10**8 }}",
+            "{{ ([0] * 10**7) | join(',') }}",
+            '{{ (range(1000) | list) * 10**5 }}',
+        ):
+            with self.subTest(template=template):
+                started = time.monotonic()
+                with (
+                    self.assertRaisesRegex(render.RenderError, 'limit'),
+                    _deadline(5),
+                ):
+                    renderer.text(template)
+                self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_one_budget_covers_every_template_of_a_firing(self) -> None:
+        # Each loop alone is within the budget; many of them are not.
+        loop = (
+            '{% for i in range(1000) %}{% for j in range(10) %}'
+            '{% endfor %}{% endfor %}'
+        )
+        renderer = render.Renderer({})
+        with (
+            self.assertRaisesRegex(render.RenderError, 'limit'),
+            _deadline(5),
+        ):
+            renderer.document({str(n): loop for n in range(100)})
+        self.assertEqual('', render.Renderer({}).text(loop))
+
+    def test_ordinary_templates_still_render(self) -> None:
+        renderer = render.Renderer(
+            render.context(helpers.build_task(), FIRED_AT, 'run-1')
+        )
+        self.assertEqual(
+            f'{FIRED_AT:%Y}/run-1/a,b,c',
+            renderer.text(
+                "{{ now.strftime('%Y') }}/{{ run.id }}/"
+                "{{ ['a', 'b', 'c'] | join(',') }}"
+            ),
+        )
+        self.assertEqual(
+            '012', renderer.text('{% for i in range(3) %}{{ i }}{% endfor %}')
+        )
+        # A trailing newline is dropped, as before.
+        self.assertEqual('1', renderer.text('{{ 1 }}\n'))
 
 
 class RenderFailureContainmentTests(unittest.TestCase):
