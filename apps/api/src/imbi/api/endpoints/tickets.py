@@ -3087,8 +3087,8 @@ async def reopen_ticket(
         404: No such task.
         409: The task is not closed (``not_closed``), a runner holds its
             chain (``chain_pinned``), the workflow runs of its last
-            close have not all started (``triggers_pending``), or the
-            agent is disabled.
+            close have not all started (``triggers_pending``), a swarm
+            run made it (``swarm_ticket``), or the agent is disabled.
         422: The assignee is not in the org.
 
     """

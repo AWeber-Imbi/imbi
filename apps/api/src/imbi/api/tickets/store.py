@@ -732,8 +732,9 @@ class ReopenRefused(ValueError):
     """The closed ticket cannot reopen now (ADR 0028).
 
     ``reason`` is ``chain_pinned`` (a runner holds the chain of the
-    ticket) or ``triggers_pending`` (the workflow runs of an earlier
-    change have not all started).
+    ticket), ``triggers_pending`` (the workflow runs of an earlier
+    change have not all started), or ``swarm_ticket`` (a swarm run made
+    the ticket; it never reopens).
     """
 
     def __init__(self, short_id: str, reason: str) -> None:
@@ -4150,9 +4151,10 @@ class TicketStore:
         Raises:
             TaskNotFound: No such task.
             TaskOpen: The task is not closed.
-            ReopenRefused: The chain of the ticket is pinned, or the
-                workflow runs of an earlier change, comment, or custom
-                field change have not all started.
+            ReopenRefused: A swarm run made the ticket, the chain of the
+                ticket is pinned, or the workflow runs of an earlier
+                change, comment, or custom field change have not all
+                started.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
             TaskChanged: ``check`` returns false for the locked row.
@@ -4166,6 +4168,10 @@ class TicketStore:
                 raise RolesChanged(short_id)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
+            # The project run of a swarm ends at the first close of its
+            # ticket. Retry, Resume, and Re-run make a new ticket.
+            if task['origin_kind'] == SWARM_RUN_ORIGIN:
+                raise ReopenRefused(short_id, 'swarm_ticket')
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
                 ' WHERE ticket_id = %s'

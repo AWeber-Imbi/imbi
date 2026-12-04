@@ -745,6 +745,9 @@ The API is `POST /organizations/{org}/tickets/{short_id}/reopen` with
 - The request fails with 409 while a runner holds the chain of the
   ticket (`chain_pinned`), or while the workflow runs of its earlier
   changes have not all started (`triggers_pending`). Try again later.
+- A ticket of a swarm run does not reopen (409 `swarm_ticket`), and its
+  page shows no **Reopen**. On the run page, use **Retry failed**,
+  **Resume**, or **Re-run followup**: each makes a new ticket.
 - The reopen is a status change (`closed` to `open` or `queued`), and
   a ticket that closes again is another close. Each one starts its own
   `ticket_state_changed` workflow runs.

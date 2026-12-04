@@ -211,6 +211,9 @@ with the plugins of the agent and the organization.
 | Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
 | Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |
 
+A ticket of a run does not reopen (409 `swarm_ticket`): use the actions
+above.
+
 ## Find why a run failed
 
 The run page shows the details of the tickets, so you do not have to

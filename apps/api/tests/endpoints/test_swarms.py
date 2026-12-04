@@ -2262,6 +2262,22 @@ class RaceTests(SwarmTestCase):
         assert ended is not None
         self.assertEqual(ended['state'], 'cancelled')
 
+    async def test_a_swarm_ticket_cannot_be_reopened(self) -> None:
+        # SWM-3: a reopen runs work that the project run does not see.
+        _, project_run = await self.dispatched()
+        await self.close_with_no_hook(project_run['ticket_id'])
+        with self.assertRaises(ticket_store.ReopenRefused) as raised:
+            await self.store.reopen(
+                self.org,
+                project_run['short_id'],
+                'again',
+                service.ACTOR,
+                ticket_store.HandOff('person', assignee=self.email),
+            )
+        self.assertEqual(raised.exception.reason, 'swarm_ticket')
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertEqual(ticket['status'], 'closed')
+
 
 class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:
