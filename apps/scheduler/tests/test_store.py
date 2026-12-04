@@ -363,14 +363,16 @@ class CrudTests(StoreTestCase):
             await self.tasks.update(
                 second.model_copy(
                     update={'organization': 'a', 'organization_id': 'org-a'}
-                )
+                ),
+                before=second,
             )
         # A move into an organization without the slug succeeds. The
         # moved task then wins over the system task in that organization.
         moved = await self.tasks.update(
             second.model_copy(
                 update={'organization': 'c', 'organization_id': 'org-c'}
-            )
+            ),
+            before=second,
         )
         assert moved is not None
         self.assertEqual('org-c', moved.organization_id)
@@ -391,14 +393,19 @@ class CrudTests(StoreTestCase):
         changed = task.model_copy(
             update={'name': 'Renamed', 'tags': ['changed']}
         )
-        updated = await self.tasks.update(changed)
+        updated = await self.tasks.update(changed, before=task)
         assert updated is not None
         self.assertEqual('Renamed', updated.name)
         self.assertEqual(['changed'], updated.tags)
         self.assertGreater(updated.updated_at, task.updated_at)
 
     async def test_update_unknown_task(self) -> None:
-        self.assertIsNone(await self.tasks.update(helpers.build_task()))
+        task = helpers.build_task()
+        self.assertIsNone(
+            await self.tasks.update(
+                task.model_copy(update={'name': 'Renamed'}), before=task
+            )
+        )
 
     async def test_update_in_a_different_organization(self) -> None:
         for n, org_id in enumerate(ORGANIZATION_IDS):
@@ -411,11 +418,11 @@ class CrudTests(StoreTestCase):
                 changed = task.model_copy(update={'name': 'Renamed'})
                 self.assertIsNone(
                     await self.tasks.update(
-                        changed, organization_id='other-org'
+                        changed, before=task, organization_id='other-org'
                     )
                 )
                 updated = await self.tasks.update(
-                    changed, organization_id=org_id
+                    changed, before=task, organization_id=org_id
                 )
                 assert updated is not None
                 self.assertEqual('Renamed', updated.name)
@@ -951,7 +958,7 @@ class UpdateInvariantTests(StoreTestCase):
             }
         )
         with self.assertRaises(tasks_repo.UnresolvableIdentity):
-            await self.tasks.update(broken)
+            await self.tasks.update(broken, before=task)
         # And the stored row is untouched.
         stored = await self.tasks.get(task.slug)
         assert stored is not None and stored.identity is not None
@@ -960,7 +967,7 @@ class UpdateInvariantTests(StoreTestCase):
     async def test_update_still_accepts_a_resolvable_identity(self) -> None:
         task = await self.tasks.create(helpers.build_task())
         renamed = task.model_copy(update={'name': 'Renamed'})
-        updated = await self.tasks.update(renamed)
+        updated = await self.tasks.update(renamed, before=task)
         assert updated is not None
         self.assertEqual('Renamed', updated.name)
 
@@ -973,7 +980,9 @@ class UpdateInvariantTests(StoreTestCase):
         self.assertEqual(1, len(await self.tasks.claim_due(due)))
         claimed = await self.tasks.get(task.slug)
         assert claimed is not None
-        await self.tasks.update(task.model_copy(update={'name': 'Renamed'}))
+        await self.tasks.update(
+            task.model_copy(update={'name': 'Renamed'}), before=task
+        )
         stored = await self.tasks.get(task.slug)
         assert stored is not None
         self.assertEqual('Renamed', stored.name)
@@ -985,29 +994,51 @@ class UpdateInvariantTests(StoreTestCase):
         # SCH-1: a pause between the read and the write of a patch stays.
         task = await self.tasks.create(helpers.build_task())
         await self.tasks.set_enabled(task.id, enabled=False)
-        await self.tasks.update(task.model_copy(update={'name': 'Renamed'}))
+        await self.tasks.update(
+            task.model_copy(update={'name': 'Renamed'}), before=task
+        )
         stored = await self.tasks.get(task.slug)
         assert stored is not None
         self.assertFalse(stored.enabled)
 
-    async def test_update_writes_the_schedule_only_when_asked(self) -> None:
+    async def test_update_writes_only_what_changed(self) -> None:
+        # SCH-1: the columns that the caller did not change keep the
+        # values that other writers gave them, whatever the column.
         task = await self.tasks.create(helpers.build_task())
-        later = utc(2030, 1, 1)
+        others = {
+            'enabled': False,
+            'next_run_at': utc(2030, 1, 1),
+            'last_run_at': utc(2026, 7, 28, 6),
+            'consecutive_skips': 2,
+            'consecutive_no_effect': 3,
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                sql.SQL('UPDATE {} SET {} WHERE id = %s').format(
+                    sql.Identifier(TEST_SCHEMA, 'tasks'),
+                    sql.SQL(', ').join(
+                        sql.SQL('{} = %s').format(sql.Identifier(col))
+                        for col in others
+                    ),
+                ),
+                (*others.values(), task.id),
+            )
         await self.tasks.update(
-            task.model_copy(update={'enabled': False, 'next_run_at': later})
+            task.model_copy(update={'name': 'Renamed'}), before=task
         )
         stored = await self.tasks.get(task.slug)
         assert stored is not None
-        self.assertTrue(stored.enabled)
-        self.assertEqual(task.next_run_at, stored.next_run_at)
+        self.assertEqual('Renamed', stored.name)
+        for col, value in others.items():
+            self.assertEqual(value, getattr(stored, col), col)
+        # A column that the caller changed is written.
+        later = utc(2031, 1, 1)
         await self.tasks.update(
-            task.model_copy(update={'enabled': False, 'next_run_at': None}),
-            also_write=tasks_repo.SCHEDULE_COLUMNS,
+            task.model_copy(update={'next_run_at': later}), before=task
         )
         stored = await self.tasks.get(task.slug)
         assert stored is not None
-        self.assertFalse(stored.enabled)
-        self.assertIsNone(stored.next_run_at)
+        self.assertEqual(later, stored.next_run_at)
 
 
 class SystemTaskSeedTests(StoreTestCase):
@@ -1043,7 +1074,8 @@ class SystemTaskSeedTests(StoreTestCase):
                 update={
                     'trigger': triggers.CronTrigger(expression='0 7 * * *')
                 }
-            )
+            ),
+            before=stored,
         )
         created = await system_tasks.seed(self.tasks, self.DEFINITIONS)
         self.assertEqual([], created)

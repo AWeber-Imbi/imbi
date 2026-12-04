@@ -289,16 +289,13 @@ async def patch_task(  # noqa: PLR0913
         updated = updated.model_copy(
             update={'updated_by': auth.principal_name}
         )
-    # Write the schedule only when the patch changes it: the engine and
-    # pause or resume can have changed it since the read (SCH-1).
-    also_write = {'enabled'} if updated.enabled != task.enabled else set()
     if _reschedules(task, updated):
         updated = _scheduled(updated)
-        also_write.add('next_run_at')
-    # Only while the task is still in the organization where the caller
-    # was authorized: a task that moved since then is not found.
+    # Only what the patch changed, and only while the task is still in the
+    # organization where the caller was authorized: a task that moved
+    # since then is not found.
     stored = await tasks.update(
-        updated, organization_id=task.organization_id, also_write=also_write
+        updated, before=task, organization_id=task.organization_id
     )
     if stored is None:
         raise fastapi.HTTPException(status_code=404, detail=slug)

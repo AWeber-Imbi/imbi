@@ -1465,7 +1465,8 @@ class MovedTaskRunTests(EndpointTestCase):
                     'organization': 'elsewhere',
                     'organization_id': 'org-x',
                 }
-            )
+            ),
+            before=task,
         )
         cancel = await self.client.post(f'/api/runs/{run.run_id}/cancel')
         self.assertEqual(404, cancel.status_code)
