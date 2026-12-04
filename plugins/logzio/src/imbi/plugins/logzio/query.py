@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from imbi.common.plugins.base import LogFilter, LogQuery
-from imbi.common.plugins.errors import CursorExpiredError
+from imbi.common.plugins.errors import CursorExpiredError, PluginQueryInvalid
 from imbi.common.plugins.templates import expand_template
 
 
@@ -191,7 +191,7 @@ def _translate_filter(
             must.append({'match_phrase': {f.field: f.value}})
         else:
             if f.value.startswith(('*', '?')):
-                raise ValueError(
+                raise PluginQueryInvalid(
                     f'contains filter on field {f.field!r} would require '
                     f'a leading wildcard, which is not supported by Logz.io'
                 )
@@ -200,13 +200,13 @@ def _translate_filter(
         must.append({'prefix': {f.field: f.value}})
     elif f.op == 'regex':
         if f.value.startswith(('.*', '*', '?')):
-            raise ValueError(
+            raise PluginQueryInvalid(
                 f'regex filter on field {f.field!r} starts with a leading '
                 f'wildcard pattern, which is not supported by Logz.io'
             )
         must.append({'regexp': {f.field: f.value}})
     else:
-        raise ValueError(
+        raise PluginQueryInvalid(
             f'unsupported filter operator {f.op!r} on field {f.field!r}'
         )
 
