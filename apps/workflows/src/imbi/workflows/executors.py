@@ -157,9 +157,11 @@ class StepError(Exception):
     sent, so the engine waits for imbi-api and sends it again.
     ``unknown`` marks a call that got no response after the request was
     possibly sent, such as a read timeout. A retry sends the same key.
+    ``responded`` marks an error response from imbi-api, so an outage of
+    imbi-api ended.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         code: str,
         *,
@@ -167,6 +169,7 @@ class StepError(Exception):
         detail: typing.Any = None,
         unreachable: bool = False,
         unknown: bool = False,
+        responded: bool = False,
     ) -> None:
         super().__init__(code)
         self.code = code
@@ -174,6 +177,7 @@ class StepError(Exception):
         self.detail = detail
         self.unreachable = unreachable
         self.unknown = unknown
+        self.responded = responded
 
 
 @dataclasses.dataclass
@@ -208,7 +212,7 @@ class Outcome:
     resume_at: datetime.datetime | None = None
     state: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
     #: The call got a response from imbi-api, so an outage of imbi-api
-    #: ended. Only this clears the start of an outage. Set it only after
+    #: ended (``StepError.responded`` is the same for an error). Set it after
     #: a response; a call that gets no response keeps the outage start.
     reached_api: bool = False
 
@@ -314,7 +318,9 @@ class Api:
                 else None
             )
             if response.status_code == HTTP_FORBIDDEN:
-                raise StepError('forbidden', retry=False, detail=detail)
+                raise StepError(
+                    'forbidden', retry=False, detail=detail, responded=True
+                )
             if isinstance(detail, dict):
                 found = typing.cast('dict[str, typing.Any]', detail)
                 if found.get('error'):
@@ -322,11 +328,13 @@ class Api:
                         str(found['error']),
                         retry=found.get('retry') is True,
                         detail=detail,
+                        responded=True,
                     )
             raise StepError(
                 f'http_{response.status_code}',
                 retry=response.status_code >= HTTP_SERVER_ERROR,
                 detail=detail,
+                responded=True,
             )
         if not response.content:  # 204
             return {}
@@ -616,12 +624,16 @@ class Executors:
         except StepError as e:
             if e.code == 'slack_ratelimited':
                 # Nothing posted, and imbi-api released the key.
-                raise StepError(e.code, retry=True) from e
+                raise StepError(
+                    e.code, retry=True, responded=e.responded
+                ) from e
             if e.code != 'slack_unreachable':
                 raise
             # Slack may have posted: fail the step so that an operator
             # can mark it done or run it again.
-            raise StepError('outcome_unknown', retry=False) from e
+            raise StepError(
+                'outcome_unknown', retry=False, responded=e.responded
+            ) from e
         if posted.get('error') == slack.NO_SLACK_USER:
             return Outcome(
                 output={'channel': '', 'ts': None, 'permalink': None},
@@ -1159,7 +1171,12 @@ class Executors:
                 and params.method not in http.SAFE_METHODS
                 and not call.node.retries
             ):
-                raise StepError(e.code, retry=False, detail=e.detail) from e
+                raise StepError(
+                    e.code,
+                    retry=False,
+                    detail=e.detail,
+                    responded=e.responded,
+                ) from e
             raise
         output = http.Output.model_validate(found)
         port = 0 if output.status in _HTTP_SUCCESS else 1

@@ -5639,6 +5639,24 @@ class HttpStepTestCase(EngineTestCase):
         self.assertEqual(step['attempt'], 2)
         self.assertEqual(len(self.calls), 3)
 
+    async def test_error_response_ends_the_outage(self) -> None:
+        # Call 1 is refused, and the outage started an hour ago. Call 2
+        # gets a 502 from imbi-api, so that outage ended. Call 3 is
+        # refused: a new outage starts at call 3, so the step waits and
+        # call 4 succeeds.
+        refused = httpx.ConnectError('connection refused')
+        self.answers = [
+            refused,
+            httpx.Response(502),
+            refused,
+            self._response(),
+        ]
+        run = await self._refuse_then(await self._fetch(), 'fetch')
+        step = run['steps']['fetch']
+        self.assertEqual(step['status'], 'succeeded', run)
+        self.assertEqual(step['attempt'], 2)
+        self.assertEqual(len(self.calls), 4)
+
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
     ) -> None:

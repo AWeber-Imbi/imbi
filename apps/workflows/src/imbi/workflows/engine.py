@@ -740,6 +740,7 @@ class Engine:
                 e.retry,
                 unreachable=e.unreachable,
                 unknown=e.unknown,
+                responded=e.responded,
             )
         except TimeoutError:
             # Retry only when the lease, not the step timeout, ended the
@@ -807,6 +808,7 @@ class Engine:
         *,
         unreachable: bool = False,
         unknown: bool = False,
+        responded: bool = False,
     ) -> datetime.datetime:
         """Retry the step after a backoff, or fail it.
 
@@ -819,6 +821,8 @@ class Engine:
         ``UNREACHABLE_LIMIT``. A step with no retries also waits.
         ``unknown`` marks an error that does not tell whether the call
         acted, such as an exception in the engine.
+        ``responded`` marks an error response from imbi-api, which ends
+        an outage.
         """
         step_type = registry.require(node.type)
         retries = step_type.retries if node.retries is None else node.retries
@@ -863,13 +867,14 @@ class Engine:
                 # send the key of that call again; after a known error
                 # it sends a new one. A failed token refresh or an
                 # engine error does not answer for that key, so the key
-                # stays. ``unreachable_since`` also stays: only a
-                # response from imbi-api (``Outcome.reached_api``) ends
-                # an outage.
+                # stays. ``unreachable_since`` stays until imbi-api
+                # responds (``Outcome.reached_api`` or an error
+                # response), so a later outage starts a new limit.
                 state = {
                     k: v
                     for k, v in step['state'].items()
                     if k != 'key_attempt'
+                    and (k != 'unreachable_since' or not responded)
                 }
                 if (
                     code == 'timeout'
