@@ -165,11 +165,19 @@ class Engine:
                 else 'the task was deleted before the firing could start'
             )
             return await self._decline(task, moment, reason)
+        # Record before the release, and do not let a failed release stop
+        # the record: the run would stay `running` in the history (SCH-2).
+        # A lease that is not released expires at its TTL.
         try:
             run = await self._execute(task, moment, run_id, accountable)
+            return await self._record(task, run)
         finally:
-            await self._tasks.release_lease(lease)
-        return await self._record(task, run)
+            try:
+                await self._tasks.release_lease(lease)
+            except Exception:
+                LOGGER.exception(
+                    'Failed to release the lease of run %s', run_id
+                )
 
     async def _execute(
         self,

@@ -152,6 +152,28 @@ class TickTests(EngineTestCase):
         self.assertEqual(1, len(history))
         self.assertEqual('succeeded', history[0].state)
 
+    async def test_a_lease_release_failure_still_records(self) -> None:
+        # SCH-2: a failed release must not skip the terminal record, else
+        # the run stays `running` in the history.
+        await self.tasks.create(
+            helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
+        )
+        record = unittest.mock.AsyncMock()
+        with (
+            unittest.mock.patch.object(
+                self.tasks,
+                'release_lease',
+                unittest.mock.AsyncMock(side_effect=RuntimeError('db blip')),
+            ),
+            unittest.mock.patch.object(runs, 'record', record),
+        ):
+            fired = await self.engine.tick(utc(2026, 7, 28, 6, 0, 5))
+        self.assertEqual(['succeeded'], [run.state for run in fired])
+        self.assertEqual(
+            ['succeeded'],
+            [call.args[0].state for call in record.await_args_list],
+        )
+
     async def test_a_recording_failure_does_not_cancel_siblings(self) -> None:
         # `_execute` catches its own failures, but `_record` — the ClickHouse
         # write — does not. Propagating that out of the tick's `gather` would
