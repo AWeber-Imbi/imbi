@@ -69,6 +69,26 @@ def _now_iso() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat()
 
 
+def _token_params(credentials: IdentityCredentials) -> dict[str, typing.Any]:
+    """Query parameters for the token columns: ``access``, ``refresh``
+    (encrypted), ``expires_at`` and ``scopes``."""
+    encryption = TokenEncryption.get_instance()
+    return {
+        'access': encryption.encrypt(credentials.access_token),
+        'refresh': (
+            encryption.encrypt(credentials.refresh_token)
+            if credentials.refresh_token
+            else None
+        ),
+        'expires_at': (
+            credentials.expires_at.isoformat()
+            if credentials.expires_at
+            else None
+        ),
+        'scopes': credentials.scopes,
+    }
+
+
 async def upsert_connection(
     db: graph.Graph,
     integration_id: str,
@@ -84,21 +104,10 @@ async def upsert_connection(
     Returns the connection's nano-ID.  Sets ``status='active'``,
     ``last_used_at=now()``.
     """
-    encryption = TokenEncryption.get_instance()
-    enc_access = encryption.encrypt(credentials.access_token)
-    enc_refresh = (
-        encryption.encrypt(credentials.refresh_token)
-        if credentials.refresh_token
-        else None
-    )
     enc_claims = (
-        encryption.encrypt(json.dumps(profile.raw_claims))
+        TokenEncryption.get_instance().encrypt(json.dumps(profile.raw_claims))
         if profile.raw_claims
         else None
-    )
-
-    expires_at = (
-        credentials.expires_at.isoformat() if credentials.expires_at else None
     )
 
     new_id = nanoid.generate()
@@ -142,11 +151,8 @@ async def upsert_connection(
         'new_id': new_id,
         'now': now,
         'subject': profile.subject,
-        'access': enc_access,
-        'refresh': enc_refresh,
         'claims': enc_claims,
-        'expires_at': expires_at,
-        'scopes': credentials.scopes,
+        **_token_params(credentials),
         'metadata': effective_metadata,
     }
 
@@ -209,12 +215,12 @@ async def load_connection(
             user_id,
         )
         return None
-    refresh = _decrypt(row.get('refresh'))
     refresh_raw = (
         graph.parse_agtype(row['refresh'])
         if row.get('refresh') is not None
         else None
     )
+    refresh = _decrypt(refresh_raw)
 
     expires_raw = (
         graph.parse_agtype(row['expires_at'])
@@ -257,7 +263,6 @@ async def apply_refresh(
     does not occur: a revoke, a new connect, or another refresh changed
     the row after ``connection`` was loaded, and that change stays.
     """
-    encryption = TokenEncryption.get_instance()
     query: typing.LiteralString = """
     MATCH (c:IdentityConnection {{id: {id}}})
     WHERE c.status IN ['active', 'expired']
@@ -276,19 +281,8 @@ async def apply_refresh(
         {
             'id': connection.connection_id,
             'expected': connection.refresh_token_encrypted,
-            'access': encryption.encrypt(credentials.access_token),
-            'refresh': (
-                encryption.encrypt(credentials.refresh_token)
-                if credentials.refresh_token
-                else None
-            ),
-            'expires_at': (
-                credentials.expires_at.isoformat()
-                if credentials.expires_at
-                else None
-            ),
-            'scopes': credentials.scopes,
             'now': _now_iso(),
+            **_token_params(credentials),
         },
         ['id'],
     )
