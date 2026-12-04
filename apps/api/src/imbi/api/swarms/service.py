@@ -470,10 +470,13 @@ async def cancel(
             'failed',
         ):
             return None
-    open_tickets = await store.open_tickets(cancelled)
-    if cancelled['state'] == 'failed' and not open_tickets:
-        return None
     ended = await store.cancel_pending(run['id'])
+    # Read the tickets after the cleanup. A dispatch that links a ticket
+    # before the cleanup is in this read. A dispatch that links after it
+    # finds its project run ended and cancels its ticket.
+    open_tickets = await store.open_tickets(cancelled)
+    if cancelled['state'] == 'failed' and not open_tickets and not ended:
+        return None
     for ticket in open_tickets:
         await _control(
             tasks, cancelled, ticket['short_id'], 'cancel', 'swarm_cancelled'

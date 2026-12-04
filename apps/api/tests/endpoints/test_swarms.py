@@ -2428,6 +2428,37 @@ class RaceTests(SwarmTestCase):
             ticket,
         )
 
+    async def test_cancel_reaches_a_ticket_linked_during_the_cancel(
+        self,
+    ) -> None:
+        # A dispatch links its ticket after the cancel read the run and
+        # before the cleanup of the unlinked project runs.
+        run, project_run = await self.dispatched()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET ticket_id = NULL'
+                ' WHERE id = %s',
+                (project_run['id'],),
+            )
+        failed = await self.swarms.set_run_state(
+            run['id'], 'failed', 'planner_failed_external', ('running',)
+        )
+        assert failed is not None
+        cancel_pending = self.swarms.cancel_pending
+
+        async def link_then_clean(run_id: uuid.UUID) -> list[Row]:
+            await self.swarms.set_ticket(project_run, project_run['ticket_id'])
+            return await cancel_pending(run_id)
+
+        with mock.patch.object(self.swarms, 'cancel_pending', link_then_clean):
+            cancelled = await service.cancel(self.swarms, self.store, failed)
+        self.assertIsNotNone(cancelled)
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertTrue(
+            ticket['status'] == 'closed' or ticket['control'] == 'cancel',
+            ticket,
+        )
+
     async def test_cancel_of_a_failed_run_with_no_open_ticket(self) -> None:
         run = await self.started()
         await self.close_with_no_hook(run['planner_ticket_id'])
