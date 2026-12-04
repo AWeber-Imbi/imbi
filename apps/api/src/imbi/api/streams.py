@@ -125,7 +125,7 @@ async def renewed_claim(
     consumer: str,
     msg_id: bytes,
     interval: float,
-) -> abc.AsyncIterator[None]:
+) -> abc.AsyncGenerator[None]:
     """Renew the claim on *msg_id* every *interval* seconds in the block.
 
     A job that runs longer than the reclaim idle time keeps its claim,
