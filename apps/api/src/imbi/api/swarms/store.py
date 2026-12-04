@@ -34,6 +34,9 @@ type Pool = psycopg_pool.AsyncConnectionPool[
 ]
 type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
+#: A check that runs in the transaction of an insert
+#: (:meth:`SwarmStore.create_run`).
+type BeforeInsert = abc.Callable[[Conn], abc.Awaitable[None]]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -377,12 +380,20 @@ class SwarmStore:
 
     # --- Runs -----------------------------------------------------------
 
-    async def create_run(self, values: Row) -> Row:
-        """Insert a run in ``selecting``. ``values`` has the columns."""
+    async def create_run(
+        self,
+        values: Row,
+        before_insert: BeforeInsert | None = None,
+    ) -> Row:
+        """Insert a run in ``selecting``. ``values`` has the columns.
+        ``before_insert`` runs in the transaction of the insert, first;
+        an exception from it inserts nothing."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(
                 conn, values['organization_id']
             )
+            if before_insert is not None:
+                await before_insert(conn)
             row = await _one(
                 conn,
                 'INSERT INTO swarms.runs (id, organization_id, swarm_id,'

@@ -5720,6 +5720,19 @@ async def complete_promote_build(
             key: value if isinstance(value, str) else json.dumps(value)
             for key, value in ctx.environment_config.items()
         }
+    if tagged is not None:
+        # The dispatch sends the tag name, not the sha that the gate
+        # checked. Refuse a tag that moved since then. A failed resolve
+        # raises, so this also fails closed. The window between this
+        # resolve and the dispatch stays open (#1321).
+        current = await call_with_timeout(
+            handler.resolve_committish(ctx, creds, committish=tag)
+        )
+        if current.sha != tagged.sha:
+            raise RuntimeError(
+                f'Tag {tag} moved from {tagged.sha} to {current.sha} '
+                f'after Imbi checked it, so Imbi did not deploy it.'
+            )
     run = await call_with_timeout(
         handler.trigger_deployment(ctx, creds, ref_or_sha=tag, inputs=inputs)
     )

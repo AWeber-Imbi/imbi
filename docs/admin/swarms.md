@@ -170,7 +170,10 @@ to the default branch. No run can use a retired version.
 To run only the content that you saved, send the `updated_at` of the
 save response (or of the version that you read) as `updated_at`. When a
 later save changed the version, the start fails with 409
-`draft_changed`. The field is optional.
+`draft_changed`. The field is optional. The Run dialog in the UI sends
+the `updated_at` of the version that it shows. When it gets
+`draft_changed`, it reads the version again: review the dialog, then
+start again.
 
 1. The run starts in `selecting`, with a planner ticket. The run page
    links to it: when the run fails in `selecting`, the ticket has the

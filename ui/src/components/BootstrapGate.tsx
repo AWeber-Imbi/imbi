@@ -31,7 +31,6 @@ export function BootstrapGate({ children, fallback }: BootstrapGateProps) {
     const store = useAuthStore.getState()
     bootstrapAuth({
       accessToken: store.accessToken,
-      clearTokens: store.clearTokens,
       isTokenExpired: store.isTokenExpired,
       onRedirect: () => navigate('/login', { replace: true }),
       pathname: location.pathname,

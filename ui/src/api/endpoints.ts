@@ -796,11 +796,15 @@ export const listOperationsLog = async (
     cursor?: string
     filters?: OperationsLogFilters
     limit?: number
+    // The metrics are aggregates over every matching entry, so the server
+    // computes them only when a caller asks (#1297).
+    metrics?: boolean
   },
   signal?: AbortSignal,
 ): Promise<OperationsLogPage> => {
   const query: Record<string, unknown> = { limit: params.limit ?? 50 }
   if (params.cursor) query.cursor = params.cursor
+  if (!params.metrics) query.include_metrics = false
   if (params.filters) {
     for (const [k, v] of Object.entries(params.filters)) {
       if (v) query[k] = v

@@ -1,5 +1,24 @@
 import { ApiError } from '@/api/client'
 
+/** The ``error`` code of an ``{error, message}`` API detail, if any. */
+export function apiErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  const detail = (error.data as undefined | { detail?: unknown })?.detail
+  return typeof detail === 'object' && detail !== null
+    ? (detail as { error?: string }).error
+    : undefined
+}
+
+/** The ``detail`` of an API error with the ``error`` code `code`, if any. */
+export function apiErrorDetail<T extends object>(
+  error: unknown,
+  code: string,
+): T | undefined {
+  return apiErrorCode(error) === code
+    ? ((error as ApiError).data as { detail: T }).detail
+    : undefined
+}
+
 /**
  * Extract a human-readable message from an error produced by ApiClient.
  * Handles ApiError instances, generic Error instances, string errors, and

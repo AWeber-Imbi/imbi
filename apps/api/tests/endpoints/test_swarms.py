@@ -708,12 +708,11 @@ class RunTests(SwarmTestCase):
             response.json()['detail']['error'], 'internal_accountable'
         )
 
-    async def test_refuses_an_internal_accountable_with_any_scheduler_slug(
+    async def test_refuses_an_internal_accountable(
         self,
     ) -> None:
-        """The slug of the scheduler's account is configurable: a task
-        that only the scheduler is accountable for cannot start a swarm
-        when the scheduler uses another slug."""
+        """A task that only the scheduler is accountable for cannot
+        start a swarm, whatever the slug of the caller's account."""
         await self.active_swarm()
         # What narrow_to_accountable returns for an internal principal.
         await self.act_as_internal_service(

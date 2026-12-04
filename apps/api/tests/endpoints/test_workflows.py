@@ -20,6 +20,7 @@ from imbi.api.endpoints import prompts
 from imbi.api.endpoints import workflows as workflows_endpoints
 from imbi.api.llm import prompted
 from imbi.common import graph
+from imbi.common.auth import permissions as common_permissions
 from imbi.common.llm import AnthropicClient, CompletionResult
 from imbi.common.prompts import system as system_prompts
 from imbi.common.workflows import graph as wf
@@ -94,7 +95,7 @@ def _sized(size: int) -> dict[str, typing.Any]:
     return body
 
 
-class WorkflowTestCase(support.SharedAppAsyncTestCase):
+class WorkflowTestCase(support.InternalServiceTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         suffix = uuid.uuid4().hex[:10]
@@ -234,6 +235,26 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         return await self.client.post(
             self.base + '/',
             json={'name': 'Deploy guard', 'owner_team_slug': self.team} | body,
+        )
+
+    async def _act_as_scheduler(self) -> None:
+        """Authenticate as imbi-scheduler for a task that the user is
+        accountable for, with the permissions of the test (#1338)."""
+        role = f'wf-{self.org}'
+        await self.grant_role(
+            role,
+            'workflow:write',
+            '(:User {{email: {email}}})',
+            email=self.email,
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'role': role},
+            ['ok'],
+        )
+        await self.act_as_internal_service(
+            common_permissions.SCHEDULER_ACCOUNT, self.permissions, self.email
         )
 
     async def test_star_and_unstar(self) -> None:
@@ -601,6 +622,29 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         response = await self.client.post(f'{self.base}/deploy-guard/activate')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['status'], 'active')
+
+    async def test_scheduled_activation_records_the_accountable(
+        self,
+    ) -> None:
+        """A scheduled task activates as its accountable principal, not
+        as the scheduler; a task that only the scheduler is accountable
+        for cannot activate (#1303)."""
+        await self._create(graph=DEPLOY_GRAPH)
+        activate = f'{self.base}/deploy-guard/activate'
+        await self.act_as_internal_service(
+            common_permissions.SCHEDULER_ACCOUNT,
+            self.permissions,
+        )
+        response = await self.client.post(activate)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+        # The accountable principal must be a member with a role.
+        await self._act_as_scheduler()
+        response = await self.client.post(activate)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['activated_by'], self.email)
 
     async def test_activate_needs_step_permissions(self) -> None:
         await self._create(graph=DEPLOY_GRAPH)
@@ -1819,9 +1863,11 @@ class RunWorkflowActivationTestCase(WorkflowTestCase):
             self.assertEqual(response.status_code, 200, response.text)
         return slug
 
-    async def _activate_parent(self, **params: typing.Any) -> httpx.Response:
+    async def _activate_parent(
+        self, *, scheduled: bool = False, **params: typing.Any
+    ) -> httpx.Response:
         """Save a parent whose ``go`` step has ``params`` and activate
-        it."""
+        it, as a scheduled task of the user when ``scheduled``."""
         response = await self._create(
             name='Parent',
             graph={
@@ -1837,6 +1883,8 @@ class RunWorkflowActivationTestCase(WorkflowTestCase):
             },
         )
         self.assertEqual(response.status_code, 201, response.text)
+        if scheduled:
+            await self._act_as_scheduler()
         return await self.client.post(f'{self.base}/parent/activate')
 
     def _assert_issue(self, response: httpx.Response, code: str) -> None:
@@ -1948,6 +1996,49 @@ class RunWorkflowActivationTestCase(WorkflowTestCase):
         response = await self._activate_parent(workflow=target)
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_scheduled_activator_passes_who(self) -> None:
+        """``who`` applies to the accountable person, not to the
+        scheduler (#1338)."""
+        target = await self._target()
+        response = await self._activate_parent(workflow=target, scheduled=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['activated_by'], self.email)
+
+    async def test_scheduled_activator_outside_who_is_refused(self) -> None:
+        target = await self._other_team_target()
+        response = await self._activate_parent(workflow=target, scheduled=True)
+        self._assert_issue(response, 'forbidden')
+
+    async def test_scheduled_admin_activator_passes_who(self) -> None:
+        """The admin flag is the accountable person's, as in the
+        engine, not the scheduler's."""
+        target = await self._other_team_target()
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) SET u.is_admin = true'
+            ' RETURN 1 AS ok',
+            {'email': self.email},
+            ['ok'],
+        )
+        response = await self._activate_parent(workflow=target, scheduled=True)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_admin_caller_does_not_make_the_activator_admin(
+        self,
+    ) -> None:
+        target = await self._other_team_target()
+        self.user.is_admin = True
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            lambda: permissions.AuthContext(
+                user=self.user,
+                session_id='test-session',
+                auth_method='jwt',
+                permissions=set(self.permissions),
+                accountable=self.member,
+            )
+        )
+        response = await self._activate_parent(workflow=target)
+        self._assert_issue(response, 'forbidden')
+
 
 class HttpSecretActivationTestCase(WorkflowTestCase):
     """The activator of an HTTP request step with secrets must be able
@@ -1965,7 +2056,9 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
         if org != self.org:
             self.addAsyncCleanup(secret_support.delete_secrets, self.pool, org)
 
-    async def _activate(self, *, team_member: bool = True) -> httpx.Response:
+    async def _activate(
+        self, *, team_member: bool = True, scheduled: bool = False
+    ) -> httpx.Response:
         graph_ = {
             'nodes': [
                 _node('start', 'manual'),
@@ -1998,6 +2091,8 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
                 {'email': self.email},
                 ['ok'],
             )
+        if scheduled:
+            await self._act_as_scheduler()
         return await self.client.post(f'{self.base}/fetch/activate')
 
     def _assert_forbidden(self, response: httpx.Response) -> None:
@@ -2025,6 +2120,20 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
     async def test_grantable_binding_needs_owner_team(self) -> None:
         await self._binding(grantable=True)
         self._assert_forbidden(await self._activate(team_member=False))
+
+    async def test_scheduled_owner_team_member(self) -> None:
+        """The owner team check applies to the accountable person, not
+        to the scheduler (#1338)."""
+        await self._binding(grantable=True)
+        response = await self._activate(scheduled=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['activated_by'], self.email)
+
+    async def test_scheduled_needs_owner_team(self) -> None:
+        await self._binding(grantable=True)
+        self._assert_forbidden(
+            await self._activate(team_member=False, scheduled=True)
+        )
 
     async def test_binding_writer(self) -> None:
         await self._binding(grantable=False)

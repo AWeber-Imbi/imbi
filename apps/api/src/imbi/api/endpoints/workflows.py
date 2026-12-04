@@ -558,10 +558,12 @@ async def _run_workflow_problem(
     org_id: str,
     slug: str,
     node: wf.Node,
-    auth: permissions.AuthContext,
+    activator: str,
+    is_admin: bool,
 ) -> tuple[str, str] | None:
     """Return the code and message of what is wrong with the target of
-    a ``run_workflow`` step, or ``None``.
+    a ``run_workflow`` step, or ``None``. ``who`` applies to
+    ``activator``, as it does at run time to ``activated_by``.
 
     Return ``None`` for a step whose params are not valid: validation
     already reports them as an issue of the step.
@@ -590,8 +592,8 @@ async def _run_workflow_problem(
             db,
             trigger,
             target['owner_team_id'],
-            auth.principal_name,
-            auth.is_admin,
+            activator,
+            is_admin,
         )
     except manual.Refused as error:
         return error.code, f'Workflow {target_slug!r}: {error}'
@@ -633,14 +635,15 @@ async def _check_run_workflow_steps(
     org_id: str,
     slug: str,
     wf_graph: wf.Graph,
-    auth: permissions.AuthContext,
+    activator: str,
+    is_admin: bool,
 ) -> list[wf.ValidationIssue]:
-    """Return an issue for each ``run_workflow`` step whose target the
-    caller cannot activate the workflow with.
+    """Return an issue for each ``run_workflow`` step whose target
+    ``activator`` cannot activate the workflow with.
 
     The target must exist, be active, and not be the workflow itself.
     Its manual trigger must be the only one or the one the step names,
-    its ``who`` must include the caller, and its inputs must be the
+    its ``who`` must include ``activator``, and its inputs must be the
     names in the step's ``inputs``. The swarm of a ``run_swarm`` step
     must be in the organization and have an active version.
     """
@@ -648,7 +651,7 @@ async def _check_run_workflow_steps(
     for node in wf_graph.nodes:
         if node.type == run_workflow_step.STEP.type:
             problem = await _run_workflow_problem(
-                db, store, org_id, slug, node, auth
+                db, store, org_id, slug, node, activator, is_admin
             )
         elif node.type == run_swarm_step.STEP.type:
             problem = await _run_swarm_problem(swarm_store, org_id, node)
@@ -1510,20 +1513,34 @@ async def activate_workflow(
     The version is validated again, because the step types can change
     after a save.
 
+    Runs of the workflow act for the activator: for a scheduled task,
+    the principal accountable for the task, not the scheduler (#1303).
+
     Raises:
         403: ``missing_permissions``: the caller does not hold every
             permission that the steps of the version need.
             ``secret_grant_forbidden``: an HTTP request step declares a
-            secret that the caller cannot grant to the workflow.
+            secret that the activator cannot grant to the workflow.
+            ``internal_accountable``: only one of Imbi's own services is
+            accountable for the request (see
+            :func:`autonomous.refuse_internal`).
         404: No such workflow or version.
         409: ``conflict``: the owner team of the workflow changed, or
             the workflow was deleted, during the activation.
         422: ``validation_failed``: the version has issues other than
             advisory warnings, a ``run_workflow`` step has a target
-            that the caller cannot start, or a ``run_swarm`` step has a
+            that the activator cannot start, or a ``run_swarm`` step has a
             swarm that is missing or not active.
 
     """
+    activator = auth.accountable_principal
+    autonomous.refuse_internal(activator, 'a workflow')
+    # The gates use the admin flag of the activator, as the engine does.
+    is_admin = (
+        auth.is_admin
+        if activator == auth.principal_name
+        else await manual.is_admin(db, activator)
+    )
     workflow = await _get(store, db, org_id, slug)
     number = (data.version if data else None) or workflow['latest_version']
     row = await store.version(org_id, slug, number)
@@ -1541,7 +1558,14 @@ async def activate_workflow(
         for issue in result.issues
         if issue.code not in validation.ADVISORY_CODES
     ] + await _check_run_workflow_steps(
-        db, store, swarm_store, org_id, slug, wf_graph, auth
+        db,
+        store,
+        swarm_store,
+        org_id,
+        slug,
+        wf_graph,
+        activator,
+        is_admin,
     )
     if blocking:
         raise fastapi.HTTPException(
@@ -1576,6 +1600,7 @@ async def activate_workflow(
         db,
         secrets,
         auth,
+        is_admin,
         org_id,
         workflow['owner_team_id'],
         http_step.secret_references(wf_graph.nodes),
@@ -1591,7 +1616,7 @@ async def activate_workflow(
         org_id,
         slug,
         number,
-        auth.principal_name,
+        activator,
         [
             workflows.Trigger(node.id, node.type, node.params)
             for node in wf_graph.nodes

@@ -69,6 +69,27 @@ export class ApiError<T = unknown> extends Error {
   }
 }
 
+/**
+ * A token refresh failed because imbi-api did not answer: a network error or
+ * a gateway status. The session can still be valid, so the tokens stay and
+ * the API-unavailable screen shows instead of the login page.
+ */
+export class ApiUnavailableError extends Error {
+  constructor() {
+    super('API unavailable')
+    this.name = 'ApiUnavailableError'
+  }
+}
+
+/**
+ * Whether a failed token refresh failed only because imbi-api is down. Every
+ * refresh caller uses this rule: an outage keeps the session, any other
+ * failure logs out.
+ */
+export function isApiOutage(error: unknown): boolean {
+  return error instanceof ApiUnavailableError
+}
+
 let refreshPromise: null | Promise<string> = null
 
 // All tabs send the same refresh cookie. The API rotates it on each use and
@@ -113,19 +134,31 @@ async function requestRefresh(): Promise<string> {
     const response = await fetch(`${API_BASE_URL}/auth/token/refresh`, {
       credentials: 'include',
       method: 'POST',
+    }).catch(() => {
+      markApiDown()
+      throw new ApiUnavailableError()
     })
 
+    if (trackApiResponse(response)) throw new ApiUnavailableError()
     if (!response.ok) {
       throw new ApiError(response.status, response.statusText)
     }
 
-    const { access_token } = (await response.json()) as TokenResponse
+    // The body can fail on the network after the headers arrive. That is
+    // an outage too; only malformed JSON (SyntaxError) ends the session.
+    const { access_token } = (await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) throw error
+      markApiDown()
+      throw new ApiUnavailableError()
+    })) as TokenResponse
     useAuthStore.getState().setTokens(access_token)
 
     return access_token
   } catch (error) {
     console.error('[API] Token refresh failed:', error)
-    useAuthStore.getState().clearTokens()
+    if (!isApiOutage(error)) {
+      useAuthStore.getState().clearTokens()
+    }
     throw error
   }
 }
@@ -316,8 +349,8 @@ export class ApiClient {
  * Runs `fetcher` with an auth token resolved for `url`, and on a 401 response
  * performs one reactive refresh + retry. Handles the proactive-refresh check,
  * the `refreshPromise` lock (via `refreshAccessToken`), and the terminal
- * behavior when the refresh endpoint itself returns 401 (clear tokens +
- * redirect to login). URLs matching SKIP_AUTH_PATHS are passed a `null` token
+ * behavior when the refresh endpoint itself fails (clear tokens + redirect to
+ * login, unless imbi-api is down). URLs matching SKIP_AUTH_PATHS are passed a `null` token
  * and never retried. Set `tracksApi` for imbi-api requests so a network
  * failure or gateway status shows the API-unavailable screen.
  */
@@ -341,6 +374,7 @@ export async function withAuthRetry(
     const newToken = await refreshAccessToken()
     return await send(newToken)
   } catch (refreshError) {
+    if (isApiOutage(refreshError)) throw refreshError
     console.error(
       '[API] Token refresh failed, redirecting to login',
       refreshError,
@@ -402,6 +436,7 @@ async function resolveAuthToken(url: string): Promise<null | string> {
     try {
       return await refreshAccessToken()
     } catch (error) {
+      if (isApiOutage(error)) throw error
       // Proactive refresh failed; tokens already cleared by
       // refreshAccessToken. Redirect to login and surface the failure
       // rather than sending an unauthenticated request and triggering a

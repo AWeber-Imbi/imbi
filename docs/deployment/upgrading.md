@@ -77,6 +77,19 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Tokens: at startup imbi-api schedules the pg_cron job
+   `imbi-token-metadata-cleanup` (daily at 04:17 UTC). It deletes the
+   `TokenMetadata` nodes that expired more than a day ago, and their
+   `ISSUED_TO` edges. The first run can delete many rows. To do it at a
+   time that you select, run the job command from the graph schemata
+   before you deploy. The database role of imbi-api must be able to run
+   `cron.schedule`. If it cannot, imbi-api logs a warning and does not
+   schedule the job. imbi-api replaces a job of the same name only when
+   that job belongs to the database role of imbi-api. The replace
+   changes only the schedule, the command and the database. It keeps the
+   jobid and the active flag. If a different role owns a job of that
+   name, remove that job with `cron.unschedule` before you deploy.
+   Otherwise imbi-api adds a second job.
 1. `POST /ai-providers/token` is removed (#1078). The assistant and the
    Slack bot call models through `POST /ai/v1/messages` since 2.66.0.
    Upgrade imbi-assistant and imbi-slackbot to 2.66.0 or later before
@@ -85,11 +98,24 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 1. Scheduler: imbi-api now reads the `X-Imbi-Scheduled-Task-Accountable`
    header only from the `imbi-scheduler` service account (#1316). Before,
    any service account could send it and act as the user that it named.
-   If you set `IMBI_SCHEDULER_SA_SLUG` to a different slug, set it back
-   to `imbi-scheduler` before you deploy imbi-api. Otherwise imbi-api
-   ignores the header, and scheduled tasks run with all the permissions
-   of the scheduler's service account, not those of their accountable
-   person.
+1. Scheduler: the `IMBI_SCHEDULER_SA_SLUG` setting is removed (#1318).
+   imbi-scheduler always uses the `imbi-scheduler` service account. If
+   you set `IMBI_SCHEDULER_SA_SLUG` to a different slug, do these steps:
+    1. Before you deploy, pause each task whose identity names the old
+       slug. A task with another service account fails each time that
+       it fires.
+    2. Remove `IMBI_SCHEDULER_SA_SLUG` from the imbi-scheduler
+       environment.
+    3. Set `IMBI_SCHEDULER_SA_CLIENT_ID` and
+       `IMBI_SCHEDULER_SA_CLIENT_SECRET` to a client credential of the
+       `imbi-scheduler` service account. Otherwise imbi-api ignores the
+       accountable header, and scheduled tasks run with all the
+       permissions of the scheduler's service account, not those of
+       their accountable person.
+    4. After you deploy, change the identity of each paused task to
+       `imbi-scheduler`, then resume the task. Do not change it before
+       you deploy: the earlier imbi-scheduler refuses an identity that
+       is not its configured slug.
 1. Run `imbi-api setup-permissions` so `imbi-scheduler` gets
    `admin:maintenance:deployment-state-backfill`. Then restart
    imbi-scheduler: at its next start it creates the hourly
@@ -108,6 +134,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    safeguard: an object that a failed delete left before this release
    has no record, and an upload whose manifest write and cleanup both
    fail while the database is not available cannot be recorded.
+1. Workflows: the lineage cap of 25 runs now also counts the swarm runs
+   of `run_swarm` steps, and each run of a lineage is counted under a
+   lock, so runs that start at the same time cannot pass the cap
+   (#1290). imbi-api adds the index `swarms.runs_lineage_idx` at
+   startup, built `CONCURRENTLY`, so run writes do not wait for it. No
+   manual step.
 1. The Iggy topics now have a message expiry. The default is 7 days. Set
    `IGGY_MESSAGE_EXPIRY` to change it. Before, a topic kept its messages
    for the server default. The services set the expiry only on the topics
@@ -119,6 +151,57 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    so a message that the sink did not read before its expiry can be lost.
    Iggy deletes whole segments, so a message can stay longer than the
    expiry (see [Apache Iggy](operations.md#apache-iggy)).
+1. After you deploy imbi-api, run **Repair Release-Action Entries**
+   (`opslog-released-backfill`, before named **Mark Library Release
+   Actions as Released**) again from **Admin > Global Admin >
+   Maintenance** (#1300). It now also repairs the old
+   release-action entries of services (and of other projects that are
+   not libraries): a blocker removal becomes a **Released** entry, and
+   a cut or a publish is deleted, because the **Deployed** entry of the
+   deployment records it. A project with no **Deployed** entry in an
+   environment keeps all its entries as **Released**. Before, these entries stayed **Deployed** with
+   no environment, so the operations log, the deployment counts and the
+   user activity showed them as deployments. Safe to re-run.
+1. Graph indexes: at the first start after the upgrade, imbi-api builds
+   new indexes with `CREATE INDEX` (#1326): `project_id_idx`,
+   `release_id_idx`, and a GIN index `<label>_properties_gin` for
+   `Component`, `Project`, `Release` and `TokenMetadata`. Each build
+   blocks writes to its table until it completes. On a large `Release`
+   table this can take some seconds. To prevent this, build the indexes
+   with `CREATE INDEX CONCURRENTLY` before you deploy. imbi-api then
+   skips them. `CREATE INDEX CONCURRENTLY` cannot run in a transaction
+   block, so send each statement separately with autocommit on (not
+   all in one `psql -c`). The schema name is the graph name. The
+   statements in this item use the default, `imbi`. If your graph has a
+   different name, replace `imbi` with it in the `CREATE`, query and
+   `DROP` statements:
+
+    ```sql
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS project_id_idx ON imbi."Project" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS release_id_idx ON imbi."Release" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS component_properties_gin ON imbi."Component" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS project_properties_gin ON imbi."Project" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS release_properties_gin ON imbi."Release" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS tokenmetadata_properties_gin ON imbi."TokenMetadata" USING gin (properties ag_catalog.gin_agtype_ops);
+    ```
+
+    A failed or interrupted concurrent build can keep an invalid index
+    with that name. `IF NOT EXISTS` (here and in imbi-api) then skips it,
+    and queries do not use it. After each prebuild, also when all
+    statements succeed, find invalid indexes with this query:
+
+    ```sql
+    SELECT c.relname FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'imbi' AND NOT i.indisvalid
+       AND c.relname IN ('project_id_idx', 'release_id_idx',
+                         'component_properties_gin', 'project_properties_gin',
+                         'release_properties_gin', 'tokenmetadata_properties_gin');
+    ```
+
+    For each index that it shows, run `DROP INDEX CONCURRENTLY imbi.<name>`,
+    then run its `CREATE INDEX CONCURRENTLY` statement again.
 
 ## 2.73.0
 

@@ -33,9 +33,7 @@ import type {
 import { buildTaskPatch, CODE_BLOCK, jobKey, ownOrg } from './scheduledJobs'
 
 // An api target runs as the scheduler's own service account, the only
-// identity the scheduler accepts (settings.Scheduler.sa_slug, default
-// permissions.SCHEDULER_ACCOUNT). A deployment that renames it gets a 422
-// on create that names the problem.
+// identity the scheduler accepts (permissions.SCHEDULER_ACCOUNT).
 const SCHEDULER_IDENTITY = {
   kind: 'service_account',
   subject: 'imbi-scheduler',

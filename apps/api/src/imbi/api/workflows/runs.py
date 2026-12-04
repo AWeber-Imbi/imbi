@@ -165,8 +165,14 @@ class RunStore:
             await cur.execute(query, params)  # pyright: ignore[reportArgumentType]
             return await cur.fetchall()
 
-    async def create(self, run: NewRun) -> tuple[store.Row, bool]:
+    async def create(
+        self, run: NewRun, max_lineage_runs: int | None = None
+    ) -> tuple[store.Row, bool]:
         """Write a queued run. Return it, and ``False`` for a repeat.
+
+        With ``max_lineage_runs``, the lineage of ``run`` is counted
+        under its lock in the transaction of the write
+        (:func:`check_lineage`).
 
         A repeat of an idempotency key for the same workflow returns
         the first run.
@@ -180,10 +186,19 @@ class RunStore:
         check and its ``DELETE`` while a run is written.
 
         Raises:
+            LineageLimitReached: The lineage of ``run`` holds
+                ``max_lineage_runs`` runs.
             NotActive: The workflow is gone or not active.
 
         """
         async with self._pool.connection() as conn, conn.transaction():
+            if max_lineage_runs is not None:
+                await check_lineage(
+                    conn,
+                    run.organization_id,
+                    run.origin['lineage'],
+                    max_lineage_runs,
+                )
             created, new = await self._write(conn, run)
         if new:
             await history.publish_since(self._pool, created['id'], 0)
@@ -271,14 +286,6 @@ class RunStore:
                 )
         return created, True
 
-    async def lineage_runs(self, organization_id: str, lineage: str) -> int:
-        """Return how many ``ticket_state_changed``, ``ticket_commented``,
-        ``ticket_fields_changed``, and ``workflow`` runs have ``lineage``
-        in their origin
-        (:mod:`imbi.api.workflows.ticket_trigger`)."""
-        async with self._pool.connection() as conn:
-            return await _lineage_runs(conn, organization_id, lineage)
-
     async def child_run(
         self, organization_id: str, parent_run_id: uuid.UUID, key: str
     ) -> store.Row | None:
@@ -318,14 +325,9 @@ class RunStore:
             lineage = run.origin['lineage']
             # Child runs of one lineage have different keys: lock the
             # lineage too, so two of them cannot both pass the count.
-            await _xact_lock(
-                conn, 'workflow-lineage', run.organization_id, lineage
+            await check_lineage(
+                conn, run.organization_id, lineage, max_lineage_runs
             )
-            if (
-                await _lineage_runs(conn, run.organization_id, lineage)
-                >= max_lineage_runs
-            ):
-                raise LineageLimitReached(lineage)
             created, new = await self._write(conn, run)
         if new:
             await history.publish_since(self._pool, created['id'], 0)
@@ -835,13 +837,31 @@ class LineageLimitReached(Exception):
     """The lineage of a new child run holds the most runs it can."""
 
 
-async def _lineage_runs(
+async def check_lineage(
+    conn: psycopg.AsyncConnection[typing.Any],
+    organization_id: str,
+    lineage: str,
+    max_lineage_runs: int,
+) -> None:
+    """Raise :class:`LineageLimitReached` when ``lineage`` holds
+    ``max_lineage_runs`` runs. The count holds the lock of
+    :meth:`RunStore.lineage_lock` until the transaction of ``conn``
+    ends: write the new run in it, so that two writers cannot both pass
+    the count."""
+    await _xact_lock(conn, 'workflow-lineage', organization_id, lineage)
+    if await lineage_runs(conn, organization_id, lineage) >= max_lineage_runs:
+        raise LineageLimitReached(lineage)
+
+
+async def lineage_runs(
     conn: psycopg.AsyncConnection[typing.Any],
     organization_id: str,
     lineage: str,
 ) -> int:
-    """Return how many runs have ``lineage``
-    (:meth:`RunStore.lineage_runs`)."""
+    """Return how many ``ticket_state_changed``, ``ticket_commented``,
+    ``ticket_fields_changed``, and ``workflow`` runs, and swarm runs,
+    have ``lineage`` in their origin
+    (:mod:`imbi.api.workflows.ticket_trigger`)."""
     cur = await conn.execute(
         'SELECT count(*) FROM workflow_runtime.runs'
         # A literal kind per branch, so the planner uses the partial
@@ -859,8 +879,13 @@ async def _lineage_runs(
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"
-        " AND organization_id = %s AND origin->>'lineage' = %s",
-        (organization_id, lineage) * 4,
+        " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' UNION ALL'
+        # The swarm runs of run_swarm steps.
+        ' SELECT count(*) FROM swarms.runs'
+        ' WHERE origin IS NOT NULL AND organization_id = %s'
+        " AND origin->>'lineage' = %s",
+        (organization_id, lineage) * 5,
     )
     return sum(int(row[0]) for row in await cur.fetchall())
 

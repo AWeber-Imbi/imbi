@@ -17,6 +17,7 @@ import typing
 
 import httpx
 
+from imbi.common.auth import permissions
 from imbi.scheduler import models, settings
 
 LOGGER = logging.getLogger(__name__)
@@ -33,9 +34,7 @@ HTTP_OK = 200
 DEFAULT_TOKEN_LIFETIME = 900
 
 
-def unresolvable(
-    identity: models.Identity | None, config: settings.Scheduler
-) -> str | None:
+def unresolvable(identity: models.Identity | None) -> str | None:
     """Return why `identity` can never resolve, or None if it can.
 
     Checked when a task is stored as well as when it fires, from here so the
@@ -49,7 +48,7 @@ def unresolvable(
     """
     if identity is None or identity.kind != 'service_account':
         return None
-    if identity.subject != config.sa_slug:
+    if identity.subject != permissions.SCHEDULER_ACCOUNT:
         return (
             f'cannot run as service account {identity.subject!r}: '
             "only the scheduler's own service account is available "
@@ -213,7 +212,7 @@ class Resolver:
         return await self._delegated_bearer(task.identity)
 
     async def _service_account_bearer(self, identity: models.Identity) -> str:
-        reason = unresolvable(identity, self._settings)
+        reason = unresolvable(identity)
         if reason is not None:
             raise IdentityError(reason)
         return await self.service_account.token()
@@ -243,5 +242,5 @@ class Resolver:
         if task.identity is not None and (
             task.identity.kind == 'delegated_user'
         ):
-            return self._settings.sa_slug
+            return permissions.SCHEDULER_ACCOUNT
         return ''

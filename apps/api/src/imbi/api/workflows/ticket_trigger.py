@@ -75,9 +75,10 @@ CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND, task_store.SWARM_RUN_ORIGIN}
 #: The most runs in one chain of ticket -> run -> ticket -> run.
 MAX_DEPTH = 5
 
-#: The most runs that the tickets of one lineage start, at all depths.
-#: A hook call reads the count once and stops at the cap; two calls of
-#: one lineage at the same time can go past it.
+#: The most runs of one lineage, at all depths: the runs that its
+#: tickets start, and the child runs and swarm runs of its steps. Each
+#: write counts the lineage under its lock, so calls of one lineage at
+#: the same time cannot go past it.
 MAX_LINEAGE_RUNS = 25
 
 
@@ -291,12 +292,10 @@ def _depth(root: store.Row | None) -> int:
 
 @dataclasses.dataclass
 class _Chain:
-    """The depth and lineage of the runs that a ticket starts, and how
-    many more runs the lineage can start."""
+    """The depth and lineage of the runs that a ticket starts."""
 
     depth: int
     lineage: str
-    capacity: int
 
 
 class TaskTrigger:
@@ -328,12 +327,7 @@ class TaskTrigger:
         root = await self._tasks.chain_root(task)
         depth = _depth(root)
         lineage = '' if root is None else _lineage(root)
-        capacity = 0
-        if depth <= MAX_DEPTH:
-            capacity = MAX_LINEAGE_RUNS - await self._runs.lineage_runs(
-                task['organization_id'], lineage
-            )
-        if capacity <= 0:
+        if depth > MAX_DEPTH:
             self._warn_capped(task, lineage)
             await self._tasks.triggers_started([c['id'] for c in changes])
             await self._tasks.comments_started([c['id'] for c in comments])
@@ -342,7 +336,7 @@ class TaskTrigger:
         bindings = await self._definitions.active_bindings(
             task['organization_id'], [KIND, COMMENT_KIND, FIELDS_KIND]
         )
-        chain = _Chain(depth, lineage, capacity)
+        chain = _Chain(depth, lineage)
         started: list[uuid.UUID] = []
         for change in changes:
             if await self._start(
@@ -392,18 +386,14 @@ class TaskTrigger:
         bindings: list[store.Row],
         chain: _Chain,
     ) -> bool:
-        """Start a run for each binding that ``change`` matches, while
-        the lineage has capacity for new runs. Return ``False`` when a
-        run failed to start."""
+        """Start a run for each binding that ``change`` matches
+        (:meth:`_run`). Return ``False`` when a run failed to start."""
         failed = False
         # Built for the first match only: most changes start no run.
         payload: dict[str, typing.Any] | None = None
         for binding in bindings:
             if not _matches(binding, task, change):
                 continue
-            if chain.capacity <= 0:
-                self._warn_capped(task, chain.lineage)
-                break
             if payload is None:
                 ended = change['to_state'] in OUTCOME_STATES
                 payload = {
@@ -440,9 +430,6 @@ class TaskTrigger:
         for binding in bindings:
             if not _comment_matches(binding, comment):
                 continue
-            if chain.capacity <= 0:
-                self._warn_capped(task, chain.lineage)
-                break
             if payload is None:
                 payload = await self._comment_payload(task, comment)
             failed = (
@@ -469,9 +456,6 @@ class TaskTrigger:
             change = _field_match(binding, row)
             if change is None:
                 continue
-            if chain.capacity <= 0:
-                self._warn_capped(task, chain.lineage)
-                break
             if base is None:
                 base = await self._fields_payload(task, row)
             payload = {
@@ -532,14 +516,14 @@ class TaskTrigger:
         payload: dict[str, typing.Any],
         chain: _Chain,
     ) -> bool:
-        """Start the run of ``binding`` for the outbox row ``key``, and
-        take its place from the capacity of ``chain``. Return ``False``
+        """Start the run of ``binding`` for the outbox row ``key``, unless
+        its lineage holds :data:`MAX_LINEAGE_RUNS` runs. Return ``False``
         when it failed to start for a reason other than an inactive
-        workflow."""
+        workflow or the lineage cap."""
         workflow_id = binding['workflow_id']
         try:
             settings = graph.Settings.model_validate(binding['settings'])
-            _, created = await self._runs.create(
+            await self._runs.create(
                 runs_module.NewRun(
                     organization_id=task['organization_id'],
                     workflow_id=workflow_id,
@@ -563,9 +547,11 @@ class TaskTrigger:
                     dedupe_key=validation.dedupe_key(settings, payload),
                     dedupe_window_seconds=settings.dedupe_window_seconds,
                     skip_duplicate=True,
-                )
+                ),
+                MAX_LINEAGE_RUNS,
             )
-            chain.capacity -= created
+        except runs_module.LineageLimitReached:
+            self._warn_capped(task, chain.lineage)
         except Exception as error:  # one workflow must not stop the rest
             LOGGER.exception(
                 'Ticket %s did not start workflow %s',

@@ -6585,7 +6585,9 @@ export interface paths {
          * List Operation Logs
          * @description List the operations log entries of the organization (newest
          *     first, keyset paginated). Set ``has_environment`` to keep only the
-         *     entries that name an environment.
+         *     entries that name an environment. Set ``include_metrics`` to false
+         *     to get no ``metrics`` (they are an aggregate of all the matching
+         *     entries).
          */
         get: operations["list_operation_logs_api_organizations__org_slug__operations_log__get"];
         put?: never;
@@ -9138,17 +9140,23 @@ export interface paths {
          *     The version is validated again, because the step types can change
          *     after a save.
          *
+         *     Runs of the workflow act for the activator: for a scheduled task,
+         *     the principal accountable for the task, not the scheduler (#1303).
+         *
          *     Raises:
          *         403: ``missing_permissions``: the caller does not hold every
          *             permission that the steps of the version need.
          *             ``secret_grant_forbidden``: an HTTP request step declares a
-         *             secret that the caller cannot grant to the workflow.
+         *             secret that the activator cannot grant to the workflow.
+         *             ``internal_accountable``: only one of Imbi's own services is
+         *             accountable for the request (see
+         *             :func:`autonomous.refuse_internal`).
          *         404: No such workflow or version.
          *         409: ``conflict``: the owner team of the workflow changed, or
          *             the workflow was deleted, during the activation.
          *         422: ``validation_failed``: the version has issues other than
          *             advisory warnings, a ``run_workflow`` step has a target
-         *             that the caller cannot start, or a ``run_swarm`` step has a
+         *             that the activator cannot start, or a ``run_swarm`` step has a
          *             swarm that is missing or not active.
          */
         post: operations["activate_workflow_api_organizations__org_slug__workflows__slug__activate_post"];
@@ -10277,8 +10285,9 @@ export interface paths {
          *
          *     Raises:
          *         403: ``owner_team_forbidden``; ``internal_accountable`` (see
-         *             :func:`_refuse_internal`); or the version pushes to the default
-         *             branch and the caller lacks ``swarm:push_default_branch``.
+         *             :func:`autonomous.refuse_internal`); or the version pushes
+         *             to the default branch and the caller lacks
+         *             ``swarm:push_default_branch``.
          *         404: No such swarm or version.
          *         409: ``not_draft``: the version is not the draft, or a save
          *             changed it while the gates ran. ``draft_changed``: a save
@@ -40421,6 +40430,7 @@ export interface operations {
                 since?: string | null;
                 until?: string | null;
                 has_environment?: boolean;
+                include_metrics?: boolean;
             };
             header?: never;
             path: {

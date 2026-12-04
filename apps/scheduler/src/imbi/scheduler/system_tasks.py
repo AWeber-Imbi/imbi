@@ -12,7 +12,8 @@ import contextlib
 import logging
 import typing
 
-from imbi.scheduler import models, settings, store
+from imbi.common.auth import permissions
+from imbi.scheduler import models, store
 from imbi.scheduler.endpoints import tasks as tasks_endpoint
 
 if typing.TYPE_CHECKING:
@@ -162,7 +163,7 @@ async def seed(
     definitions: tuple[dict[str, typing.Any], ...] = SYSTEM_TASKS,
 ) -> list[str]:
     """Create each system task that does not exist, and return their slugs."""
-    account = settings.Scheduler().sa_slug
+    account = permissions.SCHEDULER_ACCOUNT
     created: list[str] = []
     for definition in definitions:
         task = tasks_endpoint.created(

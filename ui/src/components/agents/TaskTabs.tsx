@@ -19,7 +19,6 @@ import {
   X,
 } from 'lucide-react'
 
-import { ApiError } from '@/api/client'
 import { resolveTicketRequest } from '@/api/endpoints'
 import { StageCardShell } from '@/components/deployments/StageCardShell'
 import { Badge } from '@/components/ui/badge'
@@ -38,6 +37,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Textarea } from '@/components/ui/textarea'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { apiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import type { Ticket, TicketEvent, TicketResolve } from '@/types'
 
@@ -281,13 +281,11 @@ export function RequestCard({
   const submit = (resolution: TicketResolve) =>
     resolve.mutate(resolution, {
       onError: (error) => {
-        const detail =
-          error instanceof ApiError
-            ? (error.data as undefined | { detail?: Record<string, string> })
-                ?.detail
-            : undefined
-        if (error instanceof ApiError && detail?.error === 'request_resolved')
-          setTaken({ by: detail.resolved_by, status: detail.status })
+        const detail = apiErrorDetail<Record<string, string>>(
+          error,
+          'request_resolved',
+        )
+        if (detail) setTaken({ by: detail.resolved_by, status: detail.status })
       },
     })
 

@@ -107,6 +107,18 @@ def forbidden(
     return fastapi.HTTPException(status_code=403, detail=detail)
 
 
+def refuse_internal(name: str, what: str) -> None:
+    """Raise 403 ``internal_accountable`` when ``name`` is one of
+    Imbi's own service accounts: it acts with no limit in every
+    organization that it is a member of, so it cannot be accountable for
+    ``what`` (for example ``'a swarm'``)."""
+    if name in permissions.INTERNAL_ACCOUNTABLE:
+        raise forbidden(
+            'internal_accountable',
+            f'{name!r} cannot be accountable for {what}',
+        )
+
+
 def require_act_as_service(
     auth: permissions.AuthContext, *, integration_id: str
 ) -> None:
