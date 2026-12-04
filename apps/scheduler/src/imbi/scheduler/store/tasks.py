@@ -76,6 +76,25 @@ COLUMNS = (
     'consecutive_no_effect',
 )
 
+#: Columns that :meth:`Tasks.update` does not write. Other writers own
+#: them: the engine sets the schedule and the outcome counters, and pause
+#: or resume sets ``enabled``. A patch that reads the task before such a
+#: write and then writes all columns would undo that write (SCH-1).
+_NOT_PATCHED = frozenset(
+    {
+        'id',
+        'created_at',
+        'created_by',
+        'last_run_at',
+        'consecutive_skips',
+        'consecutive_no_effect',
+    }
+)
+
+#: Columns that :meth:`Tasks.update` writes only when its caller names
+#: them, because the caller changed them.
+SCHEDULE_COLUMNS = frozenset({'enabled', 'next_run_at'})
+
 #: Columns holding JSON documents rather than scalars.
 _JSON_COLUMNS = frozenset({'trigger', 'identity', 'target', 'execution'})
 
@@ -277,12 +296,21 @@ class Tasks:
         task: models.Task,
         *,
         organization_id: str | None | types.EllipsisType = ...,
+        also_write: abc.Collection[str] = (),
     ) -> models.Task | None:
-        """Replace the stored task with `task`, refreshing `updated_at`.
+        """Write the fields of `task` that a patch can change, refreshing
+        `updated_at`.
+
+        A column of :data:`SCHEDULE_COLUMNS` is written only when
+        ``also_write`` names it: the caller changed it. The run times and the
+        outcome counters are never written. The engine and pause or resume
+        change these columns between the read of the caller and this write,
+        and a write of the old values would fire one occurrence again or
+        undo a pause.
 
         Raises `UnresolvableIdentity` on the same terms as :meth:`create`.
         The invariant is that no path into this table can leave a task in a
-        state fire time would refuse, and a full-replace update is such a
+        state fire time would refuse, and an update is such a
         path. `patch_task` checks this too, but that made the guarantee a
         property of one caller rather than of the store -- so a second caller,
         or a future one, would silently not have it.
@@ -295,10 +323,15 @@ class Tasks:
         reason = identity.unresolvable(task.identity)
         if reason is not None:
             raise UnresolvableIdentity(reason)
+        written = [
+            col
+            for col in COLUMNS
+            if col not in _NOT_PATCHED
+            and (col in also_write or col not in SCHEDULE_COLUMNS)
+        ]
         assignments = sql.SQL(', ').join(
             sql.SQL('{col} = %s').format(col=sql.Identifier(col))
-            for col in COLUMNS
-            if col != 'id'
+            for col in written
         )
         statement = sql.SQL(
             'UPDATE {table} SET {assignments} WHERE id = %s'
@@ -313,8 +346,9 @@ class Tasks:
             update={'updated_at': datetime.datetime.now(datetime.UTC)}
         )
         any_org = organization_id is ...
+        values = dict(zip(COLUMNS, _as_params(updated), strict=True))
         params = [
-            *_as_params(updated)[1:],
+            *(values[col] for col in written),
             updated.id,
             any_org,
             None if any_org else organization_id,

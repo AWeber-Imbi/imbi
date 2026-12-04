@@ -952,6 +952,51 @@ class UpdateInvariantTests(StoreTestCase):
         assert updated is not None
         self.assertEqual('Renamed', updated.name)
 
+    async def test_update_from_a_stale_read_keeps_the_claim(self) -> None:
+        # SCH-1: a patch reads the task, the engine claims it, then the
+        # patch writes. The write must not put back the old next_run_at,
+        # else the same occurrence fires again.
+        due = utc(2026, 7, 28, 6)
+        task = await self.tasks.create(helpers.build_task(next_run_at=due))
+        self.assertEqual(1, len(await self.tasks.claim_due(due)))
+        claimed = await self.tasks.get(task.slug)
+        assert claimed is not None
+        await self.tasks.update(task.model_copy(update={'name': 'Renamed'}))
+        stored = await self.tasks.get(task.slug)
+        assert stored is not None
+        self.assertEqual('Renamed', stored.name)
+        self.assertEqual(claimed.next_run_at, stored.next_run_at)
+        self.assertEqual(claimed.last_run_at, stored.last_run_at)
+        self.assertEqual([], await self.tasks.claim_due(due))
+
+    async def test_update_from_a_stale_read_keeps_a_pause(self) -> None:
+        # SCH-1: a pause between the read and the write of a patch stays.
+        task = await self.tasks.create(helpers.build_task())
+        await self.tasks.set_enabled(task.id, enabled=False)
+        await self.tasks.update(task.model_copy(update={'name': 'Renamed'}))
+        stored = await self.tasks.get(task.slug)
+        assert stored is not None
+        self.assertFalse(stored.enabled)
+
+    async def test_update_writes_the_schedule_only_when_asked(self) -> None:
+        task = await self.tasks.create(helpers.build_task())
+        later = utc(2030, 1, 1)
+        await self.tasks.update(
+            task.model_copy(update={'enabled': False, 'next_run_at': later})
+        )
+        stored = await self.tasks.get(task.slug)
+        assert stored is not None
+        self.assertTrue(stored.enabled)
+        self.assertEqual(task.next_run_at, stored.next_run_at)
+        await self.tasks.update(
+            task.model_copy(update={'enabled': False, 'next_run_at': None}),
+            also_write=tasks_repo.SCHEDULE_COLUMNS,
+        )
+        stored = await self.tasks.get(task.slug)
+        assert stored is not None
+        self.assertFalse(stored.enabled)
+        self.assertIsNone(stored.next_run_at)
+
 
 class SystemTaskSeedTests(StoreTestCase):
     """`system_tasks.seed` creates what is missing and changes nothing else."""
