@@ -2324,6 +2324,39 @@ class RaceTests(SwarmTestCase):
         assert fresh is not None
         self.assertEqual(fresh['state'], 'finished')
 
+    async def test_a_resume_reaches_a_ticket_that_dispatch_pauses(
+        self,
+    ) -> None:
+        # SWM-6: a pause and a resume between the link and the control.
+        run = await self.started(concurrency=1)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        link = self.swarms.set_ticket
+
+        async def paused_then_resumed(
+            project_run: Row, ticket_id: uuid.UUID
+        ) -> str | None:
+            paused = await self.swarms.set_run_state(
+                run['id'], 'paused', None, ('running',)
+            )
+            assert paused is not None
+            state = await link(project_run, ticket_id)
+            with mock.patch.object(self.swarms, 'set_ticket', link):
+                await service.resume(
+                    self.graph, self.swarms, self.store, paused
+                )
+            return state
+
+        with mock.patch.object(self.swarms, 'set_ticket', paused_then_resumed):
+            await service.dispatch(self.graph, self.swarms, self.store, run)
+        (project_run,) = [
+            p
+            for p in await self.swarms.project_runs(self.org, run['id'])
+            if p['ticket_id']
+        ]
+        ticket = await self.ticket(project_run['short_id'])
+        self.assertNotEqual(ticket['status'], 'paused')
+        self.assertEqual(ticket['control'], 'run')
+
 
 class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:

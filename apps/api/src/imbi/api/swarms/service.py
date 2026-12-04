@@ -250,6 +250,11 @@ async def dispatch(
             )
         elif state == 'paused':
             await _control(tasks, run, ticket['short_id'], 'pause')
+            # A resume that came before this pause did not see the
+            # ticket paused: read the run again after the pause.
+            now = await store.run(run['organization_id'], run['id'])
+            if now is not None and now['state'] in swarm_store.DISPATCHING:
+                await _control(tasks, run, ticket['short_id'], 'run')
 
 
 async def ticket_closed(
