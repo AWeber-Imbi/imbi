@@ -13,6 +13,7 @@ import { selectPageContext, useAssistantStore } from '@/stores/assistantStore'
 import {
   newAssistantConversation,
   openAssistantConversation,
+  resetConversationSync,
   stopAssistant,
   useAssistantChat,
   useAssistantPageContext,
@@ -264,6 +265,7 @@ function syncWrapper({ children }: { children: React.ReactNode }) {
 describe('useCurrentConversationSync', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetConversationSync()
     queryClient.clear()
     useAssistantStore.getState().clearConversation()
     vi.mocked(assistant.setCurrentConversation).mockResolvedValue()
@@ -443,13 +445,6 @@ describe('useCurrentConversationSync', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(useAssistantStore.getState().currentConversationId).toBe('c-1')
-
-    // Let a write succeed, so the next test starts with no unwritten switch.
-    vi.mocked(assistant.setCurrentConversation).mockResolvedValue()
-    await openAssistantConversation('acme', 'c-1')
-    await waitFor(() =>
-      expect(assistant.setCurrentConversation).toHaveBeenCalledTimes(3),
-    )
   })
 
   it('shares a reselect of the open conversation without a reload', async () => {

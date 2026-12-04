@@ -336,6 +336,14 @@ let pendingShare: Promise<unknown> = Promise.resolve()
 // The last local switch, while its write failed. The poll writes it again.
 let unwritten: null | { id: null | string; orgSlug: string } = null
 
+/** Test only: forget the sync state of the module between tests. */
+export function resetConversationSync() {
+  syncedOrg = undefined
+  syncedUpdatedAt = null
+  pendingShare = Promise.resolve()
+  unwritten = null
+}
+
 function followCurrentConversation(orgSlug: string, conv: Conversation | null) {
   const store = useAssistantStore.getState()
   // This browser's own stream is newer than any saved state.
