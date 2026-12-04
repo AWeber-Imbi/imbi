@@ -147,12 +147,29 @@ _ONE_RELEASE: typing.Final[typing.LiteralString] = """
     WITH DISTINCT {carried}
 """
 
+# Webhook deliveries can arrive out of order, so a late ``pending`` or
+# ``in_progress`` must not move a deployment back.  ``next_status`` keeps
+# the stored status for such a write: a finished deployment does not go
+# back to in flight, and ``in_progress`` does not go back to
+# ``pending``.  A finished deployment can still move to another
+# finished status.  A write that does not apply also keeps the note.
 _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
     WITH d,
          d.created_at AS prior_created,
          COALESCE(d.status, '') AS prior_status,
-         (COALESCE(d.status, '') = {status}
-          AND COALESCE(d.note, '') = COALESCE({note}, '')
+         CASE
+           WHEN COALESCE(d.status, '') IN ['success', 'failed', 'rolled_back']
+                AND {status} IN ['pending', 'in_progress'] THEN d.status
+           WHEN COALESCE(d.status, '') = 'in_progress'
+                AND {status} = 'pending' THEN d.status
+           ELSE {status}
+         END AS next_status
+    WITH d, prior_created, prior_status, next_status,
+         CASE WHEN next_status = {status}
+              THEN {note} ELSE d.note END AS next_note
+    WITH d, prior_created, prior_status, next_status, next_note,
+         (prior_status = next_status
+          AND COALESCE(d.note, '') = COALESCE(next_note, '')
           AND COALESCE(d.external_run_url, '')
               = COALESCE({external_run_url}, d.external_run_url, '')
           AND COALESCE(d.performed_by, '')
@@ -162,8 +179,8 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
     SET d.id = COALESCE(d.id, {id}),
         d.created_at = COALESCE(d.created_at, {timestamp}),
         d.origin = COALESCE(d.origin, {source}),
-        d.status = {status},
-        d.note = {note},
+        d.status = next_status,
+        d.note = next_note,
         d.external_run_url =
             COALESCE({external_run_url}, d.external_run_url),
         d.performed_by = COALESCE({performed_by}, d.performed_by),
@@ -173,13 +190,14 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
             COALESCE({release_committish}, d.release_committish),
         d.updated_at = CASE WHEN unchanged
             THEN COALESCE(d.updated_at, {timestamp}) ELSE {timestamp} END,
-        d.history = CASE WHEN prior_status = {status}
+        d.history = CASE WHEN prior_status = next_status
             THEN COALESCE(d.history, [])
-            ELSE COALESCE(d.history, []) + [{{status: {status},
+            ELSE COALESCE(d.history, []) + [{{status: next_status,
                  timestamp: {timestamp}, source: {source}}}] END
     RETURN d.id AS id,
            prior_created AS prior_created,
            prior_status AS prior_status,
+           next_status AS status,
            unchanged AS unchanged
 """
 
@@ -232,6 +250,7 @@ _UPSERT_COLUMNS: typing.Final[list[str]] = [
     'id',
     'prior_created',
     'prior_status',
+    'status',
     'unchanged',
 ]
 
@@ -258,7 +277,8 @@ async def _upsert_announced(
         if not rows:
             return rows, None
         prior = graph.parse_agtype(rows[0]['prior_status'])
-        if prior == event.status:
+        written_status = graph.parse_agtype(rows[0]['status'])
+        if prior == event.status or written_status != event.status:
             return rows, None
         written = dataclasses.replace(
             event, deployment_id=str(graph.parse_agtype(rows[0]['id']))
