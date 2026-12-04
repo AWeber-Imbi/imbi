@@ -583,7 +583,7 @@ _GATE_PATH: typing.LiteralString = (
     ' FROM tickets.ticket_dependencies AS d'
     ' JOIN reach ON d.dependent_ticket_id = reach.id'
     ' WHERE d.organization_id = %s AND d.gates)'
-    ' SELECT 1 FROM reach WHERE id = %s'
+    ' SELECT 1 FROM reach WHERE id = %s LIMIT 1'
 )
 
 #: The tree of the ticket ``%s``: the short id and title of its root,
@@ -2785,18 +2785,16 @@ class TicketStore:
         organization_id: str,
         short_ids: list[str],
         *,
-        gate_lock: bool = False,
+        advisory: str | None = None,
     ) -> abc.AsyncGenerator[_Relate]:
         """Lock tasks for a change to their relations, then publish.
 
-        With ``gate_lock``, an advisory lock on the gates of the
-        organization comes first, so that two gate adds cannot each miss
-        the cycle that the other makes (:meth:`add_dependency`). The
-        tasks lock in the order of ``short_ids``. A dependency change
-        gives the prerequisite first, as a close that releases dependents
-        locks them (:func:`_release_dependents`), so the two cannot
-        deadlock. A closed task takes relation events until its log is
-        archived.
+        With ``advisory``, take that advisory lock before the task row
+        locks. The tasks lock in the order of ``short_ids``. A dependency
+        change gives the prerequisite first, as a close that releases
+        dependents locks them (:func:`_release_dependents`), so the two
+        cannot deadlock. A closed task takes relation events until its
+        log is archived.
 
         Raises:
             TaskNotFound: No such task.
@@ -2805,11 +2803,10 @@ class TicketStore:
         """
         async with self._pool.connection() as conn:
             async with conn.transaction():
-                if gate_lock:
+                if advisory is not None:
                     await conn.execute(
-                        'SELECT pg_advisory_xact_lock(hashtextextended('
-                        "'imbi.api.tickets.gate:' || %s, 0))",
-                        (organization_id,),
+                        'SELECT pg_advisory_xact_lock(hashtext(%s))',
+                        (advisory,),
                     )
                 tasks = await _lock_tasks(conn, organization_id, short_ids)
                 if all(task['log_archived_at'] is not None for task in tasks):
@@ -2861,8 +2858,12 @@ class TicketStore:
         """
         if dependent == prerequisite:
             raise SelfDependency(dependent)
+        # The lock on the gates of the organization comes first, so that
+        # two gate adds cannot each miss the cycle that the other makes.
         async with self._relate(
-            organization_id, [prerequisite, dependent], gate_lock=gates
+            organization_id,
+            [prerequisite, dependent],
+            advisory=f'tickets.gate:{organization_id}' if gates else None,
         ) as relate:
             by_short_id = {task['short_id']: task for task in relate.tasks}
             task = by_short_id[dependent]
@@ -4533,6 +4534,16 @@ async def _apply_control(
     status = task['status']
     if not await _session_open(write.conn, task['id']):
         status = _IDLE_STATUS[control]
+        if status == 'closed':
+            await write.update(changes)
+            await _close(
+                write,
+                'cancelled_by_human',
+                reason or CANCELLED_WITHOUT_SESSION,
+                actor,
+                state_reason='control_changed',
+            )
+            return
         if status == 'queued' and await _request_open(write.conn, task['id']):
             status = 'blocked'
     elif control == 'run' and status == 'paused':
@@ -4542,7 +4553,7 @@ async def _apply_control(
             else 'running'
         )
     # Only a release moves a held ticket on; it reads the control.
-    if task['status'] == 'held' and status != 'closed':
+    if task['status'] == 'held':
         status = 'held'
     if status != task['status']:
         changes['status'] = status
@@ -4552,20 +4563,6 @@ async def _apply_control(
                 'from': task['status'],
                 'to': status,
                 'reason': 'control_changed',
-            },
-            actor,
-        )
-    if status == 'closed':
-        # As in _close: a request does not stay open on a closed ticket.
-        await _withdraw_requests(write, actor)
-        changes['outcome'] = 'cancelled_by_human'
-        changes['outcome_reason'] = reason or CANCELLED_WITHOUT_SESSION
-        changes['closed_at'] = datetime.datetime.now(datetime.UTC)
-        await write.event(
-            'outcome.set',
-            {
-                'outcome': changes['outcome'],
-                'reason': changes['outcome_reason'],
             },
             actor,
         )
@@ -4652,13 +4649,18 @@ async def _release_dependents(
 
 
 async def _close(
-    write: _Write, outcome: Outcome, reason: str | None, actor: Actor
+    write: _Write,
+    outcome: Outcome,
+    reason: str | None,
+    actor: Actor,
+    *,
+    state_reason: str = 'outcome_set',
 ) -> None:
     """Close the task with an outcome.
 
     Close each open session (``session.closed``), withdraw each open
-    request (``request.withdrawn``), then write ``state.changed`` and
-    ``outcome.set``. A ``done_*`` outcome
+    request (``request.withdrawn``), then write ``state.changed`` (with
+    ``state_reason``) and ``outcome.set``. A ``done_*`` outcome
     releases the dependents that the task gates, in this transaction.
 
     An agent ticket that a person made does not close: it goes to its
@@ -4681,7 +4683,7 @@ async def _close(
         {
             'from': write.task['status'],
             'to': 'closed',
-            'reason': 'outcome_set',
+            'reason': state_reason,
         },
         actor,
     )

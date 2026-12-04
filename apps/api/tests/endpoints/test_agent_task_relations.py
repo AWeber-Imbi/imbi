@@ -6,6 +6,7 @@ These run against the live Postgres that ``root:services`` boots, like
 """
 
 import asyncio
+import contextlib
 import typing
 import uuid
 from unittest import mock
@@ -669,10 +670,8 @@ class GatingTests(RelationTestCase):
 
         async def check_then_wait(*args: typing.Any) -> bool:
             found = await check(*args)
-            try:
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(barrier.wait(), 0.5)
-            except (TimeoutError, asyncio.BrokenBarrierError):
-                pass
             return found
 
         human = tickets.Actor('human', self.email, 'web')
