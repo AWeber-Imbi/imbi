@@ -132,7 +132,19 @@ class ReleaseApprovalItem(pydantic.BaseModel):
     project_id: str
     environment: str
     committish: str = pydantic.Field(pattern=r'^[0-9a-fA-F]{7,40}$')
-    tag: str | None = None
+    tag: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'The Release tag that the commit ships as. A promote whose '
+            'build tags a commit on top of ``committish`` with this tag '
+            'ships on this approval.'
+        ),
+    )
+
+    @pydantic.field_validator('tag')
+    @classmethod
+    def _strip_tag(cls, value: str | None) -> str | None:
+        return (value or '').strip() or None
 
 
 class ReleaseApprovalBulkCreate(pydantic.BaseModel):
@@ -380,12 +392,21 @@ async def _approve(
                 'synced commit of the project'
             ),
         )
+    if item.tag and (
+        await periods_core.candidates(item.project_id, item.tag) - {sha}
+    ):
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=f'Tag {item.tag!r} names another commit of the project',
+        )
     expires_at = org.expires_at(covering)
     if found := periods_core.covers(
         (
             a
             for a in existing
-            if a.project_id == item.project_id and a.expires_at >= expires_at
+            if a.project_id == item.project_id
+            and a.tag == item.tag
+            and a.expires_at >= expires_at
         ),
         item.environment,
         sha,

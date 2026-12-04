@@ -2582,7 +2582,9 @@ class ReleaseApproval(GraphModel):
 
     The approval binds to the exact change: the project, the environment
     slug, and the full commit sha. A new commit needs a new approval.
-    Revoking keeps the record.
+    ``tag``, when set, names the Release that the commit ships as: a
+    promote whose build tags a commit on top of it with that tag ships
+    on this approval. Revoking keeps the record.
     """
 
     org_id: str

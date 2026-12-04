@@ -3,27 +3,24 @@
 A release period blocks deploys and promotes into its environments on
 its dates (inclusive, in the time zone of the organization). An admin
 approval for the exact change -- project, environment, full commit sha --
-lets that one change through. The deploy gate and the preflight status
-endpoint read the same periods and approvals (:func:`load`,
-:func:`approvals`), so the UI cannot disagree with the refusal.
+lets that one change through. An approval that also names a Release tag
+lets a promote ship the commit that its build tags (#1292). The deploy
+gate and the preflight status endpoint read the same periods and
+approvals (:func:`load`, :func:`approvals`), so the UI cannot disagree
+with the refusal.
 """
 
 import asyncio
 import collections.abc
-import configparser
-import contextlib
 import dataclasses
 import datetime
-import json
 import re
-import tomllib
 import typing
 import zoneinfo
 
 import fastapi
 
-from imbi.common import clickhouse, graph, models, versioning
-from imbi.common.plugins import base as plugin_base
+from imbi.common import clickhouse, graph, models
 
 #: The ``detail.error`` of the 409 that the gate raises.
 BLOCKED_ERROR = 'release_period_blocked'
@@ -145,11 +142,11 @@ async def resolve_sha(project_id: str, ref: str) -> str | None:
     can share a short prefix), or a hex-looking ref that is also a tag
     of another commit (git can dispatch the tag).
     """
-    names = await _candidates(project_id, ref)
+    names = await candidates(project_id, ref)
     return names.pop() if len(names) == 1 else None
 
 
-async def _candidates(project_id: str, ref: str) -> set[str]:
+async def candidates(project_id: str, ref: str) -> set[str]:
     """Every synced commit that ``ref`` can name (see resolve_sha)."""
     ref = ref.strip()
     tag_query = _tagged(project_id, ref)
@@ -189,155 +186,23 @@ async def _shas(query: str, project_id: str, ref: str) -> set[str]:
     return {str(r['sha']) for r in rows if r.get('sha')}
 
 
-#: The files a version-bump commit may change, by file name. Only the
-#: project's own version may change in them (:func:`_only_version_changed`),
-#: so a dependency or script change in ``pyproject.toml`` is not a bump.
-VERSION_FILES = frozenset(
-    {
-        'package-lock.json',
-        'package.json',
-        'pyproject.toml',
-        'setup.cfg',
-        'uv.lock',
-        'VERSION',
-        'version.txt',
-    }
-)
-#: A PEP 440 version, with an optional ``v``. Semver is
-#: :data:`versioning.SEMVER_TAG_RE`.
-_PEP440 = re.compile(
-    r'v?(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?'
-    r'(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?'
-)
-
-
-def _strict_version(value: object) -> typing.TypeIs[str]:
-    """``True`` for a semver or PEP 440 version string."""
-    return isinstance(value, str) and bool(
-        versioning.SEMVER_TAG_RE.fullmatch(value) or _PEP440.fullmatch(value)
-    )
-
-
-def _versions(name: str, text: str) -> list[object]:
-    """The project's own version in the version file ``name``, once for
-    each place that sets it.
-
-    The parse only finds the version; :func:`_only_version_changed`
-    compares the raw text. A ``version`` of a dependency or of a nested
-    object is not the project's (#1291). Raises when ``text`` does not
-    parse.
-    """
-    if name in ('VERSION', 'version.txt'):
-        return [text.strip()]
-    doc: typing.Any
-    holders: list[typing.Any]
-    if name.endswith('.json'):
-        doc = json.loads(text)
-        holders = [doc]
-        if name == 'package-lock.json':
-            holders.append(doc.get('packages', {}).get(''))
-    elif name == 'setup.cfg':
-        parser = configparser.RawConfigParser()
-        parser.read_string(text)
-        holders = [dict(parser['metadata'])]
-    else:
-        doc = tomllib.loads(text)
-        if name == 'uv.lock':
-            # The project and its workspace members, not dependencies.
-            holders = [
-                p
-                for p in doc.get('package', [])
-                if isinstance(src := p.get('source'), dict)
-                and ('editable' in src or 'virtual' in src)
-            ]
-        else:
-            holders = [doc.get('project'), doc.get('tool', {}).get('poetry')]
-    return [
-        h['version'] for h in holders if isinstance(h, dict) and 'version' in h
-    ]
-
-
-def _only_version_changed(name: str, old: str, new: str) -> bool:
-    """``True`` when ``new`` is ``old`` with only the project's version
-    changed, from one strict version string to another.
-
-    The new text, with each new version put back to the old one, must
-    be byte-identical to the old text, and the new version must occur
-    once for each place that sets it. So a key, a section, a type, or a
-    dependency that changes is not a bump. Raises when a file does not
-    parse.
-    """
-    changed = [
-        (o, n)
-        for o, n in zip(
-            _versions(name, old), _versions(name, new), strict=True
-        )
-        if o != n
-    ]
-    if len(set(changed)) != 1:
-        return False
-    old_version, new_version = changed[0]
-    return (
-        _strict_version(old_version)
-        and _strict_version(new_version)
-        and new.count(new_version) == len(changed)
-        and new.replace(new_version, old_version) == old
-    )
-
-
-async def is_version_bump(
-    diff: plugin_base.CompareResult,
-    base: str,
-    head: str,
-    get_file: collections.abc.Callable[
-        [str, str], collections.abc.Awaitable[str | None]
-    ],
-) -> bool:
-    """``True`` when ``head`` is one commit on top of ``base`` and
-    changes only the project's version in :data:`VERSION_FILES`.
-
-    ``diff`` is the SCM compare of ``base`` to ``head``. With
-    ``behind == 0`` and ``ahead == 1``, any other parent of ``head`` is
-    already in the base, so ``diff.files`` is all that ``head`` adds.
-    ``get_file(path, ref)`` reads each file at both commits. A file that
-    does not read or parse is not a bump: the check fails closed.
-    """
-    names = [f.path.rsplit('/', 1)[-1] for f in diff.files]
-    if (
-        diff.behind != 0
-        or diff.ahead != 1
-        or [c.sha.lower() for c in diff.commits] != [head.lower()]
-        or diff.files_truncated
-        or not names
-        or not set(names) <= VERSION_FILES
-        or any(f.status != 'modified' for f in diff.files)
-    ):
-        return False
-    texts = await asyncio.gather(
-        *(get_file(f.path, ref) for f in diff.files for ref in (base, head))
-    )
-    for name, old, new in zip(names, texts[::2], texts[1::2], strict=True):
-        if old is None or new is None:
-            return False
-        try:
-            if not _only_version_changed(name, old, new):
-                return False
-        except Exception:  # noqa: BLE001 -- fail closed
-            return False
-    return True
-
-
 def covers(
     found: collections.abc.Iterable[models.ReleaseApproval],
     environment: str,
     sha: str,
+    tag: str | None = None,
 ) -> models.ReleaseApproval | None:
-    """The approval in ``found`` for ``sha`` into ``environment``."""
+    """The approval in ``found`` for ``sha`` into ``environment``.
+
+    With ``tag``, only an approval that names that Release tag counts.
+    """
     return next(
         (
             a
             for a in found
-            if a.environment == environment and a.committish == sha
+            if a.environment == environment
+            and a.committish == sha
+            and (tag is None or a.tag == tag)
         ),
         None,
     )
@@ -381,24 +246,14 @@ async def assert_promote_can_ship(
     approved: str,
     tag: str,
     tagged_sha: str | None,
-    compare: collections.abc.Callable[
-        [str, str],
-        collections.abc.Awaitable[plugin_base.CompareResult | None],
-    ],
-    get_file: collections.abc.Callable[
-        [str, str], collections.abc.Awaitable[str | None]
-    ],
 ) -> None:
     """Gate a promote again when its build has tagged a commit.
 
     The build may tag a version-bump commit on top of ``approved``,
-    which no approval can name before the build. That commit ships on
-    the approval of ``approved`` only when ``compare(approved,
-    tagged_sha)`` and the files that ``get_file(path, ref)`` reads show
-    a version bump and nothing else (:func:`is_version_bump`, #1134).
-    An approval of ``tagged_sha`` and ``tag`` always lets it ship, also
-    when ``compare`` returns ``None`` because it failed. A tag that
-    resolves to no commit refuses.
+    which no approval of a sha can name before the build. An approval
+    of ``approved`` that names the Release ``tag`` lets that tag ship
+    (#1292). An approval of ``tagged_sha`` always lets it ship. A tag
+    that resolves to no commit refuses.
     """
     org = await load(db, org_slug)
     if not org.active(environment):
@@ -415,16 +270,14 @@ async def assert_promote_can_ship(
                 ),
             },
         )
-    diff = await compare(approved, tagged_sha)
-    if diff is not None and await is_version_bump(
-        diff, approved, tagged_sha, get_file
+    sha = await resolve_sha(project_id, approved)
+    if sha is not None and covers(
+        await approvals(db, org.org_id, project_id=project_id),
+        environment,
+        sha,
+        tag,
     ):
-        # The parent approval is an additional route, not the only one.
-        with contextlib.suppress(fastapi.HTTPException):
-            await _assert_approved(
-                db, org, project_id, environment, [approved], None
-            )
-            return
+        return
     await _assert_approved(
         db, org, project_id, environment, [tagged_sha, tag], None
     )
@@ -452,7 +305,7 @@ async def _assert_approved(
         # lookup includes sha prefixes: the promote dispatches new_tag,
         # and if cutting the tag fails, git resolves a hex new_tag as
         # a sha of possibly another commit.
-        tagged = await _candidates(project_id, new_tag)
+        tagged = await candidates(project_id, new_tag)
         shas |= tagged
         if len(tagged) > 1:
             shas.add(None)

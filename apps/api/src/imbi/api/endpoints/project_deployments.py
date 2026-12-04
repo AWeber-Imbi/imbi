@@ -5757,14 +5757,6 @@ async def complete_promote_build(
         approved=approved,
         tag=tag,
         tagged_sha=tagged.sha if tagged is not None else None,
-        compare=lambda base, head: _best_effort(
-            handler.compare(ctx, creds, base=base, head=head),
-            f'compare {base}...{head} for project {project_id}',
-        ),
-        get_file=lambda path, ref: _best_effort(
-            handler.get_file(ctx, creds, path, ref),
-            f'read {path} at {ref} for project {project_id}',
-        ),
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote
