@@ -2867,7 +2867,7 @@ class TicketStore:
         ) as relate:
             by_short_id = {task['short_id']: task for task in relate.tasks}
             task = by_short_id[dependent]
-            if gates and task['status'] not in _NOT_STARTED:
+            if gates:
                 cursor = await relate.conn.execute(
                     'SELECT 1 FROM tickets.ticket_dependencies'
                     ' WHERE organization_id = %s AND dependent_ticket_id = %s'
@@ -2878,16 +2878,19 @@ class TicketStore:
                         by_short_id[prerequisite]['id'],
                     ),
                 )
-                if await cursor.fetchone() is None:
+                # The same value: nothing changes, even on a started
+                # ticket or in a cycle that is older than the check.
+                if await cursor.fetchone() is not None:
+                    return False
+                if task['status'] not in _NOT_STARTED:
                     raise TicketStarted(dependent)
-                return False  # The same value: nothing changes.
-            if gates and await _gate_cycle(
-                relate.conn,
-                organization_id,
-                task['id'],
-                by_short_id[prerequisite]['id'],
-            ):
-                raise GateCycle(dependent)
+                if await _gate_cycle(
+                    relate.conn,
+                    organization_id,
+                    task['id'],
+                    by_short_id[prerequisite]['id'],
+                ):
+                    raise GateCycle(dependent)
             row = await _fetch_one(
                 relate.conn,
                 'INSERT INTO tickets.ticket_dependencies'

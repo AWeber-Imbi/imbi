@@ -656,6 +656,28 @@ class GatingTests(RelationTestCase):
         response = await self.put('T-3/requires/T-1')
         self.assertEqual(response.status_code, 204, response.text)
 
+    async def test_same_gate_in_an_old_cycle_changes_nothing(self) -> None:
+        # A cycle from before the check: the same gate again is not an
+        # error, but a plain link in the cycle cannot become a gate.
+        await self.gate('T-1', 'T-2')
+        await self.put('T-2/requires/T-1')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.ticket_dependencies SET gates = true'
+                ' WHERE organization_id = %s AND dependent_ticket_id = %s',
+                (self.org, uuid.UUID(self.tickets['T-2']['id'])),
+            )
+        before = await self.last_seq('T-1')
+        response = await self.gate('T-1', 'T-2')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(await self.last_seq('T-1'), before)
+        response = await self.gate('T-3', 'T-1')
+        self.assertEqual(response.status_code, 204, response.text)
+        await self.put('T-1/requires/T-3')
+        response = await self.gate('T-1', 'T-3')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'gate_cycle')
+
     async def test_two_gates_at_once_cannot_make_a_cycle(self) -> None:
         # T-1 gates on T-2 and T-3 on T-4. T-2 on T-3 and T-4 on T-1 at
         # once would make T-1 > T-2 > T-3 > T-4 > T-1. The two adds lock
