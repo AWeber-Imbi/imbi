@@ -188,6 +188,17 @@ class PostHogTestCase(unittest.TestCase):
                 'Authorization: [redacted]\nnext line'
             ),
             'Use Bearer\nx\nnext line': 'Use Bearer [redacted]\nnext line',
+            # A quoted value is redacted to the end of the text.
+            'password="alpha\nbravo" next': 'password= [redacted]',
+            "password='alpha\nbravo' next": 'password= [redacted]',
+            'password:\n  "alpha\nbravo" next': 'password: [redacted]',
+            '{"password": "x"}\nline2': '{"password": [redacted]',
+            'Authorization: Bearer "alpha\nbravo" next': (
+                'Authorization: [redacted]'
+            ),
+            'Authorization: "alpha\nbravo" next': 'Authorization: [redacted]',
+            'Use Bearer "alpha\nbravo" next': 'Use Bearer [redacted]',
+            'Send Basic "alpha\nbravo" next': 'Send Basic [redacted]',
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),

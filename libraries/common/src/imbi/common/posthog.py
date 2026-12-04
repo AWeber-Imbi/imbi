@@ -49,24 +49,26 @@ _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 #: Text the SDK does not redact in ``_REDACTED_PROPERTIES``: short
 #: credentials and bare phone numbers or IDs. After an auth keyword or a
 #: credential key (which can be quoted, as in JSON), all text to the end
-#: of the line is redacted. Quoted values are not parsed, because an
-#: escape or a cut quote can make a parser stop too early and leak the
-#: value. When the value starts on the next line, that line is redacted
-#: too. The line after the value is kept. Known limit: a quoted value
-#: that contains a literal newline shows its lines after the first.
+#: of the line is redacted. When the value starts on the next line, that
+#: line is redacted too. A value that starts with a quote (after an
+#: optional ``Bearer`` or ``Basic`` scheme) is redacted to the end of the
+#: text, because a quoted value can contain a newline. Quoted values are
+#: not parsed, because an escape or a cut quote can make a parser stop
+#: too early and leak the value. The cost: the text after a quoted value
+#: is not sent. The line after an unquoted value is kept.
 _TEXT_REDACTIONS = (
     (
         # Bare ``Basic`` is case-sensitive, so "Find basic facts" is kept.
         re.compile(
             r'\b((?i:bearer|authorization["\']?\s*[:=])|Basic(?=\s))'
-            r'\s*[^\n]*'
+            r'\s*(?:(?i:(?:bearer|basic)\s+)?["\'][\s\S]*|[^\n]*)'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
             r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
-            r'["\']?\s*[:=])\s*[^\n]*',
+            r'["\']?\s*[:=])\s*(?:["\'][\s\S]*|[^\n]*)',
             re.IGNORECASE,
         ),
         r'\1 [redacted]',
