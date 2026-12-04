@@ -8,6 +8,7 @@ a task of another test.
 import asyncio
 import contextlib
 import json
+import logging
 import typing
 import uuid
 from collections import abc
@@ -1698,6 +1699,25 @@ class FencingTests(RunnerTestCase):
         chain = await self.chain()
         self.assertEqual(chain['state'], 'fencing')
         self.assertIsNotNone(chain['fencers_ok_at'])
+
+    async def test_rejected_stale_failure_logs_no_stuck_chain(
+        self,
+    ) -> None:
+        # HAR-3: the sweeper has a chain row from before the success of
+        # another replica. Its failure is rejected, so it logs nothing.
+        self.fencer(False)
+        await self.expire(self.runner)
+        await self.harness.expire_leases()
+        stale = await self.chain()
+        await self.harness.set_fence_result(stale, None)
+        with (
+            mock.patch.object(
+                self.harness, 'fencing_chains', return_value=[stale]
+            ),
+            self.assertNoLogs(sweeper.LOGGER, logging.WARNING),
+        ):
+            await sweeper.sweep_once(self.harness)
+        self.assertEqual((await self.chain())['state'], 'fencing')
 
     async def test_finish_after_all_tasks_close_is_done(self) -> None:
         response = await self.as_agent(
