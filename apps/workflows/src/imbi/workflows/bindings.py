@@ -119,6 +119,7 @@ class Reconciler:
         #: production, syncs every binding. Tests that share one
         #: database with other engines set it, as for ``store.Store``.
         self.organization_id = organization_id
+        self._session_url = common_settings.Postgres().session_url
         self.retry_delays = RETRY_DELAYS
         self._wake = asyncio.Event()
         #: Passes in a row that left a binding failed.
@@ -177,7 +178,7 @@ class Reconciler:
         a session lock, so it uses a direct connection, not the pool.
         """
         async with await psycopg.AsyncConnection.connect(
-            common_settings.Postgres().session_url, autocommit=True
+            self._session_url, autocommit=True
         ) as lock:
             await lock.execute(
                 'SELECT pg_advisory_lock(hashtextextended(%s, 0))',

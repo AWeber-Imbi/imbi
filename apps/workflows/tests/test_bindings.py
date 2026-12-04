@@ -312,6 +312,7 @@ class ScheduleTestCase(ReconcilerTestCase):
         await self.definitions.delete(self.org, self.slug)
         second = asyncio.create_task(self.reconciler.reconcile())
         await asyncio.wait([second], timeout=1)
+        self.assertFalse(second.done())
         go.set()
         await stale
         await second

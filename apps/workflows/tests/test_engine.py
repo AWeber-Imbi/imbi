@@ -23,7 +23,7 @@ import orjson
 import psycopg
 from psycopg import rows
 
-from apps.api.tests import secret_support
+from apps.api.tests import secret_support, support
 from imbi.api import (
     harness,
     model_calls,
@@ -1210,16 +1210,7 @@ class StoreTestCase(EngineTestCase):
             await holder.execute('SELECT pg_advisory_lock(%s)', (gate,))
             with mock.patch.object(store, '_CLAIM', gated):
                 claim_b = asyncio.create_task(b.claim(ttl))
-                while True:
-                    cur = await holder.execute(
-                        'SELECT 1 FROM pg_locks'
-                        " WHERE locktype = 'advisory' AND objid = %s"
-                        ' AND NOT granted',
-                        (gate,),
-                    )
-                    if await cur.fetchone():
-                        break
-                    await asyncio.sleep(0.01)
+                await support.until_blocked_by(self.pool, holder)
             claimed = await self.engine.store.claim(ttl)
             assert claimed is not None
             self.assertEqual(claimed['id'], run_id)
