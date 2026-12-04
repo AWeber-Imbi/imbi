@@ -43,12 +43,17 @@ LOGGER = logging.getLogger(__name__)
 #: Seconds of the first retry backoff; it doubles per attempt.
 RETRY_BACKOFF = 5
 
-#: Seconds of the first retry backoff after a step got no response from
+#: Seconds between the calls of a step that gets no response from
 #: imbi-api at all (connection refused or reset, as while imbi-api
-#: restarts in a deploy); it doubles per attempt. With two retries the
-#: step keeps trying for about 90 seconds, where ``RETRY_BACKOFF`` spends
-#: every retry inside the same restart.
+#: restarts in a deploy). These calls do not use the retries of the step
+#: (#1366): an outage is not an error of the step.
 UNREACHABLE_BACKOFF = 30
+
+#: The shortest time that a step waits for an unreachable imbi-api, in
+#: seconds. A step with a longer timeout waits for its timeout. This
+#: covers a deploy of imbi-api, which took 8 minutes in #1366, and gives
+#: a step with no timeout (an agent step) a limit.
+UNREACHABLE_LIMIT = 15 * 60
 
 #: The activator, only when an active member of the run's organization.
 _ACTIVATOR_QUERY: typing.LiteralString = """
@@ -749,13 +754,17 @@ class Engine:
                 run, node, step, slug, type(e).__name__, True, unknown=True
             )
         key = {'run_id': run['id'], 'node_id': node_id}
+        # A call that got a response ends the outage.
+        state = {
+            k: v for k, v in outcome.state.items() if k != 'unreachable_since'
+        }
         async with self.store.write(run['id']) as conn:
             if outcome.resume_at is not None:
                 await store.update(
                     conn,
                     'step_runs',
                     key,
-                    state=outcome.state,
+                    state=state,
                     call_started_at=None,
                 )
                 if deadline is None:
@@ -766,7 +775,7 @@ class Engine:
                 conn,
                 'step_runs',
                 key,
-                state=outcome.state,
+                state=state,
                 output=outcome.output,
             )
             await self._finish(
@@ -797,7 +806,9 @@ class Engine:
         failure cancels it first (best effort), so it does not outlive
         the step.
         ``unreachable`` (no response from imbi-api) waits
-        ``UNREACHABLE_BACKOFF`` instead of ``RETRY_BACKOFF``.
+        ``UNREACHABLE_BACKOFF`` and does not use a retry, until the
+        outage is longer than the step timeout and ``UNREACHABLE_LIMIT``.
+        A step with no retries does not wait.
         ``unknown`` marks an error that does not tell whether the call
         acted, such as an exception in the engine.
         """
@@ -809,10 +820,22 @@ class Engine:
             # imbi-api records the timeout. A repeat of the key gets the
             # same timeout, and a new key can act a second time.
             retry = False
-        fail = not (retry and step['attempt'] <= retries)
+        timeout = node.timeout_seconds or step_type.timeout_seconds
+        since = _now()
+        if unreachable:
+            first = step['state'].get('unreachable_since')
+            if first:
+                since = datetime.datetime.fromisoformat(first)
+            outage = (_now() - since).total_seconds()
+            fail = not (
+                retry
+                and retries > 0
+                and outage < max(timeout or 0, UNREACHABLE_LIMIT)
+            )
+        else:
+            fail = not (retry and step['attempt'] <= retries)
         if fail:
             await self._cancel_step_work(run, {step['node_id']: step}, slug)
-        timeout = node.timeout_seconds or step_type.timeout_seconds
         async with self.store.write(run['id']) as conn:
             # The timeout counts the time of this attempt (#990), the
             # wait for the write lock included. A step that used all of
@@ -826,7 +849,6 @@ class Engine:
             if fail or exhausted:
                 await self._fail(conn, run, step, code)
             else:
-                attempt = step['attempt'] + 1
                 # The state stays: a deploy or rollback resumes its run.
                 # After a timeout, a lost response, or a 5xx with no
                 # error code (for example, an HTML 502 page of a proxy),
@@ -839,7 +861,7 @@ class Engine:
                 state = {
                     k: v
                     for k, v in step['state'].items()
-                    if k != 'key_attempt'
+                    if k not in {'key_attempt', 'unreachable_since'}
                 }
                 if (
                     code == 'timeout'
@@ -850,10 +872,15 @@ class Engine:
                     state['key_attempt'] = step['state'].get(
                         'key_attempt', step['attempt']
                     )
-                backoff = UNREACHABLE_BACKOFF if unreachable else RETRY_BACKOFF
-                resume_at = _now() + datetime.timedelta(
-                    seconds=backoff * 2 ** (attempt - 2)
-                )
+                if unreachable:
+                    # An outage does not use a retry.
+                    attempt = step['attempt']
+                    state['unreachable_since'] = since.isoformat()
+                    backoff = UNREACHABLE_BACKOFF
+                else:
+                    attempt = step['attempt'] + 1
+                    backoff = RETRY_BACKOFF * 2 ** (attempt - 2)
+                resume_at = _now() + datetime.timedelta(seconds=backoff)
                 # The next attempt starts when its backoff ends, so the
                 # step timeout does not count the backoff: a timeout
                 # shorter than UNREACHABLE_BACKOFF still leaves time for

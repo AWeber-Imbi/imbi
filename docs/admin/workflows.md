@@ -192,11 +192,12 @@ count:
 
 A retry waits 5 seconds, then 10, doubling each time. When the step got no
 response from imbi-api at all, such as a refused connection while imbi-api
-restarts, the retry waits 30 seconds, then 60, so a step with 2 retries
-keeps trying for about 90 seconds. The timeout limits all the attempts
-of a step in total. It does not count the waits between attempts. When
-a step uses all of its timeout, it fails with `timeout` and is not
-retried.
+restarts, the step tries again every 30 seconds and does not use a retry.
+It waits for imbi-api for its timeout or 15 minutes, whichever is longer,
+then fails. A step with no retries does not wait. The timeout limits all
+the attempts of a step in total. It does not count the waits between
+attempts. When a step uses all of its timeout, it fails with `timeout`
+and is not retried.
 
 The API also accepts `timeout_seconds` and `retries` (0 to 10) on a node to
 replace the defaults. The editor has no field for them.

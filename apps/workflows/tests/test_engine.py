@@ -1532,8 +1532,46 @@ class CrashTestCase(EngineTestCase):
                 await self._start(await self._slack_workflow())
             )
         self.assertEqual(run['status'], 'succeeded', run)
-        self.assertEqual(run['steps']['tell']['attempt'], 2)
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
         self.assertEqual(len(self.api.slacks), 1)
+
+    async def test_unreachable_api_does_not_use_the_retries(self) -> None:
+        # imbi-api refuses more calls than the step has retries, as in a
+        # deploy (#1366). The step waits for it and does not fail.
+        self.api.refused = 6
+        with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0):
+            run = await self._drive(
+                await self._start(await self._slack_workflow())
+            )
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
+        self.assertEqual(len(self.api.slacks), 1)
+        self.assertNotIn('unreachable_since', run['steps']['tell']['state'])
+
+    async def test_unreachable_api_fails_after_the_limit(self) -> None:
+        # The outage is longer than the step timeout and the limit.
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'tell',
+                    'slack',
+                    {'channel': 'C0123456789', 'text': '*Hello*'},
+                )
+                | {'timeout_seconds': 1},
+            ],
+            [_edge('start', 'tell')],
+            {'on_failure': 'none'},
+        )
+        self.api.refused = 10**6
+        with (
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 2),
+            mock.patch.object(engine, 'UNREACHABLE_LIMIT', 0),
+        ):
+            run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['steps']['tell']['error'], 'ConnectError')
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
 
     async def test_unreachable_backoff_is_not_in_the_step_timeout(
         self,
@@ -1558,7 +1596,7 @@ class CrashTestCase(EngineTestCase):
         with mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 2):
             run = await self._drive(await self._start(workflow_id))
         self.assertEqual(run['status'], 'succeeded', run)
-        self.assertEqual(run['steps']['tell']['attempt'], 2)
+        self.assertEqual(run['steps']['tell']['attempt'], 1)
         self.assertEqual(len(self.api.slacks), 1)
 
     async def test_unreachable_api_backoff_is_longer(self) -> None:
@@ -5386,7 +5424,7 @@ class HttpStepTestCase(EngineTestCase):
         ):
             run = await self._drive(await self._fetch())
         self.assertEqual(run['status'], 'succeeded', run)
-        self.assertEqual(run['steps']['fetch']['attempt'], 2)
+        self.assertEqual(run['steps']['fetch']['attempt'], 1)
         self.assertEqual(len(self.calls), 1)
 
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
