@@ -29,6 +29,9 @@ LOGGER = logging.getLogger(__name__)
 
 Entry = tuple[bytes, abc.Mapping[bytes | str, bytes | str]]
 
+#: Where the next XAUTOCLAIM of each (stream, group, consumer) starts.
+_claim_cursors: dict[tuple[str, str, str], bytes | str] = {}
+
 
 async def ensure_group(client: valkey.Valkey, stream: str, group: str) -> None:
     """Create *group* on *stream*.  Logs a failure; never raises."""
@@ -74,20 +77,28 @@ async def claim_stale(
     min_idle_ms: int,
     count: int = 1,
 ) -> list[Entry]:
-    """Claim up to *count* entries idle for *min_idle_ms* or more."""
+    """Claim up to *count* entries idle for *min_idle_ms* or more.
+
+    XAUTOCLAIM examines at most 10 x *count* pending entries in a call.
+    Each call starts at the cursor the last call gave back, so a stale
+    entry behind many live entries is found in a later call.
+    """
+    key = (stream, group, consumer)
     try:
         result = await client.xautoclaim(
             stream,
             group,
             consumer,
             min_idle_time=min_idle_ms,
-            start_id='0-0',
+            start_id=_claim_cursors.get(key, '0-0'),
             count=count,
         )
     except Exception as err:  # noqa: BLE001
         LOGGER.debug('xautoclaim of %s failed: %s', stream, err)
+        _claim_cursors.pop(key, None)
         return []
     if isinstance(result, (list, tuple)) and len(result) >= 2:  # type: ignore[arg-type]
+        _claim_cursors[key] = result[0]  # type: ignore[index]
         msgs: object = result[1]  # type: ignore[index]
         if isinstance(msgs, list):
             return msgs  # type: ignore[return-value]

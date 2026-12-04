@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 import unittest
+import uuid
 from unittest import mock
 
+from valkey import asyncio as valkey
 from valkey import exceptions as valkey_exceptions
 
 from imbi.api import streams
@@ -75,3 +79,50 @@ class ReadNewTests(unittest.IsolatedAsyncioTestCase):
         entries = await streams.read_new(client, 's', 'g', 'w')
         self.assertEqual([(b'1-0', {b'a': b'1'})], entries)
         self.assertEqual(1, client.xreadgroup.await_args.kwargs['count'])
+
+
+class LiveClaimStaleTests(unittest.IsolatedAsyncioTestCase):
+    """XAUTOCLAIM against a real Valkey."""
+
+    async def asyncSetUp(self) -> None:
+        url = os.environ.get('VALKEY_URL')
+        if not url:
+            self.skipTest('VALKEY_URL is not set')
+        self.client = valkey.Valkey.from_url(url)
+        self.stream = f'test:{uuid.uuid4().hex}'
+
+    async def asyncTearDown(self) -> None:
+        await self.client.delete(self.stream)
+        await self.client.aclose()
+
+    async def test_finds_a_stale_entry_behind_many_live_entries(
+        self,
+    ) -> None:
+        # With count=1 a call examines 10 pending entries.  A start at
+        # 0-0 for each call does not get past 12 live entries.
+        await streams.ensure_group(self.client, self.stream, 'g')
+        for n in range(13):
+            await self.client.xadd(self.stream, {'n': str(n)})
+        read = await self.client.xreadgroup(
+            'g', 'a', {self.stream: '>'}, count=13
+        )
+        ids = [msg_id for msg_id, _fields in read[0][1]]
+        await asyncio.sleep(0.2)
+        # Renew the first 12, as running jobs do; the last stays stale.
+        await self.client.xclaim(
+            self.stream,
+            'g',
+            'a',
+            min_idle_time=0,
+            message_ids=ids[:12],
+            justid=True,
+        )
+        claimed: list[bytes] = []
+        for _ in range(3):
+            claimed += [
+                msg_id
+                for msg_id, _fields in await streams.claim_stale(
+                    self.client, self.stream, 'g', 'b', 100
+                )
+            ]
+        self.assertEqual([ids[12]], claimed)
