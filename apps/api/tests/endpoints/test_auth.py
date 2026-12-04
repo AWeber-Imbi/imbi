@@ -764,12 +764,12 @@ class LoginMFATestCase(support.SharedAppTestCase):
         }
 
         self.mock_db.match.return_value = [test_user]
-        # execute(): TOTP fetch, TOTP last_used update, then the
-        # atomic MATCH/CREATE inside issue_token_pair that returns
-        # principal_count.
+        # execute(): TOTP fetch, TOTP last_used_step claim (a row: the
+        # code was not used before), then the atomic MATCH/CREATE inside
+        # issue_token_pair that returns principal_count.
         self.mock_db.execute.side_effect = [
             [{'n': totp_data}],
-            [],
+            [{'step': 1}],
             [{'principal_count': 1}],
             [],
             [],

@@ -1,5 +1,8 @@
-"""A user write that read the user first must not undo a change that
-came after the read (SEC-2). Against the live graph."""
+"""Login and user writes against the live graph.
+
+A user write that read the user first must not undo a change that came
+after the read (SEC-2). A TOTP code works for one login only (SEC-6).
+"""
 
 import asyncio
 import datetime
@@ -11,6 +14,7 @@ import uuid
 from unittest import mock
 
 import fastapi
+import pyotp
 
 from imbi.api import models, settings
 from imbi.api.auth import local_auth
@@ -20,7 +24,7 @@ from imbi.api.endpoints import auth as auth_endpoints
 from imbi.api.endpoints import users as users_endpoints
 from imbi.common import graph
 from imbi.common import patch as json_patch
-from imbi.common.auth import permissions
+from imbi.common.auth import encryption, permissions
 
 
 class _Gate:
@@ -41,7 +45,9 @@ class _Gate:
             raise TimeoutError('the gated call did not start')
 
 
-class StaleUserWriteTestCase(unittest.IsolatedAsyncioTestCase):
+class _LiveUserTestCase(unittest.IsolatedAsyncioTestCase):
+    """One user in the live graph, and a direct call of login."""
+
     async def asyncSetUp(self) -> None:
         settings._auth_settings = None
         self.addCleanup(setattr, settings, '_auth_settings', None)
@@ -103,7 +109,9 @@ class StaleUserWriteTestCase(unittest.IsolatedAsyncioTestCase):
             'dict[str, typing.Any]', graph.parse_agtype(rows[0]['u'])
         )
 
-    async def _login(self, gate: _Gate, *, rehash: bool) -> None:
+    async def _login(
+        self, gate: _Gate, *, rehash: bool, mfa_code: str | None = None
+    ) -> None:
         with (
             mock.patch.object(password_auth, 'verify_password', new=gate),
             mock.patch.object(
@@ -119,8 +127,11 @@ class StaleUserWriteTestCase(unittest.IsolatedAsyncioTestCase):
                 db=self.graph,
                 email=self.email,
                 password='secret',
+                mfa_code=mfa_code,
             )
 
+
+class StaleUserWriteTestCase(_LiveUserTestCase):
     async def test_deactivation_during_login_stands(self) -> None:
         gate = _Gate(True)
         login = asyncio.create_task(self._login(gate, rehash=False))
@@ -233,3 +244,43 @@ class StaleUserWriteTestCase(unittest.IsolatedAsyncioTestCase):
         user = await self._user()
         self.assertTrue(user['is_service_account'])
         self.assertIsNone(user.get('password_hash'))
+
+
+class TotpReplayTestCase(_LiveUserTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.secret = pyotp.random_base32()
+        await self.graph.execute(
+            """
+            MATCH (u:User {{email: {email}}})
+            CREATE (:TOTPSecret {{secret: {secret}, enabled: true,
+                                  backup_codes: []}})-[:MFA_FOR]->(u)
+            """,
+            {
+                'email': self.email,
+                'secret': encryption.TokenEncryption.get_instance().encrypt(
+                    self.secret
+                ),
+            },
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (t:TOTPSecret)-[:MFA_FOR]->(:User {{email: {email}}}) '
+            'DETACH DELETE t',
+            {'email': self.email},
+        )
+
+    async def test_totp_code_works_once(self) -> None:
+        auth = settings.get_auth_settings()
+        code = pyotp.TOTP(
+            self.secret,
+            interval=auth.mfa_totp_period,
+            digits=auth.mfa_totp_digits,
+        ).now()
+        gate = _Gate(True)
+        gate.release.set()
+        await self._login(gate, rehash=False, mfa_code=code)
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await self._login(gate, rehash=False, mfa_code=code)
+        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertEqual(ctx.exception.detail, 'Invalid MFA code')

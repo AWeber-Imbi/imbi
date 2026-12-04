@@ -27,7 +27,11 @@ from imbi.api.auth import (
 )
 from imbi.api.auth import models as auth_models
 from imbi.api.auth import password as password_auth
-from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
+from imbi.api.auth.totp import (
+    fetch_totp_secret,
+    match_backup_code,
+    totp_time_step,
+)
 from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import _request_urls, users
 from imbi.api.identity import flows as identity_flows
@@ -1252,30 +1256,46 @@ async def login(
             )
 
         auth_settings = settings.get_auth_settings()
-        is_valid, matched_backup_hash = await verify_totp_code(
+        invalid_code = fastapi.HTTPException(
+            status_code=401,
+            detail='Invalid MFA code',
+        )
+        step = totp_time_step(
             totp_data,
             mfa_code,
             period=auth_settings.mfa_totp_period,
             digits=auth_settings.mfa_totp_digits,
         )
-        if not is_valid:
-            raise fastapi.HTTPException(
-                status_code=401,
-                detail='Invalid MFA code',
-            )
+        matched_backup_hash = (
+            None
+            if step is not None
+            else await match_backup_code(totp_data, mfa_code)
+        )
+        if step is None and matched_backup_hash is None:
+            raise invalid_code
 
         now_str = datetime.datetime.now(datetime.UTC).isoformat()
-        if matched_backup_hash is None:
-            # TOTP path: refresh last_used.
+        if step is not None:
+            # TOTP path: accept a code only once (RFC 6238 section 5.2).
+            # The WHERE and the SET are one statement, so of 2 logins
+            # with the same code, only 1 gets a row back.
             update_q: typing.LiteralString = """
             MATCH (u:User {{email: {email}}})
                   <-[:MFA_FOR]-(t:TOTPSecret)
-            SET t.last_used = {now}
+            WHERE coalesce(t.last_used_step, -1) < {step}
+            SET t.last_used = {now}, t.last_used_step = {step}
+            RETURN t.last_used_step AS step
             """
-            await db.execute(
+            if not await db.execute(
                 update_q,
-                {'email': user.email, 'now': now_str},
-            )
+                {'email': user.email, 'now': now_str, 'step': step},
+                columns=['step'],
+            ):
+                LOGGER.warning(
+                    'MFA TOTP code already used for user %s',
+                    _redact_email(user.email),
+                )
+                raise invalid_code
             LOGGER.info(
                 'MFA verified via TOTP for user %s',
                 _redact_email(user.email),
@@ -1306,10 +1326,7 @@ async def login(
                     'MFA backup code already consumed for user %s (race)',
                     _redact_email(user.email),
                 )
-                raise fastapi.HTTPException(
-                    status_code=401,
-                    detail='Invalid MFA code',
-                )
+                raise invalid_code
             LOGGER.info(
                 'MFA verified via backup code for user %s',
                 _redact_email(user.email),

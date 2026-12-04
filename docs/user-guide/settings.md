@@ -172,8 +172,9 @@ when you sign in with a password. To turn it on:
 4. Enter the code from the app and click **Turn on**.
 
 The tab then shows **On** and the number of backup codes that remain. When
-you sign in, Imbi asks for the code after your password. A backup code also
-works there, one time each.
+you sign in, Imbi asks for the code after your password. Each app code works
+for one sign-in only; to sign in again at once, wait for the next code. A
+backup code also works there, one time each.
 
 To turn MFA off, click **Turn off** and enter your password. A user with no
 password (SSO only) enters a code from the app or a backup code.

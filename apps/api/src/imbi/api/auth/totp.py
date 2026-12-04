@@ -16,11 +16,13 @@ the whole secret.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import logging
 import typing
 
 import fastapi
 import pyotp
+from pyotp.utils import strings_equal
 
 from imbi.api.auth import password
 from imbi.common import graph
@@ -84,10 +86,41 @@ async def verify_totp_code(
     the consume race is a plain auth failure: there is no second hash to
     fall through to.
     """
+    if (
+        totp_time_step(totp_data, code, period=period, digits=digits)
+        is not None
+    ):
+        return True, None
+    backup_hash = await match_backup_code(totp_data, code)
+    return backup_hash is not None, backup_hash
+
+
+def totp_time_step(
+    totp_data: dict[str, typing.Any],
+    code: str,
+    *,
+    period: int,
+    digits: int,
+) -> int | None:
+    """Return the time step that *code* is the TOTP code of, or None.
+
+    The previous, the current, and the next step are accepted, for
+    clock drift. A caller that must refuse a used code (RFC 6238
+    section 5.2) stores the step and accepts only a larger one.
+    """
     secret = decrypt_totp_secret(totp_data['secret'])
     totp = pyotp.TOTP(secret, interval=period, digits=digits)
-    if totp.verify(code, valid_window=1):
-        return True, None
+    now = totp.timecode(datetime.datetime.now(datetime.UTC))
+    for step in (now - 1, now, now + 1):
+        if strings_equal(code, totp.generate_otp(step)):
+            return step
+    return None
+
+
+async def match_backup_code(
+    totp_data: dict[str, typing.Any], code: str
+) -> str | None:
+    """Return the stored backup-code hash that *code* matches, or None."""
     backup_codes = typing.cast(
         'list[str]', totp_data.get('backup_codes') or []
     )
@@ -95,5 +128,5 @@ async def verify_totp_code(
         if await asyncio.to_thread(
             password.verify_password, code, backup_hash
         ):
-            return True, backup_hash
-    return False, None
+            return backup_hash
+    return None
