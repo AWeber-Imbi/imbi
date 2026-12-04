@@ -331,23 +331,7 @@ async def classify_project(
 
 def is_clean(answer: object, min_probability: float) -> bool:
     """Whether a decision answer clears a commit."""
-    if not isinstance(answer, dict):
-        return False
-    fields = typing.cast('dict[str, typing.Any]', answer)
-    probabilities: object = fields.get('probabilities')
-    if fields.get('choice') != 'ecosystem' or not isinstance(
-        probabilities, dict
-    ):
-        return False
-    probability: typing.Any = typing.cast(
-        'dict[str, typing.Any]', probabilities
-    ).get('ecosystem')
-    try:
-        value = float(probability)
-    except (TypeError, ValueError):
-        return False
-    # NaN fails both comparisons, so it is rejected here too.
-    return 0.0 <= value <= 1.0 and value >= min_probability
+    return typesafe.is_choice(answer, 'ecosystem', min_probability)
 
 
 def is_non_runtime(path: str) -> bool:

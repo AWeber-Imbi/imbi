@@ -90,3 +90,18 @@ class DecideTestCase(unittest.IsolatedAsyncioTestCase):
         big = b'x' * (typesafe.MAX_RESPONSE_BYTES + 1)
         with self.assertRaisesRegex(typesafe.DecisionError, 'too large'):
             await self.decide(lambda _r: httpx.Response(200, content=big))
+
+
+class IsChoiceTests(unittest.TestCase):
+    def test_answers(self) -> None:
+        for answer, expected in (
+            ({'choice': 'a', 'probabilities': {'a': 0.9}}, True),
+            ({'choice': 'a', 'probabilities': {'a': 0.89}}, False),
+            ({'choice': 'b', 'probabilities': {'b': 0.99}}, False),
+            ({'choice': 'a', 'probabilities': {'a': 'nan'}}, False),
+            ({'choice': 'a', 'probabilities': {'a': 1.5}}, False),
+            ({'choice': 'a'}, False),
+            (None, False),
+        ):
+            with self.subTest(answer=answer):
+                self.assertIs(typesafe.is_choice(answer, 'a', 0.9), expected)

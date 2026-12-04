@@ -539,3 +539,97 @@ class WorkloadIdentityTestCase(ProxyTestCase):
         self.assertTrue(second.headers['authorization'].startswith('Bearer '))
         self.assertIn(OAUTH_BETA, second.headers['anthropic-beta'])
         self.assertNotIn('x-api-key', second.headers)
+
+
+class DecideTestCase(ProxyTestCase):
+    """``POST /ai/v1/decide``: a TypeSafe decision for a service."""
+
+    BODY: typing.ClassVar[dict[str, typing.Any]] = {
+        'model': 'jev',
+        'state': {'message': 'hi'},
+        'questions': {'q': {'type': 'choice'}},
+    }
+    ANSWER: typing.ClassVar[dict[str, typing.Any]] = {
+        'model': 'jev-latest',
+        'answers': {'q': {'choice': 'imbi'}},
+        'usage': {'cost': 0.001},
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        model = ai_model().model_copy(
+            update={'model_type': 'decision', 'model_id': 'jev-latest'}
+        )
+        self.resolver.return_value = llm_resolve.ResolvedModel(
+            'explicit', model
+        )
+        self.decide = mock.AsyncMock(return_value=self.ANSWER)
+        self.record = mock.AsyncMock()
+        for target, name, value in (
+            (ai_proxy.typesafe, 'decide', self.decide),
+            (ai_proxy.spend, 'record_decision', self.record),
+            (
+                ai_proxy.encryption,
+                'decrypt_config_value',
+                lambda value: value and value.removeprefix('enc:'),
+            ),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def decide_post(
+        self, user: str | None = 'ada@example.com'
+    ) -> httpx.Response:
+        headers = {'Authorization': 'Bearer ik_service', 'X-Imbi-Org': ORG}
+        if user is not None:
+            headers['X-Imbi-User'] = user
+        return self.client.post(
+            '/ai/v1/decide', json=self.BODY, headers=headers
+        )
+
+    def test_decides_and_records_the_spend(self) -> None:
+        response = self.decide_post()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), self.ANSWER)
+        self.resolver.assert_awaited_once_with(
+            mock.ANY,
+            [ORG_ID],
+            model='jev',
+            email='ada@example.com',
+            admin=False,
+            drivers=('typesafe',),
+        )
+        self.decide.assert_awaited_once_with(
+            'sk-stored',
+            mock.ANY,
+            'jev-latest',
+            {'message': 'hi'},
+            {'q': {'type': 'choice'}},
+        )
+        self.record.assert_awaited_once()
+
+    def test_the_access_checks_of_messages(self) -> None:
+        self.assertEqual(self.decide_post(user=None).status_code, 422)
+        self.auth_context.service_account = models.ServiceAccount(
+            slug='imbi-gateway', display_name='gateway'
+        )
+        self.assertEqual(self.decide_post().status_code, 404)
+        self.decide.assert_not_awaited()
+
+    def test_only_a_decision_model(self) -> None:
+        self.resolver.return_value = llm_resolve.ResolvedModel(
+            'explicit', ai_model()
+        )
+        self.assertEqual(self.decide_post().status_code, 422)
+        self.decide.assert_not_awaited()
+
+    def test_resolver_errors(self) -> None:
+        self._with('spend_cap')
+        self.assertEqual(self.decide_post().status_code, 422)
+        self.decide.assert_not_awaited()
+
+    def test_a_failed_decision_is_502(self) -> None:
+        self.decide.side_effect = ai_proxy.typesafe.DecisionError('down')
+        self.assertEqual(self.decide_post().status_code, 502)
+        self.record.assert_not_awaited()

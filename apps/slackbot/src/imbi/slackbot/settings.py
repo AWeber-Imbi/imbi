@@ -38,6 +38,12 @@ class Slackbot(common_settings.InternalApi):
     system_prompt: str | None = None
     #: The prompt CMS reference the bot reads its prompt from.
     prompt_ref: str = 'imbi-slackbot/system@stable'
+    #: Slug or id of the TypeSafe decision model that decides if a
+    #: reply in a thread the bot answered in is for the bot. Empty: the
+    #: bot answers only a mention.
+    followup_model: str = ''
+    #: Lowest probability of a "for the bot" decision that starts a turn.
+    followup_min_confidence: float = pydantic.Field(default=0.9, ge=0, le=1)
     #: The API key of the ``imbi-slackbot`` service account. The bot
     #: calls each model through imbi-api with it (#1046).
     api_token: str = ''

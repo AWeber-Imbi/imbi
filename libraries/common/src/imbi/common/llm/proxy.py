@@ -7,10 +7,12 @@ its provider, so the services have no provider credential. The headers
 name the user, the organization, and the AIModel of the call.
 """
 
+import typing
+
 import anthropic
 import httpx
 
-from imbi.common.llm import observability
+from imbi.common.llm import observability, typesafe
 
 #: The email of the user of the call.
 USER_HEADER = 'X-Imbi-User'
@@ -18,6 +20,9 @@ USER_HEADER = 'X-Imbi-User'
 ORG_HEADER = 'X-Imbi-Org'
 #: The id of the AIModel node of the call (optional).
 MODEL_HEADER = 'X-Imbi-AI-Model'
+#: Seconds to wait for a decision: the wait of imbi-api for TypeSafe,
+#: and a margin.
+DECIDE_TIMEOUT = typesafe.TIMEOUT + 10
 
 
 class ProxyClients:
@@ -64,6 +69,34 @@ class ProxyClients:
             default_headers=headers,
             http_client=self._http,
         )
+
+    async def decide(
+        self,
+        user: str,
+        org: str,
+        model: str,
+        state: object,
+        questions: dict[str, typing.Any],
+    ) -> dict[str, typing.Any]:
+        """Ask the decision model ``model`` (slug or id) through
+        ``POST <imbi-api>/ai/v1/decide`` and return the TypeSafe answer.
+
+        Raises:
+            httpx.HTTPError: The call failed.
+
+        """
+        response = await self._http.post(
+            f'{self._base_url}/v1/decide',
+            json={'model': model, 'state': state, 'questions': questions},
+            headers={
+                'Authorization': f'Bearer {self._api_token}',
+                USER_HEADER: user,
+                ORG_HEADER: org,
+            },
+            timeout=DECIDE_TIMEOUT,
+        )
+        response.raise_for_status()
+        return typing.cast('dict[str, typing.Any]', response.json())
 
     async def aclose(self) -> None:
         await self._http.aclose()

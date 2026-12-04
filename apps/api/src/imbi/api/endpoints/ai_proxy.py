@@ -7,6 +7,8 @@ client to ``<imbi-api>/ai`` and sends its service account API key as
 the bearer token. imbi-api finds the model and the credential, and
 sends the request to the provider. So the credential of a provider
 (a stored key, a workload identity token) never leaves imbi-api.
+``POST /ai/v1/decide`` does the same for a TypeSafe decision model
+(:func:`decide`).
 
 Each request has these headers:
 
@@ -49,6 +51,7 @@ import typing
 
 import fastapi
 import httpx
+import pydantic
 from fastapi import responses
 
 from imbi.api import model_calls, secret_broker, settings
@@ -56,8 +59,9 @@ from imbi.api.auth import permissions
 from imbi.api.endpoints import ai_providers
 from imbi.api.llm import generate as model_generate
 from imbi.common import graph, lifespan, models
+from imbi.common.auth import encryption
 from imbi.common.auth import permissions as common_permissions
-from imbi.common.llm import drivers, prices, proxy, spend, tokens
+from imbi.common.llm import drivers, prices, proxy, spend, tokens, typesafe
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.plugins.identity import IdentityError
 from imbi.common.prompts import resolve as prompt_resolve
@@ -368,6 +372,106 @@ def _call_row(
     }
 
 
+def _service_call(
+    auth: permissions.AuthContext, user: str | None, org: str | None
+) -> tuple[models.ServiceAccount, str, str]:
+    """The service account, user, and organization of a call.
+
+    Raises:
+        403: The service account has no ``ai_provider:token``.
+        404: The caller is not the assistant or the Slack bot.
+        422: No user or organization.
+
+    """
+    service = auth.service_account
+    if service is None or service.slug not in SERVICES:
+        raise fastapi.HTTPException(status_code=404, detail='Not Found')
+    if 'ai_provider:token' not in auth.permissions:
+        raise fastapi.HTTPException(status_code=403, detail='Forbidden')
+    if not user or not org:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'{USER_HEADER} and {ORG_HEADER} are required',
+        )
+    return service, user, org
+
+
+class DecideRequest(pydantic.BaseModel):
+    """A TypeSafe decision request. ``model`` is the slug or id of a
+    decision model of the catalog of the organization."""
+
+    model: str = pydantic.Field(min_length=1)
+    state: typing.Any
+    questions: dict[str, typing.Any] = pydantic.Field(min_length=1)
+
+
+@ai_proxy_router.post('/v1/decide', include_in_schema=False)
+async def decide(
+    data: DecideRequest,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+    user: typing.Annotated[
+        str | None, fastapi.Header(alias=USER_HEADER)
+    ] = None,
+    org: typing.Annotated[str | None, fastapi.Header(alias=ORG_HEADER)] = None,
+) -> typesafe.DecisionResult:
+    """Ask a TypeSafe decision model of the catalog, for a service with
+    no provider credential. The headers are those of
+    ``/v1/messages``. The cost counts against the spend cap of the
+    model.
+
+    Raises:
+        403: The user is not in the organization, or the model is
+            restricted to teams without the user.
+        404: The caller is not the assistant or the Slack bot.
+        422: No user or organization, the model cannot be used, is not
+            a decision model, or its provider has no credential.
+        502: The decision call failed.
+
+    """
+    _, user, org = _service_call(auth, user, org)
+    org_id, admin = await _caller(db, auth, user, org)
+    try:
+        resolved = await llm_resolve.resolve_model(
+            db,
+            [org_id],
+            model=data.model,
+            email=user,
+            admin=admin,
+            drivers=('typesafe',),
+        )
+    except llm_resolve.ModelUnusable as e:
+        raise llm_resolve.http_error(e) from e
+    model = resolved.model
+    if model is None or model.model_type != 'decision':
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'AI model {data.model!r} is not a decision model',
+        )
+    provider = model.provider
+    api_key = encryption.decrypt_config_value(provider.credentials_encrypted)
+    if not api_key:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail='provider_credentials_unavailable: the AI provider '
+            'has no credential',
+        )
+    try:
+        result = await typesafe.decide(
+            api_key,
+            drivers.resolve_base_url(provider.driver, provider.base_url) or '',
+            model.model_id,
+            data.state,
+            data.questions,
+        )
+    except typesafe.DecisionError as e:
+        raise fastapi.HTTPException(status_code=502, detail=str(e)) from e
+    await spend.record_decision(db, org_id, model, result['usage'])
+    return result
+
+
 @ai_proxy_router.post('/v1/messages', include_in_schema=False)
 async def create_message(
     request: fastapi.Request,
@@ -398,16 +502,7 @@ async def create_message(
             ``spend_cap``), or there is no credential.
 
     """
-    service = auth.service_account
-    if service is None or service.slug not in SERVICES:
-        raise fastapi.HTTPException(status_code=404, detail='Not Found')
-    if 'ai_provider:token' not in auth.permissions:
-        raise fastapi.HTTPException(status_code=403, detail='Forbidden')
-    if not user or not org:
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail=f'{USER_HEADER} and {ORG_HEADER} are required',
-        )
+    service, user, org = _service_call(auth, user, org)
     try:
         body: object = await request.json()
     except ValueError:
