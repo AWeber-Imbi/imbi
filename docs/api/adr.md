@@ -633,6 +633,26 @@ Lets agents, workflows, and people keep knowledge about a person, project, team,
 
 ---
 
+#### [ADR 0037: Repository Reports](adr/0037-repository-reports.md)
+
+*Date: 2026-12-04 | Status: Proposed*
+
+Lets several projects share one repository, such as a monorepo, each with its own drift, releases, environment state, and deploys. The repository's CI reports which units each commit changes and which unit versions each release made, as git notes, and Imbi only reads them.
+
+**Key Decisions:**
+
+- A change report extends the `refs/notes/imbi-drift` note with `schema: 1` and a `units` object (each unit's verdict and check runs); a release report is a note on `refs/notes/imbi-releases` with the release's `batch` and unit versions
+- New ClickHouse tables `commit_unit_drift` and `release_unit_reports`, keyed by project like `commit_drift`, which gets `units_reported`
+- Three options on the GitHub deployment binding: `repository_unit`, `tag_prefix` (per-unit tags such as `app-a@1.4.0` or `@acme/button@1.3.0`), and `deployment_match` (defaults to `{"unit": "<repository_unit>"}`, which Imbi adds to each Deployment it creates)
+- All three drift kinds, releases, release notes, environment state, promote, the CI gate, tag, release, and deployment webhook routing, commit and pull request lists, and SBoMs scope to the unit
+- For a unit, a Deployment is superseded only by a later Deployment of the same unit, because GitHub marks it `inactive` when any unit deploys to the environment
+- A batch comes only from the repository's own release workflow; Imbi releases one unit at a time
+- A note with a `units` object is a complete report (an unlisted unit has no drift); a commit with no such report counts as drift and is marked not attributed; a whole-commit `false` from a note or the classifier clears every unit
+- Applications and libraries are units alike; units released together deploy together when they are behind in the environment, and a rollback deploys one unit; deploying one alone needs `acknowledge_partial_release`, which an autonomous principal cannot set
+- A project without `repository_unit` takes none of the new paths; the one change that reaches it is the homepage check, for projects that already share a repository
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:
