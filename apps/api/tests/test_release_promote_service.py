@@ -1101,6 +1101,97 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(await self._claim('1.0.0', owner='b'))
 
+    async def _add_release_of_tag(self, tag: str = '1.0.0') -> None:
+        """A second Release with *tag* (adopted, or another committish)."""
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) '
+            'CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: {tag}}}) '
+            'RETURN p.id AS id',
+            {'id': self._PROJECT, 'tag': tag},
+            ['id'],
+        )
+
+    async def _release_states(self, tag: str = '1.0.0') -> list[list[str]]:
+        rows = await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            ' RETURN r.promote_status AS status, r.promote_owner AS owner',
+            {'id': self._PROJECT, 'tag': tag},
+            ['status', 'owner'],
+        )
+        return [
+            [str(graph.parse_agtype(row[k])) for k in ('status', 'owner')]
+            for row in rows
+        ]
+
+    async def test_a_second_release_of_the_tag_does_not_dispatch_twice(
+        self,
+    ) -> None:
+        """A second Release gets the tag after the first claim.
+
+        The claim of the tag covers every Release of it, so the second
+        promote is refused while the first build runs.
+        """
+        self.assertTrue(await self._claim(owner='a'))
+        await self._add_release_of_tag()
+        self.assertFalse(await self._claim(owner='b'))
+        self.assertEqual(
+            [['building', 'a']],
+            [s for s in await self._release_states() if s[0] != 'None'],
+        )
+
+    async def test_a_status_write_updates_every_release_of_the_tag(
+        self,
+    ) -> None:
+        await self._add_release_of_tag()
+        self.assertTrue(await self._claim(owner='a'))
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='build_failed',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertEqual(
+            [['build_failed', 'a'], ['build_failed', 'a']],
+            await self._release_states(),
+        )
+        # Another owner on one Release of the tag: nothing is written.
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}})"
+            " WITH r LIMIT 1 SET r.promote_owner = 'b' RETURN r.id AS id",
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='success',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertEqual(
+            ['build_failed', 'build_failed'],
+            sorted(s for s, _owner in await self._release_states()),
+        )
+        # The blocker write has the same check.
+        self.assertFalse(
+            await project_deployments.fail_promote_build(
+                self.graph,
+                org_slug=self._ORG,
+                project_id=self._PROJECT,
+                tag='1.0.0',
+                reason='build failed',
+                owner='a',
+            )
+        )
+        self.assertEqual(0, await self._blockers())
+
     async def test_an_untag_leaves_the_claim_of_another_owner(self) -> None:
         await self._set_release_id('1.0.0', 'adopted')
         self.assertTrue(await self._claim('1.0.0', owner='b'))

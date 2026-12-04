@@ -3531,12 +3531,22 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
                 return_value='rel-testing',
             )
         )
+        seen: list[int] = []
+        self.set_status.side_effect = lambda *_a, **_k: seen.append(
+            len(self._untags())
+        )
         with self.assertRaises(RuntimeError):
             self._promote()
         self.assertEqual([], self._deletes())
         untags = self._untags()
         self.assertEqual(1, len(untags))
         self.assertEqual('rel-testing', untags[0]['release_id'])
+        # The claim ends while the node still carries the tag, and only
+        # for the Releases this promote owns.
+        self.assertEqual([0], seen)
+        ended = self.set_status.await_args.kwargs
+        self.assertEqual('failed', ended['status'])
+        self.assertEqual(untags[0]['owner'], ended['owner'])
 
     def test_failed_dispatch_keeps_a_release_it_did_not_create(self) -> None:
         """Re-promoting a tag must not delete the earlier promote's node.

@@ -169,6 +169,15 @@ def _set_status_of(node: typing.LiteralString) -> typing.LiteralString:
     )
 
 
+#: Cypher: the ``Project`` ``p`` and the list ``rs`` of its ``Release``
+#: nodes of ``{tag}``.  No row when there is no such ``Release``.
+_RELEASES_OF_TAG: typing.LiteralString = (
+    'MATCH (p:Project {{id: {project_id}}})'
+    '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+    ' WITH p, collect(r) AS rs'
+)
+
+
 def _status_params(
     project_id: str,
     *,
@@ -224,7 +233,8 @@ async def set_status(
     :func:`imbi.api.deployment_sync.service.set_status` does.
 
     With *owner* (the ``requested_at`` of the promote that wrote it), the
-    write occurs only while that promote owns the ``Release`` of *tag*.
+    write occurs only while that promote owns every ``Release`` of *tag*,
+    and it writes all of them (:func:`claim_build`).
     A newer promote of the same tag can take over a stale claim
     (:func:`claim_build`), and the watcher of the old one must then not
     overwrite it (#1393).  A promote of another tag does not change the
@@ -256,16 +266,16 @@ async def set_status(
     ) | {'owner': owner}
     query: typing.LiteralString
     if owner is not None:
-        # The owner is on the Release of the tag (claim_build), so
-        # check it there.  The Project slot is written only after the
-        # check holds.
+        # The owner is on the Releases of the tag (claim_build), so
+        # check it there, on all of them, and write all of them.  The
+        # Project slot is written only after the check holds.
         query = (
-            'MATCH (p:Project {{id: {project_id}}})'
-            '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
-            ' WHERE COALESCE(r.promote_owner, {owner}) = {owner}'
-            + _set_status_of('r')
+            _RELEASES_OF_TAG + ' WHERE all(x IN rs WHERE'
+            ' COALESCE(x.promote_owner, {owner}) = {owner})'
             + _set_status_of('p')
-            + ' RETURN p.id AS id'
+            + ' WITH p, rs UNWIND rs AS r'
+            + _set_status_of('r')
+            + ' RETURN r.id AS id'
         )
     else:
         # The Release MATCH is OPTIONAL: with no Release of the tag, the
@@ -327,14 +337,20 @@ async def claim_build(
     exist: the promote writes it first.  The winner stores *owner* (its
     ``requested_at``) on that ``Release``, so the watcher of a promote of
     this tag that it took over stops (#1393, :func:`set_status`).
+
+    Two ``Release`` nodes can carry one tag (an adopted node, or another
+    committish).  The claim covers all of them: it is refused while any
+    of them is in flight, and it writes all of them.
     """
     query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}})'
-        '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}}) WHERE NOT '
-        + promote_in_flight('r')
+        _RELEASES_OF_TAG
+        + ' WHERE none(x IN rs WHERE '
+        + promote_in_flight('x')
+        + ')'
+        + _set_status_of('p')
+        + ' WITH p, rs UNWIND rs AS r'
         + ' SET r.promote_owner = {owner}'
         + _set_status_of('r')
-        + _set_status_of('p')
         + ' RETURN r.id AS id'
     )
     params = _status_params(

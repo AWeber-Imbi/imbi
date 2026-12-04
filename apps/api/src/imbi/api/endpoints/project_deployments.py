@@ -4314,7 +4314,31 @@ async def _dispatch_release_build(
         An adopted node predates the promote -- it carries the commit's
         testing history -- so only the tag this call put on it comes
         back off.  Deleting it would discard that history.
+
+        The claim ends first, on every ``Release`` of the tag that this
+        promote owns, while the node still carries the tag.
         """
+        try:
+            await release_promote_service.set_status(
+                db,
+                project_id,
+                status='failed',
+                tag=tag,
+                committish=committish,
+                environment=to_environment,
+                from_environment=from_environment,
+                requested_by=auth.principal_name,
+                error='The release workflow was not dispatched.',
+                owner=requested_at,
+            )
+        except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                'Could not end the promote claim of tag %s for project %s '
+                'after its dispatch failed',
+                tag,
+                project_id,
+                exc_info=True,
+            )
         if adopted_release_id is not None:
             await _untag_release_node(
                 db,
@@ -4326,18 +4350,6 @@ async def _dispatch_release_build(
             await _delete_release_node(
                 db, project_id=project_id, release_id=release_id
             )
-        # Clear the claim: no build runs for it.
-        await release_promote_service.set_status(
-            db,
-            project_id,
-            status='failed',
-            tag=tag,
-            committish=committish,
-            environment=to_environment,
-            from_environment=from_environment,
-            requested_by=auth.principal_name,
-            error='The release workflow was not dispatched.',
-        )
 
     await _claim_release_build(
         db,
@@ -8129,6 +8141,10 @@ async def _create_blocker(
 def _owner_where(owner: str | None) -> typing.LiteralString:
     """Cypher: *owner* owns the ``Release`` ``r`` (no check for ``None``).
 
+    The check covers every ``Release`` of the tag, as the claim does
+    (:func:`release_promote.service.claim_build`): when another promote
+    owns one of them, no row remains.  Else ``r`` is each of them.
+
     The check is in the statement that writes the blocker, so a newer
     promote of the tag that takes over between a check and the write
     cannot get the blocker of the old one (#1393).  An ownerless promote
@@ -8146,7 +8162,10 @@ def _owner_where(owner: str | None) -> typing.LiteralString:
     if owner is None:
         return ''
     return (
-        '    WHERE COALESCE(r.promote_owner, {owner}) = {owner}\n'
+        '    WITH p, collect(r) AS rs\n'
+        '    WHERE all(x IN rs WHERE'
+        ' COALESCE(x.promote_owner, {owner}) = {owner})\n'
+        '    UNWIND rs AS r\n'
         '    SET r.promote_owner = r.promote_owner\n'
         '    WITH r\n'
     )
