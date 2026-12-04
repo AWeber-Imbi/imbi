@@ -1131,6 +1131,36 @@ async def confirm_password_reset(
         raise invalid
 
 
+# Set the new hash only while the stored hash is the one that login
+# checked. A password change or reset that came after the check stays.
+_REHASH_PASSWORD: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+WHERE u.password_hash = {old}
+SET u.password_hash = {new}
+"""
+
+
+async def _record_login(
+    db: graph.Graph, user: models.User, issued_at: datetime.datetime
+) -> None:
+    """Set ``last_login``, and ``avatar_url`` when ``user`` has one.
+
+    Do not write the full ``user`` back: it is the copy that the login
+    read at its start. A deactivation, password reset, or role change
+    that came after that read would go back to the old values (SEC-2).
+    """
+    await db.execute(
+        'MATCH (u:User {{email: {email}}}) '
+        'SET u.last_login = {last_login}, '
+        'u.avatar_url = coalesce({avatar_url}, u.avatar_url)',
+        {
+            'email': user.email,
+            'last_login': issued_at.isoformat(),
+            'avatar_url': str(user.avatar_url) if user.avatar_url else None,
+        },
+    )
+
+
 @auth_router.post('/login', response_model=auth_models.TokenResponse)
 @rate_limit.limiter.limit(  # type: ignore[untyped-decorator]
     lambda: settings.get_auth_settings().rate_limit_login
@@ -1200,10 +1230,13 @@ async def login(
 
     # Check if password needs rehashing
     if await asyncio.to_thread(password_auth.needs_rehash, user_hash):
-        user.password_hash = await asyncio.to_thread(
+        new_hash = await asyncio.to_thread(
             password_auth.hash_password, password
         )
-        await db.merge(user, match_on=['email'])
+        await db.execute(
+            _REHASH_PASSWORD,
+            {'email': user.email, 'old': user_hash, 'new': new_hash},
+        )
         LOGGER.info('Rehashed password for user %s', _redact_email(user.email))
 
     # Phase 5: Check if MFA is enabled
@@ -1291,9 +1324,7 @@ async def login(
         auth_settings=auth_settings,
     )
 
-    # Update last login timestamp
-    user.last_login = meta['issued_at']
-    await db.merge(user, match_on=['email'])
+    await _record_login(db, user, meta['issued_at'])
 
     LOGGER.info('User %s logged in successfully', _redact_email(user.email))
 
@@ -1990,8 +2021,7 @@ async def _login_callback(
         principal_id=user.email,
         auth_settings=auth_settings,
     )
-    user.last_login = meta['issued_at']
-    await db.merge(user, match_on=['email'])
+    await _record_login(db, user, meta['issued_at'])
 
     # Access token via the URL fragment; refresh token via an HttpOnly
     # cookie (C2) so it is never exposed in the fragment.

@@ -672,7 +672,12 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
 
             self.assertEqual(response.status_code, 204)
             mock_hash.assert_called_once_with('NewSecure123!@#')
-            self.mock_db.merge.assert_called_once()
+            self.mock_db.merge.assert_not_called()
+            _query, params = self.mock_db.execute.await_args.args
+            self.assertEqual(
+                params,
+                {'email': 'test@example.com', 'hash': '$argon2id$newhash'},
+            )
 
         self.auth_context.user.email = 'admin@example.com'
         self.auth_context.user.is_admin = True
@@ -1021,6 +1026,7 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         # role validation, CREATE edge, load final orgs (empty)
         self.mock_db.execute.side_effect = [
             [],  # _load_user_memberships (existing)
+            [],  # SET of the user fields
             [{'found': ['org1']}],  # org validation in _reconcile
             [{'found': ['dev']}],  # role validation in _reconcile
             [],  # CREATE edge
@@ -1098,8 +1104,10 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        merged_user = self.mock_db.merge.call_args.args[0]
-        self.assertIsNone(merged_user.password_hash)
+        self.mock_db.merge.assert_not_called()
+        query, params = self.mock_db.execute.await_args_list[1].args
+        self.assertIn('u.password_hash = CASE WHEN', query)
+        self.assertTrue(params['is_service_account'])
 
     def test_reset_mfa_success(self) -> None:
         """Admin reset deletes the user's TOTP secret."""

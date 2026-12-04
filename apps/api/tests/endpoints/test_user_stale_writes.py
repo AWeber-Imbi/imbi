@@ -1,0 +1,235 @@
+"""A user write that read the user first must not undo a change that
+came after the read (SEC-2). Against the live graph."""
+
+import asyncio
+import datetime
+import inspect
+import threading
+import typing
+import unittest
+import uuid
+from unittest import mock
+
+import fastapi
+
+from imbi.api import models, settings
+from imbi.api.auth import local_auth
+from imbi.api.auth import password as password_auth
+from imbi.api.domain import models as domain_models
+from imbi.api.endpoints import auth as auth_endpoints
+from imbi.api.endpoints import users as users_endpoints
+from imbi.common import graph
+from imbi.common import patch as json_patch
+from imbi.common.auth import permissions
+
+
+class _Gate:
+    """Hold a function that runs in a worker thread until released."""
+
+    def __init__(self, result: typing.Any) -> None:
+        self.result = result
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, *_args: typing.Any) -> typing.Any:
+        self.entered.set()
+        self.release.wait(10)
+        return self.result
+
+    async def wait_entered(self) -> None:
+        if not await asyncio.to_thread(self.entered.wait, 10):
+            raise TimeoutError('the gated call did not start')
+
+
+class StaleUserWriteTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        settings._auth_settings = None
+        self.addCleanup(setattr, settings, '_auth_settings', None)
+        await graph.initialize()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        self.addAsyncCleanup(self.graph.close)
+        self.email = f'stale-{uuid.uuid4().hex[:8]}@example.com'
+        await self.graph.execute(
+            """
+            CREATE (:User {{id: {id}, email: {email},
+                            display_name: 'Stale', is_active: true,
+                            is_admin: false, is_service_account: false,
+                            email_notifications: true,
+                            password_hash: 'old-hash',
+                            created_at: {now}}})
+            """,
+            {
+                'id': uuid.uuid4().hex,
+                'email': self.email,
+                'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            },
+        )
+        self.addAsyncCleanup(self._cleanup)
+        patcher = mock.patch.object(
+            local_auth,
+            'get_config',
+            mock.AsyncMock(
+                return_value=domain_models.LocalAuthConfig(enabled=True)
+            ),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}})<-[:ISSUED_TO]-(t) '
+            'DETACH DELETE t',
+            {'email': self.email},
+        )
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) DETACH DELETE u',
+            {'email': self.email},
+        )
+
+    async def _set(self, assignment: typing.LiteralString) -> None:
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) SET ' + assignment,
+            {'email': self.email},
+        )
+
+    async def _user(self) -> dict[str, typing.Any]:
+        rows = await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) RETURN u AS u',
+            {'email': self.email},
+            ['u'],
+        )
+        return typing.cast(
+            'dict[str, typing.Any]', graph.parse_agtype(rows[0]['u'])
+        )
+
+    async def _login(self, gate: _Gate, *, rehash: bool) -> None:
+        with (
+            mock.patch.object(password_auth, 'verify_password', new=gate),
+            mock.patch.object(
+                password_auth, 'needs_rehash', return_value=rehash
+            ),
+            mock.patch.object(
+                password_auth, 'hash_password', return_value='rehashed'
+            ),
+        ):
+            await inspect.unwrap(auth_endpoints.login)(
+                request=mock.MagicMock(spec=fastapi.Request),
+                response=fastapi.Response(),
+                db=self.graph,
+                email=self.email,
+                password='secret',
+            )
+
+    async def test_deactivation_during_login_stands(self) -> None:
+        gate = _Gate(True)
+        login = asyncio.create_task(self._login(gate, rehash=False))
+        await gate.wait_entered()
+        await self._set('u.is_active = false, u.is_admin = false')
+        gate.release.set()
+        await login
+        user = await self._user()
+        self.assertFalse(user['is_active'])
+        self.assertIsNotNone(user.get('last_login'))
+
+    async def test_password_reset_during_login_rehash_stands(self) -> None:
+        gate = _Gate(True)
+        login = asyncio.create_task(self._login(gate, rehash=True))
+        await gate.wait_entered()
+        await self._set("u.password_hash = 'reset-hash'")
+        gate.release.set()
+        await login
+        user = await self._user()
+        self.assertEqual(user['password_hash'], 'reset-hash')
+
+    async def test_deactivation_during_password_change_stands(self) -> None:
+        gate = _Gate('new-hash')
+        admin = models.User(
+            email='admin@example.com',
+            display_name='Admin',
+            is_admin=True,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        with mock.patch.object(password_auth, 'hash_password', new=gate):
+            change = asyncio.create_task(
+                users_endpoints.change_password(
+                    self.email,
+                    domain_models.PasswordChangeRequest(
+                        new_password='N3w-Passw0rd!x'
+                    ),
+                    self.graph,
+                    permissions.AuthContext(user=admin, auth_method='jwt'),
+                )
+            )
+            await gate.wait_entered()
+            await self._set('u.is_active = false')
+            gate.release.set()
+            await change
+        user = await self._user()
+        self.assertFalse(user['is_active'])
+        self.assertEqual(user['password_hash'], 'new-hash')
+
+    async def test_patch_user_does_not_restore_old_password(self) -> None:
+        admin = models.User(
+            email='admin@example.com',
+            display_name='Admin',
+            is_admin=True,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        load = users_endpoints._load_user_memberships
+
+        async def gated_load(
+            db: graph.Graph, email: str
+        ) -> list[dict[str, typing.Any]]:
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+            return await load(db, email)
+
+        with mock.patch.object(
+            users_endpoints, '_load_user_memberships', new=gated_load
+        ):
+            patch = asyncio.create_task(
+                users_endpoints.patch_user(
+                    self.email,
+                    [
+                        json_patch.PatchOperation(
+                            op='replace',
+                            path='/display_name',
+                            value='Renamed',
+                        )
+                    ],
+                    self.graph,
+                    permissions.AuthContext(user=admin, auth_method='jwt'),
+                )
+            )
+            await entered.wait()
+            await self._set("u.password_hash = 'reset-hash'")
+            release.set()
+            await patch
+        user = await self._user()
+        self.assertEqual(user['display_name'], 'Renamed')
+        self.assertEqual(user['password_hash'], 'reset-hash')
+
+    async def test_patch_to_service_account_removes_password(self) -> None:
+        admin = models.User(
+            email='admin@example.com',
+            display_name='Admin',
+            is_admin=True,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        await users_endpoints.patch_user(
+            self.email,
+            [
+                json_patch.PatchOperation(
+                    op='replace', path='/is_service_account', value=True
+                )
+            ],
+            self.graph,
+            permissions.AuthContext(user=admin, auth_method='jwt'),
+        )
+        user = await self._user()
+        self.assertTrue(user['is_service_account'])
+        self.assertIsNone(user.get('password_hash'))

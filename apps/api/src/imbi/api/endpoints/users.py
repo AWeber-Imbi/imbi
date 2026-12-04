@@ -774,6 +774,18 @@ async def get_user(
     )
 
 
+_PATCH_USER: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})
+SET u.display_name = {display_name},
+    u.is_active = {is_active},
+    u.is_admin = {is_admin},
+    u.is_service_account = {is_service_account},
+    u.email_notifications = {email_notifications},
+    u.password_hash = CASE WHEN {is_service_account} THEN null
+                           ELSE u.password_hash END
+"""
+
+
 @users_router.patch('/{email}', response_model=models.UserResponse)
 async def patch_user(
     email: str,
@@ -864,15 +876,9 @@ async def patch_user(
             detail='Service accounts cannot be admins',
         )
 
-    # Preserve existing password_hash; clear if becoming service account
-    password_hash = existing_user.password_hash
-    if patched.get('is_service_account', existing_user.is_service_account):
-        password_hash = None
-
     updated_user = models.User(
         email=patched['email'],
         display_name=patched.get('display_name', existing_user.display_name),
-        password_hash=password_hash,
         is_active=patched.get('is_active', existing_user.is_active),
         is_admin=patched.get('is_admin', existing_user.is_admin),
         is_service_account=patched.get(
@@ -893,7 +899,21 @@ async def patch_user(
         (o['organization_slug'], o['role']) for o in new_orgs
     } != {(o['organization_slug'], o['role']) for o in existing_orgs}
 
-    await db.merge(updated_user, match_on=['email'])
+    # Set only the fields of the patch document. A write of the full
+    # user would put back the password hash and other values read
+    # above, and undo a change made since (SEC-2). A service account
+    # has no password, so its hash is removed.
+    await db.execute(
+        _PATCH_USER,
+        {
+            'email': email,
+            'display_name': updated_user.display_name,
+            'is_active': updated_user.is_active,
+            'is_admin': updated_user.is_admin,
+            'is_service_account': updated_user.is_service_account,
+            'email_notifications': updated_user.email_notifications,
+        },
+    )
 
     # Reconcile organization memberships if the patch changed them
     if memberships_changed:
@@ -1054,11 +1074,17 @@ async def change_password(
                 detail='Current password is incorrect',
             )
 
-    # Update password
-    user.password_hash = await asyncio.to_thread(
-        password.hash_password, password_change.new_password
+    # Set only the hash: a write of the full user would undo a
+    # deactivation or role change made since the read above (SEC-2).
+    await db.execute(
+        'MATCH (u:User {{email: {email}}}) SET u.password_hash = {hash}',
+        {
+            'email': email,
+            'hash': await asyncio.to_thread(
+                password.hash_password, password_change.new_password
+            ),
+        },
     )
-    await db.merge(user, match_on=['email'])
 
 
 @users_router.delete('/{email}/mfa', status_code=204)
