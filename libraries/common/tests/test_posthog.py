@@ -178,6 +178,10 @@ class PostHogTestCase(unittest.TestCase):
                 'Retry with {"password": [redacted]}'
             ),
             'Use password="hunter 2" now': 'Use password=[redacted] now',
+            '{"password":"s3\\"cr3t", "reason": "gone"}': (
+                '{"password":[redacted], "reason": "gone"}'
+            ),
+            'Use bearer "to\\"k" now': 'Use bearer [redacted] now',
             'Look up the owner of 4155550123': (
                 'Look up the owner of [number]'
             ),

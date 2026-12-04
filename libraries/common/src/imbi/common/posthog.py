@@ -50,14 +50,14 @@ _TEXT_REDACTIONS = (
     (
         re.compile(
             r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?(?:basic|token))'
-            r'|Basic)\s+(?:"[^"]*"|\'[^\']*\'|[^\s"\']+)'
+            r'|Basic)\s+(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s"\']+)'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
             r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
-            r'["\']?)(\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|\S+)',
+            r'["\']?)(\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\S+)',
             re.IGNORECASE,
         ),
         r'\1\2[redacted]',
