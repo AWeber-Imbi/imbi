@@ -3456,8 +3456,16 @@ async def _handle_deploy(
         merged_inputs = None
 
     ref = body.ref_label or body.committish
-    await _assert_ref_unmoved(
-        handler, ctx, _resolve_credentials(ctx, credentials), ref, approved
+
+    async def _assert_unmoved(c: PluginContext) -> None:
+        await _assert_ref_unmoved(
+            handler, c, _resolve_credentials(c, credentials), ref, approved
+        )
+
+    # Same identity boundary as the dispatch, so an expired token is
+    # refreshed instead of failing the lookup.
+    await call_with_identity_retry(
+        db, ctx, resolved, auth, fn=_assert_unmoved, attached=True
     )
 
     async def _trigger(c: PluginContext) -> DeploymentRun:
@@ -4577,12 +4585,20 @@ async def _handle_promote(
         }
     else:
         promote_inputs = None
-    await _assert_ref_unmoved(
-        handler,
-        ctx,
-        _resolve_credentials(ctx, credentials),
-        body.tag,
-        approved,
+
+    async def _assert_unmoved(c: PluginContext) -> None:
+        await _assert_ref_unmoved(
+            handler,
+            c,
+            _resolve_credentials(c, credentials),
+            body.tag,
+            approved,
+        )
+
+    # Outside the try below: a moved tag must refuse with 409, not
+    # become a warning.
+    await call_with_identity_retry(
+        db, ctx, resolved, auth, fn=_assert_unmoved, attached=True
     )
 
     async def _trigger(c: PluginContext) -> DeploymentRun:
