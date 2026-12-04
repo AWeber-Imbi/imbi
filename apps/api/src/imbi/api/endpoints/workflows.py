@@ -1535,6 +1535,12 @@ async def activate_workflow(
     """
     activator = auth.accountable_principal
     autonomous.refuse_internal(activator, 'a workflow')
+    # The gates use the admin flag of the activator, as the engine does.
+    is_admin = (
+        auth.is_admin
+        if activator == auth.principal_name
+        else await manual.is_admin(db, activator)
+    )
     workflow = await _get(store, db, org_id, slug)
     number = (data.version if data else None) or workflow['latest_version']
     row = await store.version(org_id, slug, number)
@@ -1559,7 +1565,7 @@ async def activate_workflow(
         slug,
         wf_graph,
         activator,
-        auth.is_admin,
+        is_admin,
     )
     if blocking:
         raise fastapi.HTTPException(
@@ -1594,7 +1600,7 @@ async def activate_workflow(
         db,
         secrets,
         auth,
-        activator,
+        is_admin,
         org_id,
         workflow['owner_team_id'],
         http_step.secret_references(wf_graph.nodes),

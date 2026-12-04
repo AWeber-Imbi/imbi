@@ -641,24 +641,7 @@ class WorkflowTestCase(support.InternalServiceTestCase):
             response.json()['detail']['error'], 'internal_accountable'
         )
         # The accountable principal must be a member with a role.
-        role = f'wf-{self.org}'
-        await self.grant_role(
-            role,
-            'workflow:write',
-            '(:User {{email: {email}}})',
-            email=self.email,
-        )
-        self.addAsyncCleanup(
-            self.graph.execute,
-            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
-            {'role': role},
-            ['ok'],
-        )
-        await self.act_as_internal_service(
-            common_permissions.SCHEDULER_ACCOUNT,
-            self.permissions,
-            self.email,
-        )
+        await self._act_as_scheduler()
         response = await self.client.post(activate)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['activated_by'], self.email)
@@ -2024,6 +2007,36 @@ class RunWorkflowActivationTestCase(WorkflowTestCase):
     async def test_scheduled_activator_outside_who_is_refused(self) -> None:
         target = await self._other_team_target()
         response = await self._activate_parent(workflow=target, scheduled=True)
+        self._assert_issue(response, 'forbidden')
+
+    async def test_scheduled_admin_activator_passes_who(self) -> None:
+        """The admin flag is the accountable person's, as in the
+        engine, not the scheduler's."""
+        target = await self._other_team_target()
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) SET u.is_admin = true'
+            ' RETURN 1 AS ok',
+            {'email': self.email},
+            ['ok'],
+        )
+        response = await self._activate_parent(workflow=target, scheduled=True)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_admin_caller_does_not_make_the_activator_admin(
+        self,
+    ) -> None:
+        target = await self._other_team_target()
+        self.user.is_admin = True
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            lambda: permissions.AuthContext(
+                user=self.user,
+                session_id='test-session',
+                auth_method='jwt',
+                permissions=set(self.permissions),
+                accountable=self.member,
+            )
+        )
+        response = await self._activate_parent(workflow=target)
         self._assert_issue(response, 'forbidden')
 
 
