@@ -176,27 +176,22 @@ class PostHogTestCase(unittest.TestCase):
             'Use password="C:\\" token="xyz" now': 'Use password= [redacted]',
             # A key inside a quoted value does not end the redaction.
             'Use password="a token=b c"': 'Use password= [redacted]',
-            # The redaction stops at the end of the line.
+            # All text after the first key is redacted, also other lines.
             'Use password=hunter2\nthen list the projects': (
-                'Use password= [redacted]\nthen list the projects'
+                'Use password= [redacted]'
             ),
-            'password=abc\nnext line': 'password= [redacted]\nnext line',
-            # A quote after an unquoted value hides the rest of the text.
+            'password=abc\nnext line': 'password= [redacted]',
+            'token=abc password\n=SECRET1': 'token= [redacted]',
+            'Bearer abc password\n=SECRET1': 'Bearer [redacted]',
+            # The earliest key wins, in each order.
+            'Use token=abc then Bearer xyz': 'Use token= [redacted]',
+            'Use Bearer abc then token=xyz': 'Use Bearer [redacted]',
             'Bearer abc password="alpha\nbravo"': 'Bearer [redacted]',
             'token=abc password="alpha\nbravo"': 'token= [redacted]',
-            # A later key at the end of the line redacts the next line.
-            'token=abc password=\nhunter2\nnext line': (
-                'token= [redacted]\nnext line'
-            ),
-            # A value on the line after the key is redacted.
-            'password:\n  hunter2\nnext line': (
-                'password: [redacted]\nnext line'
-            ),
-            'Authorization:\nBearer x\nnext line': (
-                'Authorization: [redacted]\nnext line'
-            ),
-            'Use Bearer\nx\nnext line': 'Use Bearer [redacted]\nnext line',
-            # A quoted value is redacted to the end of the text.
+            'token=abc password=\nhunter2\nnext line': 'token= [redacted]',
+            'password:\n  hunter2\nnext line': 'password: [redacted]',
+            'Authorization:\nBearer x\nnext line': 'Authorization: [redacted]',
+            'Use Bearer\nx\nnext line': 'Use Bearer [redacted]',
             'password="alpha\nbravo" next': 'password= [redacted]',
             "password='alpha\nbravo' next": 'password= [redacted]',
             'password:\n  "alpha\nbravo" next': 'password: [redacted]',

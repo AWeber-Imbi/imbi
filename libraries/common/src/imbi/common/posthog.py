@@ -47,33 +47,26 @@ _MAX_REDACTED_LENGTH = 2048
 _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 
 #: Text the SDK does not redact in ``_REDACTED_PROPERTIES``: short
-#: credentials and bare phone numbers or IDs. After an auth keyword or a
-#: credential key (which can be quoted, as in JSON), all text to the end
-#: of the line is redacted. When the value starts on the next line, that
-#: line is redacted too. A quote anywhere after the key (also the quote
-#: of a later key on the same line) starts a redaction to the end of the
-#: text, because a quoted value can contain a newline. A line that ends
-#: with ``:``, ``=``, ``Bearer`` or ``Basic`` also redacts the next line,
-#: because a later key on the line can have its value there. Quoted
-#: values are not parsed, because an escape or a cut quote can make a
-#: parser stop too early and leak the value. The cost: the text after a
-#: quote is not sent. Other lines after an unquoted value are kept.
+#: credentials and bare phone numbers or IDs. All text after the first
+#: auth keyword or credential key is redacted, to the end of the text.
+#: Values are not parsed, because each line-based or quote-based rule
+#: leaked a different case: a newline, an escape, a cut quote or a later
+#: key can end a value early. The cost: the text after the key is not
+#: sent. Both rules end at the end of the text, so the earliest key wins
+#: in either order.
 _TEXT_REDACTIONS = (
     (
         # Bare ``Basic`` is case-sensitive, so "Find basic facts" is kept.
         re.compile(
             r'\b((?i:bearer(?![\w-])(?!["\']?\s*[:=])'
-            r'|authorization["\']?\s*[:=])|Basic(?=\s))'
-            r'\s*(?i:(?:bearer|basic)\s+)?'
-            r'(?:["\'][\s\S]*|(?:(?:[:=]|\b(?i:bearer|basic))\s*\n|[^\n"\'])*(?:["\'][\s\S]*)?)'
+            r'|authorization["\']?\s*[:=])|Basic(?=\s))[\s\S]*'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
             r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key|bearer)\w*'
-            r'["\']?\s*[:=])\s*'
-            r'(?:["\'][\s\S]*|(?:(?:[:=]|\b(?i:bearer|basic))\s*\n|[^\n"\'])*(?:["\'][\s\S]*)?)',
+            r'["\']?\s*[:=])[\s\S]*',
             re.IGNORECASE,
         ),
         r'\1 [redacted]',
