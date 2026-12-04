@@ -33,7 +33,9 @@ rows of ``comment_outbox`` and ``fields_outbox``.
 The change hook starts them once, after the commit, and a failure there
 is only logged. The run idempotency key makes a repeat start no second
 run. It does the same for the ``deployment_recorded`` runs of the
-deployments that keep a ``deployment_outbox`` row.
+deployments that keep a ``deployment_outbox`` row, and the
+``release_recorded`` runs of the releases that keep a
+``release_outbox`` row.
 """
 
 import asyncio
@@ -46,7 +48,7 @@ import uuid
 from imbi.api import swarms, tickets
 from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as task_store
-from imbi.api.workflows import deployment_trigger
+from imbi.api.workflows import deployment_trigger, release_trigger
 from imbi.api.workflows import runs as run_store
 from imbi.common import valkey
 from imbi.common.workflows import history, runtime
@@ -253,19 +255,39 @@ async def retry_task_triggers(
             )
 
 
+async def _retry_outboxes(
+    deployments: deployment_trigger.DeploymentTrigger | None,
+    releases: release_trigger.ReleaseTrigger | None,
+) -> None:
+    """Start the missed runs of finished deployments and of releases of
+    releasable projects."""
+    if deployments is not None:
+        try:
+            await deployments.start()
+        except Exception:  # the next round tries again
+            LOGGER.exception('deployment_recorded retry failed')
+    if releases is not None:
+        try:
+            await releases.start()
+        except Exception:  # the next round tries again
+            LOGGER.exception('release_recorded retry failed')
+
+
 async def sweep_once(
     store: run_store.RunStore,
     tasks: tickets.TicketStore | None = None,
     trigger: task_store.ChangeHook | None = None,
     deployments: deployment_trigger.DeploymentTrigger | None = None,
     swarm_store: swarms.SwarmStore | None = None,
+    releases: release_trigger.ReleaseTrigger | None = None,
 ) -> SweepResult:
     """Republish what ClickHouse does not have and archive complete runs.
 
     Cancel the child runs of waiting ``run_workflow`` steps that ended.
     With ``tasks``, also cancel the tasks of agent steps that ended, and
     with ``trigger`` too, start the missed runs of ticket changes. With
-    ``deployments``, start the missed runs of finished deployments.
+    ``deployments``, start the missed runs of finished deployments, and
+    with ``releases``, those of releases of releasable projects.
     With ``tasks`` and ``swarm_store``, cancel the swarm runs of
     ``run_swarm`` steps that ended.
     """
@@ -293,11 +315,7 @@ async def sweep_once(
                 LOGGER.warning(
                     'ticket_state_changed retry failed', exc_info=True
                 )
-    if deployments is not None:
-        try:
-            await deployments.start()
-        except Exception:  # the next round tries again
-            LOGGER.exception('deployment_recorded retry failed')
+    await _retry_outboxes(deployments, releases)
     after: tuple[str, uuid.UUID] | None = None
     while page := await store.unarchived(after, PAGE_SIZE):
         after = (page[-1]['organization_id'], page[-1]['id'])
@@ -318,6 +336,7 @@ async def run_sweeper(
     stop: asyncio.Event,
     deployments: deployment_trigger.DeploymentTrigger | None = None,
     swarm_store: swarms.SwarmStore | None = None,
+    releases: release_trigger.ReleaseTrigger | None = None,
 ) -> None:
     """Sweep every :data:`SWEEP_INTERVAL_SECONDS` until ``stop`` is set.
 
@@ -332,6 +351,8 @@ async def run_sweeper(
         else:
             return
         try:
-            await sweep_once(store, tasks, trigger, deployments, swarm_store)
+            await sweep_once(
+                store, tasks, trigger, deployments, swarm_store, releases
+            )
         except Exception:  # noqa: BLE001
             LOGGER.warning('Workflow run sweep failed', exc_info=True)

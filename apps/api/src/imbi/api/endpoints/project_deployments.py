@@ -64,7 +64,7 @@ from imbi.api.release_promote import queue as release_promote_queue
 from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
-from imbi.api.workflows import run_store
+from imbi.api.workflows import release_trigger, run_store
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import blueprints, clickhouse, graph, iggy, versioning
 from imbi.common import deployments as deployment_nodes
@@ -1233,6 +1233,51 @@ async def _record_deployment_audit(
     row = entry.model_dump(by_alias=True, mode='python')
     row['is_deleted'] = 1 if entry.is_deleted else 0
     await iggy.publish_rows('operations_log', 'deployments', [row])
+
+
+async def _announce_release(
+    db: graph.Graph,
+    *,
+    org_slug: str,
+    project_id: str,
+    project_slug: str,
+    tag: str,
+    committish: str,
+    release_url: str | None,
+    performed_by: str | None,
+) -> None:
+    """Tell the ``release_recorded`` workflow trigger that the tag of a
+    release exists (:func:`imbi.api.workflows.release_trigger.announce`).
+
+    Only a releasable project (a library) announces: a deployable
+    project's release starts ``deployment_recorded`` runs when it
+    deploys. A failure is logged, and the release stays.
+    """
+    try:
+        delivery = await _project_delivery(db, project_id)
+    except Exception:
+        LOGGER.exception(
+            'Could not resolve the delivery of project %s; release %s '
+            'starts no release_recorded runs',
+            project_id,
+            tag,
+        )
+        return
+    if not delivery.releases_only:
+        return
+    await release_trigger.announce(
+        db,
+        release_trigger.Recorded(
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=project_slug,
+            tag=tag,
+            committish=versioning.short_committish(committish),
+            release_url=release_url,
+            performed_by=performed_by,
+            timestamp=datetime.datetime.now(datetime.UTC),
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -5803,6 +5848,16 @@ async def complete_promote_build(
             tag,
             project_id,
         )
+        await _announce_release(
+            db,
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=ctx.project_slug,
+            tag=tag,
+            committish=committish,
+            release_url=release_url,
+            performed_by=requested_by or None,
+        )
         return None
 
     in_flight = await _in_flight_deployment(
@@ -7635,6 +7690,16 @@ async def cut_release(
         release_id=release_id,
         ci_status=ci_status,
         overridden_by=auth.principal_name,
+    )
+    await _announce_release(
+        db,
+        org_slug=org_slug,
+        project_id=project_id,
+        project_slug=ctx.project_slug,
+        tag=body.tag,
+        committish=committish,
+        release_url=release_url,
+        performed_by=auth.principal_name,
     )
 
     LOGGER.info(

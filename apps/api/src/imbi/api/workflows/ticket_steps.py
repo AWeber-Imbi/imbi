@@ -144,7 +144,8 @@ def key_pattern(short_id: str) -> str:
     """Return the RE2 pattern of a ticket key in a pull request title
     or branch:
     ``T-12`` but not ``T-123`` or ``XT-12``, in any case, as the
-    ``deployment_recorded`` trigger reads keys."""
+    ``deployment_recorded`` and ``release_recorded`` triggers read
+    keys."""
     number = int(short_id.partition('-')[2])
     return rf'(?i)(^|[^A-Za-z0-9])T-0*{number}([^A-Za-z0-9]|$)'
 

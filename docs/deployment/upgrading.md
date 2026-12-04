@@ -94,6 +94,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
    Each reply in an active thread costs one decision call, which counts
    against the spend cap of the model.
+2. Workflows: the new `release_recorded` trigger starts a run when a
+   releasable project (a library) is released. imbi-api creates its
+   `workflows.release_outbox` table and partial index at startup, so
+   there is no manual step. Activate a workflow with this trigger only
+   after imbi-api and imbi-workflows both run the new release: an older
+   imbi-workflows marks the binding `failed` until a new one syncs it.
 
 ## 2.74.0
 

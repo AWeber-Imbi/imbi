@@ -3939,6 +3939,22 @@ class CiGateTestCase(ProjectDeploymentsTestCase):
         self._use('unknown')
         self.assertEqual(201, self._cut().status_code)
 
+    def test_cut_release_announces_the_release(self) -> None:
+        """The ``release_recorded`` workflow trigger sees the cut."""
+        self._use('unknown')
+        with mock.patch(
+            f'{_MODULE}._announce_release', mock.AsyncMock()
+        ) as announce:
+            self.assertEqual(201, self._cut().status_code)
+        announce.assert_awaited_once()
+        kwargs = announce.await_args.kwargs
+        self.assertEqual(
+            (kwargs['org_slug'], kwargs['project_id'], kwargs['tag']),
+            ('myorg', 'proj1', 'v6.5.0'),
+        )
+        self.assertEqual('1a9c610', kwargs['committish'])
+        self.assertEqual('admin@example.com', kwargs['performed_by'])
+
     # -- The pre-flight read ----------------------------------------------
 
     def test_check_status_endpoint_reports_the_plugin_status(self) -> None:
@@ -4001,6 +4017,16 @@ class DispatchCiGateTestCase(CiGateTestCase):
             )
         )
         return handler
+
+    def test_cut_release_announces_the_release(self) -> None:
+        """A cut that starts a release workflow announces nothing: the
+        release is announced when the build finishes."""
+        self._use('unknown')
+        with mock.patch(
+            f'{_MODULE}._announce_release', mock.AsyncMock()
+        ) as announce:
+            self.assertEqual(201, self._cut().status_code)
+        announce.assert_not_awaited()
 
     def test_dispatch_refused_when_ci_failed(self) -> None:
         self._use('fail')
@@ -4636,6 +4662,25 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(writes))
         self.assertEqual('27f2f81', writes[0]['committish'])
         self.assertEqual('rel1', writes[0]['release_id'])
+
+    async def test_build_only_release_announces_the_tagged_commit(
+        self,
+    ) -> None:
+        """The ``release_recorded`` workflow trigger sees the release,
+        at the commit that the tag points at."""
+        db = mock.AsyncMock()
+        db.execute = mock.AsyncMock(return_value=[])
+        with mock.patch(
+            f'{_MODULE}._announce_release', mock.AsyncMock()
+        ) as announce:
+            await self._complete(db)
+        announce.assert_awaited_once()
+        kwargs = announce.await_args.kwargs
+        self.assertEqual(
+            (kwargs['org_slug'], kwargs['project_id'], kwargs['tag']),
+            ('octo', 'p1', '2.45.3'),
+        )
+        self.assertEqual('27f2f81', kwargs['committish'])
 
     async def test_an_agreeing_tag_writes_nothing(self) -> None:
         self.tagged.sha = '3c1ea7bfedcba'

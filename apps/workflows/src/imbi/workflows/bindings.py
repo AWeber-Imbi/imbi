@@ -16,10 +16,11 @@ leaves nothing half made: the next pass tries again.
   endpoint refuses a paused workflow with ``409`` and the gateway records
   that delivery as no effect.
 - A ``ticket_state_changed``, ``ticket_commented``,
-  ``ticket_fields_changed``, or ``deployment_recorded`` binding has
-  nothing to write: imbi-api reads the binding itself when a ticket
-  changes, a person comments on it, its custom fields change, or a
-  deployment finishes. It is marked ``synced``.
+  ``ticket_fields_changed``, ``deployment_recorded``, or
+  ``release_recorded`` binding has nothing to write: imbi-api reads the
+  binding itself when a ticket changes, a person comments on it, its
+  custom fields change, a deployment finishes, or a releasable project
+  is released. It is marked ``synced``.
 
 A pass that leaves a binding ``failed`` schedules the next one early,
 after each of ``RETRY_DELAYS`` in turn. Once they run out, passes go back
@@ -40,6 +41,7 @@ from imbi.common.auth import permissions
 from imbi.common.graph import cypher
 from imbi.common.workflows.registry import (
     deployment_recorded,
+    release_recorded,
     ticket_commented,
     ticket_fields_changed,
     ticket_state_changed,
@@ -214,6 +216,7 @@ class Reconciler:
                 ticket_commented.TYPE,
                 ticket_fields_changed.TYPE,
                 deployment_recorded.TYPE,
+                release_recorded.TYPE,
             ):
                 target_id = None
             else:

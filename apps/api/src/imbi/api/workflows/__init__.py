@@ -8,8 +8,9 @@ every start. imbi-api owns both; imbi-workflows executes the runs.
 The store lifespan also runs the archive sweep of the run log and the
 reconcile of agent step tasks and the retry of missed
 ticket-started (``ticket_state_changed``, ``ticket_commented``,
-``ticket_fields_changed``) and ``deployment_recorded`` runs
-(:mod:`imbi.api.workflows.sweeper`), because they need the pool.
+``ticket_fields_changed``), ``deployment_recorded``, and
+``release_recorded`` runs (:mod:`imbi.api.workflows.sweeper`), because
+they need the pool.
 """
 
 import asyncio
@@ -27,6 +28,7 @@ from imbi.api.tickets import store as task_store
 from imbi.api.workflows import (
     deployment_trigger,
     plugin_calls,
+    release_trigger,
     runs,
     sweeper,
     ticket_trigger,
@@ -97,6 +99,13 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
             deployment_trigger.Facts(pool, _graph).payload,
         )
         deployments.register_announcer(announcer)
+        releases = release_trigger.ReleaseTrigger(
+            definitions,
+            _runs,
+            release_trigger.Outbox(pool),
+            release_trigger.Facts(pool).payload,
+        )
+        release_trigger.register(releases)
         stop = asyncio.Event()
         sweep = asyncio.create_task(
             sweeper.run_sweeper(
@@ -105,6 +114,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
                 trigger,
                 stop=stop,
                 deployments=announcer,
+                releases=releases,
                 swarm_store=SwarmStore(pool),
             )
         )
@@ -116,6 +126,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
             task_store.register_comment_filter(None)
             task_store.register_fields_filter(None)
             deployments.register_announcer(None)
+            release_trigger.register(None)
             stop.set()
             sweep.cancel()
             with contextlib.suppress(asyncio.CancelledError):
