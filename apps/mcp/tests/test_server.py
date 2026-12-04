@@ -243,7 +243,7 @@ class CreateServerExcludesConfigTests(unittest.IsolatedAsyncioTestCase):
         """
         mock_get.return_value = self.mock_response
         env = {'POSTHOG_API_KEY': 'k', 'POSTHOG_MCP_ANALYTICS': 'true'}
-        for mode in ('code', 'tools'):
+        for mode in ('tools', 'code'):  # code last: exec_read call below
             with self.subTest(mode=mode):
                 with mock.patch.dict('os.environ', env, clear=True):
                     mcp = server.create_server(
@@ -256,6 +256,15 @@ class CreateServerExcludesConfigTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(
                         'llm_model', tool.input_schema['properties'], tool.name
                     )
+        # The SDK strips the argument before FastMCP validates the call,
+        # also through AccessLogContextMiddleware.on_call_tool.
+        async with fastmcp.Client(mcp) as client:
+            result = await client.call_tool(
+                'exec_read',
+                {'code': 'return 1', 'llm_model': 'claude-test'},
+                raise_on_error=False,
+            )
+        self.assertFalse(result.is_error, result.content)
 
 
 class InjectAuthTests(unittest.IsolatedAsyncioTestCase):
