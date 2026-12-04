@@ -920,7 +920,11 @@ class Engine:
                     started_at=resume_at,
                     used_seconds=step['used_seconds'] + used,
                 )
-                if not (unreachable and 'unreachable_since' in step['state']):
+                if not (
+                    unreachable
+                    and not responded
+                    and 'unreachable_since' in step['state']
+                ):
                     # One event for each outage, not for each call.
                     await runtime.append_step_event(
                         conn,

@@ -5698,13 +5698,22 @@ class HttpStepTestCase(EngineTestCase):
         # succeeds.
         refused = httpx.ConnectError('connection refused')
         self.answers = [refused, refused, self._response()]
-        run = await self._refuse_then(
-            await self._fetch(), 'fetch', refresh=True
-        )
+        run_id = await self._fetch()
+        run = await self._refuse_then(run_id, 'fetch', refresh=True)
         step = run['steps']['fetch']
         self.assertEqual(step['status'], 'succeeded', run)
         self.assertEqual(step['attempt'], 1)
         self.assertEqual(len(self.calls), 3)
+        # One retry event for each of the two outages.
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT COUNT(*) FROM workflow_runtime.run_events'
+                " WHERE run_id = %s AND payload ? 'retry_of'",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        self.assertEqual(row[0], 2)
 
     async def test_wait_ends_by_the_limit_when_every_token_is_slow(
         self,
