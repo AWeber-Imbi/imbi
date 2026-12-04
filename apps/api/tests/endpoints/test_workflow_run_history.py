@@ -315,11 +315,15 @@ class OrgRunsTestCase(RunHistoryTestCase):
         'result': None,
     }
 
-    async def _fail(self, run_id: str, *, held: bool = True) -> None:
+    async def _fail(
+        self, run_id: str, *, held: bool = True, stored: bool = False
+    ) -> None:
         """Do what the engine does when an agent step fails a run.
 
         ``held=False`` closes it before the hold of a failed run
         (``FAILED_RUN_HOLD``), so the sweep can archive it.
+        ``stored=False`` leaves ``failed_step`` empty, as for a run that
+        an engine before that column closed.
         """
         async with self.pool.connection() as conn, conn.transaction():
             await conn.execute(
@@ -353,6 +357,8 @@ class OrgRunsTestCase(RunHistoryTestCase):
                 ' WHERE id = %s',
                 ('0' if held else '8 days', run_id),
             )
+            if stored:
+                await runtime.store_failed_step(conn, uuid.UUID(run_id))
             await runtime.append_event(
                 conn, uuid.UUID(run_id), 'run.closed', {'status': 'failed'}
             )
@@ -391,6 +397,96 @@ class OrgRunsTestCase(RunHistoryTestCase):
             self.assertIsNone(failure['summary'])
             self.assertEqual(found[run_id]['workflow_slug'], 'deploy-guard')
             self.assertFalse(found[run_id]['stuck'])
+
+    async def test_stored_failed_step_needs_no_step_reads(self) -> None:
+        """#1336: a run with ``failed_step`` takes its failure from the
+        run row, also when archived: no step row or ClickHouse read."""
+        url = await self._workflow()
+        with support.sink_to_clickhouse():
+            live, archived = [await self._start(url) for _ in range(2)]
+            await self._fail(archived, held=False, stored=True)
+            with mock.patch.object(
+                sweeper, '_try_sweep_lock', return_value=True
+            ):
+                await sweeper.sweep_once(self.runs)
+                await sweeper.sweep_once(self.runs)
+            await self._fail(live, stored=True)
+
+        with (
+            mock.patch.object(history, 'archived_failed_steps') as from_ch,
+            mock.patch.object(self.runs, 'failed_steps') as from_pg,
+        ):
+            found = await self._list()
+            response = await self.client.get(
+                f'/organizations/{self.org}/workflow-runs/counts'
+            )
+        from_ch.assert_not_called()
+        from_pg.assert_not_called()
+        self.assertIsNotNone(found[archived]['log_archived_at'])
+        for run_id in (live, archived):
+            failure = found[run_id]['failure']
+            self.assertEqual(failure['node_key'], 'review', run_id)
+            self.assertEqual(failure['title'], 'Review')
+            self.assertEqual(failure['task_id'], 'T-7')
+            self.assertEqual(failure['outcome'], 'failed_external')
+            self.assertIsNone(failure['reason'])
+        self.assertEqual(response.status_code, 200, response.text)
+        [count] = response.json()
+        self.assertEqual(
+            (count['count'], count['title'], count['outcome']),
+            (2, 'Review', 'failed_external'),
+        )
+
+    async def test_archive_stores_the_failed_step(self) -> None:
+        """#1336: the archive keeps the failed step of a run closed
+        before ``failed_step`` on the run. A run archived before that
+        still reads it from ClickHouse."""
+        url = await self._workflow()
+        with support.sink_to_clickhouse():
+            run_id = await self._start(url)
+            await self._fail(run_id, held=False)
+            with mock.patch.object(
+                sweeper, '_try_sweep_lock', return_value=True
+            ):
+                await sweeper.sweep_once(self.runs)
+                await sweeper.sweep_once(self.runs)
+
+        async def stored() -> typing.Any:
+            async with self.pool.connection() as conn:
+                cur = await conn.execute(
+                    'SELECT failed_step FROM workflow_runtime.runs'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+                row = await cur.fetchone()
+            assert row is not None
+            return row[0]
+
+        self.assertEqual((await stored())['node_key'], 'review')
+        with mock.patch.object(
+            history,
+            'archived_failed_steps',
+            wraps=history.archived_failed_steps,
+        ) as from_ch:
+            self.assertEqual(
+                (await self._list())[run_id]['failure']['title'], 'Review'
+            )
+            from_ch.assert_not_called()
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET failed_step = NULL'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+            self.assertEqual(
+                (await self._list())[run_id]['failure']['title'], 'Review'
+            )
+            response = await self.client.get(
+                f'/organizations/{self.org}/workflow-runs/counts'
+            )
+            self.assertEqual(from_ch.call_count, 2)
+        [count] = response.json()
+        self.assertEqual(count['title'], 'Review')
 
     async def test_attention_run_has_the_failed_step(self) -> None:
         url = await self._workflow()

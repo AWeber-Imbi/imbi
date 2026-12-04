@@ -917,6 +917,18 @@ class ManualRunTestCase(EngineTestCase):
         ship = run['steps']['ship']
         self.assertEqual((ship['status'], ship['port']), ('failed', 1))
         self.assertEqual(run['error'], ship['error'])
+        # The run lists read the failure from the run row (#1336).
+        self.assertEqual(
+            run['failed_step'],
+            {
+                'node_key': 'ship',
+                'title': ship['title'],
+                'node_type': ship['node_type'],
+                'attempt': ship['attempt'],
+                'error': ship['error'],
+                'output': None,
+            },
+        )
         self.assertEqual(run['steps']['ok']['status'], 'cancelled')
         self.assertEqual(
             [e.rsplit('/', 1)[1] for e in self.api.emails], ['failure-notice']
@@ -968,6 +980,7 @@ class ManualRunTestCase(EngineTestCase):
         run = await self._drive(run_id)
         self.assertEqual(run['status'], 'failed')
         self.assertEqual(run['error'], 'activator_lacks_permission')
+        self.assertEqual(run['failed_step'], {})
         self.assertEqual(self.api.dispatches, 0)
         async with self.pool.connection() as conn:
             cur = await conn.execute(

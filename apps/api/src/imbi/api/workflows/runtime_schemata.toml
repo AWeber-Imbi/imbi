@@ -157,6 +157,12 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 started_at = "TIMESTAMP WITH TIME ZONE"
 closed_at = "TIMESTAMP WITH TIME ZONE"
 log_archived_at = "TIMESTAMP WITH TIME ZONE"
+# The failed step that finished last of a `failed` or `timed_out` run
+# (`imbi.common.workflows.runtime.store_failed_step`), `{}` when no step
+# failed. The engine writes it when it closes the run, so the run lists
+# do not read the step rows, which the archive deletes. NULL for an
+# open run, and for a run closed before the column existed.
+failed_step = "JSONB"
 # The workflow's dedupe key filled with the payload. NULL when the
 # workflow has none or the payload lacks a value of it.
 dedupe_key = "TEXT"
