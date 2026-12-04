@@ -1854,10 +1854,11 @@ class ServiceAccountAuthTestCase(support.SharedAppTestCase):
 
         # execute(): credential+SA fetch, atomic MATCH/CREATE inside
         # issue_token_pair returning principal_count, then the
-        # last_used/last_authenticated update.
+        # last_used update, then the last_authenticated update.
         self.mock_db.execute.side_effect = [
             [{'c': cred_data, 's': sa_data}],
             [{'principal_count': 1}],
+            [],
             [],
         ]
 
@@ -1896,10 +1897,15 @@ class ServiceAccountAuthTestCase(support.SharedAppTestCase):
             )
             # A burst of requests writes last_used once a minute, so a
             # request that loses the AGE update race matches nothing on
-            # its retry.
-            query, params = self.mock_db.execute.call_args.args
-            self.assertIn('c.last_used < {stale}', query)
+            # its retry. Each vertex has its own query, so a recent
+            # credential stamp does not stop the service-account stamp.
+            calls = self.mock_db.execute.call_args_list
+            cred_query, _ = calls[-2].args
+            query, params = calls[-1].args
+            self.assertIn('c.last_used < {stale}', cred_query)
+            self.assertNotIn('last_authenticated', cred_query)
             self.assertIn('s.last_authenticated < {stale}', query)
+            self.assertNotIn('last_used', query)
             self.assertEqual(
                 datetime.datetime.fromisoformat(params['now'])
                 - datetime.datetime.fromisoformat(params['stale']),
@@ -2105,10 +2111,11 @@ class ServiceAccountAuthTestCase(support.SharedAppTestCase):
 
         # execute(): credential+SA fetch, atomic MATCH/CREATE inside
         # issue_token_pair returning principal_count, then the
-        # last_used/last_authenticated update.
+        # last_used update, then the last_authenticated update.
         self.mock_db.execute.side_effect = [
             [{'c': cred_data, 's': sa_data}],
             [{'principal_count': 1}],
+            [],
             [],
         ]
 

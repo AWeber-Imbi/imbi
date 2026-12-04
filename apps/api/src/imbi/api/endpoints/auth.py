@@ -549,25 +549,28 @@ async def token(
     # Update last_used on credential, last_authenticated on SA. Skip a
     # value set in the last minute: a burst of token requests then
     # writes each vertex once, and a request that lost the update race
-    # matches nothing when the graph client retries it.
+    # matches nothing when the graph client retries it. Each vertex
+    # has its own query, so a recent credential stamp does not stop
+    # the service-account stamp of a different credential.
     now = datetime.datetime.now(datetime.UTC)
-    update_query: typing.LiteralString = """
+    params = {
+        'client_id': client_id,
+        'now': now.isoformat(),
+        'stale': (now - datetime.timedelta(minutes=1)).isoformat(),
+    }
+    credential_query: typing.LiteralString = """
     MATCH (c:ClientCredential {{client_id: {client_id}}})
     WHERE c.last_used IS NULL OR c.last_used < {stale}
     SET c.last_used = {now}
-    WITH c
-    MATCH (c)-[:OWNED_BY]->(s:ServiceAccount)
+    """
+    await db.execute(credential_query, params)
+    service_account_query: typing.LiteralString = """
+    MATCH (:ClientCredential {{client_id: {client_id}}})
+          -[:OWNED_BY]->(s:ServiceAccount)
     WHERE s.last_authenticated IS NULL OR s.last_authenticated < {stale}
     SET s.last_authenticated = {now}
     """
-    await db.execute(
-        update_query,
-        {
-            'client_id': client_id,
-            'now': now.isoformat(),
-            'stale': (now - datetime.timedelta(minutes=1)).isoformat(),
-        },
-    )
+    await db.execute(service_account_query, params)
 
     LOGGER.info(
         'Client credentials token issued for service '
