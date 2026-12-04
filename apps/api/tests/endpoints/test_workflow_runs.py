@@ -2074,6 +2074,50 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert task is not None
         self.assertEqual(task['control'], 'cancel')
 
+    async def test_reconcile_skips_a_reopened_task_after_archive(
+        self,
+    ) -> None:
+        """A step task that a person reopened is not the step's work,
+        also after its log is archived and its ``reopened`` event is
+        gone: the reconcile leaves its open child alone (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.set_outcome(self.org, root, 'done_acted', None, actor)
+        await self.tasks.reopen(
+            self.org,
+            root,
+            'More to do.',
+            tickets.Actor('human', self.admin, 'web'),
+            tickets.HandOff('person', assignee=self.admin),
+        )
+        child = await self._child(root, 'Writer')
+        await self.tasks.set_outcome(self.org, root, 'done_acted', None, actor)
+        found = await self.tasks.get(self.org, root)
+        assert found is not None
+        self.assertTrue(
+            await self.tasks.archive(found['id'], found['last_seq'])
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(store.orphan_agent_tasks.return_value, [])
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 0
+        )
+        task = await self.tasks.get(self.org, child)
+        assert task is not None
+        self.assertEqual(task['control'], 'run')
+
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,
     ) -> None:

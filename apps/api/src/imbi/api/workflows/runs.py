@@ -593,24 +593,31 @@ class RunStore:
         :meth:`tickets.TicketStore.cancel_tree`. Each step task on the
         walk is a candidate. Thus a task that closed or got a cancel
         while its children were open is still found, also when a child
-        is the task of a running step of the same run. A task that a
-        person reopened (ADR 0028) is left out: it is no longer the
-        step's work. Its ``reopened`` event stays until its log is
-        archived.
+        is the task of a running step of the same run.
+
+        A step task that a person reopened, or handed off to the other
+        assignee kind, is not the step's work (ADR 0028). It is not a
+        candidate, and the walk does not go above it. Such a task has
+        ``period_started_at``: no other write sets it, and archiving
+        does not clear it.
         """
         return await self._all(
-            'WITH RECURSIVE up (organization_id, id, parent_id, run_id) AS ('
+            'WITH RECURSIVE up (organization_id, id, parent_id, run_id,'
+            ' stop) AS ('
             ' SELECT organization_id, id, parent_id,'
-            " origin->>'workflow_run_id'"
+            " origin->>'workflow_run_id', period_started_at IS NOT NULL"
+            " AND origin ? 'workflow_run_id'"
             " FROM tickets.tickets WHERE status <> 'closed'"
             " AND control <> 'cancel' AND assignee_kind <> 'person'"
             ' UNION SELECT p.organization_id, p.id, p.parent_id,'
-            " COALESCE(up.run_id, p.origin->>'workflow_run_id')"
+            " COALESCE(up.run_id, p.origin->>'workflow_run_id'),"
+            " p.period_started_at IS NOT NULL AND p.origin ? 'workflow_run_id'"
             ' FROM tickets.tickets AS p JOIN up'
             ' ON p.organization_id = up.organization_id'
             ' AND p.id = up.parent_id'
-            " WHERE up.run_id IS NULL OR p.origin->>'workflow_run_id'"
-            " IS NULL OR p.origin->>'workflow_run_id' = up.run_id)"
+            ' WHERE NOT up.stop'
+            " AND (up.run_id IS NULL OR p.origin->>'workflow_run_id'"
+            " IS NULL OR p.origin->>'workflow_run_id' = up.run_id))"
             ' SELECT t.id, t.organization_id, t.short_id, t.origin'
             ' FROM tickets.tickets AS t'
             ' LEFT JOIN workflow_runtime.runs AS r'
@@ -625,8 +632,7 @@ class RunStore:
             " OR t.idempotency_key IS DISTINCT FROM s.run_id::text || ':'"
             ' || s.node_key || CASE WHEN s.task_attempt > 0'
             " THEN ':r' || s.task_attempt ELSE '' END)"
-            ' AND NOT EXISTS (SELECT 1 FROM tickets.events AS e'
-            " WHERE e.ticket_id = t.id AND e.type = 'reopened')",
+            ' AND t.period_started_at IS NULL',
             (list(runtime.CLOSED),),
         )
 
