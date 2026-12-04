@@ -4129,12 +4129,19 @@ class ReleaseInFlightGuardTestCase(ProjectDeploymentsTestCase):
         'tag': 'v6.5.0',
     }
 
-    def _in_flight(self, status: str, tag: str | None) -> None:
+    def _in_flight(
+        self,
+        status: str,
+        tag: str | None,
+        updated_at: datetime.datetime | None = None,
+    ) -> None:
         self._start(
             mock.patch(
                 f'{_MODULE}.release_promote_service.read_status',
                 return_value=release_promote_service.PromoteStatus(
-                    status=typing.cast(typing.Any, status), tag=tag
+                    status=typing.cast(typing.Any, status),
+                    tag=tag,
+                    updated_at=updated_at,
                 ),
             )
         )
@@ -4160,6 +4167,21 @@ class ReleaseInFlightGuardTestCase(ProjectDeploymentsTestCase):
     def test_cut_409_while_the_same_tag_is_deploying(self) -> None:
         self._in_flight('deploying', 'v6.5.0')
         self.assertEqual(409, self._cut().status_code)
+
+    def test_a_recent_status_still_gates(self) -> None:
+        self._in_flight(
+            'building', 'v6.5.0', datetime.datetime.now(datetime.UTC)
+        )
+        self.assertEqual(409, self._cut().status_code)
+
+    def test_a_status_older_than_any_watch_does_not_gate(self) -> None:
+        """SYN-1: a lost watch job must not refuse the tag for all time."""
+        self._in_flight(
+            'building',
+            'v6.5.0',
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2),
+        )
+        self.assertEqual(201, self._cut().status_code)
 
     def test_a_different_tag_is_allowed_through(self) -> None:
         """Not a mistake to refuse: an operator's judgement call.

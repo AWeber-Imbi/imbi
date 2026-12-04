@@ -6,6 +6,8 @@ import time
 import unittest
 from unittest import mock
 
+from valkey import exceptions as valkey_exceptions
+
 from imbi.api.pr_sync import queue
 from imbi.api.pr_sync.service import PRSyncUnavailable
 from imbi.common.plugins.errors import PluginRateLimited
@@ -226,3 +228,27 @@ class PauseTests(unittest.IsolatedAsyncioTestCase):
             )
         client.xreadgroup.assert_not_called()
         client.xautoclaim.assert_not_called()
+
+
+class GroupRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_survives_a_failed_start_and_recreates_a_lost_group(
+        self,
+    ) -> None:
+        # SYN-1: Valkey is down at start, then the group is missing.
+        client = mock.AsyncMock()
+        client.get = mock.AsyncMock(return_value=None)
+        client.xautoclaim = mock.AsyncMock(return_value=[b'0-0', []])
+        client.xgroup_create = mock.AsyncMock(
+            side_effect=[ConnectionError('down'), None]
+        )
+        client.xreadgroup = mock.AsyncMock(
+            side_effect=[valkey_exceptions.ResponseError('NOGROUP'), []]
+        )
+        stop = mock.Mock()
+        stop.is_set = mock.Mock(side_effect=[False, False, True])
+        with mock.patch.object(queue.asyncio, 'sleep', mock.AsyncMock()):
+            await queue.consume_pr_sync(
+                client, mock.AsyncMock(), consumer='w', stop=stop
+            )
+        self.assertEqual(2, client.xgroup_create.await_count)
+        self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])

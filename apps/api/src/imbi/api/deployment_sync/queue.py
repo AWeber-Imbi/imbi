@@ -95,8 +95,11 @@ async def enqueue_deployment_sync(
 
 
 async def ensure_group(client: valkey.Valkey) -> None:
+    # The group lives in the stream key, so a missing group means the
+    # stream is new or Valkey lost the key.  Each entry in it then waits
+    # for this group, so start at '0', not '$', to read them all.
     try:
-        await client.xgroup_create(STREAM, GROUP, id='$', mkstream=True)
+        await client.xgroup_create(STREAM, GROUP, id='0', mkstream=True)
     except Exception as err:
         if 'BUSYGROUP' not in str(err):
             LOGGER.exception('xgroup_create failed')
@@ -364,7 +367,10 @@ async def consume_deployment_sync(
     consumer = (
         consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
     )
-    await ensure_group(client)
+    # Valkey can be down now.  The loop creates the group when a read
+    # tells it that the group is missing.
+    with contextlib.suppress(Exception):
+        await ensure_group(client)
     LOGGER.info(
         'Deployment-sync consumer loop running (consumer=%s)', consumer
     )
@@ -395,8 +401,11 @@ async def consume_deployment_sync(
                 count=16,
                 block=2000,
             )
-        except Exception:
+        except Exception as err:
             LOGGER.exception('xreadgroup failed')
+            if 'NOGROUP' in str(err):
+                with contextlib.suppress(Exception):
+                    await ensure_group(client)
             await asyncio.sleep(1)
             continue
         if not response:

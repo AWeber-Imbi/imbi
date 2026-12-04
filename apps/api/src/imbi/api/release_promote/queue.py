@@ -89,8 +89,11 @@ async def enqueue_release_promote(
 
 
 async def ensure_group(client: valkey.Valkey) -> None:
+    # The group lives in the stream key, so a missing group means the
+    # stream is new or Valkey lost the key.  Each entry in it then waits
+    # for this group, so start at '0', not '$', to read them all.
     try:
-        await client.xgroup_create(STREAM, GROUP, id='$', mkstream=True)
+        await client.xgroup_create(STREAM, GROUP, id='0', mkstream=True)
     except Exception as err:
         if 'BUSYGROUP' not in str(err):
             LOGGER.exception('xgroup_create failed')
@@ -344,6 +347,30 @@ async def _run_job(
         await client.xack(STREAM, GROUP, msg_id)
 
 
+async def _read_new(
+    client: valkey.Valkey, consumer: str, count: int
+) -> list[tuple[bytes, abc.Mapping[bytes | str, bytes | str]]]:
+    """Read up to *count* new entries; ``[]`` after a failed read."""
+    try:
+        response = await client.xreadgroup(
+            GROUP, consumer, {STREAM: '>'}, count=count, block=2000
+        )
+    except Exception as err:
+        LOGGER.exception('xreadgroup failed')
+        if 'NOGROUP' in str(err):
+            with contextlib.suppress(Exception):
+                await ensure_group(client)
+        await asyncio.sleep(1)
+        return []
+    return [
+        entry
+        for _stream, entries in typing.cast(
+            'list[tuple[object, list[typing.Any]]]', response or []
+        )
+        for entry in entries
+    ]
+
+
 async def consume_release_promote(
     client: valkey.Valkey,
     db: graph.Graph,
@@ -359,7 +386,10 @@ async def consume_release_promote(
     consumer = (
         consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
     )
-    await ensure_group(client)
+    # Valkey can be down now.  The loop creates the group when a read
+    # tells it that the group is missing.
+    with contextlib.suppress(Exception):
+        await ensure_group(client)
     LOGGER.info(
         'Release-promote consumer loop running (consumer=%s)', consumer
     )
@@ -388,35 +418,23 @@ async def consume_release_promote(
                 await asyncio.sleep(IDLE_SLEEP_SECONDS)
                 continue
             stale = await _claim_stale(client, consumer, free)
-            for msg_id, raw_fields in stale:
-                if await _maybe_dead_letter(
-                    client, db, msg_id, _decode_fields(raw_fields)
-                ):
-                    continue
-                _spawn(msg_id, raw_fields)
+            try:
+                for msg_id, raw_fields in stale:
+                    if await _maybe_dead_letter(
+                        client, db, msg_id, _decode_fields(raw_fields)
+                    ):
+                        continue
+                    _spawn(msg_id, raw_fields)
+            except Exception:
+                LOGGER.exception('release-promote stale-entry handling failed')
+                await asyncio.sleep(1)
+                continue
             free = MAX_CONCURRENT - len(in_flight)
             if free <= 0:
                 await asyncio.sleep(IDLE_SLEEP_SECONDS)
                 continue
-            try:
-                response = await client.xreadgroup(
-                    GROUP,
-                    consumer,
-                    {STREAM: '>'},
-                    count=free,
-                    block=2000,
-                )
-            except Exception:
-                LOGGER.exception('xreadgroup failed')
-                await asyncio.sleep(1)
-                continue
-            if not response:
-                continue
-            for _stream, entries in typing.cast(
-                'list[tuple[object, list[typing.Any]]]', response
-            ):
-                for msg_id, raw_fields in entries:
-                    _spawn(msg_id, raw_fields)
+            for msg_id, raw_fields in await _read_new(client, consumer, free):
+                _spawn(msg_id, raw_fields)
     finally:
         for task in list(in_flight.values()):
             task.cancel()

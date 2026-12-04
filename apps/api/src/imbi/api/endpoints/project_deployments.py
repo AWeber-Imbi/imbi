@@ -8162,6 +8162,19 @@ async def _assert_no_release_in_flight(
         return
     if not status.tag or status.tag != tag:
         return
+    # The watcher writes the status at each poll, and it stops after its
+    # timeouts.  An older status has no watcher (for example, Valkey lost
+    # the job), so it must not refuse the tag for all time.
+    stale_after = datetime.timedelta(
+        seconds=release_promote_service.TIMEOUT_SECONDS
+        + release_promote_service.DEPLOY_TIMEOUT_SECONDS
+    )
+    if (
+        status.updated_at is not None
+        and datetime.datetime.now(datetime.UTC) - status.updated_at
+        > stale_after
+    ):
+        return
     raise fastapi.HTTPException(
         status_code=409,
         detail=(
