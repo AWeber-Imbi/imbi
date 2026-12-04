@@ -46,6 +46,7 @@ def _upsert_row(
     created: bool = True,
     unchanged: bool = False,
     status: str | None = None,
+    note: str | None = None,
 ) -> list[dict[str, typing.Any]]:
     """Row shape ``upsert_deployment`` reads back from its write."""
     return [
@@ -53,6 +54,7 @@ def _upsert_row(
             'id': 'deployment-node-id',
             'prior_created': None if created else '2026-04-20T10:00:00+00:00',
             'status': status,
+            'note': note,
             'unchanged': unchanged,
         }
     ]
@@ -1443,7 +1445,7 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
             [{'env': self._env(), 'nodes': _as_nodes(existing)}],
-            _upsert_row(created=False, status='success'),
+            _upsert_row(created=False, status='success', note='done'),
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype', side_effect=lambda x: x
@@ -1459,6 +1461,35 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['current_status'], 'success')
+        self.assertEqual(body['deployments'][0]['status'], 'success')
+        self.assertEqual(body['deployments'][0]['note'], 'done')
+
+    def test_kept_status_comes_from_the_upsert_not_the_read(self) -> None:
+        # A concurrent success lands between this request's read
+        # (in_progress) and its late pending upsert.  The node keeps
+        # success, so the response must show it, not the stale read.
+        existing = [
+            {
+                'timestamp': '2026-04-20T10:00:00+00:00',
+                'status': 'in_progress',
+                'note': None,
+                'external_run_id': 'run-99',
+            }
+        ]
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],
+            [{'env': self._env(), 'nodes': _as_nodes(existing)}],
+            _upsert_row(created=False, status='success', note='done'),
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.post(
+                self._url(f'/{RELEASE_ID}/environments/production'),
+                json={'status': 'pending', 'external_run_id': 'run-99'},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
         self.assertEqual(body['deployments'][0]['status'], 'success')
         self.assertEqual(body['deployments'][0]['note'], 'done')
 

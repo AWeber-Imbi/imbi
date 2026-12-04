@@ -1605,11 +1605,14 @@ async def append_deployment_event(
     ]
     # A late in-flight report does not move a deployment back: the
     # node keeps its status and its note, so the response does too.
-    kept = bool(superseded) and result.status not in (None, status)
+    # Take them from the upsert, not from ``existing``: a concurrent
+    # write can change them after the read above.
+    effective = result.status or status
+    kept = effective != status
     written = models.DeploymentEvent(
         timestamp=timestamp or datetime.datetime.now(datetime.UTC),
-        status=superseded[-1].status if kept else status,
-        note=superseded[-1].note if kept else note,
+        status=effective,
+        note=result.note if kept else note,
         external_run_id=external_run_id,
         external_run_url=external_run_url,
         performed_by=performed_by,

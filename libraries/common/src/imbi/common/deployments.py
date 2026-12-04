@@ -77,6 +77,8 @@ class UpsertResult(typing.NamedTuple):
     #: report does not move a deployment back, so it can differ from
     #: the status the caller asked for.  ``None`` when not known.
     status: DeploymentStatus | None = None
+    #: The note the node has after the write, kept with its status.
+    note: str | None = None
 
 
 # Identity is ``(project, external_run_id)``: a remote run id names one
@@ -202,6 +204,7 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
            prior_created AS prior_created,
            prior_status AS prior_status,
            next_status AS status,
+           next_note AS note,
            unchanged AS unchanged
 """
 
@@ -255,6 +258,7 @@ _UPSERT_COLUMNS: typing.Final[list[str]] = [
     'prior_created',
     'prior_status',
     'status',
+    'note',
     'unchanged',
 ]
 
@@ -458,11 +462,13 @@ async def upsert_deployment(
     # Also on a noop: ``unchanged`` does not compare the environment, so
     # a replay can still move the deployment to another one.
     await refresh_deployment_state(db, project_id)
+    kept_note = graph.parse_agtype(rows[0].get('note'))
+    kept_note = None if kept_note is None else str(kept_note)
     if graph.parse_agtype(rows[0]['prior_created']) is None:
-        return UpsertResult(node_id, 'created', written)
+        return UpsertResult(node_id, 'created', written, kept_note)
     if graph.parse_agtype(rows[0]['unchanged']):
-        return UpsertResult(node_id, 'noop', written)
-    return UpsertResult(node_id, 'updated', written)
+        return UpsertResult(node_id, 'noop', written, kept_note)
+    return UpsertResult(node_id, 'updated', written, kept_note)
 
 
 def node_to_event(
