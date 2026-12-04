@@ -46,51 +46,27 @@ _MAX_REDACTED_LENGTH = 2048
 #: A path segment that holds an email, such as ``/users/{email}``.
 _EMAIL_SEGMENT = re.compile(r'[^/?#]*(?:@|%40)[^/?#]*', re.IGNORECASE)
 
-#: A credential key, such as ``api_key`` or ``"password"``.
-_CREDENTIAL_KEY = r'[\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
-
-#: A backslash escape in a quoted value. An escaped quote that is
-#: followed by a credential key is not an escape: the backslash is
-#: literal, and the quote closes the value, so the next credential is
-#: redacted separately.
-_ESCAPE = r'\\(?!["\']\W*(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=])[\s\S]'
-
-#: The start of the next credential assignment. A quoted value with
-#: escapes does not continue past it, so the next credential is
-#: redacted separately.
-_NEXT_KEY = r'\s*\b(?i:' + _CREDENTIAL_KEY + r')["\']?\s*[:=]'
-
-#: The body of a quoted value with escapes, for each quote style.
-_DOUBLE_BODY = r'(?:(?!' + _NEXT_KEY + r')(?:' + _ESCAPE + r'|[^"\\]))*'
-_SINGLE_BODY = r'(?:(?!' + _NEXT_KEY + r')(?:' + _ESCAPE + r'|[^\'\\]))*'
-
-#: A quoted value with escapes that ends at its closing quote, at the
-#: next credential key, or at the end of truncated text (which can cut
-#: an escape after its backslash), then the same values without escapes.
-_QUOTED = (
-    r'"' + _DOUBLE_BODY + r'(?:"|(?=' + _NEXT_KEY + r')|\\?$)'
-    r'|\'' + _SINGLE_BODY + r'(?:\'|(?=' + _NEXT_KEY + r')|\\?$)'
-    r'|"[^"]*"|\'[^\']*\'|"[^"]*$|\'[^\']*$'
-)
-
 #: Text the SDK does not redact in ``_REDACTED_PROPERTIES``: short
-#: credentials and bare phone numbers or IDs. A credential key can be
-#: quoted, as in JSON, and a quoted value is redacted completely.
+#: credentials and bare phone numbers or IDs. After an auth keyword or a
+#: credential key (which can be quoted, as in JSON), all text to the end
+#: of the line is redacted. Quoted values are not parsed, because an
+#: escape or a cut quote can make a parser stop too early and leak the
+#: value. The next line is kept.
 _TEXT_REDACTIONS = (
     (
+        # Bare ``Basic`` is case-sensitive, so "Find basic facts" is kept.
         re.compile(
-            r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?(?:basic|token))'
-            r'|Basic)\s+(?:' + _QUOTED + r'|[^\s"\']+)'
+            r'\b((?i:bearer|authorization["\']?\s*[:=])|Basic(?=\s))[^\n]*'
         ),
         r'\1 [redacted]',
     ),
     (
         re.compile(
-            r'\b(' + _CREDENTIAL_KEY + r'["\']?)(\s*[:=]\s*)'
-            r'(?:' + _QUOTED + r'|\S+)',
+            r'\b([\w-]*(?:password|passwd|secret|token|api[_-]?key)\w*'
+            r'["\']?\s*[:=])[^\n]*',
             re.IGNORECASE,
         ),
-        r'\1\2[redacted]',
+        r'\1 [redacted]',
     ),
     (re.compile(r'\d{7,}'), '[number]'),
 )
