@@ -134,17 +134,16 @@ export function useProjectPatch(
         // they're not silent; ``ok``/``skipped`` results are noise from
         // the operator's perspective.
         reportLifecycleFailures(response.lifecycle_results)
-        if (optimistic) {
+        // An earlier PATCH that returns after a later accepted one must
+        // not replace the accepted value.
+        if (optimistic && seq > (acceptedSeq.current.get(path) ?? 0)) {
           accepted.current.set(path, optimistic)
+          acceptedSeq.current.set(path, seq)
           // A later PATCH on this path that failed first can have undone
           // this field. Write it again, unless another PATCH on the path
-          // is in flight or a later one was accepted.
+          // is in flight.
           const current = qc.getQueryData<Project>(key)
-          if (
-            current &&
-            inFlight.current.get(path) === 1 &&
-            seq > (acceptedSeq.current.get(path) ?? 0)
-          ) {
+          if (current && inFlight.current.get(path) === 1) {
             try {
               qc.setQueryData<Project>(
                 key,
@@ -156,10 +155,6 @@ export function useProjectPatch(
               // The path no longer applies; the read below corrects it.
             }
           }
-          acceptedSeq.current.set(
-            path,
-            Math.max(seq, acceptedSeq.current.get(path) ?? 0),
-          )
         }
         // The server PATCH response may echo fields in a different shape than
         // GET returns (e.g. environments as a map vs. an array). Invalidate

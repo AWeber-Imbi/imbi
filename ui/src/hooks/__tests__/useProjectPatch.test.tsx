@@ -393,6 +393,28 @@ describe('useProjectPatch', () => {
     expect(cached()).toEqual({ ...baseProject, name: 'Gamma' })
   })
 
+  it('undoes a failed PATCH to the latest accepted value, not a late earlier one', async () => {
+    const calls = deferPatches()
+    const { patch } = setup()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    act(() => {
+      patch('/name', 'Beta')
+    })
+    const first = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Gamma')
+    })
+    const second = calls.get('/name')!
+    act(() => {
+      patch('/name', 'Delta')
+    })
+    readFails = true
+    await act(() => second.resolve(baseProject))
+    await act(() => first.resolve(baseProject))
+    await act(() => calls.get('/name')!.reject(conflict()))
+    expect(cached()).toEqual({ ...baseProject, name: 'Gamma' })
+  })
+
   it('keeps the cache and toasts when a PATCH fails after a skipped optimistic update', async () => {
     vi.spyOn(endpoints, 'patchProject').mockRejectedValue(conflict())
     const { patch } = setup()
