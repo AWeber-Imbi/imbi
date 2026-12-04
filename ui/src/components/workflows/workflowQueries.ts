@@ -90,7 +90,10 @@ export function useOrgRuns(
         ? LIST_MS
         : false,
   })
-  const counts = useOrgRunCounts(orgSlug, days, workflow, false)
+  // The counts poll only when the list does not: an open run can be
+  // older than the list limit, or close between the two first reads.
+  const listPolls = !!runs.data?.some((r) => isOpen(r.status) && !r.stuck)
+  const counts = useOrgRunCounts(orgSlug, days, workflow, !listPolls)
   // Structural sharing keeps the reference of a list that did not
   // change. A refetch cancels a pending counts read, which can start
   // before a run fails, also after the last open run closes. A new key

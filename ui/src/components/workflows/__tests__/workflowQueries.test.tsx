@@ -54,6 +54,9 @@ describe('useOrgRuns', () => {
 
     // The run closed: the list changes and the counts follow.
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([orgRun('x')])
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
+      runCount(null, { status: 'completed' }),
+    ])
     await act(() => vi.advanceTimersByTimeAsync(15_000))
     await waitFor(() =>
       expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2),
@@ -61,6 +64,28 @@ describe('useOrgRuns', () => {
     // No run is open: nothing polls.
     await act(() => vi.advanceTimersByTimeAsync(30_000))
     expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(3)
+    expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
+  })
+
+  it('polls the counts when they show an open run the list does not', async () => {
+    // The run failed between the first counts read and the first list
+    // read, or it is older than the list limit.
+    vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([orgRun('x')])
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
+      runCount(null, { status: 'running' }),
+    ])
+    const { result } = render('deploy-guard')
+    await waitFor(() => expect(result.current.counts.data).toHaveLength(1))
+    vi.mocked(endpoints.countWorkflowOrgRuns).mockResolvedValue([
+      runCount(null, { status: 'failed' }),
+    ])
+    await act(() => vi.advanceTimersByTimeAsync(15_000))
+    await waitFor(() =>
+      expect(result.current.counts.data?.[0].status).toBe('failed'),
+    )
+    // No open run in the list or the counts: nothing polls.
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalledTimes(1)
     expect(endpoints.countWorkflowOrgRuns).toHaveBeenCalledTimes(2)
   })
 
