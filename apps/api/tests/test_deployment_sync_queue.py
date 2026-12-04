@@ -351,3 +351,19 @@ class GroupRecoveryTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(2, client.xgroup_create.await_count)
         self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])
+
+
+class ReadOneAtATimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reads_and_claims_one_entry_at_a_time(self) -> None:
+        # SYN-6: an entry that waits in a batch has no claim renewal.
+        client = mock.AsyncMock()
+        client.get = mock.AsyncMock(return_value=None)
+        client.xautoclaim = mock.AsyncMock(return_value=[b'0-0', []])
+        client.xreadgroup = mock.AsyncMock(return_value=[])
+        stop = mock.Mock()
+        stop.is_set = mock.Mock(side_effect=[False, True])
+        await queue.consume_deployment_sync(
+            client, mock.AsyncMock(), consumer='w', stop=stop
+        )
+        self.assertEqual(1, client.xautoclaim.await_args.kwargs['count'])
+        self.assertEqual(1, client.xreadgroup.await_args.kwargs['count'])

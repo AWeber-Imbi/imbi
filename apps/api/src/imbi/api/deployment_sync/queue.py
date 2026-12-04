@@ -227,7 +227,9 @@ async def _claim_stale(
             consumer,
             min_idle_time=CLAIM_IDLE_MS,
             start_id='0-0',
-            count=16,
+            # 1 at a time: an entry that waits behind another in a
+            # batch has no renewal, so another worker can claim it.
+            count=1,
         )
     except Exception as err:  # noqa: BLE001
         LOGGER.debug('xautoclaim failed: %s', err)
@@ -398,7 +400,7 @@ async def consume_deployment_sync(
                 GROUP,
                 consumer,
                 {STREAM: '>'},
-                count=16,
+                count=1,
                 block=2000,
             )
         except Exception as err:

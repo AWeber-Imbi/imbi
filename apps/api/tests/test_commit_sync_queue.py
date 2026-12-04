@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 import unittest
 from unittest import mock
@@ -137,7 +138,10 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         client = mock.AsyncMock()
         with mock.patch.object(queue, '_process_message', mock.AsyncMock()):
             await queue._handle_entries(
-                client, [(b'1-0', {b'project_id': b'p1'})], mock.AsyncMock()
+                client,
+                [(b'1-0', {b'project_id': b'p1'})],
+                mock.AsyncMock(),
+                'w',
             )
         client.xack.assert_awaited_once()
 
@@ -149,7 +153,10 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             mock.AsyncMock(side_effect=RuntimeError('boom')),
         ):
             await queue._handle_entries(
-                client, [(b'1-0', {b'project_id': b'p1'})], mock.AsyncMock()
+                client,
+                [(b'1-0', {b'project_id': b'p1'})],
+                mock.AsyncMock(),
+                'w',
             )
         client.xack.assert_not_called()
 
@@ -181,6 +188,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 client,
                 [(b'1-0', {b'project_id': b'p1', b'requested_by': b'u1'})],
                 db,
+                'w',
                 check_dlq=True,
             )
         process.assert_not_called()
@@ -205,6 +213,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                     (b'2-0', {b'project_id': b'p2'}),
                 ],
                 mock.AsyncMock(),
+                'w',
             )
         # Pause marker set; message left pending (no ack), not dead-lettered,
         # and the batch stopped before the sibling job was attempted.
@@ -267,3 +276,45 @@ class GroupRecoveryTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(2, client.xgroup_create.await_count)
         self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])
+
+
+class ClaimRenewalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_renews_claim_while_processing(self) -> None:
+        # SYN-6: a long job keeps its claim, so no other worker runs it.
+        client = mock.AsyncMock()
+
+        async def _slow(db: object, fields: dict[str, str]) -> None:
+            del db, fields
+            await asyncio.sleep(0.05)
+
+        with (
+            mock.patch.object(queue, 'CLAIM_RENEW_SECONDS', 0.01),
+            mock.patch.object(queue, '_process_message', _slow),
+        ):
+            await queue._handle_entries(
+                client,
+                [(b'1-0', {b'project_id': b'p1'})],
+                mock.AsyncMock(),
+                'w',
+            )
+        client.xclaim.assert_awaited()
+        kwargs = client.xclaim.await_args.kwargs
+        self.assertEqual([b'1-0'], kwargs['message_ids'])
+        self.assertTrue(kwargs['justid'])
+        client.xack.assert_awaited_once()
+
+
+class ReadOneAtATimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reads_and_claims_one_entry_at_a_time(self) -> None:
+        # SYN-6: an entry that waits in a batch has no claim renewal.
+        client = mock.AsyncMock()
+        client.get = mock.AsyncMock(return_value=None)
+        client.xautoclaim = mock.AsyncMock(return_value=[b'0-0', []])
+        client.xreadgroup = mock.AsyncMock(return_value=[])
+        stop = mock.Mock()
+        stop.is_set = mock.Mock(side_effect=[False, True])
+        await queue.consume_commit_sync(
+            client, mock.AsyncMock(), consumer='w', stop=stop
+        )
+        self.assertEqual(1, client.xautoclaim.await_args.kwargs['count'])
+        self.assertEqual(1, client.xreadgroup.await_args.kwargs['count'])

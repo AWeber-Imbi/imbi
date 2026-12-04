@@ -39,6 +39,9 @@ DEBOUNCE_PREFIX = 'imbi:commit-sync:debounce'
 DEBOUNCE_SECONDS = 10
 MAX_DELIVERIES = 3
 CLAIM_IDLE_MS = 120_000
+#: How often a running job renews its claim.  Must stay well under
+#: ``CLAIM_IDLE_MS``.
+CLAIM_RENEW_SECONDS = 30
 # A GitHub rate-limit reset can be an hour out -- farther than the
 # plugin's per-call wait cap -- so the plugin raises PluginRateLimited
 # instead of failing the job.  The worker records the resume time here and
@@ -216,7 +219,9 @@ async def _claim_stale(
             consumer,
             min_idle_time=CLAIM_IDLE_MS,
             start_id='0-0',
-            count=16,
+            # 1 at a time: an entry that waits behind another in a
+            # batch has no renewal, so another worker can claim it.
+            count=1,
         )
     except Exception as err:  # noqa: BLE001
         LOGGER.debug('xautoclaim failed: %s', err)
@@ -226,6 +231,33 @@ async def _claim_stale(
         if isinstance(msgs, list):
             return msgs  # type: ignore[return-value]
     return []
+
+
+async def _renew_claim(
+    client: valkey.Valkey,
+    consumer: str,
+    msg_id: bytes,
+) -> None:
+    """Reset *msg_id*'s idle clock while its job is still running.
+
+    Without it, a job that runs longer than ``CLAIM_IDLE_MS`` looks
+    stale, and another worker claims it and runs it a second time.
+    ``JUSTID`` does not increase the delivery count.  Runs until
+    :func:`_handle_entries` cancels it.
+    """
+    while True:
+        await asyncio.sleep(CLAIM_RENEW_SECONDS)
+        try:
+            await client.xclaim(
+                STREAM,
+                GROUP,
+                consumer,
+                min_idle_time=0,
+                message_ids=[msg_id],
+                justid=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            LOGGER.debug('claim renewal failed for %s: %s', msg_id, err)
 
 
 async def _maybe_dead_letter(
@@ -267,6 +299,7 @@ async def _handle_entries(
     client: valkey.Valkey,
     entries: list[tuple[bytes, abc.Mapping[bytes | str, bytes | str]]],
     db: graph.Graph,
+    consumer: str,
     check_dlq: bool = False,
 ) -> None:
     for msg_id, raw_fields in entries:
@@ -285,6 +318,7 @@ async def _handle_entries(
                     only_if_pending=True,
                 )
             continue
+        renewer = asyncio.ensure_future(_renew_claim(client, consumer, msg_id))
         try:
             await _process_message(db, fields)
         except PluginRateLimited as exc:
@@ -303,6 +337,10 @@ async def _handle_entries(
         except Exception:
             LOGGER.exception('commit-sync failed for %s', fields)
             continue
+        finally:
+            renewer.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await renewer
         await client.xack(STREAM, GROUP, msg_id)
 
 
@@ -331,7 +369,9 @@ async def consume_commit_sync(
         stale = await _claim_stale(client, consumer)
         if stale:
             try:
-                await _handle_entries(client, stale, db, check_dlq=True)
+                await _handle_entries(
+                    client, stale, db, consumer, check_dlq=True
+                )
             except Exception:
                 LOGGER.exception('commit-sync stale-entry handling failed')
                 await asyncio.sleep(1)
@@ -345,7 +385,7 @@ async def consume_commit_sync(
                 GROUP,
                 consumer,
                 {STREAM: '>'},
-                count=16,
+                count=1,
                 block=2000,
             )
         except Exception as err:
@@ -361,7 +401,7 @@ async def consume_commit_sync(
             'list[tuple[object, list[typing.Any]]]', response
         ):
             try:
-                await _handle_entries(client, entries, db)
+                await _handle_entries(client, entries, db, consumer)
             except Exception:
                 LOGGER.exception('commit-sync entry handling failed')
                 await asyncio.sleep(1)
