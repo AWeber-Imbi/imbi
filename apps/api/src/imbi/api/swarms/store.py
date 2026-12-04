@@ -525,7 +525,7 @@ class SwarmStore:
 
     async def record_selections(
         self, run: Row, selections: abc.Sequence[Selection], done: bool
-    ) -> None:
+    ) -> bool:
         """Write the rows of the planner, and a pending project run for
         each selected project that has none in this run.
 
@@ -536,10 +536,22 @@ class SwarmStore:
         already started it, the reversal is ignored and the selection
         stays. With ``done`` the selection ends and a ``selecting`` run
         goes to ``running``.
+
+        Return ``False`` and write nothing when the run ended. The row
+        lock on the run orders the write with a cancel or a failure:
+        when the end commits first, this sees it; else
+        :meth:`cancel_pending` sees these project runs.
         """
         org_id = run['organization_id']
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, org_id)
+            current = await _one(
+                conn,
+                'SELECT state FROM swarms.runs WHERE id = %s FOR UPDATE',
+                (run['id'],),
+            )
+            if current is None or current['state'] in RUN_END_STATES:
+                return False
             for row in selections:
                 selected, reason = row.selected, row.reason
                 if selected:
@@ -613,6 +625,7 @@ class SwarmStore:
                     ' END, updated_at = NOW() WHERE id = %s',
                     (run['id'],),
                 )
+        return True
 
     async def selections(
         self, organization_id: str, run_id: uuid.UUID

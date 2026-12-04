@@ -2214,6 +2214,19 @@ class RaceTests(SwarmTestCase):
         ]
         self.assertIsNone(after['external_write_at'])
 
+    async def test_selection_rows_after_a_cancel_are_refused(self) -> None:
+        # SWM-1: the planner read the run before the cancel committed.
+        run = await self.started()
+        await service.cancel(self.swarms, self.store, run)
+        self.assertFalse(
+            await self.swarms.record_selections(
+                run, self.selections(True), False
+            )
+        )
+        self.assertEqual(
+            await self.swarms.project_runs(self.org, run['id']), []
+        )
+
 
 class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:

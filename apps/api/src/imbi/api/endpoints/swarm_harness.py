@@ -353,7 +353,7 @@ async def record_swarm_selections(
             status_code=422, detail='A project is not a candidate'
         )
     slugs = dict(await tickets_api.project_slugs(db, org_slug, ids))
-    await store.record_selections(
+    if not await store.record_selections(
         run,
         [
             swarms.Selection(
@@ -366,7 +366,8 @@ async def record_swarm_selections(
             for row in data.rows
         ],
         data.done,
-    )
+    ):
+        raise conflict('run_ended', 'The run ended')
     await service.reconcile(
         db, store, tasks, run['id'], run['organization_id']
     )
