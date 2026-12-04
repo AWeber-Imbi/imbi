@@ -23,7 +23,7 @@ import orjson
 import psycopg
 from psycopg import rows
 
-from apps.api.tests import secret_support
+from apps.api.tests import secret_support, support
 from imbi.api import (
     harness,
     model_calls,
@@ -1148,6 +1148,40 @@ class SecurityTestCase(EngineTestCase):
             )
             self.assertEqual(await cur.fetchone(), ('paused',))
 
+    async def test_old_activator_does_not_pause_a_new_activation(
+        self,
+    ) -> None:
+        # WFL-4: a run of the old activator fails, but does not pause the
+        # workflow that another person activated since.
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1s'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        await self.graph.execute(
+            """
+            MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Organization)
+            DELETE m
+            RETURN 1 AS ok
+            """,
+            {'email': self.email},
+            ['ok'],
+        )
+        run_id = await self._start(workflow_id)
+        await self.definitions.activate(
+            self.org, self.slug, 1, f'bob-{self.email}', []
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['error'], 'activator_lacks_permission')
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status FROM workflows.workflows WHERE id = %s',
+                (workflow_id,),
+            )
+            self.assertEqual(await cur.fetchone(), ('active',))
+
     async def test_inactive_admin_activator(self) -> None:
         workflow_id = await self._workflow(
             [
@@ -1194,7 +1228,7 @@ class StoreTestCase(EngineTestCase):
             )
             before = await cur.fetchone()
         await store.Store(self.pool, 'a').release(
-            run_id, datetime.datetime.now(datetime.UTC)
+            run_id, datetime.datetime.now(datetime.UTC), before[0]
         )
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -1204,6 +1238,71 @@ class StoreTestCase(EngineTestCase):
                 (run_id,),
             )
             self.assertEqual(await cur.fetchone(), (before[0], 'b'))
+
+    async def test_claim_does_not_take_a_live_lease(self) -> None:
+        # WFL-1: the claim of b takes its snapshot before a commits its
+        # claim, and locks the run after. The lease of a must stay.
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        run_id = await self._start(workflow_id)
+        gate = int.from_bytes(uuid.uuid4().bytes[:4]) >> 1
+        gated = store._CLAIM.replace(  # pyright: ignore[reportPrivateUsage]
+            '   AND r.due_at <= NOW()',
+            f'   AND r.due_at <= NOW()'
+            f' AND pg_advisory_xact_lock({gate}) IS NOT NULL',
+        )
+        ttl = datetime.timedelta(seconds=60)
+        b = store.Store(self.pool, 'worker-b', self.org)
+        async with self.pool.connection() as holder:
+            await holder.execute('SELECT pg_advisory_lock(%s)', (gate,))
+            with mock.patch.object(store, '_CLAIM', gated):
+                claim_b = asyncio.create_task(b.claim(ttl))
+                await support.until_blocked_by(self.pool, holder)
+            claimed = await self.engine.store.claim(ttl)
+            assert claimed is not None
+            self.assertEqual(claimed['id'], run_id)
+            await holder.execute('SELECT pg_advisory_unlock(%s)', (gate,))
+            self.assertIsNone(await claim_b)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT worker_id FROM workflow_runtime.leases'
+                ' WHERE run_id = %s',
+                (run_id,),
+            )
+            self.assertEqual(await cur.fetchone(), ('worker-a',))
+
+    async def _release_after_wake(
+        self, wake: abc.Callable[[uuid.UUID], abc.Awaitable[object]]
+    ) -> None:
+        """Claim a run, ``wake`` it, and release it with a later due
+        time. The run must be due still (WFL-3)."""
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        run_id = await self._start(workflow_id)
+        ttl = datetime.timedelta(seconds=60)
+        claimed = await self.engine.store.claim(ttl)
+        assert claimed is not None
+        await wake(run_id)
+        await self.engine.store.release(
+            run_id,
+            datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
+            claimed['due_at'],
+        )
+        claimed = await self.engine.store.claim(ttl)
+        assert claimed is not None
+        self.assertEqual(claimed['id'], run_id)
+
+    async def test_release_keeps_a_cancel_due(self) -> None:
+        await self._release_after_wake(self.runs.cancel)
+
+    async def test_release_keeps_a_wake_due(self) -> None:
+        async def wake(run_id: uuid.UUID) -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE workflow_runtime.runs SET due_at = NOW()'
+                    ' WHERE id = %s',
+                    (run_id,),
+                )
+
+        await self._release_after_wake(wake)
 
     async def test_a_paused_engine_continues_only_started_runs(self) -> None:
         workflow_id = await self._workflow([_node('start', 'manual')], [])
@@ -2345,6 +2444,31 @@ class CancelTestCase(EngineTestCase):
         )
         self.assertEqual(self.api.emails, [])
         self.assertFalse(await self.runs.cancel(run_id))
+
+
+class DeletedVersionTestCase(EngineTestCase):
+    async def test_run_fails_after_one_tick(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1h'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        run_id = await self._start(workflow_id)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflows.workflows WHERE id = %s', (workflow_id,)
+            )
+        self.assertTrue(await self.engine.tick())
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status, error FROM workflow_runtime.runs'
+                ' WHERE id = %s',
+                (run_id,),
+            )
+            row = await cur.fetchone()
+        self.assertEqual(row, ('failed', 'workflow_version_missing'))
 
 
 class ForEachTestCase(EngineTestCase):

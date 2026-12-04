@@ -5,7 +5,9 @@ boots. imbi-scheduler is a fake behind ``httpx.MockTransport``.
 """
 
 import asyncio
+import contextlib
 import json
+import types
 import typing
 import unittest
 import uuid
@@ -281,8 +283,87 @@ class ScheduleTestCase(ReconcilerTestCase):
             names = [c.name for c in cur.description or []]
             row = dict(zip(names, await cur.fetchone() or (), strict=True))
         await self.definitions.pause(self.org, self.slug)
-        await self.reconciler._record(row, 'task', None)  # pyright: ignore[reportPrivateUsage]
+        async with self.pool.connection() as conn:
+            await self.reconciler._record(conn, row, 'task', None)  # pyright: ignore[reportPrivateUsage]
         self.assertEqual((await self._bindings())[0]['sync_state'], 'pending')
+
+    async def test_stale_pass_does_not_make_a_removed_task(self) -> None:
+        # WFL-5: imbi-api removes the binding, and a second replica
+        # syncs it, while the first replica's pass holds the binding as
+        # it read it.
+        await self._activate(self.trigger)
+        await self.reconciler.reconcile()
+        [binding] = await self._bindings()
+        slug = f'workflow-{binding["id"]}'
+        first = bindings.Reconciler(
+            self.pool,
+            self.http,
+            self.reconciler.steps,
+            self.reconciler.config,
+            self.org,
+        )
+        entered, go = asyncio.Event(), asyncio.Event()
+        real = first._schedule  # pyright: ignore[reportPrivateUsage]
+
+        async def held(row: store.Row) -> str | None:
+            entered.set()
+            await go.wait()
+            return await real(row)
+
+        first._schedule = held  # type: ignore[method-assign]
+        stale = asyncio.create_task(first.reconcile())
+        await entered.wait()
+        delete = asyncio.create_task(
+            self.definitions.delete(self.org, self.slug)
+        )
+        second = asyncio.create_task(self.reconciler.reconcile())
+        await asyncio.wait([second], timeout=1)
+        self.assertFalse(second.done())
+        go.set()
+        await asyncio.gather(stale, delete, second)
+        # The pass that the delete notifies.
+        await self.reconciler.reconcile()
+        self.assertNotIn(slug, self.scheduler.tasks)
+        self.assertEqual(await self._bindings(), [])
+
+    async def test_pass_resumed_after_a_removal_writes_nothing(self) -> None:
+        # WFL-5: the first pass read the binding, then stops before it
+        # locks the row. The removal and another pass finish first.
+        await self._activate(self.trigger)
+        await self.reconciler.reconcile()
+        [binding] = await self._bindings()
+        slug = f'workflow-{binding["id"]}'
+        entered, go = asyncio.Event(), asyncio.Event()
+        pool, opened = self.pool, 0
+
+        @contextlib.asynccontextmanager
+        async def connection() -> typing.AsyncIterator[typing.Any]:
+            nonlocal opened
+            opened += 1
+            if opened == 2:  # The first lock, after the read.
+                entered.set()
+                await go.wait()
+            async with pool.connection() as conn:
+                yield conn
+
+        first = bindings.Reconciler(
+            types.SimpleNamespace(connection=connection),  # type: ignore[arg-type]
+            self.http,
+            self.reconciler.steps,
+            self.reconciler.config,
+            self.org,
+        )
+        stale = asyncio.create_task(first.reconcile())
+        await entered.wait()
+        await self.definitions.delete(self.org, self.slug)
+        await self.reconciler.reconcile()
+        self.assertNotIn(slug, self.scheduler.tasks)
+        self.assertEqual(await self._bindings(), [])
+        calls = list(self.scheduler.calls)
+        go.set()
+        await stale
+        self.assertEqual(self.scheduler.calls, calls)
+        self.assertNotIn(slug, self.scheduler.tasks)
 
 
 class WebhookTestCase(ReconcilerTestCase):

@@ -3811,6 +3811,31 @@ class SideEffectRecoveryTestCase(WorkflowRunTestCase):
                 (key,),
             )
 
+    async def test_retry_waits_for_a_workflow_delete(self) -> None:
+        """WFL-2: a retry and a delete serialize on the workflow row, so
+        a deleted workflow has no open run."""
+        run_id = uuid.UUID(str(self.run_id))
+        async with self.pool.connection() as conn, conn.transaction():
+            # The lock that a delete takes before its open-run check.
+            cur = await conn.execute(
+                'SELECT r.workflow_id FROM workflows.workflows AS w'
+                ' JOIN workflow_runtime.runs AS r ON r.workflow_id = w.id'
+                ' WHERE r.id = %s FOR UPDATE OF w',
+                (run_id,),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            retry = asyncio.create_task(
+                self.runs.resolve_side_effect(self.key, None, (run_id, 'tell'))
+            )
+            await asyncio.wait([retry], timeout=0.3)
+            self.assertFalse(retry.done())
+            await conn.execute(
+                'DELETE FROM workflows.workflows WHERE id = %s', (row[0],)
+            )
+        self.assertFalse(await retry)
+        self.assertEqual((await self._state())[0], 'failed')
+
     async def test_retry_waits_for_a_running_run_of_the_key(self) -> None:
         response = await self.client.post(
             f'{self.base}/deploy-guard/runs', json={'inputs': {'version': '2'}}

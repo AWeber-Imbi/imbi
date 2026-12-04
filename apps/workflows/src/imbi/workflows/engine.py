@@ -180,7 +180,7 @@ class Engine:
         except Exception:
             LOGGER.exception('Run %s failed in the engine', run['id'])
             due_at = _now() + datetime.timedelta(seconds=RETRY_BACKOFF)
-        await self.store.release(run['id'], due_at)
+        await self.store.release(run['id'], due_at, run['due_at'])
         return True
 
     # --- One pass ------------------------------------------------------
@@ -190,6 +190,12 @@ class Engine:
     ) -> datetime.datetime | None:
         """Do the next thing for ``run``. Return when it is due again."""
         steps, version = await self.store.load(run)
+        if version is None:
+            # The workflow or its version was deleted while the run was
+            # open (WFL-2). A retry cannot find it again.
+            LOGGER.warning('Run %s: its workflow version is gone', run['id'])
+            await self._close(run, steps, 'failed', 'workflow_version_missing')
+            return None
         wf_graph = wf.Graph.model_validate(version['graph'])
         wf_settings = wf.Settings.model_validate(version['settings'])
         if run['cancel_requested']:
@@ -349,12 +355,16 @@ class Engine:
         if await self._activator_holds(run, wf_graph, owner_team_id):
             return True
         async with self.store.write(run['id']) as conn:
-            await conn.execute(
+            # Pause only the activation of the run. Another person can
+            # have activated the workflow again since the run was made.
+            cur = await conn.execute(
                 "UPDATE workflows.workflows SET status = 'paused',"
-                ' updated_at = NOW() WHERE id = %s',
-                (run['workflow_id'],),
+                ' updated_at = NOW() WHERE id = %s'
+                ' AND active_version = %s AND activated_by = %s',
+                (run['workflow_id'], run['version'], run['activated_by']),
             )
-            await runtime.pause_bindings(conn, run['workflow_id'])
+            if cur.rowcount:
+                await runtime.pause_bindings(conn, run['workflow_id'])
             await self._close_in(
                 conn, run, {}, 'failed', 'activator_lacks_permission'
             )
