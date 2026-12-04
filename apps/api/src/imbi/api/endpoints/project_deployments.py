@@ -7702,11 +7702,12 @@ async def cut_release(
         ci_status=ci_status,
         overridden_by=auth.principal_name,
     )
-    # Announce only a release this cut made. A tag that already existed
-    # was announced when it was made (or was cut outside Imbi), so a
-    # second cut of it starts no runs. When the tag cut failed, a remote
-    # release that was created made the tag with it.
-    if cut == 'created' or (cut == 'failed' and release_info is not None):
+    # Announce only a tag this cut made, so the announced commit is the
+    # one the tag points to. A tag that already existed was announced
+    # when it was made (or was cut outside Imbi), so a second cut of it
+    # starts no runs. When create_tag failed, a remote release creates
+    # its tag at the default branch head, not at ``committish``.
+    if cut == 'created':
         await _announce_release(
             db,
             org_slug=org_slug,

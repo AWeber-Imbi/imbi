@@ -4019,11 +4019,13 @@ class ReleaseCutAnnounceTestCase(ProjectDeploymentsTestCase):
         )
         announce.assert_not_awaited()
 
-    def test_a_remote_release_shows_the_tag_exists(self) -> None:
+    def test_a_release_without_its_tag_announces_nothing(self) -> None:
+        # The remote release makes its tag at the default branch head,
+        # not at the requested commit.
         announce = self._cut_with(
             create_tag=mock.AsyncMock(side_effect=RuntimeError('down')),
         )
-        announce.assert_awaited_once()
+        announce.assert_not_awaited()
 
     def test_a_tag_without_a_release_announces(self) -> None:
         announce = self._cut_with(
