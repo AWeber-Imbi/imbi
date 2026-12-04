@@ -973,11 +973,11 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         self.assertIn('before the request was sent', run.error_message)
         self.assertEqual([], self.executor.fired)
 
-    async def test_a_cancel_during_the_last_check_is_honoured(self) -> None:
-        # The NOTIFY can arrive while the flag check after the semaphore is
-        # still in flight: the check read the flag before the cancel
-        # committed, and the run is not yet in `_in_flight`. The cancel must
-        # not be lost, or the run fires anyway.
+    async def test_a_cancel_during_the_flag_check_is_honoured(self) -> None:
+        # The NOTIFY can arrive while the flag check is still in flight: the
+        # check read the flag before the cancel committed, and the run is not
+        # yet in `_in_flight`. The cancel must not be lost, or the run fires
+        # anyway.
         task = await self.tasks.create(helpers.build_task())
         run_id = uuid.uuid4()
         await self.tasks.acquire_lease(
@@ -991,7 +991,7 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         async def cancel_requested(_run_id: uuid.UUID) -> bool:
             nonlocal checks
             checks += 1
-            if checks == 2:
+            if checks == 1:
                 self.engine._cancel_local(str(run_id))
             return False
 
@@ -1044,16 +1044,17 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         self.executor.delay = 2
         holder = await self.tasks.create(helpers.build_task(slug='holder'))
         queued = await self.tasks.create(helpers.build_task(slug='queued'))
-        first = asyncio.create_task(queue_engine.run_now(holder))
-        # The slot, not just the lease: the lease is taken before the semaphore
-        # is requested, so waiting on it alone leaves the ceiling up for grabs
-        # and `queued` could win it and fire.
-        await self._wait_for_slot('holder')
-        second = asyncio.create_task(queue_engine.run_now(queued))
-        await self._wait_for_lease(queued.id)
-        queued_run_id = await self._lease_run_id(queued.id)
-        await self.tasks.request_cancel(str(queued_run_id))
-        run = await asyncio.wait_for(second, timeout=15)
+        async with queue_engine.listening():
+            first = asyncio.create_task(queue_engine.run_now(holder))
+            # The slot, not just the lease: the lease is taken before the
+            # semaphore is requested, so waiting on it alone leaves the
+            # ceiling up for grabs and `queued` could win it and fire.
+            await self._wait_for_slot('holder')
+            second = asyncio.create_task(queue_engine.run_now(queued))
+            await self._wait_for_lease(queued.id)
+            queued_run_id = await self._lease_run_id(queued.id)
+            await queue_engine.cancel(str(queued_run_id))
+            run = await asyncio.wait_for(second, timeout=15)
         self.assertEqual('cancelled', run.state)
         self.assertIn('before the request was sent', run.error_message)
         self.assertNotIn('queued', self.executor.fired)
