@@ -374,6 +374,7 @@ export function ProjectsView() {
     return matchSorter(all, deferredQuery, {
       keys: [
         'name',
+        'slug',
         'description',
         'team.name',
         { key: (p) => (p.project_types || []).map((pt) => pt.name) },

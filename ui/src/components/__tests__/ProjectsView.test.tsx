@@ -170,13 +170,13 @@ const QUIET_PROJECTS: ProjectListItem[] = [
   }),
 ]
 
-function renderView() {
+function renderView(url = '/') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <ProjectsView />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -435,6 +435,18 @@ describe('ProjectsView waiting age', () => {
     sortButton.focus()
     await user.keyboard('{Enter}')
     expect(names()).toEqual(['India', 'Juliet', 'Hotel'])
+  })
+})
+
+describe('ProjectsView search', () => {
+  it('matches the project slug as well as the name', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      project({ id: 'p1', name: 'Alpha', slug: 'legacy-billing' }),
+      project({ id: 'p2', name: 'Bravo', slug: 'bravo' }),
+    ])
+    renderView('/?q=legacy-billing')
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeInTheDocument())
+    expect(screen.queryByText('Bravo')).not.toBeInTheDocument()
   })
 })
 
