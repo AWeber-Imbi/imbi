@@ -698,6 +698,7 @@ class RegistryTestCase(unittest.TestCase):
                 'ticket_commented',
                 'ticket_fields_changed',
                 'deployment_recorded',
+                'release_recorded',
                 'wait',
                 'model_decision',
                 'script',

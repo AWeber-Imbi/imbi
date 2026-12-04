@@ -762,12 +762,13 @@ class WorkflowTestCase(support.InternalServiceTestCase):
                 self.assertEqual(len(issues), expected, (step, project))
 
     async def test_deployment_trigger_projects_must_be_in_org(self) -> None:
-        issues = await self._resource_issues(
-            'deployment_recorded',
-            {'projects': [self.project, self.foreign['project']]},
-        )
-        self.assertEqual(len(issues), 1)
-        self.assertIn(self.foreign['project'], issues[0])
+        for step in ('deployment_recorded', 'release_recorded'):
+            issues = await self._resource_issues(
+                step,
+                {'projects': [self.project, self.foreign['project']]},
+            )
+            self.assertEqual(len(issues), 1, step)
+            self.assertIn(self.foreign['project'], issues[0])
 
     async def test_deployment_trigger_projects_not_a_list(self) -> None:
         """A bad value is a param issue, not a server error."""

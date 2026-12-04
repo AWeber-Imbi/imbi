@@ -1,0 +1,201 @@
+"""The pull requests and ticket keys that a deployment or a release
+ships.
+
+The ``deployment_recorded`` (:mod:`imbi.api.workflows.
+deployment_trigger`) and ``release_recorded``
+(:mod:`imbi.api.workflows.release_trigger`) triggers put them in the
+payload of a run.
+"""
+
+import datetime
+import logging
+import re
+import typing
+from collections import abc
+
+from psycopg import rows as pg_rows
+
+from imbi.api.workflows import store
+from imbi.common import clickhouse
+from imbi.common import deployments as deployment_nodes
+from imbi.common import graph as graph_db
+from imbi.common.workflows.registry import deployment_recorded
+
+LOGGER = logging.getLogger(__name__)
+
+#: An Imbi ticket key, such as ``T-12``, in a title or a branch.
+_TICKET_KEY = re.compile(
+    r'(?<![A-Za-z0-9])T-(\d+)(?![A-Za-z0-9])', re.IGNORECASE
+)
+
+
+def ticket_keys(*texts: str | None) -> list[str]:
+    """Return the sorted ``T-<n>`` keys in ``texts``, upper case."""
+    found = {
+        f'T-{int(match.group(1))}'
+        for text in texts
+        if text
+        for match in _TICKET_KEY.finditer(text)
+    }
+    return sorted(found, key=key_order)
+
+
+def key_order(key: str) -> tuple[int, str]:
+    """The sort key of a ticket key: by number."""
+    return int(key.partition('-')[2]), key
+
+
+def all_ticket_keys(
+    pull_requests: abc.Iterable[dict[str, typing.Any]],
+) -> list[str]:
+    """Return the ticket keys of all ``pull_requests``, sorted."""
+    return sorted(
+        {key for pr in pull_requests for key in pr['ticket_keys']},
+        key=key_order,
+    )
+
+
+def same_sha(left: str | None, right: str | None) -> bool:
+    """Return whether two commits are the same, when one or both are
+    the short form."""
+    if not left or not right:
+        return False
+    left, right = left.lower(), right.lower()
+    return left.startswith(right) or right.startswith(left)
+
+
+def text(value: typing.Any) -> str | None:
+    """Return a graph value as a string, ``None`` when empty."""
+    parsed = graph_db.parse_agtype(value)
+    return None if parsed is None or parsed == '' else str(parsed)
+
+
+def _link_url(url: str) -> str:
+    return url.lower().rstrip('/')
+
+
+class PullRequests:
+    """Reads the pull requests merged between two commits from
+    ClickHouse, and the tickets that link them from Postgres."""
+
+    def __init__(self, pool: store.Pool) -> None:
+        self._pool = pool
+
+    async def between(
+        self,
+        organization_id: str,
+        project_id: str,
+        previous: str | None,
+        sha: str | None,
+        until: datetime.datetime | None = None,
+    ) -> list[dict[str, typing.Any]]:
+        """Return the pull requests merged after ``previous`` up to
+        ``sha``, oldest merge first, at most
+        :data:`deployment_recorded.MAX_PULL_REQUESTS`.
+
+        Imbi does not store commit ancestry, so the range is by time: a
+        pull request merged after the commit time of ``previous`` and at
+        or before the commit time of ``sha``. When ``sha`` is not synced
+        yet, ``until`` ends the range instead. Empty when ``previous``
+        is unknown, the end is unknown, or it is before ``previous``.
+        """
+        if not previous or not sha or same_sha(previous, sha):
+            return []
+        try:
+            rows = await self._merged_between(project_id, previous, sha, until)
+        except Exception:  # ClickHouse down: the run starts without them
+            LOGGER.exception(
+                'Could not read the pull requests of project %s', project_id
+            )
+            return []
+        linked = await self._linked_tickets(
+            organization_id, [str(r['url']) for r in rows]
+        )
+        return [
+            {
+                'url': str(r['url']),
+                'number': int(r['pr_number']),
+                'title': str(r['title']),
+                'branch': str(r.get('head_ref') or ''),
+                'author': str(r['author']),
+                'merged_by': str(r.get('merged_by') or ''),
+                'ticket_keys': sorted(
+                    set(ticket_keys(str(r['title']), r.get('head_ref')))
+                    | linked.get(_link_url(str(r['url'])), set()),
+                    key=key_order,
+                ),
+            }
+            for r in rows
+        ]
+
+    @staticmethod
+    async def _merged_between(
+        project_id: str,
+        previous: str,
+        sha: str,
+        fallback: datetime.datetime | None,
+    ) -> list[dict[str, typing.Any]]:
+        commits = await clickhouse.query(
+            'SELECT sha, coalesce(committed_at, authored_at) AS at'
+            ' FROM commits FINAL'
+            ' WHERE project_id = {project_id:String}'
+            ' AND (startsWith(sha, {previous:String})'
+            ' OR startsWith(sha, {sha:String}))',
+            {
+                'project_id': project_id,
+                'previous': previous.lower(),
+                'sha': sha.lower(),
+            },
+        )
+        since = None
+        until = fallback
+        for commit in commits:
+            at = deployment_nodes.as_utc(commit['at'])
+            if same_sha(str(commit['sha']), previous):
+                since = at
+            if same_sha(str(commit['sha']), sha):
+                until = at
+        if since is None or until is None or until <= since:
+            return []
+        return await clickhouse.query(
+            'SELECT pr_number, title, url, author, head_ref, merged_by'
+            ' FROM pull_requests FINAL'
+            ' WHERE project_id = {project_id:String} AND merged'
+            " AND merged_at > {since:DateTime64(3, 'UTC')}"
+            " AND merged_at <= {until:DateTime64(3, 'UTC')}"
+            ' ORDER BY merged_at, pr_number'
+            ' LIMIT {limit:UInt32}',
+            {
+                'project_id': project_id,
+                'since': since,
+                'until': until,
+                'limit': deployment_recorded.MAX_PULL_REQUESTS,
+            },
+        )
+
+    async def _linked_tickets(
+        self, organization_id: str, urls: list[str]
+    ) -> dict[str, set[str]]:
+        """Return the short ids of the tickets that link each pull
+        request, by normalized URL."""
+        if not urls:
+            return {}
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=pg_rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT l.url, t.short_id FROM tickets.ticket_links AS l'
+                ' JOIN tickets.tickets AS t'
+                '   ON t.organization_id = l.organization_id'
+                '  AND t.id = l.ticket_id'
+                " WHERE l.organization_id = %s AND l.kind = 'pull_request'"
+                " AND rtrim(lower(l.url), '/') = ANY(%s)",
+                (organization_id, [_link_url(url) for url in urls]),
+            )
+            found: dict[str, set[str]] = {}
+            for entry in await cursor.fetchall():
+                found.setdefault(_link_url(entry['url']), set()).add(
+                    str(entry['short_id']).upper()
+                )
+            return found

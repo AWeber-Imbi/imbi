@@ -6,6 +6,7 @@ import {
   PencilLine,
   Play,
   Rocket,
+  Tag,
   Timer,
   Webhook,
   Workflow,
@@ -99,6 +100,7 @@ export function groupOf(task: TicketListItem): InboxGroupId {
 export const TRIGGERS = {
   deployment_recorded: { icon: Rocket, label: 'Deployment recorded' },
   human: { icon: Play, label: 'Manual' },
+  release_recorded: { icon: Tag, label: 'Release recorded' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },
   swarm_run: { icon: Boxes, label: 'Swarm run' },

@@ -3939,6 +3939,22 @@ class CiGateTestCase(ProjectDeploymentsTestCase):
         self._use('unknown')
         self.assertEqual(201, self._cut().status_code)
 
+    def test_cut_release_announces_the_release(self) -> None:
+        """The ``release_recorded`` workflow trigger sees the cut."""
+        self._use('unknown')
+        with mock.patch(
+            f'{_MODULE}._announce_release', mock.AsyncMock()
+        ) as announce:
+            self.assertEqual(201, self._cut().status_code)
+        announce.assert_awaited_once()
+        kwargs = announce.await_args.kwargs
+        self.assertEqual(
+            (kwargs['org_slug'], kwargs['project_id'], kwargs['tag']),
+            ('myorg', 'proj1', 'v6.5.0'),
+        )
+        self.assertEqual('1a9c610', kwargs['committish'])
+        self.assertEqual('admin@example.com', kwargs['performed_by'])
+
     # -- The pre-flight read ----------------------------------------------
 
     def test_check_status_endpoint_reports_the_plugin_status(self) -> None:
@@ -3961,6 +3977,89 @@ class CiGateTestCase(ProjectDeploymentsTestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual('unknown', response.json()['ci_status'])
+
+
+class ReleaseCutAnnounceTestCase(ProjectDeploymentsTestCase):
+    """A cut announces its release only when it made the tag."""
+
+    def _cut_with(
+        self,
+        *,
+        create_tag: mock.AsyncMock | None = None,
+        create_release: mock.AsyncMock | None = None,
+        status_code: int = 201,
+    ) -> mock.AsyncMock:
+        """Cut v6.5.0 and return the ``_announce_release`` mock."""
+        handler = _ci_plugin('unknown')
+        self.mocks['resolve_capability'].return_value = _make_resolved(
+            handler, options={'owner': 'octo', 'repo': 'demo'}
+        )
+        if create_tag is not None:
+            self._start(mock.patch.object(handler, 'create_tag', create_tag))
+        if create_release is not None:
+            self._start(
+                mock.patch.object(handler, 'create_release', create_release)
+            )
+        with (
+            mock.patch(
+                f'{_MODULE}._announce_release', mock.AsyncMock()
+            ) as announce,
+            testclient.TestClient(
+                self.test_app, raise_server_exceptions=False
+            ) as client,
+        ):
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments/releases/cut',
+                json={'committish': '1a9c610', 'tag': 'v6.5.0'},
+            )
+        self.assertEqual(status_code, response.status_code)
+        return announce
+
+    def test_announces_before_the_bookkeeping_that_can_fail(self) -> None:
+        # A retry finds the tag and cannot announce it, so a failure
+        # after the cut must not lose the announcement.
+        self._start(
+            mock.patch(
+                f'{_MODULE}._set_release_ci_override',
+                mock.AsyncMock(side_effect=RuntimeError('db down')),
+            )
+        )
+        announce = self._cut_with(status_code=500)
+        announce.assert_awaited_once()
+
+    def test_no_tag_and_no_release_announces_nothing(self) -> None:
+        announce = self._cut_with(
+            create_tag=mock.AsyncMock(side_effect=RuntimeError('down')),
+            create_release=mock.AsyncMock(side_effect=RuntimeError('down')),
+        )
+        announce.assert_not_awaited()
+
+    def test_a_release_without_its_tag_announces_nothing(self) -> None:
+        # The remote release makes its tag at the default branch head,
+        # not at the requested commit.
+        announce = self._cut_with(
+            create_tag=mock.AsyncMock(side_effect=RuntimeError('down')),
+        )
+        announce.assert_not_awaited()
+
+    def test_a_tag_without_a_release_announces(self) -> None:
+        announce = self._cut_with(
+            create_release=mock.AsyncMock(side_effect=RuntimeError('down')),
+        )
+        announce.assert_awaited_once()
+
+    def test_a_tag_that_already_existed_announces_nothing(self) -> None:
+        exists = httpx.HTTPStatusError(
+            'already exists',
+            request=httpx.Request('POST', 'https://api.gh/git/refs'),
+            response=httpx.Response(
+                422, json={'message': 'Reference already exists'}
+            ),
+        )
+        announce = self._cut_with(
+            create_tag=mock.AsyncMock(side_effect=exists),
+        )
+        announce.assert_not_awaited()
 
 
 class DispatchCiGateTestCase(CiGateTestCase):
@@ -4001,6 +4100,16 @@ class DispatchCiGateTestCase(CiGateTestCase):
             )
         )
         return handler
+
+    def test_cut_release_announces_the_release(self) -> None:
+        """A cut that starts a release workflow announces nothing: the
+        release is announced when the build finishes."""
+        self._use('unknown')
+        with mock.patch(
+            f'{_MODULE}._announce_release', mock.AsyncMock()
+        ) as announce:
+            self.assertEqual(201, self._cut().status_code)
+        announce.assert_not_awaited()
 
     def test_dispatch_refused_when_ci_failed(self) -> None:
         self._use('fail')
@@ -4636,6 +4745,25 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(writes))
         self.assertEqual('27f2f81', writes[0]['committish'])
         self.assertEqual('rel1', writes[0]['release_id'])
+
+    async def test_build_only_release_announces_the_tagged_commit(
+        self,
+    ) -> None:
+        """The ``release_recorded`` workflow trigger sees the release,
+        at the commit that the tag points at."""
+        db = mock.AsyncMock()
+        db.execute = mock.AsyncMock(return_value=[])
+        with mock.patch(
+            f'{_MODULE}._announce_release', mock.AsyncMock()
+        ) as announce:
+            await self._complete(db)
+        announce.assert_awaited_once()
+        kwargs = announce.await_args.kwargs
+        self.assertEqual(
+            (kwargs['org_slug'], kwargs['project_id'], kwargs['tag']),
+            ('octo', 'p1', '2.45.3'),
+        )
+        self.assertEqual('27f2f81', kwargs['committish'])
 
     async def test_an_agreeing_tag_writes_nothing(self) -> None:
         self.tagged.sha = '3c1ea7bfedcba'

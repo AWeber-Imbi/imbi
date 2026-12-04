@@ -15,8 +15,8 @@ from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore
 from imbi.api import tickets, workflows
-from imbi.api.workflows import deployment_trigger, sweeper
-from imbi.common import deployments, graph
+from imbi.api.workflows import deployment_trigger, shipped, sweeper
+from imbi.common import clickhouse, deployments, graph
 from imbi.common.workflows.registry import deployment_recorded
 
 # ``activated_at`` comes from the Postgres clock. Fixed times far from
@@ -42,21 +42,17 @@ PAYLOAD = {
 class TicketKeysTestCase(unittest.TestCase):
     def test_keys_in_title_and_branch(self) -> None:
         self.assertEqual(
-            deployment_trigger.ticket_keys(
+            shipped.ticket_keys(
                 'Fix the build (T-12)', 'feature/t-3-and-T-12'
             ),
             ['T-3', 'T-12'],
         )
 
     def test_no_key_inside_a_word_or_number(self) -> None:
-        self.assertEqual(
-            deployment_trigger.ticket_keys('ABT-12 PT-9', 'T-12x T-'), []
-        )
+        self.assertEqual(shipped.ticket_keys('ABT-12 PT-9', 'T-12x T-'), [])
 
     def test_leading_zeros_are_one_key(self) -> None:
-        self.assertEqual(
-            deployment_trigger.ticket_keys('T-007', 't-7'), ['T-7']
-        )
+        self.assertEqual(shipped.ticket_keys('T-007', 't-7'), ['T-7'])
 
 
 class PreviousAndRollbackTestCase(unittest.TestCase):
@@ -485,9 +481,7 @@ class FactsTestCase(_WorkflowTestCase):
         )
         self.pr_rows: list[dict[str, typing.Any]] = []
         self.query = mock.AsyncMock(side_effect=self._clickhouse)
-        patch = mock.patch.object(
-            deployment_trigger.clickhouse, 'query', self.query
-        )
+        patch = mock.patch.object(clickhouse, 'query', self.query)
         patch.start()
         self.addCleanup(patch.stop)
 

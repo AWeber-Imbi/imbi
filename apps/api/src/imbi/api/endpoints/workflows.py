@@ -57,6 +57,7 @@ from imbi.common.workflows.registry import (
     create_ticket,
     deployment_recorded,
     model_decision,
+    release_recorded,
     ticket_commented,
     ticket_fields_changed,
     ticket_state_changed,
@@ -76,8 +77,9 @@ Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
 #: or (``ticket_state_changed``, ``ticket_commented``,
-#: ``ticket_fields_changed``, ``deployment_recorded``) only the binding,
-#: which imbi-api reads when a ticket changes or a deployment finishes.
+#: ``ticket_fields_changed``, ``deployment_recorded``,
+#: ``release_recorded``) only the binding, which imbi-api reads when a
+#: ticket changes, a deployment finishes, or a library is released.
 BOUND_TRIGGERS = (
     'schedule',
     'webhook',
@@ -85,6 +87,7 @@ BOUND_TRIGGERS = (
     ticket_commented.TYPE,
     ticket_fields_changed.TYPE,
     deployment_recorded.TYPE,
+    release_recorded.TYPE,
 )
 
 
@@ -330,7 +333,7 @@ def _resource_ids(
             add('project', node.id, params.get('project_id'))
         elif node.type == 'webhook':
             add('webhook', node.id, params.get('webhook_id'))
-        elif node.type == deployment_recorded.TYPE:
+        elif node.type in (deployment_recorded.TYPE, release_recorded.TYPE):
             # A trigger's project filter cannot be a template.
             for project_id in _listed(params.get('projects')):
                 add('project', node.id, project_id, literal=True)

@@ -56,6 +56,19 @@ CREATE INDEX trigger_bindings_deployment_recorded_idx
   WHERE type = 'deployment_recorded' AND enabled AND NOT removed
 """
 
+# The same for `release_recorded`: each release of a releasable project
+# that imbi-api announces checks whether its org has a binding of that
+# trigger (imbi.api.workflows.release_trigger).
+[[steps]]
+name = "trigger-bindings-release-recorded-index"
+after_tables = true
+when = "SELECT to_regclass('workflows.trigger_bindings_release_recorded_idx') IS NULL"
+sql = """
+CREATE INDEX trigger_bindings_release_recorded_idx
+  ON workflows.trigger_bindings (organization_id)
+  WHERE type = 'release_recorded' AND enabled AND NOT removed
+"""
+
 # One row per workflow. Save moves `latest_version`; activation sets
 # `active_version`, the only version that triggers run.
 [[tables]]
@@ -182,3 +195,33 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]
 columns = ["id"]
+
+# One row per release of a releasable project whose `release_recorded`
+# triggers have not all started their runs. imbi-api inserts it in its
+# own transaction when the tag of the release exists and the org has a
+# binding, so the runs start even when the hook after the commit fails:
+# the workflow sweep starts them again. `committish` is the commit of
+# the tag; `recorded_at` is the time of the release.
+[[tables]]
+name = "release_outbox"
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+organization_id = "TEXT NOT NULL"
+project_id = "TEXT NOT NULL"
+project_slug = "TEXT NOT NULL"
+tag = "TEXT NOT NULL"
+committish = "TEXT NOT NULL"
+release_url = "TEXT"
+performed_by = "TEXT"
+recorded_at = "TIMESTAMP WITH TIME ZONE NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+# A release has at most one row.
+[[tables.indexes]]
+name = "release_outbox_project_tag_key"
+columns = ["project_id", "tag"]
+unique = true

@@ -9,7 +9,12 @@ import unittest
 
 from imbi.api.endpoints import tickets
 from imbi.api.tickets import store
-from imbi.api.workflows import deployment_trigger, runs, ticket_trigger
+from imbi.api.workflows import (
+    deployment_trigger,
+    release_trigger,
+    runs,
+    ticket_trigger,
+)
 
 
 class OriginKindTests(unittest.TestCase):
@@ -22,6 +27,7 @@ class OriginKindTests(unittest.TestCase):
             store.SWARM_RUN_ORIGIN,
             runs.CHILD_KIND,
             deployment_trigger.KIND,
+            release_trigger.KIND,
             *ticket_trigger.KINDS,
             # Runs of the retired closed-ticket triggers made tickets
             # with these kinds, and the tickets keep them.

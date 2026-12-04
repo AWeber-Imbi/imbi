@@ -145,6 +145,7 @@ with one output port has no port name.
 | `ticket_commented` | Ticket commented | Triggers | One |
 | `ticket_fields_changed` | Ticket fields changed | Triggers | One |
 | `deployment_recorded` | Deployment recorded | Triggers | One |
+| `release_recorded` | Release recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False`, or one for each case and `No match` |
@@ -510,6 +511,63 @@ has at most 100 pull requests. `branch` is empty for a pull request that
 pr-sync recorded before 2.69.0 and has not synced again. `merged_by` is
 filled only from a webhook event of the pull request, so it is empty for
 a pull request that only a history resync recorded.
+
+### Release recorded
+
+Starts a run when Imbi records a release of a releasable project (a
+library). A releasable project has no environments, so
+`Deployment recorded` never starts for it. The release is recorded when
+its tag exists:
+
+- **Cut release** cuts the tag, when the project has no release
+  workflow;
+- the release workflow that **Cut release** started finishes, when the
+  project has one.
+
+A publish does not start a run. A release starts no run when:
+
+- the project is deployable: its deployments start `Deployment
+  recorded` runs;
+- the release is more than 3 hours old when the run would start;
+- the workflow was activated after the release was recorded.
+
+A release starts at most one run of each `Release recorded` trigger,
+also when Imbi records it again. A workflow with two such triggers that
+both match a release starts two runs, unless its dedupe key makes the
+second a duplicate.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `projects` | Start a run only for a release of one of these projects (ids) | None (any project) |
+
+**Output:** use `{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `project` | The id of the project |
+| `project_slug` | The slug of the project |
+| `version` | The tag of the release |
+| `sha` | The commit of the tag, as Imbi stores it (often the 7-character form) |
+| `previous_version` | The tag of the previous release of the project, or `null` when there is none |
+| `previous_sha` | The commit of `previous_version`, or `null` |
+| `performed_by` | The person who cut the release, or `null` when Imbi does not know |
+| `release_url` | The URL of the release on the code host, or `null` |
+| `pull_requests` | The pull requests that the release includes, oldest merge first. They have the fields of the `Deployment recorded` pull requests |
+| `ticket_keys` | The Imbi ticket keys of all the pull requests, sorted, for example `["T-12", "T-40"]` |
+
+The previous release is chosen from the tags that Imbi synced for the
+project, as the release drift chooses the latest release: the tag on the
+newest synced commit. A tag of this release, a tag on the same commit,
+and a tag on a commit newer than this release's commit are not
+candidates.
+
+The pull requests are the ones that pr-sync recorded as merged after the
+commit time of `previous_sha` and at or before the commit time of
+`sha`, at most 100. The list is empty when there is no previous release,
+or when Imbi has not synced the commit of the previous release yet. When
+Imbi has not synced `sha` yet, such as a version bump commit that the
+release workflow just pushed, the time of the release ends the range
+instead, so the list can still hold pull requests.
 
 ### Wait
 

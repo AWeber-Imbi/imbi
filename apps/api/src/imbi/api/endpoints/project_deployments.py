@@ -64,7 +64,7 @@ from imbi.api.release_promote import queue as release_promote_queue
 from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
-from imbi.api.workflows import run_store
+from imbi.api.workflows import release_trigger, run_store
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import blueprints, clickhouse, graph, iggy, versioning
 from imbi.common import deployments as deployment_nodes
@@ -1233,6 +1233,51 @@ async def _record_deployment_audit(
     row = entry.model_dump(by_alias=True, mode='python')
     row['is_deleted'] = 1 if entry.is_deleted else 0
     await iggy.publish_rows('operations_log', 'deployments', [row])
+
+
+async def _announce_release(
+    db: graph.Graph,
+    *,
+    org_slug: str,
+    project_id: str,
+    project_slug: str,
+    tag: str,
+    committish: str,
+    release_url: str | None,
+    performed_by: str | None,
+) -> None:
+    """Tell the ``release_recorded`` workflow trigger that the tag of a
+    release exists (:func:`imbi.api.workflows.release_trigger.announce`).
+
+    Only a releasable project (a library) announces: a deployable
+    project's release starts ``deployment_recorded`` runs when it
+    deploys. A failure is logged, and the release stays.
+    """
+    try:
+        delivery = await _project_delivery(db, project_id)
+    except Exception:
+        LOGGER.exception(
+            'Could not resolve the delivery of project %s; release %s '
+            'starts no release_recorded runs',
+            project_id,
+            tag,
+        )
+        return
+    if not delivery.releases_only:
+        return
+    await release_trigger.announce(
+        db,
+        release_trigger.Recorded(
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=project_slug,
+            tag=tag,
+            committish=versioning.short_committish(committish),
+            release_url=release_url,
+            performed_by=performed_by,
+            timestamp=datetime.datetime.now(datetime.UTC),
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3608,6 +3653,11 @@ async def _handle_deploy(
     )
 
 
+#: How :func:`_cut_tag` went: it made the tag, found it on the remote
+#: already, or failed.
+TagCut = typing.Literal['created', 'existed', 'failed']
+
+
 async def _cut_tag(
     db: graph.Graph,
     *,
@@ -3622,8 +3672,9 @@ async def _cut_tag(
     warnings: list[str],
     project_id: str,
     log_context: str = '',
-) -> None:
-    """Cut a git tag at ``from_committish`` on the remote.
+) -> TagCut:
+    """Cut a git tag at ``from_committish`` on the remote, and return
+    whether this call created it, found it already there, or failed.
 
     The first half of cutting a release.  A plugin with no ``create_tag``
     is a 400 -- the action is simply unavailable -- but a remote failure
@@ -3664,14 +3715,16 @@ async def _cut_tag(
                 tag,
                 project_id,
             )
-        else:
-            LOGGER.exception(
-                'create_tag failed for project=%s context=%s tag=%s',
-                project_id,
-                log_context,
-                tag,
-            )
-            warnings.append(_promote_warning('create_tag', exc))
+            return 'existed'
+        LOGGER.exception(
+            'create_tag failed for project=%s context=%s tag=%s',
+            project_id,
+            log_context,
+            tag,
+        )
+        warnings.append(_promote_warning('create_tag', exc))
+        return 'failed'
+    return 'created'
 
 
 async def _create_remote_release(
@@ -3755,15 +3808,17 @@ async def _cut_tag_and_release(
     warnings: list[str],
     project_id: str,
     log_context: str = '',
-) -> typing.Any:
+) -> tuple[TagCut, typing.Any]:
     """Cut a git tag *and* create its release at ``from_committish``.
 
     Backs the library ``releases/cut`` action, where there is no
     deployment to gate the release on so both halves run in one step.
     ``promote`` deliberately does *not* use this: it cuts the tag now
     (:func:`_cut_tag`) and defers the release to :func:`publish_release`.
+    Returns how the tag cut went (:data:`TagCut`) and the
+    plugin-returned ``ReleaseInfo`` (see :func:`_create_remote_release`).
     """
-    await _cut_tag(
+    cut = await _cut_tag(
         db,
         ctx=ctx,
         resolved=resolved,
@@ -3777,7 +3832,7 @@ async def _cut_tag_and_release(
         project_id=project_id,
         log_context=log_context,
     )
-    return await _create_remote_release(
+    release_info = await _create_remote_release(
         db,
         ctx=ctx,
         resolved=resolved,
@@ -3792,6 +3847,7 @@ async def _cut_tag_and_release(
         project_id=project_id,
         log_context=log_context,
     )
+    return cut, release_info
 
 
 async def _promote_cut_tag(
@@ -5803,6 +5859,16 @@ async def complete_promote_build(
             tag,
             project_id,
         )
+        await _announce_release(
+            db,
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=ctx.project_slug,
+            tag=tag,
+            committish=committish,
+            release_url=release_url,
+            performed_by=requested_by or None,
+        )
         return None
 
     in_flight = await _in_flight_deployment(
@@ -7596,7 +7662,7 @@ async def cut_release(
         )
 
     warnings: list[str] = []
-    release_info = await _cut_tag_and_release(
+    cut, release_info = await _cut_tag_and_release(
         db,
         ctx=ctx,
         resolved=resolved,
@@ -7615,10 +7681,28 @@ async def cut_release(
     release_url = (release_info.html_url if release_info else None) or (
         release_info.url if release_info else None
     )
+    committish = body.committish[:7].lower()
+    # Announce only a tag this cut made, so the announced commit is the
+    # one the tag points to. When create_tag failed, a remote release
+    # makes its tag at the default branch head, not at ``committish``.
+    # A tag that already existed was announced when it was made (or was
+    # cut outside Imbi), so a second cut of it starts no runs. That is
+    # why this comes before the bookkeeping below that can fail: a retry
+    # finds the tag and cannot announce it.
+    if cut == 'created':
+        await _announce_release(
+            db,
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=ctx.project_slug,
+            tag=body.tag,
+            committish=committish,
+            release_url=release_url,
+            performed_by=auth.principal_name,
+        )
 
     await persist_link_writeback(db, ctx)
 
-    committish = body.committish[:7].lower()
     release_id = await _upsert_release_node(
         db,
         project_id=project_id,
