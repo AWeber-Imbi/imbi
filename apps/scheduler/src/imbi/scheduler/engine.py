@@ -115,7 +115,7 @@ class Engine:
         run_id = tasks_repo.claim_run_id(task)
         misfire = self._misfire_reason(task, moment)
         if misfire is not None:
-            run = await self._decline(task, moment, misfire)
+            run = await self._decline(task, moment, misfire, run_id)
             await self._release(run_id)
             return run
         return await self._fire_under_lease(task, moment, run_id=run_id)
@@ -185,7 +185,7 @@ class Engine:
                 if await self._tasks.get_by_id(task.id) is not None
                 else 'the task was deleted before the firing could start'
             )
-            return await self._decline(task, moment, reason)
+            return await self._decline(task, moment, reason, run_id)
         # Record before the release, and do not let a failed release stop
         # the record: the run would stay `running` in the history (SCH-2).
         # A lease that is not released expires at its TTL.
@@ -423,7 +423,11 @@ class Engine:
                 self._cancel_local(run_id)
 
     async def _decline(
-        self, task: models.Task, moment: datetime.datetime, reason: str
+        self,
+        task: models.Task,
+        moment: datetime.datetime,
+        reason: str,
+        run_id: uuid.UUID,
     ) -> runs.Run:
         """Record a firing the engine itself declined to make.
 
@@ -444,7 +448,7 @@ class Engine:
         what is really a successful — if negative — outcome.
         """
         LOGGER.info('Skipping %s: %s', task.slug, reason)
-        run = runs.skipped(task, moment, reason)
+        run = runs.skipped(task, moment, reason, run_id=run_id)
         try:
             await runs.record(run)
         except Exception:

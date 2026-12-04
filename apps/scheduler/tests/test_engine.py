@@ -296,6 +296,8 @@ class MisfireTests(EngineTestCase):
         fired = await self.engine.tick(utc(2026, 7, 28, 7))
         self.assertEqual(['skipped'], [run.state for run in fired])
         self.assertIn('misfired', fired[0].error_message)
+        # The history row carries the run ID of the claimed occurrence.
+        self.assertEqual(str(tasks_repo.claim_run_id(task)), fired[0].run_id)
         self.assertEqual([], self.executor.fired)
         # The lease of the claim goes with the misfire.
         self.assertEqual([], await self._lease_rows(task.id))
@@ -592,12 +594,18 @@ class InstanceLimitTests(EngineTestCase):
         stored = await self.tasks.get('nightly-recompute')
         assert stored is not None
         await self.tasks.reschedule(stored)
+        claimed = await self.tasks.get('nightly-recompute')
+        assert claimed is not None
         second = await self.engine.tick(
             datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
         )
         release.set()
         await first
         self.assertEqual(['skipped'], [run.state for run in second])
+        # The history row carries the run ID of the claimed occurrence.
+        self.assertEqual(
+            str(tasks_repo.claim_run_id(claimed)), second[0].run_id
+        )
 
     async def test_the_limit_skip_does_not_count_toward_disabling(
         self,
