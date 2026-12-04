@@ -284,6 +284,40 @@ class ScheduleTestCase(ReconcilerTestCase):
         await self.reconciler._record(row, 'task', None)  # pyright: ignore[reportPrivateUsage]
         self.assertEqual((await self._bindings())[0]['sync_state'], 'pending')
 
+    async def test_stale_pass_does_not_make_a_removed_task(self) -> None:
+        # WFL-5: a second replica removes the binding while the first
+        # replica's pass still holds the binding as it read it.
+        await self._activate(self.trigger)
+        await self.reconciler.reconcile()
+        [binding] = await self._bindings()
+        slug = f'workflow-{binding["id"]}'
+        first = bindings.Reconciler(
+            self.pool,
+            self.http,
+            self.reconciler.steps,
+            self.reconciler.config,
+            self.org,
+        )
+        entered, go = asyncio.Event(), asyncio.Event()
+        real = first._schedule  # pyright: ignore[reportPrivateUsage]
+
+        async def held(row: store.Row) -> str | None:
+            entered.set()
+            await go.wait()
+            return await real(row)
+
+        first._schedule = held  # type: ignore[method-assign]
+        stale = asyncio.create_task(first.reconcile())
+        await entered.wait()
+        await self.definitions.delete(self.org, self.slug)
+        second = asyncio.create_task(self.reconciler.reconcile())
+        await asyncio.wait([second], timeout=1)
+        go.set()
+        await stale
+        await second
+        self.assertNotIn(slug, self.scheduler.tasks)
+        self.assertEqual(await self._bindings(), [])
+
 
 class WebhookTestCase(ReconcilerTestCase):
     def _trigger(self, rule_filter: str | None = None) -> workflows.Trigger:

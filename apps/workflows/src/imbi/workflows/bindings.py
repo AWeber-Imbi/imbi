@@ -33,9 +33,11 @@ import logging
 import typing
 
 import httpx
+import psycopg
 from psycopg import rows
 
 from imbi.common import graph
+from imbi.common import settings as common_settings
 from imbi.common.auth import permissions
 from imbi.common.graph import cypher
 from imbi.common.workflows.registry import (
@@ -167,7 +169,23 @@ class Reconciler:
         return min(delay, interval)
 
     async def reconcile(self) -> bool:
-        """Sync every binding once. Return whether any failed."""
+        """Sync every binding once. Return whether any failed.
+
+        One pass runs at a time across the replicas. A pass that read a
+        binding before another pass removed it would make its scheduler
+        task again, and no binding row would name that task. The lock is
+        a session lock, so it uses a direct connection, not the pool.
+        """
+        async with await psycopg.AsyncConnection.connect(
+            common_settings.Postgres().session_url, autocommit=True
+        ) as lock:
+            await lock.execute(
+                'SELECT pg_advisory_lock(hashtextextended(%s, 0))',
+                (f'workflow-reconciler:{self.organization_id or ""}',),
+            )
+            return await self._sync_all()
+
+    async def _sync_all(self) -> bool:
         async with (
             self.pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
