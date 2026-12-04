@@ -145,7 +145,10 @@ you reload a page, the conversation that you had open comes back. A
 message that you send in one browser shows in the others after the
 assistant saves it, not while the answer streams. A link to
 `/assistant/<conversation id>` makes that conversation the open one in all
-your browsers.
+your browsers. If Imbi cannot save which conversation you opened (for
+example, the network is down), this browser keeps it open and tries again
+at the next check. Your other browsers change to it only after a save
+succeeds.
 
 The UI cannot rename, archive, or delete a conversation. The assistant API
 can: `PATCH /conversations/{id}` renames or archives, and

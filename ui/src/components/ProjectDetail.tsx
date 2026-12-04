@@ -171,7 +171,7 @@ export function ProjectDetail({
 }: ProjectDetailProps) {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug || ''
-  const { patch, pendingPath } = useProjectPatch(orgSlug, project.id)
+  const { patch, pendingPaths } = useProjectPatch(orgSlug, project.id)
   // When a project-type change would relocate a backing remote, hold the
   // pending slugs + the relocating plugins here to drive the opt-in
   // confirmation dialog (null = no pending relocate decision).
@@ -1079,7 +1079,7 @@ export function ProjectDetail({
               <InlineText
                 className="text-[1.75rem]"
                 onCommit={handleCommitName}
-                pending={pendingPath === '/name'}
+                pending={pendingPaths.has('/name')}
                 renderValue={renderNameValue}
                 value={project.name}
               />
@@ -1109,7 +1109,7 @@ export function ProjectDetail({
         <div className="text-secondary mt-3 ml-[-18px]">
           <InlineTextarea
             onCommit={handleCommitDescription}
-            pending={pendingPath === '/description'}
+            pending={pendingPaths.has('/description')}
             placeholder="Add a description…"
             rows={2}
             value={project.description ?? null}
@@ -1271,7 +1271,7 @@ export function ProjectDetail({
                       <InlineSelect
                         onCommit={handleCommitTeamSlug}
                         options={teamOptions}
-                        pending={pendingPath === '/team_slug'}
+                        pending={pendingPaths.has('/team_slug')}
                         value={project.team.slug}
                       />
                     </div>
@@ -1282,7 +1282,7 @@ export function ProjectDetail({
                       <span className={`text-sm ${label}`}>Slug</span>
                       <InlineText
                         onCommit={handleCommitSlug}
-                        pending={pendingPath === '/slug'}
+                        pending={pendingPaths.has('/slug')}
                         renderValue={renderSlugValue}
                         value={project.slug}
                       />
@@ -1295,7 +1295,7 @@ export function ProjectDetail({
                       <InlineMultiSelect
                         onCommit={handleCommitProjectTypeSlugs}
                         options={projectTypeOptions}
-                        pending={pendingPath === '/project_type_slugs'}
+                        pending={pendingPaths.has('/project_type_slugs')}
                         values={(project.project_types || []).map(
                           (pt) => pt.slug,
                         )}
@@ -1333,7 +1333,7 @@ export function ProjectDetail({
                     >
                       <ProjectAttributesSection
                         patch={patch}
-                        pendingPath={pendingPath}
+                        pendingPaths={pendingPaths}
                         project={project}
                         projectSchema={projectSchema}
                       />
@@ -1625,7 +1625,7 @@ export function ProjectDetail({
         onCancel={() => setRelocatePreview(null)}
         onConfirm={handleRelocateConfirm}
         open={relocatePreview !== null}
-        pending={pendingPath === '/project_type_slugs'}
+        pending={pendingPaths.has('/project_type_slugs')}
       />
     </div>
   )

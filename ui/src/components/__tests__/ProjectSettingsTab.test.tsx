@@ -59,7 +59,7 @@ const mockPatch = vi.fn()
 vi.mock('@/hooks/useProjectPatch', () => ({
   useProjectPatch: () => ({
     patch: mockPatch,
-    pendingPath: null,
+    pendingPaths: new Set(),
     scheduleScoreRefresh: vi.fn(),
   }),
 }))

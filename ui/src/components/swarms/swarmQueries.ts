@@ -1,6 +1,4 @@
-import { useEffect, useRef } from 'react'
-
-import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
 import {
   getSwarm,
@@ -12,6 +10,7 @@ import {
   listSwarms,
   listSwarmVersions,
 } from '@/api/endpoints'
+import { useRefetchWhenClosed } from '@/hooks/useRefetchWhenClosed'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { isRunOpen } from './runs'
@@ -122,23 +121,4 @@ export function useSwarmVersions(orgSlug: string, slug: string) {
     queryFn: ({ signal }) => listSwarmVersions(orgSlug, slug, signal),
     queryKey: queryKeys.swarms(orgSlug, slug, 'versions'),
   })
-}
-
-/** Fetch one last time when a polled phase closes, so the rows are final. */
-function useRefetchWhenClosed(
-  open: boolean,
-  queryKey: QueryKey,
-  refetch: () => unknown,
-) {
-  const queryClient = useQueryClient()
-  const wasOpen = useRef(open)
-  useEffect(() => {
-    // A request in flight can start before the phase closes, and refetch
-    // reuses it when there is no data. Cancel it, so refetch starts a new one.
-    if (wasOpen.current && !open)
-      void queryClient
-        .cancelQueries({ exact: true, queryKey })
-        .then(() => refetch())
-    wasOpen.current = open
-  }, [open, queryClient, queryKey, refetch])
 }

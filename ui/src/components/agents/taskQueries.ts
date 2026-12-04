@@ -25,6 +25,7 @@ import {
 } from '@/api/endpoints'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useRefetchWhenClosed } from '@/hooks/useRefetchWhenClosed'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Ticket, TicketEvent } from '@/types'
 
@@ -138,7 +139,9 @@ export function useTicketCounts(orgSlug: string, params: TicketListParams) {
 /**
  * The events of a task. Each refetch reads only the events after the
  * newest one in the cache and appends them, so polling is cheap and the
- * page never reloads. Polls while `live`.
+ * page never reloads. Polls while `live`. When `live` stops, reads once
+ * more: the close is itself an event, and the task read can see the
+ * close before the event read does.
  */
 export function useTicketEvents(
   orgSlug: string,
@@ -167,6 +170,7 @@ export function useTicketEvents(
     queryKey,
     refetchInterval: live ? EVENT_POLL_MS : false,
   })
+  useRefetchWhenClosed(live, queryKey, query.refetch)
   // A new event can change the task (status, phase, totals), so the
   // task, the inbox, and the waiting count read it again; a relation
   // event, also the relations; a link event, also the links. Before

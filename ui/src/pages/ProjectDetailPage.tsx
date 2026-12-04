@@ -76,10 +76,14 @@ export function ProjectDetailPage() {
           </div>
         )}
         {project && (
+          // Key by ID, so another cached project does not reuse the
+          // per-project state (for example the resync watchers). A slug
+          // edit keeps the ID, so it keeps the state.
           <ProjectDetail
             initialSubAction={subAction}
             initialSubId={subId}
             initialTab={tab}
+            key={project.id}
             project={project}
           />
         )}
