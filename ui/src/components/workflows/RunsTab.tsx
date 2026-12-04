@@ -80,10 +80,11 @@ export function RunsTab({
   const runs = useOrgRuns(orgSlug, days)
   const totals = useOrgRunCounts(orgSlug, days)
   // The counts refresh each time the list does, also after the last open
-  // run of the list closes.
+  // run of the list closes. A pending counts read can start before a run
+  // fails, so the refresh cancels it and starts a new read.
   const refetchTotals = totals.refetch
   useEffect(() => {
-    if (runs.dataUpdatedAt) void refetchTotals({ cancelRefetch: false })
+    if (runs.dataUpdatedAt) void refetchTotals()
   }, [refetchTotals, runs.dataUpdatedAt])
   const q = search.trim().toLowerCase()
 
