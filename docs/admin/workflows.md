@@ -1886,7 +1886,8 @@ pull request's number in `pull_request.number`, a comment on it in
 ```
 
 Each of those events on pull request 257 makes the key
-`octo/imbi#257`. A missing, empty, or blank value, a list, or an object
+`octo/imbi#257`. GitHub sends an empty `workflow_run.pull_requests` for a
+run on a pull request from a fork, so that run has no key. A missing, empty, or blank value, a list, or an object
 counts as no value. When no alternative of a reference has a value, the
 run has no key.
 

@@ -422,8 +422,12 @@ def _key_value(payload: typing.Any, path: list[str]) -> str | None:
         if isinstance(value, dict):
             value = typing.cast(dict[str, typing.Any], value).get(name)
         elif isinstance(value, list) and name.isdigit():
-            index = int(name)
-            value = value[index] if index < len(value) else None
+            # Compare digit counts first: int() refuses a very long
+            # number, and no list is that long.
+            digits = name.lstrip('0') or '0'
+            size = len(value)
+            in_range = len(digits) <= len(str(size)) and int(digits) < size
+            value = value[int(digits)] if in_range else None
         else:
             return None
     if (

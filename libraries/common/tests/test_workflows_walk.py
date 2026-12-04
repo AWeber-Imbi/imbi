@@ -176,6 +176,26 @@ class ConcurrencyKeyTestCase(unittest.TestCase):
             ):
                 validation.concurrency_key(settings, 'w', {'payload': payload})
 
+    def test_list_index(self) -> None:
+        payload = {'items': ['a', 'b'], 'fallback': 'f'}
+        for key, expected in (
+            ('{{ trigger.items.1 }}', 'b'),
+            ('{{ trigger.items.01 }}', 'b'),
+            ('{{ trigger.items.000 }}', 'a'),
+            ('{{ trigger.items.2 or trigger.fallback }}', 'f'),
+            (
+                '{{ trigger.items.' + '9' * 5000 + ' or trigger.fallback }}',
+                'f',
+            ),
+            ('{{ trigger.fallback.0 or trigger.items.0 }}', 'a'),
+        ):
+            with self.subTest(key=key[:40]):
+                rendered = validation.render_key(key, payload)
+                self.assertEqual(rendered, expected)
+        self.assertIsNone(
+            validation.render_key('{{ trigger.items.2 }}', payload)
+        )
+
 
 #: A GitHub ``workflow_run`` delivery, as the gateway sends it.
 WORKFLOW_RUN = {
