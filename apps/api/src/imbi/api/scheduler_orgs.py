@@ -17,13 +17,12 @@ imbi-scheduler.
 """
 
 import logging
-import os
 import typing
 
 from psycopg import sql
 from starlette import routing
 
-from imbi.api import clickhouse_orgs
+from imbi.api import clickhouse_orgs, settings
 from imbi.api.endpoints import organizations
 from imbi.common import graph
 
@@ -52,9 +51,7 @@ async def backfill(db: graph.Graph) -> int:
     """Fill ``organization_id`` in on the tasks and runs that have none;
     return the count of tasks and rows changed."""
     orgs = await clickhouse_orgs.org_slug_ids(db)
-    tasks = sql.Identifier(
-        os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler'), 'tasks'
-    )
+    tasks = sql.Identifier(settings.scheduler_schema(), 'tasks')
     async with db.pool.connection() as conn:
         cursor = await conn.execute(sql.SQL(_ORG_TARGETS).format(tasks=tasks))
         for slug, method, path in await cursor.fetchall():

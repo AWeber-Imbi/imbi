@@ -8,7 +8,6 @@ registry is all that is required for a new button to appear.
 import datetime
 import json
 import logging
-import os
 import typing
 
 import fastapi
@@ -19,6 +18,7 @@ import psycopg.errors
 import pydantic
 from psycopg import sql
 
+from imbi.api import settings
 from imbi.api.auth import permissions
 from imbi.api.endpoints._pagination import (
     build_link_header,
@@ -549,9 +549,7 @@ async def _in_flight(conn: _Connection, service: pauses.Service) -> int | None:
         async with conn.transaction():
             cursor = await conn.execute(
                 sql.SQL(_IN_FLIGHT[service]).format(
-                    scheduler=sql.Identifier(
-                        os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler')
-                    )
+                    scheduler=sql.Identifier(settings.scheduler_schema())
                 )
             )
             row = await cursor.fetchone()

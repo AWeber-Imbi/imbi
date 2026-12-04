@@ -1,16 +1,17 @@
 """Organization management endpoints."""
 
+import contextlib
 import datetime
 import logging
-import os
 import typing
+from collections import abc
 
 import fastapi
 import psycopg
 import pydantic
 from psycopg import sql
 
-from imbi.api import upload_orgs
+from imbi.api import settings, upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -861,13 +862,21 @@ async def _persist_organization(
             )
             await upload_orgs.move(execute, org_id, original_slug, org.slug)
             # A scheduler task calls the API under the slug that it
-            # stores (SCH-3).
-            await _scheduler_tasks(
-                conn,
-                'UPDATE {tasks} SET organization = %s'
-                ' WHERE organization_id = %s',
-                (org.slug, org_id),
-            )
+            # stores (SCH-3). The table is not there when imbi-scheduler
+            # did not make it.
+            with contextlib.suppress(psycopg.errors.UndefinedTable):
+                async with conn.transaction():
+                    await conn.execute(
+                        sql.SQL(
+                            'UPDATE {} SET organization = %s'
+                            ' WHERE organization_id = %s'
+                        ).format(
+                            sql.Identifier(
+                                settings.scheduler_schema(), 'tasks'
+                            )
+                        ),
+                        (org.slug, org_id),
+                    )
         return renamed
 
     with conflict_on_unique_violation(
@@ -1094,7 +1103,11 @@ async def list_organization_members(
 
 # Rows that block an organization delete, by the name the 409 shows,
 # with the condition that makes a row block.
-_ORG_BLOCKING_ROWS: dict[str, tuple[tuple[str, str], typing.LiteralString]] = {
+# A table, by schema and name. A schema that only the environment
+# gives is a function, called for each delete.
+type _Table = tuple[str | abc.Callable[[], str], str]
+
+_ORG_BLOCKING_ROWS: dict[str, tuple[_Table, typing.LiteralString]] = {
     'workflows': (('workflows', 'workflows'), 'TRUE'),
     'workflow trigger bindings': (('workflows', 'trigger_bindings'), 'TRUE'),
     'secret providers': (('secrets', 'providers'), 'TRUE'),
@@ -1103,6 +1116,9 @@ _ORG_BLOCKING_ROWS: dict[str, tuple[tuple[str, str], typing.LiteralString]] = {
         ('secrets', 'resolutions'),
         secret_store.UNSETTLED_RESOLUTION,
     ),
+    # A scheduler task of a deleted organization fires forever (SCH-3).
+    # Its own delete also removes its leases.
+    'scheduled jobs': ((settings.scheduler_schema, 'tasks'), 'TRUE'),
 }
 
 # Rows that an organization delete removes. Children come before the
@@ -1214,15 +1230,6 @@ async def delete_organization(
             in_use[name] = await _count_org_rows(
                 conn, table, condition, org_id
             )
-        # A scheduler task of a deleted organization fires forever
-        # (SCH-3). Its delete also removes its leases.
-        cursor = await _scheduler_tasks(
-            conn,
-            'SELECT count(*) FROM {tasks} WHERE organization_id = %s',
-            (org_id,),
-        )
-        row = await cursor.fetchone() if cursor is not None else None
-        in_use['scheduled jobs'] = row[0] if row else 0
         found = ', '.join(
             f'{name} ({n})' for name, n in sorted(in_use.items()) if n
         )
@@ -1271,37 +1278,26 @@ async def delete_organization(
     await org_auth.forget_member_cache(deleted_slug)
 
 
-async def _scheduler_tasks(
-    conn: psycopg.AsyncConnection[typing.Any],
-    query: typing.LiteralString,
-    params: tuple[str, ...],
-) -> psycopg.AsyncCursor[typing.Any] | None:
-    """Run `query` on the table of scheduler tasks; ``None`` when
-    imbi-scheduler did not make it. The table is in the schema that
-    ``IMBI_SCHEDULER_SCHEMA`` names, as in imbi-scheduler."""
-    tasks = sql.Identifier(
-        os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler'), 'tasks'
-    )
-    try:
-        async with conn.transaction():
-            return await conn.execute(
-                sql.SQL(query).format(tasks=tasks), params
-            )
-    except psycopg.errors.UndefinedTable:
-        return None
-
-
 async def _count_org_rows(
     conn: psycopg.AsyncConnection[typing.Any],
-    table: tuple[str, str],
+    table: _Table,
     condition: typing.LiteralString,
     org_id: str,
 ) -> int:
-    cursor = await conn.execute(
-        sql.SQL(
-            'SELECT count(*) FROM {} WHERE organization_id = %s AND {}'
-        ).format(sql.Identifier(*table), sql.SQL(condition)),
-        (org_id,),
-    )
-    row = await cursor.fetchone()
+    """Count the rows of the organization. A table that is not there
+    (imbi-scheduler did not make its table) has no rows."""
+    schema, name = table
+    if callable(schema):
+        schema = schema()
+    try:
+        async with conn.transaction():
+            cursor = await conn.execute(
+                sql.SQL(
+                    'SELECT count(*) FROM {} WHERE organization_id = %s AND {}'
+                ).format(sql.Identifier(schema, name), sql.SQL(condition)),
+                (org_id,),
+            )
+            row = await cursor.fetchone()
+    except psycopg.errors.UndefinedTable:
+        return 0
     return row[0] if row else 0
