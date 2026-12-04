@@ -3653,6 +3653,11 @@ async def _handle_deploy(
     )
 
 
+#: How :func:`_cut_tag` went: it made the tag, found it on the remote
+#: already, or failed.
+TagCut = typing.Literal['created', 'existed', 'failed']
+
+
 async def _cut_tag(
     db: graph.Graph,
     *,
@@ -3667,8 +3672,9 @@ async def _cut_tag(
     warnings: list[str],
     project_id: str,
     log_context: str = '',
-) -> None:
-    """Cut a git tag at ``from_committish`` on the remote.
+) -> TagCut:
+    """Cut a git tag at ``from_committish`` on the remote, and return
+    whether this call created it, found it already there, or failed.
 
     The first half of cutting a release.  A plugin with no ``create_tag``
     is a 400 -- the action is simply unavailable -- but a remote failure
@@ -3709,14 +3715,16 @@ async def _cut_tag(
                 tag,
                 project_id,
             )
-        else:
-            LOGGER.exception(
-                'create_tag failed for project=%s context=%s tag=%s',
-                project_id,
-                log_context,
-                tag,
-            )
-            warnings.append(_promote_warning('create_tag', exc))
+            return 'existed'
+        LOGGER.exception(
+            'create_tag failed for project=%s context=%s tag=%s',
+            project_id,
+            log_context,
+            tag,
+        )
+        warnings.append(_promote_warning('create_tag', exc))
+        return 'failed'
+    return 'created'
 
 
 async def _create_remote_release(
@@ -3800,15 +3808,17 @@ async def _cut_tag_and_release(
     warnings: list[str],
     project_id: str,
     log_context: str = '',
-) -> typing.Any:
+) -> tuple[TagCut, typing.Any]:
     """Cut a git tag *and* create its release at ``from_committish``.
 
     Backs the library ``releases/cut`` action, where there is no
     deployment to gate the release on so both halves run in one step.
     ``promote`` deliberately does *not* use this: it cuts the tag now
     (:func:`_cut_tag`) and defers the release to :func:`publish_release`.
+    Returns how the tag cut went (:data:`TagCut`) and the
+    plugin-returned ``ReleaseInfo`` (see :func:`_create_remote_release`).
     """
-    await _cut_tag(
+    cut = await _cut_tag(
         db,
         ctx=ctx,
         resolved=resolved,
@@ -3822,7 +3832,7 @@ async def _cut_tag_and_release(
         project_id=project_id,
         log_context=log_context,
     )
-    return await _create_remote_release(
+    release_info = await _create_remote_release(
         db,
         ctx=ctx,
         resolved=resolved,
@@ -3837,6 +3847,7 @@ async def _cut_tag_and_release(
         project_id=project_id,
         log_context=log_context,
     )
+    return cut, release_info
 
 
 async def _promote_cut_tag(
@@ -7651,7 +7662,7 @@ async def cut_release(
         )
 
     warnings: list[str] = []
-    release_info = await _cut_tag_and_release(
+    cut, release_info = await _cut_tag_and_release(
         db,
         ctx=ctx,
         resolved=resolved,
@@ -7691,16 +7702,21 @@ async def cut_release(
         ci_status=ci_status,
         overridden_by=auth.principal_name,
     )
-    await _announce_release(
-        db,
-        org_slug=org_slug,
-        project_id=project_id,
-        project_slug=ctx.project_slug,
-        tag=body.tag,
-        committish=committish,
-        release_url=release_url,
-        performed_by=auth.principal_name,
-    )
+    # Announce only a release this cut made. A tag that already existed
+    # was announced when it was made (or was cut outside Imbi), so a
+    # second cut of it starts no runs. When the tag cut failed, a remote
+    # release that was created made the tag with it.
+    if cut == 'created' or (cut == 'failed' and release_info is not None):
+        await _announce_release(
+            db,
+            org_slug=org_slug,
+            project_id=project_id,
+            project_slug=ctx.project_slug,
+            tag=body.tag,
+            committish=committish,
+            release_url=release_url,
+            performed_by=auth.principal_name,
+        )
 
     LOGGER.info(
         'Release cut: project=%s tag=%s committish=%s plugin=%s actor=%s',

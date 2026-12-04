@@ -564,8 +564,10 @@ candidates.
 The pull requests are the ones that pr-sync recorded as merged after the
 commit time of `previous_sha` and at or before the commit time of
 `sha`, at most 100. The list is empty when there is no previous release,
-or when Imbi has not synced one of the two commits yet, such as a
-version bump commit that the release workflow just pushed.
+or when Imbi has not synced the commit of the previous release yet. When
+Imbi has not synced `sha` yet, such as a version bump commit that the
+release workflow just pushed, the time of the release ends the range
+instead, so the list can still hold pull requests.
 
 ### Wait
 

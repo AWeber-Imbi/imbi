@@ -15,7 +15,7 @@ from psycopg.types import json as pg_json
 from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore
 from imbi.api import tickets, workflows
 from imbi.api.endpoints import project_deployments
-from imbi.api.workflows import release_trigger, sweeper
+from imbi.api.workflows import release_trigger, store, sweeper
 from imbi.common import clickhouse, graph, models
 from imbi.common.workflows.registry import release_recorded
 
@@ -97,6 +97,23 @@ class PreviousReleaseTestCase(unittest.TestCase):
         """Imbi has not synced the commit of a new tag yet."""
         tags = [*self.TAGS, {'name': '1.3.0', 'sha': 'ddd4444' + '0' * 33}]
         self.assertEqual(self._name('1.3.0', 'ddd4444', tags), '1.2.0')
+
+
+class _OrgOutbox(release_trigger.Outbox):
+    """The outbox rows of one org."""
+
+    def __init__(self, pool: store.Pool, organization_id: str) -> None:
+        super().__init__(pool)
+        self._organization_id = organization_id
+
+    async def pending(
+        self, project_id: str | None = None, tag: str | None = None
+    ) -> list[store.Row]:
+        return [
+            row
+            for row in await super().pending(project_id, tag)
+            if row['organization_id'] == self._organization_id
+        ]
 
 
 class _WorkflowTestCase(unittest.IsolatedAsyncioTestCase):
@@ -293,12 +310,20 @@ class ReleaseTriggerTestCase(_WorkflowTestCase):
         await self.trigger.start(self.project, tag)
         self.assertEqual(len(await self._pending(tag)), 1)
         self.payload.side_effect = None
+        # The sweep reads every pending row; this one reads only the
+        # rows of this test's org, so it leaves other tests' rows alone.
+        trigger = release_trigger.ReleaseTrigger(
+            self.definitions,
+            HeldRunStore(self.pool),
+            _OrgOutbox(self.pool, self.org),
+            self.payload,
+        )
         with mock.patch.object(
             sweeper, '_try_sweep_lock', mock.AsyncMock(return_value=True)
         ):
             await sweeper.sweep_once(
                 mock.AsyncMock(unarchived=mock.AsyncMock(return_value=[])),
-                releases=self.trigger,
+                releases=trigger,
             )
         self.assertEqual(len(await self._runs()), 1)
         self.assertEqual(await self._pending(tag), [])

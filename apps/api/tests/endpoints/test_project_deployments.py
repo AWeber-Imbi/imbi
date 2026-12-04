@@ -3979,6 +3979,72 @@ class CiGateTestCase(ProjectDeploymentsTestCase):
         self.assertEqual('unknown', response.json()['ci_status'])
 
 
+class ReleaseCutAnnounceTestCase(ProjectDeploymentsTestCase):
+    """A cut announces its release only when it made the tag."""
+
+    def _cut_with(
+        self,
+        *,
+        create_tag: mock.AsyncMock | None = None,
+        create_release: mock.AsyncMock | None = None,
+    ) -> mock.AsyncMock:
+        """Cut v6.5.0 and return the ``_announce_release`` mock."""
+        handler = _ci_plugin('unknown')
+        self.mocks['resolve_capability'].return_value = _make_resolved(
+            handler, options={'owner': 'octo', 'repo': 'demo'}
+        )
+        if create_tag is not None:
+            self._start(mock.patch.object(handler, 'create_tag', create_tag))
+        if create_release is not None:
+            self._start(
+                mock.patch.object(handler, 'create_release', create_release)
+            )
+        with (
+            mock.patch(
+                f'{_MODULE}._announce_release', mock.AsyncMock()
+            ) as announce,
+            testclient.TestClient(self.test_app) as client,
+        ):
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments/releases/cut',
+                json={'committish': '1a9c610', 'tag': 'v6.5.0'},
+            )
+        self.assertEqual(201, response.status_code)
+        return announce
+
+    def test_no_tag_and_no_release_announces_nothing(self) -> None:
+        announce = self._cut_with(
+            create_tag=mock.AsyncMock(side_effect=RuntimeError('down')),
+            create_release=mock.AsyncMock(side_effect=RuntimeError('down')),
+        )
+        announce.assert_not_awaited()
+
+    def test_a_remote_release_shows_the_tag_exists(self) -> None:
+        announce = self._cut_with(
+            create_tag=mock.AsyncMock(side_effect=RuntimeError('down')),
+        )
+        announce.assert_awaited_once()
+
+    def test_a_tag_without_a_release_announces(self) -> None:
+        announce = self._cut_with(
+            create_release=mock.AsyncMock(side_effect=RuntimeError('down')),
+        )
+        announce.assert_awaited_once()
+
+    def test_a_tag_that_already_existed_announces_nothing(self) -> None:
+        exists = httpx.HTTPStatusError(
+            'already exists',
+            request=httpx.Request('POST', 'https://api.gh/git/refs'),
+            response=httpx.Response(
+                422, json={'message': 'Reference already exists'}
+            ),
+        )
+        announce = self._cut_with(
+            create_tag=mock.AsyncMock(side_effect=exists),
+        )
+        announce.assert_not_awaited()
+
+
 class DispatchCiGateTestCase(CiGateTestCase):
     """The CI gate also covers the dispatch-driven promote path.
 
