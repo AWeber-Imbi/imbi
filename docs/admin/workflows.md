@@ -190,13 +190,16 @@ count:
 | `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
 | `run_swarm` | None. The max run time limits it | 2 |
 
-A retry waits 5 seconds, then 10, doubling each time. When the step got no
-response from imbi-api at all, such as a refused connection while imbi-api
-restarts, the retry waits 30 seconds, then 60, so a step with 2 retries
-keeps trying for about 90 seconds. The timeout limits all the attempts
-of a step in total. It does not count the waits between attempts. When
-a step uses all of its timeout, it fails with `timeout` and is not
-retried.
+A retry waits 5 seconds, then 10, doubling each time. When the step
+cannot connect to imbi-api, such as a refused connection while imbi-api
+restarts, the request was not sent. The step tries again about every 30
+seconds and does not use a retry. It waits for imbi-api for its timeout
+or 30 minutes, whichever is longer, then fails. A step with no retries
+also waits. Other errors without a response, such as a read timeout,
+use the retries of the step, because the request possibly arrived at
+imbi-api. The timeout limits all the attempts of a step in total. It
+does not count the waits between attempts. When a step uses all of its
+timeout, it fails with `timeout` and is not retried.
 
 The API also accepts `timeout_seconds` and `retries` (0 to 10) on a node to
 replace the defaults. The editor has no field for them.
@@ -2196,9 +2199,12 @@ such a run has no failed step.
 
 ### Failures, timeouts, and retries
 
-- **Retries.** An error (a timeout, a `5xx`, a connection error, a model
+- **Retries.** An error (a timeout, a `5xx`, a lost connection, a model
   error) uses the retries of the step. The first retry waits 5 seconds. Each
   retry after that waits two times longer.
+- **imbi-api outage.** When a step cannot connect to imbi-api, the step
+  does not use a retry. It tries again about every 30 seconds, for its
+  timeout or 30 minutes, whichever is longer. Then it fails.
 - **No retry.** A `4xx` from imbi-api, a `403`, and a failure that the step
   reports (a failed deployment, a failed agent outcome) are not retried.
 - **Failed port.** After the retries, a failed step takes its `Failed` port
