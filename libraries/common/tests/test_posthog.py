@@ -163,6 +163,8 @@ class PostHogTestCase(unittest.TestCase):
             '{"authorization": "basic dXNlcjpwdw==", "reason": "gone"}': (
                 '{"authorization": "basic [redacted]", "reason": "gone"}'
             ),
+            'Use bearer "tok" now': 'Use bearer [redacted] now',
+            "Use bearer 'tok' now": 'Use bearer [redacted] now',
             'Call with Authorization: Token abc123 now': (
                 'Call with Authorization: Token [redacted] now'
             ),

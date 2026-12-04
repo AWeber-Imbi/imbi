@@ -50,7 +50,7 @@ _TEXT_REDACTIONS = (
     (
         re.compile(
             r'\b((?i:bearer|authorization["\']?\s*:\s*["\']?(?:basic|token))'
-            r'|Basic)\s+[^\s"\']+'
+            r'|Basic)\s+(?:"[^"]*"|\'[^\']*\'|[^\s"\']+)'
         ),
         r'\1 [redacted]',
     ),
