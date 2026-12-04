@@ -34,6 +34,7 @@ from imbi.common import graph, slack_threads
 from imbi.common import settings as imbi_settings
 from imbi.common.plugins import base as plugin_base
 from imbi.common.workflows import graph as wf
+from imbi.common.workflows import runtime
 from imbi.common.workflows.registry import agent as agent_step
 
 PERMISSIONS = frozenset(
@@ -3009,6 +3010,7 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
                 ' WHERE id = %s',
                 (self.run_id,),
             )
+            await runtime.store_failed_step(conn, uuid.UUID(self.run_id))
         return short_id
 
     async def _state(self) -> tuple[typing.Any, ...]:
@@ -3036,6 +3038,13 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         self.assertEqual(
             await self._state(), ('running', True, 'running', 1, 1, None)
         )
+        # The open run has no failure.
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT failed_step FROM workflow_runtime.runs WHERE id = %s',
+                (self.run_id,),
+            )
+            self.assertEqual(await cur.fetchone(), (None,))
 
         self._as_engine()
         response = await self.client.post(self.step_url)

@@ -41,6 +41,29 @@ async def pause_bindings(
     await conn.execute(f'NOTIFY {BINDINGS_CHANNEL}')
 
 
+async def store_failed_step(
+    conn: psycopg.AsyncConnection[typing.Any], run_id: uuid.UUID
+) -> None:
+    """Copy the failed step that finished last to the run's
+    ``failed_step``, or ``{}`` when no step failed. Call it in the
+    transaction that closes the run ``failed`` or ``timed_out``.
+
+    Only an agent step keeps its ``output``: the run lists read only
+    its ``task_id``, ``outcome``, ``reason``, and ``summary``.
+    """
+    await conn.execute(
+        'UPDATE workflow_runtime.runs SET failed_step = COALESCE(('
+        "SELECT jsonb_build_object('node_key', node_key, 'title', title,"
+        " 'node_type', node_type, 'attempt', attempt, 'error', error,"
+        " 'output', CASE WHEN node_type = 'agent' THEN output END)"
+        ' FROM workflow_runtime.step_runs'
+        " WHERE run_id = %s AND status = 'failed'"
+        " ORDER BY finished_at DESC NULLS LAST LIMIT 1), '{}')"
+        ' WHERE id = %s',
+        (run_id, run_id),
+    )
+
+
 async def append_event(
     conn: psycopg.AsyncConnection[typing.Any],
     run_id: uuid.UUID,

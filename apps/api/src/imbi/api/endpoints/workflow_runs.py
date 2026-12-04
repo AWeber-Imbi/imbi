@@ -1580,8 +1580,13 @@ async def _with_failures(
     found: list[workflows.Row],
 ) -> list[dict[str, typing.Any]]:
     """Return ``found`` for ``auth``, each run with its failed step
-    that finished last (``failure``), read in one batch."""
-    failed = [r for r in found if r['status'] in ('failed', 'timed_out')]
+    that finished last (``failure``). It is the run's ``failed_step``,
+    or for a run closed before that column existed, read in one batch."""
+    failed = [
+        r
+        for r in found
+        if r['status'] in ('failed', 'timed_out') and r['failed_step'] is None
+    ]
     live = [r['id'] for r in failed if r['log_archived_at'] is None]
     archived = [str(r['id']) for r in failed if r['log_archived_at']]
     steps, from_archive = await asyncio.gather(
@@ -1599,6 +1604,9 @@ async def _with_failures(
         )
     else:
         steps |= from_archive
+    steps |= {
+        str(r['id']): r['failed_step'] for r in found if r['failed_step']
+    }
     task_content = _can_read_tasks(auth)
     return [
         {

@@ -998,6 +998,8 @@ class Engine:
             error=error,
             closed_at=_now(),
         )
+        if status in ('failed', 'timed_out'):
+            await runtime.store_failed_step(conn, run['id'])
         await runtime.append_event(
             conn, run['id'], 'run.closed', {'status': status, 'error': error}
         )

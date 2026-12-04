@@ -473,23 +473,30 @@ class RunStore:
         origin kind, status, and ``stuck``.
 
         A failed or timed-out run is also counted by its run error and
-        by the failed step that finished last, as in
-        :meth:`failed_steps`: its ``title``, ``step_error``, and the
-        ``reason`` and ``outcome`` of an agent step. An archived failed
-        run has no step rows. It is a row of its own with its id in
-        ``archived_id``.
+        by the failed step that finished last (``failed_step``): its
+        ``title``, ``step_error``, and the ``reason`` and ``outcome`` of
+        an agent step. A run closed before ``failed_step`` existed has
+        none: its step is read from the step rows, as in
+        :meth:`failed_steps`. An archived one has no step rows. It is a
+        row of its own with its id in ``archived_id``.
         """
+        # ponytail: the step-row and archive fallbacks serve only runs
+        # closed before failed_step; they go out of every window 90
+        # days after the release that added it, so drop them then.
         return await self._all(
             'SELECT w.slug AS workflow_slug, w.name AS workflow_name,'  # noqa: S608
             f' r.origin_kind, r.status, COALESCE({_STUCK}, FALSE) AS stuck,'
             f' CASE WHEN {_FAILED} THEN r.error END AS error,'
             f' CASE WHEN {_FAILED} AND r.log_archived_at IS NOT NULL'
-            ' THEN r.id END AS archived_id,'
-            ' s.title, s.error AS step_error,'
+            ' AND r.failed_step IS NULL THEN r.id END AS archived_id,'
+            " COALESCE(r.failed_step->>'title', s.title) AS title,"
+            " COALESCE(r.failed_step->>'error', s.error) AS step_error,"
+            " COALESCE(r.failed_step->'output'->>'reason',"
             " CASE WHEN s.node_type = 'agent'"
-            " THEN s.output->>'reason' END AS reason,"
+            " THEN s.output->>'reason' END) AS reason,"
+            " COALESCE(r.failed_step->'output'->>'outcome',"
             " CASE WHEN s.node_type = 'agent'"
-            " THEN s.output->>'outcome' END AS outcome,"
+            " THEN s.output->>'outcome' END) AS outcome,"
             ' COUNT(*) AS count, MAX(r.created_at) AS last'
             ' FROM workflow_runtime.runs AS r'
             ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
@@ -497,6 +504,7 @@ class RunStore:
             ' LEFT JOIN LATERAL (SELECT title, node_type, error, output'
             ' FROM workflow_runtime.step_runs'
             f" WHERE run_id = r.id AND status = 'failed' AND {_FAILED}"
+            ' AND r.failed_step IS NULL'
             ' ORDER BY finished_at DESC NULLS LAST LIMIT 1) AS s ON TRUE'
             f' {_ORG_RUNS_WHERE}'
             ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11',
@@ -1064,7 +1072,8 @@ async def _reopen(
     )
     cur = await conn.execute(
         "UPDATE workflow_runtime.runs AS r SET status = 'running',"
-        ' error = NULL, closed_at = NULL, due_at = NOW(), started_at = NOW()'
+        ' error = NULL, failed_step = NULL, closed_at = NULL,'
+        ' due_at = NOW(), started_at = NOW()'
         " WHERE r.id = %s AND r.status = 'failed'"
         ' AND r.log_archived_at IS NULL AND NOT r.cancel_requested'
         # The engine claims a running run before it checks the

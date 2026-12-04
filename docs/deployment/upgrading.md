@@ -202,6 +202,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
     For each index that it shows, run `DROP INDEX CONCURRENTLY imbi.<name>`,
     then run its `CREATE INDEX CONCURRENTLY` statement again.
+1. Workflows: deploy imbi-api before imbi-workflows (#1336). imbi-api
+   adds the `workflow_runtime.runs.failed_step` column at startup, and
+   imbi-workflows writes it when it closes a failed run. Until imbi-api
+   has added it, imbi-workflows cannot close a failed or timed-out run.
+   No backfill: a run closed before the upgrade gets its failed step
+   from the step rows or from ClickHouse, as before.
 
 ## 2.73.0
 
