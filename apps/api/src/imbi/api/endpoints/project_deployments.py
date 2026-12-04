@@ -3247,7 +3247,9 @@ async def get_promote_status(
     Without ``tag``, this is the last promote of the project: a promote
     of another tag writes over it. With ``tag``, this is the last
     promote of that tag, so a watcher of one promote can always see its
-    result.
+    result. The record of a tag is on its ``Release``: if the tag has no
+    ``Release``, only the project slot gets the promote, and a read with
+    ``tag`` returns ``idle``.
     """
     del org_slug
     return await release_promote_service.read_status(db, project_id, tag)

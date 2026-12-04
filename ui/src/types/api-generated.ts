@@ -5564,7 +5564,9 @@ export interface paths {
          *     Without ``tag``, this is the last promote of the project: a promote
          *     of another tag writes over it. With ``tag``, this is the last
          *     promote of that tag, so a watcher of one promote can always see its
-         *     result.
+         *     result. The record of a tag is on its ``Release``: if the tag has no
+         *     ``Release``, only the project slot gets the promote, and a read with
+         *     ``tag`` returns ``idle``.
          */
         get: operations["get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get"];
         put?: never;
