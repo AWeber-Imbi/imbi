@@ -233,6 +233,30 @@ class CreateServerExcludesConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], resources)
         self.assertEqual([], templates)
 
+    @mock.patch('imbi.common.posthog.init', return_value=True)
+    @mock.patch('imbi.mcp.server.httpx2.get')
+    async def test_tools_advertise_llm_model(
+        self, mock_get: mock.Mock, _init: mock.MagicMock
+    ) -> None:
+        """PostHog's ``llm_model`` argument survives the middleware and
+        transforms, so tool calls record the calling model.
+        """
+        mock_get.return_value = self.mock_response
+        env = {'POSTHOG_API_KEY': 'k', 'POSTHOG_MCP_ANALYTICS': 'true'}
+        for mode in ('code', 'tools'):
+            with self.subTest(mode=mode):
+                with mock.patch.dict('os.environ', env, clear=True):
+                    mcp = server.create_server(
+                        'http://localhost:8000', mode=mode
+                    )
+                async with fastmcp.Client(mcp) as client:
+                    tools = await client.list_tools()
+                self.assertTrue(tools)
+                for tool in tools:
+                    self.assertIn(
+                        'llm_model', tool.input_schema['properties'], tool.name
+                    )
+
 
 class InjectAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_injects_authorization_header(self) -> None:
@@ -439,7 +463,7 @@ class PostHogInstrumentTestCase(unittest.TestCase):
         options = instrument.call_args.kwargs['options']
         self.assertTrue(options.context.description)
         self.assertTrue(options.report_missing)
-        self.assertFalse(options.capture_model)
+        self.assertTrue(options.capture_model)
         self.assertFalse(options.enable_conversation_id)
 
     def test_identity(self) -> None:

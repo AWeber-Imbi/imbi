@@ -154,7 +154,6 @@ def _instrument(server: fastmcp.FastMCP) -> None:
                 )
             ),
             report_missing=True,
-            capture_model=False,
             enable_conversation_id=False,
             enable_exception_autocapture=False,
             identify=_mcp_identity,
