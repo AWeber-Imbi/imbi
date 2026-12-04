@@ -194,7 +194,7 @@ A retry waits 5 seconds, then 10, doubling each time. When the step
 cannot connect to imbi-api, such as a refused connection while imbi-api
 restarts, the request was not sent. The step tries again about every 30
 seconds and does not use a retry. It waits for imbi-api for its timeout
-or 15 minutes, whichever is longer, then fails. A step with no retries
+or 30 minutes, whichever is longer, then fails. A step with no retries
 also waits. Other errors without a response, such as a read timeout,
 use the retries of the step, because the request possibly arrived at
 imbi-api. The timeout limits all the attempts of a step in total. It

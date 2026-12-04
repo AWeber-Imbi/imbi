@@ -53,9 +53,10 @@ UNREACHABLE_BACKOFF = 30
 
 #: The shortest time that a step waits for an unreachable imbi-api, in
 #: seconds. A step with a longer timeout waits for its timeout. This
-#: covers a deploy of imbi-api, which took 8 minutes in #1366, and gives
-#: a step with no timeout (an agent step) a limit.
-UNREACHABLE_LIMIT = 15 * 60
+#: covers a deploy of imbi-api, which took 8 minutes in #1366, with a
+#: large margin, and gives a step with no timeout (an agent step) a
+#: limit.
+UNREACHABLE_LIMIT = 30 * 60
 
 #: The activator, only when an active member of the run's organization.
 _ACTIVATOR_QUERY: typing.LiteralString = """
