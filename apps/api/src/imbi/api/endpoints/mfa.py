@@ -26,6 +26,7 @@ from imbi.api.auth.totp import (
     fetch_totp_secret,
     verify_totp_code,
 )
+from imbi.api.endpoints import _helpers
 from imbi.api.middleware import rate_limit
 from imbi.common import graph
 from imbi.common.auth import encryption
@@ -261,9 +262,10 @@ async def setup_mfa(
     status_code=204,
     responses={
         409: {
+            'model': _helpers.ErrorDetail,
             'description': (
-                'A new setup replaced the secret, or MFA was turned on, '
-                'after the TOTP code was checked.'
+                'MFA is already on, or a new setup replaced the secret, '
+                'or MFA was turned on, after the TOTP code was checked.'
             ),
         },
     },
@@ -290,8 +292,8 @@ async def verify_and_enable_mfa(
 
     Raises:
         HTTPException: 404 if MFA not setup, 401 if code is invalid,
-            409 if a new setup replaced the secret, or MFA was turned
-            on, after a TOTP code was checked
+            409 if MFA is already on, or if a new setup replaced the
+            secret, or MFA was turned on, after a TOTP code was checked
 
     """
     auth_settings = settings.get_auth_settings()
@@ -302,6 +304,10 @@ async def verify_and_enable_mfa(
             status_code=404,
             detail='MFA not setup for this user',
         )
+    # Reject before the step claim below: a claim here would use up a
+    # valid code that the user can then not sign in with.
+    if totp_data.get('enabled', False):
+        raise fastapi.HTTPException(status_code=409, detail=_MFA_ENABLED)
 
     step, matched_backup_hash = await verify_totp_code(
         totp_data,

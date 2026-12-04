@@ -2236,8 +2236,8 @@ export interface paths {
          *
          *     Raises:
          *         HTTPException: 404 if MFA not setup, 401 if code is invalid,
-         *             409 if a new setup replaced the secret, or MFA was turned
-         *             on, after a TOTP code was checked
+         *             409 if MFA is already on, or if a new setup replaced the
+         *             secret, or MFA was turned on, after a TOTP code was checked
          */
         post: operations["verify_and_enable_mfa_api_mfa_verify_post"];
         delete?: never;
@@ -19328,6 +19328,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ErrorDetail
+         * @description The JSON body of an ``HTTPException`` response.
+         *
+         *     Use as the ``model`` of an error entry in a route ``responses``
+         *     declaration, so that typed clients can read ``detail``.
+         */
+        ErrorDetail: {
+            /** Detail */
+            detail: string;
+        };
         /** EvalMetric */
         EvalMetric: {
             /** Label */
@@ -33589,12 +33600,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A new setup replaced the secret, or MFA was turned on, after the TOTP code was checked. */
+            /** @description MFA is already on, or a new setup replaced the secret, or MFA was turned on, after the TOTP code was checked. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -51850,7 +51863,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -51890,7 +51905,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -788,6 +788,7 @@ _PATCHABLE_USER_FIELDS: tuple[typing.LiteralString, ...] = (
     response_model=models.UserResponse,
     responses={
         409: {
+            'model': _helpers.ErrorDetail,
             'description': (
                 'An admin grant met a user that became a service account '
                 'after the read.'
@@ -1044,6 +1045,7 @@ async def delete_user(
     status_code=204,
     responses={
         409: {
+            'model': _helpers.ErrorDetail,
             'description': (
                 'The password changed after the current password was '
                 'checked, or the user became a service account.'

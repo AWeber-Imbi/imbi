@@ -340,6 +340,38 @@ class MFAEndpointsTestCase(support.SharedAppTestCase):
                 'Invalid MFA code',
             )
 
+    def test_verify_mfa_already_enabled_does_not_claim_code(self) -> None:
+        """Verify with MFA on gives 409 and does not use up the code."""
+        self.mock_db.execute.return_value = [
+            {
+                'n': {
+                    'id': 'secret-1',
+                    'secret': 'JBSWY3DPEHPK3PXP',
+                    'enabled': True,
+                    'backup_codes': [],
+                }
+            },
+        ]
+
+        with (
+            mock.patch(
+                'imbi.api.settings.get_auth_settings',
+                return_value=self.auth_settings,
+            ),
+            mock.patch(
+                'imbi.common.graph.parse_agtype',
+                side_effect=lambda x: x,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.mfa.claim_totp_step',
+            ) as claim,
+        ):
+            response = self.client.post('/mfa/verify', json={'code': '123456'})
+
+        self.assertEqual(response.status_code, 409)
+        claim.assert_not_called()
+        self.assertEqual(self.mock_db.execute.await_count, 1)
+
     def test_verify_mfa_not_setup(self) -> None:
         """Test MFA verification when not setup."""
         self.mock_db.execute.return_value = []

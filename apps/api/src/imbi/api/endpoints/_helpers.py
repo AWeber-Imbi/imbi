@@ -10,6 +10,7 @@ import urllib.parse
 
 import fastapi
 import psycopg
+import pydantic
 
 from imbi.api.auth import permissions
 from imbi.common import graph
@@ -30,6 +31,16 @@ T = typing.TypeVar('T')
 
 
 _INTERNAL_SLUGS = common_permissions.INTERNAL_ACCOUNTS
+
+
+class ErrorDetail(pydantic.BaseModel):
+    """The JSON body of an ``HTTPException`` response.
+
+    Use as the ``model`` of an error entry in a route ``responses``
+    declaration, so that typed clients can read ``detail``.
+    """
+
+    detail: str
 
 
 async def guard_internal_service_accounts(
