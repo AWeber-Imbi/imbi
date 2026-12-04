@@ -227,7 +227,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 1. Swarms: deploy imbi-slackbot before imbi-api (#1195). imbi-api now
    tells the owner team of a swarm, in the Slack channel of the team,
    when a run finishes or pauses. An earlier imbi-slackbot does not
-   know this entry: it logs an error and drops the notice.
+   know this entry: it logs an error and drops the notice. In `all`
+   mode, imbi-api and imbi-slackbot use the same image and pod, so
+   you cannot deploy the bot first: a notice can be lost while old and
+   new pods run together. If this is not acceptable, run the bot as a
+   separate release with `service.mode: slackbot` and deploy it before
+   imbi-api.
 
 ## 2.73.0
 

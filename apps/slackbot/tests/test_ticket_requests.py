@@ -502,6 +502,19 @@ class SwarmRunTests(FlowTestCase):
             )
         self.assertEqual([], self.slack.posts)
 
+    async def test_rate_limit_keeps_the_entry(self) -> None:
+        class RateLimited(Resp):
+            status_code = 429
+
+        async def reject(channel, text=None, **kw):
+            raise errors.SlackApiError(
+                'ratelimited', RateLimited(ok=False, error='ratelimited')
+            )
+
+        self.slack.chat_postMessage = reject
+        with self.assertRaises(ticket_requests.streams.Retry):
+            await ticket_requests.post_swarm_run(self.slack, SWARM_RUN)
+
     async def test_consume_posts_the_notice(self) -> None:
         client = mock.AsyncMock()
         client.xautoclaim.return_value = ['0-0', [], []]

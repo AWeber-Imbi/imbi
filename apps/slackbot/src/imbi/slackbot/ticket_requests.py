@@ -299,6 +299,13 @@ async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
         )
     except errors.SlackApiError as err:
         response: typing.Any = err.response
+        # HTTP 429 is a definite rejection that remains after the retry
+        # of the client. Keep the entry: it is claimed again after
+        # CLAIM_IDLE_MS, which is longer than a usual Retry-After.
+        if getattr(response, 'status_code', 200) == 429:
+            raise _Retry(
+                f'Slack rate limit for run {entry["run_id"]}'
+            ) from err
         if response.get('error') not in _NO_CHANNEL:
             raise
         LOGGER.warning(
