@@ -11,7 +11,7 @@ from unittest import mock
 import dotenv
 import fastapi
 
-from imbi.api.release_promote import service
+from imbi.api.release_promote import queue, service
 from imbi.common import graph
 from imbi.common.plugins import base as plugin_base
 
@@ -742,6 +742,30 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('build_failed', a.status)
         b = await service.read_status(self.graph, self._PROJECT, '1.0.1')
         self.assertEqual('building', b.status)
+
+    async def test_a_watcher_with_no_release_stops(self) -> None:
+        """The Release of the tag is gone: there is no claim to own.
+
+        The watcher is superseded: it writes nothing and the queue acks.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}}) "
+            'DETACH DELETE r RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+        job = _job(project_id=self._PROJECT, tag='1.0.0', requested_at='a')
+        with _Harness('success', patch_status=False) as harness:
+            # Returns without an error, so _run_job acks the message.
+            await queue._process_message(
+                self.graph, {'job': job.model_dump_json()}, None
+            )
+        harness.complete.assert_not_awaited()
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', last.status)
+        self.assertIsNone(last.artifact_run_id)
 
 
 class TagStatusTests(unittest.IsolatedAsyncioTestCase):
