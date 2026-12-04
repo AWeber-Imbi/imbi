@@ -8237,10 +8237,10 @@ async def _assert_no_release_in_flight(
     mistake to refuse, and the promote status carries no queue.
 
     Derived, not stored: an in-flight release is a phase of the last
-    promote, so this reads ``promote-status`` rather than adding a node
-    whose only job would be to be cleaned up.
+    promote of the tag, so this reads ``promote-status`` of the tag
+    rather than adding a node whose only job would be to be cleaned up.
     """
-    status = await release_promote_service.read_status(db, project_id)
+    status = await release_promote_service.read_status(db, project_id, tag)
     if status.status not in ('building', 'deploying'):
         return
     if not status.tag or status.tag != tag:

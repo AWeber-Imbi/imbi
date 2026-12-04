@@ -118,6 +118,9 @@ export function ReleaseBuildWatcher(props: ReleaseBuildWatcherProps): null {
     enabled: !settledRef.current,
     // The record of this tag: a promote of another tag does not write
     // over it, so this watcher always sees its own result.
+    // Keep nothing after unmount: a watcher of a later promote of the
+    // same tag must not settle on the result of the earlier one.
+    gcTime: 0,
     queryFn: ({ signal }) => getPromoteStatus(orgSlug, projectId, signal, tag),
     queryKey: ['promote-status', orgSlug, projectId, tag],
     refetchInterval: (q) => {

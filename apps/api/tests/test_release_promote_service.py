@@ -594,8 +594,12 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         self.graph = graph.Graph()
         await self.graph.open()
         await self._cleanup()
+        # The promote writes the Release of the tag before the claim.
         await self.graph.execute(
-            'CREATE (p:Project {{id: {id}}}) RETURN p.id AS id',
+            'CREATE (p:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(:Release {{tag: '1.0.0'}}) "
+            "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.0.1'}}) "
+            'RETURN p.id AS id',
             {'id': self._PROJECT},
             ['id'],
         )
@@ -606,7 +610,9 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
 
     async def _cleanup(self) -> None:
         await self.graph.execute(
-            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            'MATCH (p:Project {{id: {id}}}) '
+            'OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release) '
+            'DETACH DELETE p, r RETURN 1 AS ok',
             {'id': self._PROJECT},
             ['ok'],
         )
@@ -632,11 +638,18 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self._claim('1.0.0'))
         self.assertTrue(await self._claim('1.0.1'))
 
+    async def test_another_tag_does_not_hide_a_claim(self) -> None:
+        # UI-6: the claim of 1.0.1 writes over the Project slot, but the
+        # build of 1.0.0 still runs.
+        self.assertTrue(await self._claim('1.0.0'))
+        self.assertTrue(await self._claim('1.0.1'))
+        self.assertFalse(await self._claim('1.0.0'))
+
     async def test_a_stale_claim_is_taken_over(self) -> None:
         self.assertTrue(await self._claim())
         await self.graph.execute(
-            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
-            'RETURN p.id AS id',
+            'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+            "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
             {'id': self._PROJECT},
             ['id'],
         )
@@ -692,6 +705,13 @@ class TagStatusTests(unittest.IsolatedAsyncioTestCase):
         # The project slot still shows the last promote.
         last = await service.read_status(self.graph, self._PROJECT)
         self.assertEqual(('building', '1.0.1'), (last.status, last.tag))
+
+    async def test_a_tag_with_no_release_still_writes_the_slot(self) -> None:
+        await service.set_status(
+            self.graph, self._PROJECT, status='building', tag='2.0.0'
+        )
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual(('building', '2.0.0'), (last.status, last.tag))
 
     async def test_a_tag_with_no_promote_is_idle(self) -> None:
         status = await service.read_status(self.graph, self._PROJECT, '9.9.9')

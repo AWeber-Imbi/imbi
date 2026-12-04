@@ -248,11 +248,14 @@ class PromoteInFlightTests(unittest.IsolatedAsyncioTestCase):
         await self.graph.execute(
             """
             CREATE (p:Project {{id: {project_id},
-                                promote_status: {status},
+                                promote_status: 'building',
                                 promote_at: {at},
-                                promote_tag: '1.0.0'}})
+                                promote_tag: '1.0.1'}})
             CREATE (p)-[:HAS_RELEASE]->(:Release {{id: {release_id},
-                                                  tag: '1.0.0'}})
+                                                  tag: '1.0.0',
+                                                  promote_status: {status},
+                                                  promote_at: {at},
+                                                  promote_tag: '1.0.0'}})
             RETURN p.id AS id
             """,
             {
@@ -276,6 +279,8 @@ class PromoteInFlightTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_keeps_the_release_of_a_running_build(self) -> None:
+        # The Project slot shows a later promote of another tag (UI-6);
+        # the record on the Release still shows this build.
         self.assertEqual(1, len(await self._purge('building')))
 
     async def test_deletes_it_once_the_promote_settled(self) -> None:

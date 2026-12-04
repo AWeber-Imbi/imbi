@@ -193,12 +193,9 @@ export function cutBlockedReason(
  * showing the same drift and the same suggested tag, which makes a second
  * click the obvious next move.
  *
- * Deliberately its own query key rather than the watcher's: sharing
- * `['promote-status', …]` would seed that cache entry at page load with
- * whichever promote ran last, and a watcher mounting later reads it
- * synchronously — settling against the previous promote's outcome before
- * its own first fetch resolves. `useAdoptInFlightPromote` keeps its own
- * key for the same reason.
+ * Its own query key: the watcher reads the record of one tag
+ * (`promote-status?tag=`), and this reads the last promote of the
+ * project.
  */
 export function useReleaseInFlightState({
   enabled,

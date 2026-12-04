@@ -75,6 +75,17 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Promotes: the promote status of each tag is now kept on the
+   `Release` nodes of that tag, not only on the `Project` (UI-6). The
+   in-flight check of a promote and the orphan-release purge read the
+   `Release` record. A promote that is building or deploying when you
+   deploy has no `Release` record yet. Until its watcher writes its next
+   state, a 2nd promote of the same tag is not refused, and the
+   orphan-release purge does not see the build. Deploy when no promote
+   is building or deploying.
+
 ## 2.74.0
 
 1. Release periods: a promote that uses a release workflow no longer

@@ -156,6 +156,33 @@ describe('ReleaseBuildWatcher', () => {
     expect(toast.success.mock.calls[0][0]).toMatch(/Released 0\.1\.10/)
   })
 
+  it('does not settle on an earlier promote of the same tag', async () => {
+    // The 1st promote of 0.1.5 ends; the tag is promoted again.
+    getPromoteStatus.mockResolvedValue(status({ status: 'deploy_failed' }))
+    const first = renderWatcher()
+    await waitFor(() => expect(first.onTerminal).toHaveBeenCalled())
+    first.unmount()
+    // The promote again comes later than the unmount.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    getPromoteStatus.mockResolvedValue(status({ status: 'building' }))
+    const onTerminal = vi.fn()
+    render(
+      <QueryClientProvider client={first.client}>
+        <ReleaseBuildWatcher
+          envName="staging"
+          onTerminal={onTerminal}
+          orgSlug="acme"
+          projectId="p1"
+          tag="0.1.5"
+          toastId="toast-2"
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(getPromoteStatus).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onTerminal).not.toHaveBeenCalled()
+  })
+
   it('reports success', async () => {
     getPromoteStatus.mockResolvedValue(status({ status: 'success' }))
     const { onTerminal } = renderWatcher()

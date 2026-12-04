@@ -132,17 +132,16 @@ PROMOTE_STALE_AFTER = datetime.timedelta(
 )
 
 
-def promote_in_flight(tag: typing.LiteralString) -> typing.LiteralString:
-    """Cypher: the promote of ``p`` for *tag* is building or deploying.
+def promote_in_flight(node: typing.LiteralString) -> typing.LiteralString:
+    """Cypher: the promote recorded on the ``Release`` *node* is in flight.
 
-    The query needs the ``{stale_before}`` parameter, from
-    :func:`stale_before`.
+    In flight means building or deploying.  The query needs the
+    ``{stale_before}`` parameter, from :func:`stale_before`.
     """
     return (
-        "(COALESCE(p.promote_status, '') IN ['building', 'deploying']"
-        " AND COALESCE(p.promote_tag, '') = "
-        + tag
-        + " AND COALESCE(p.promote_at, '') >= {stale_before})"
+        '(COALESCE(' + node + ".promote_status, '')"
+        " IN ['building', 'deploying']"
+        ' AND COALESCE(' + node + ".promote_at, '') >= {stale_before})"
     )
 
 
@@ -154,9 +153,9 @@ def stale_before() -> str:
 
 
 def _set_status_of(node: typing.LiteralString) -> typing.LiteralString:
-    """Cypher: write the promote state on *node* and return its id."""
+    """Cypher: a ``SET`` of the promote state on *node*."""
     return (
-        f'SET {node}.promote_status = {{status}},'
+        f' SET {node}.promote_status = {{status}},'
         f' {node}.promote_at = {{at}},'
         f' {node}.promote_by = {{by}},'
         f' {node}.promote_tag = {{tag}},'
@@ -166,17 +165,7 @@ def _set_status_of(node: typing.LiteralString) -> typing.LiteralString:
         f' {node}.promote_run_id = {{run_id}},'
         f' {node}.promote_run_url = {{run_url}},'
         f' {node}.promote_error = {{error}}'
-        f' RETURN {node}.id AS id'
     )
-
-
-_SET_STATUS = ' ' + _set_status_of('p')
-
-#: The record of one promote: the ``Release`` nodes of its tag.
-_SET_TAG_STATUS: typing.LiteralString = (
-    'MATCH (:Project {{id: {project_id}}})'
-    '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}}) ' + _set_status_of('r')
-)
 
 
 def _status_params(
@@ -248,37 +237,39 @@ async def set_status(
         requested_by=requested_by,
         error=error,
     )
-    queries: list[typing.LiteralString] = [
-        'MATCH (p:Project {{id: {project_id}}})' + _SET_STATUS
-    ]
-    if tag:
-        queries.append(_SET_TAG_STATUS)
+    # The Release MATCH comes after the Project SET: with no Release of
+    # the tag, the Project still gets the state.
+    query: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}})'
+        + _set_status_of('p')
+        + ' WITH p MATCH (p)-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+        + _set_status_of('r')
+        + ' RETURN p.id AS id'
+    )
     attempts = _STATUS_WRITE_RETRIES if retry else 1
-    for query in queries:
-        for attempt in range(attempts):
-            try:
-                await db.execute(query, params, ['id'])
-                break
-            except Exception as exc:  # noqa: BLE001
-                conflict = _is_write_conflict(exc)
-                if retry and conflict and attempt + 1 < attempts:
-                    await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
-                    continue
-                if conflict:
-                    LOGGER.debug(
-                        'release-promote status write for %s lost a '
-                        'concurrent update (status=%s); leaving the newer '
-                        'state in place',
-                        project_id,
-                        status,
-                    )
-                else:
-                    LOGGER.warning(
-                        'Failed to persist promote status for project %s',
-                        project_id,
-                        exc_info=True,
-                    )
-                break
+    for attempt in range(attempts):
+        try:
+            await db.execute(query, params, ['id'])
+            return
+        except Exception as exc:  # noqa: BLE001
+            conflict = _is_write_conflict(exc)
+            if retry and conflict and attempt + 1 < attempts:
+                await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
+                continue
+            if conflict:
+                LOGGER.debug(
+                    'release-promote status write for %s lost a concurrent '
+                    'update (status=%s); leaving the newer state in place',
+                    project_id,
+                    status,
+                )
+            else:
+                LOGGER.warning(
+                    'Failed to persist promote status for project %s',
+                    project_id,
+                    exc_info=True,
+                )
+            return
 
 
 async def claim_build(
@@ -294,12 +285,18 @@ async def claim_build(
     """Set the promote to ``building`` for *tag* before its dispatch.
 
     One statement does the check and the write, so of 2 requests for
-    one tag only one gets ``True`` and dispatches (SYN-8).
+    one tag only one gets ``True`` and dispatches (SYN-8).  The check
+    reads the record of the tag on its ``Release``, so a promote of
+    another tag in between does not hide it.  The ``Release`` must
+    exist: the promote writes it first.
     """
     query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}}) WHERE NOT '
-        + promote_in_flight('{tag}')
-        + _SET_STATUS
+        'MATCH (p:Project {{id: {project_id}}})'
+        '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}}) WHERE NOT '
+        + promote_in_flight('r')
+        + _set_status_of('r')
+        + _set_status_of('p')
+        + ' RETURN r.id AS id'
     )
     params = _status_params(
         project_id,
@@ -353,19 +350,18 @@ async def read_status(
     slot). With *tag*, the last promote of that tag, which a promote of
     another tag does not change.
     """
-    params: dict[str, str] = {'project_id': project_id}
-    query: typing.LiteralString = (
-        'MATCH (n:Project {{id: {project_id}}})' + _RETURN_STATUS
-    )
     if tag:
-        params['tag'] = tag
-        query = (
+        query: typing.LiteralString = (
             'MATCH (:Project {{id: {project_id}}})'
             '-[:HAS_RELEASE]->(n:Release {{tag: {tag}}})'
             ' WHERE n.promote_status IS NOT NULL'
             + _RETURN_STATUS
             + ' ORDER BY n.promote_at DESC LIMIT 1'
         )
+        params = {'project_id': project_id, 'tag': tag}
+    else:
+        query = 'MATCH (n:Project {{id: {project_id}}})' + _RETURN_STATUS
+        params = {'project_id': project_id}
     keys = [
         'status',
         'at',
