@@ -469,14 +469,31 @@ class SwarmRunTests(FlowTestCase):
                 handoffs.links.settings._slackbot_settings = None
         (post,) = self.slack.posts
         self.assertEqual('C2', post['channel'])
-        text = post['markdown_text']
-        self.assertNotIn('<!channel>', text)
+        header, section = post['blocks']
+        self.assertEqual('plain_text', header['text']['type'])
+        self.assertEqual('<!channel> Bump', header['text']['text'])
+        text = section['text']['text']
         self.assertIn(
-            '[r-1](https://imbi.test/agents/swarms/py%203.12/runs/r-1)', text
+            '<https://imbi.test/agents/swarms/py%203.12/runs/r-1|r-1>', text
         )
         self.assertIn('paused (cost_limit)', text)
         self.assertIn('1 failed, 3 succeeded', text)
         self.assertIn('$12.50', text)
+
+    async def test_hostile_swarm_fields_make_no_links(self) -> None:
+        hostile = SWARM_RUN | {
+            'swarm_name': '[click](https://evil) <https://x|y>',
+            'reason': '<https://evil|ok> <!here>',
+        }
+        await ticket_requests.post_swarm_run(self.slack, hostile)
+        header, section = self.slack.posts[0]['blocks']
+        # Slack shows plain text as written: no link, format, or mention.
+        self.assertEqual('plain_text', header['text']['type'])
+        self.assertEqual(hostile['swarm_name'], header['text']['text'])
+        text = section['text']['text']
+        self.assertNotIn('<https://evil', text)
+        self.assertNotIn('<!here>', text)
+        self.assertIn('&lt;https://evil|ok&gt; &lt;!here&gt;', text)
 
     async def test_unknown_or_gone_channel_posts_nothing(self) -> None:
         for channel in ('#nowhere', 'C404'):

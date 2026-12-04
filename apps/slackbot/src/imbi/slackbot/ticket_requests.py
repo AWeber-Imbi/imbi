@@ -293,7 +293,9 @@ async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
         return
     try:
         await slack.chat_postMessage(
-            channel=channel, markdown_text=swarm_run_message(entry)
+            channel=channel,
+            text=f'Swarm run {blocks.escape(entry["state"])}',
+            blocks=swarm_run_blocks(entry),
         )
     except errors.SlackApiError as err:
         response: typing.Any = err.response
@@ -307,14 +309,15 @@ async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
         )
 
 
-def swarm_run_message(entry: Entry) -> str:
-    """Return the Markdown of a swarm run notice: the swarm, the run,
-    its state, and the number of project runs in each state. The swarm
-    name is text of a person, so it cannot notify the channel."""
-    run = entry['run_id']
-    url = links.swarm_run_url(entry['swarm_slug'], run)
-    if url:
-        run = f'[{run}]({url})'
+#: The most characters of a header block.
+_HEADER_TEXT = 150
+
+
+def swarm_run_blocks(entry: Entry) -> list[Entry]:
+    """Return the blocks of a swarm run notice: the swarm, the run, its
+    state, and the number of project runs in each state. The swarm name
+    is text of a person, so it is plain text: it makes no links,
+    formatting, or mentions. The other values are escaped."""
     state = entry['state']
     if entry.get('reason'):
         state = f'{state} ({entry["reason"]})'
@@ -322,10 +325,19 @@ def swarm_run_message(entry: Entry) -> str:
         ', '.join(f'{n} {s}' for s, n in sorted(entry['counts'].items()))
         or 'no project runs'
     )
-    return render.neutralize_broadcasts(
-        f'**{entry["swarm_name"]}** · run {run} {state}.\n\n'
-        f'Project runs: {counts}. Cost: ${entry["cost"]}.'
+    url = links.swarm_run_url(entry['swarm_slug'], entry['run_id'])
+    text = (
+        f'Run {blocks.link(url, entry["run_id"])} {blocks.escape(state)}.\n'
+        f'Project runs: {blocks.escape(counts)}. '
+        f'Cost: ${blocks.escape(entry["cost"])}.'
     )
+    return [
+        {
+            'type': 'header',
+            'text': blocks.plain(entry['swarm_name'], _HEADER_TEXT),
+        },
+        blocks.section(text),
+    ]
 
 
 async def _post_to_code_channel(
