@@ -162,8 +162,9 @@ async def cancel_orphan_agent_tasks(
     store: run_store.RunStore, tasks: tickets.TicketStore
 ) -> int:
     """Cancel the open tasks of agent steps that ended, and their open
-    descendants, as the cancel of the engine does. Return how many
-    tickets got the cancel.
+    descendants, as the cancel of the engine does. A descendant step
+    task that a person reopened, and its subtree, is left alone: it is
+    not the step's work. Return how many tickets got the cancel.
 
     See :meth:`run_store.RunStore.orphan_agent_tasks` and
     :meth:`tickets.TicketStore.cancel_tree`.
@@ -172,7 +173,9 @@ async def cancel_orphan_agent_tasks(
     cancelled = 0
     for task in await store.orphan_agent_tasks():
         try:
-            cancelled += len(await tasks.cancel_tree(task, actor))
+            cancelled += len(
+                await tasks.cancel_tree(task, actor, skip_reopened=True)
+            )
         except Exception:  # noqa: BLE001
             LOGGER.warning(
                 'Failed to cancel agent task %s of an ended step',

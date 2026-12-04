@@ -2118,6 +2118,63 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert task is not None
         self.assertEqual(task['control'], 'run')
 
+    async def test_reconcile_skips_a_reopened_descendant(self) -> None:
+        """The reconcile cancels an orphan task and its open children,
+        but not a descendant step task that a person reopened, nor the
+        open work below it (#1372)."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        mine = await self._child(root, 'Writer')
+        reopened = await self._child(root, 'Ask 2')
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin = origin || %s'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {'workflow_run_id': self.run_id, 'node_key': 'ask2'}
+                    ),
+                    self.org,
+                    reopened,
+                ),
+            )
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.set_outcome(
+            self.org, reopened, 'done_acted', None, actor
+        )
+        await self.tasks.reopen(
+            self.org,
+            reopened,
+            'More to do.',
+            tickets.Actor('human', self.admin, 'web'),
+            tickets.HandOff('person', assignee=self.admin),
+        )
+        theirs = await self._child(reopened, 'Person writer')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+        store = mock.AsyncMock()
+        store.orphan_agent_tasks.return_value = [
+            row
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        ]
+        self.assertEqual(
+            await sweeper.cancel_orphan_agent_tasks(store, self.tasks), 2
+        )
+        for short_id, control in (
+            (root, 'cancel'),
+            (mine, 'cancel'),
+            (reopened, 'run'),
+            (theirs, 'run'),
+        ):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['control'], control, short_id)
+
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,
     ) -> None:
@@ -2147,8 +2204,10 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         made: list[str] = []
         read = self.tasks._uncancelled_tree
 
-        async def read_then_make(task: dict[str, typing.Any]) -> list[str]:
-            found = await read(task)
+        async def read_then_make(
+            task: dict[str, typing.Any], *args: typing.Any
+        ) -> list[str]:
+            found = await read(task, *args)
             if not made:
                 made.append(await self._child(root, 'Late'))
             return found
