@@ -255,9 +255,9 @@ _UPSERT_COLUMNS: typing.Final[list[str]] = [
 ]
 
 
-async def _upsert_announced(
+async def _upsert_locked(
     db: graph.Graph,
-    announcer: Announcer,
+    announcer: Announcer | None,
     query: str,
     params: dict[str, typing.Any],
     event: Recorded,
@@ -265,8 +265,11 @@ async def _upsert_announced(
     """Run the upsert and the announcer's outbox write in one
     transaction, then call the announcer when it wrote a row.
 
-    The transaction holds a lock on the project, so two writes of one
-    deployment cannot both see the old status and both write a row.
+    The transaction holds a lock on the run (on the project for a write
+    with no run id).  AGE has no unique constraint, so 2 writers that
+    MERGE one run at the same time each create a node unless they run
+    one at a time (SYN-9).  Also, 2 writes of one deployment cannot both
+    see the old status and both announce it.
     """
 
     async def work(
@@ -274,7 +277,7 @@ async def _upsert_announced(
         conn: psycopg.AsyncConnection[typing.Any],
     ) -> tuple[list[dict[str, typing.Any]], Recorded | None]:
         rows = await execute(query, params, _UPSERT_COLUMNS)
-        if not rows:
+        if not rows or announcer is None:
             return rows, None
         prior = graph.parse_agtype(rows[0]['prior_status'])
         written_status = graph.parse_agtype(rows[0]['status'])
@@ -287,10 +290,12 @@ async def _upsert_announced(
             return rows, None
         return rows, written
 
+    run = params['external_run_id']
+    key = f'{event.project_id}:{run}' if run else event.project_id
     rows, written = await db.locked_with_connection(
-        f'deployment-announce:{event.project_id}', work
+        f'deployment-upsert:{key}', work
     )
-    if written is not None:
+    if announcer is not None and written is not None:
         try:
             await announcer.recorded(written)
         except Exception:
@@ -421,31 +426,21 @@ async def upsert_deployment(
         'id': nanoid.generate(),
         'timestamp': ts.isoformat(),
     }
-    announcer = _announcer
-    if announce and announcer is not None:
-        rows = await _upsert_announced(
-            db,
-            announcer,
-            query,
-            params,
-            Recorded(
-                deployment_id='',
-                org_slug=org_slug,
-                project_id=project_id,
-                env_slug=env_slug,
-                status=status,
-                timestamp=ts,
-                performed_by=performed_by,
-            ),
-        )
-    else:
-        # The same lock as the announced write: AGE has no unique
-        # constraint, so 2 writers that MERGE one run at the same time
-        # each create a node unless they run one at a time (SYN-9).
-        rows = await db.locked(
-            f'deployment-announce:{project_id}',
-            lambda execute: execute(query, params, _UPSERT_COLUMNS),
-        )
+    rows = await _upsert_locked(
+        db,
+        _announcer if announce else None,
+        query,
+        params,
+        Recorded(
+            deployment_id='',
+            org_slug=org_slug,
+            project_id=project_id,
+            env_slug=env_slug,
+            status=status,
+            timestamp=ts,
+            performed_by=performed_by,
+        ),
+    )
     if not rows:
         return None
     node_id = str(graph.parse_agtype(rows[0]['id']))

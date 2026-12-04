@@ -294,7 +294,7 @@ class StatusOrderTests(DeploymentNodeTestCase):
 
 
 class UpsertLockTests(DeploymentNodeTestCase):
-    async def test_unannounced_upsert_waits_for_the_project_lock(
+    async def test_unannounced_upsert_waits_for_the_run_lock(
         self,
     ) -> None:
         # SYN-9: a resync or sweeper write takes the same lock as the
@@ -308,7 +308,7 @@ class UpsertLockTests(DeploymentNodeTestCase):
             await release.wait()
 
         holder = asyncio.create_task(
-            self.graph.locked(f'deployment-announce:{PROJECT_ID}', hold)
+            self.graph.locked(f'deployment-upsert:{PROJECT_ID}:4242', hold)
         )
         await held.wait()
         writer = asyncio.create_task(self.upsert(status='success'))
