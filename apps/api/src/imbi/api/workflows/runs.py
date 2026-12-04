@@ -1114,12 +1114,24 @@ async def _reopen(
     Return the run's ``last_seq`` before the change.
 
     Raises:
-        _ChangedError: The run is not failed, is archived, has a cancel
-            request, has a running run of its concurrency key, or the
-            step did not fail the run that way. A step whose ``Failed``
-            edge the run took did not fail the run.
+        _ChangedError: The workflow is gone, the run is not failed, is
+            archived, has a cancel request, has a running run of its
+            concurrency key, or the step did not fail the run that way.
+            A step whose ``Failed`` edge the run took did not fail the
+            run.
 
     """
+    # Lock the workflow row as RunStore.create does, so that a delete,
+    # which locks it FOR UPDATE, does not pass its open-run check while
+    # the run opens.
+    cur = await conn.execute(
+        'SELECT 1 FROM workflows.workflows AS w'
+        ' JOIN workflow_runtime.runs AS r ON r.workflow_id = w.id'
+        ' WHERE r.id = %s FOR SHARE OF w',
+        (run_id,),
+    )
+    if await cur.fetchone() is None:
+        raise _ChangedError
     # Serialize the transitions to ``running`` of one concurrency key:
     # reopens, and the engine's start of a queued run, which takes the
     # same lock. Under READ COMMITTED two of them can both pass the NOT
