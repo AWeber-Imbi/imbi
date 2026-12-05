@@ -40,6 +40,7 @@ import re
 import typing
 
 import jinja2
+import jinja2.async_utils
 import jinja2.compiler
 import jinja2.exceptions
 import jinja2.filters
@@ -360,13 +361,34 @@ def _sort_cost(value: object) -> None:
     _spend(n * max(n.bit_length(), 1))
 
 
+async def _sort_async(
+    fn: collections.abc.Callable[..., object],
+    values: list[object],
+    index: int,
+    items: collections.abc.AsyncIterator[object],
+    kwargs: dict[str, object],
+) -> object:
+    """Collect an async iterator (one unit per item), then sort it.
+
+    ``unique`` is itself an async variant in the async sandbox, so its
+    result is awaited too.
+    """
+    collected = [item async for item in _counted_aiter(items, 1)]
+    _sort_cost(collected)
+    values[index] = collected
+    return await jinja2.async_utils.auto_await(fn(*values, **kwargs))
+
+
 def _sorting_filter(
     fn: collections.abc.Callable[..., object],
 ) -> collections.abc.Callable[..., object]:
     """Wrap ``sort``, ``unique``, or ``dictsort`` with a sort charge.
 
     An iterator is read into a list first (one unit per item), so its
-    length is known before the sort.
+    length is known before the sort. In the async sandbox a filter such
+    as ``selectattr`` hands on an async iterator, which ``sort`` cannot
+    read; the wrapper returns a coroutine that collects it first, and
+    Jinja awaits a filter's result in async mode.
     """
 
     @functools.wraps(fn)
@@ -375,6 +397,14 @@ def _sorting_filter(
         for i, arg in enumerate(values):
             if isinstance(arg, _PASS_ARGS):
                 continue
+            if isinstance(arg, collections.abc.AsyncIterator):
+                return _sort_async(
+                    fn,
+                    values,
+                    i,
+                    typing.cast('collections.abc.AsyncIterator[object]', arg),
+                    kwargs,
+                )
             if isinstance(arg, collections.abc.Iterator):
                 arg = values[i] = list(
                     _counted_iter(
@@ -626,7 +656,9 @@ class _Sandbox(jinja2.sandbox.ImmutableSandboxedEnvironment):
         if isinstance(obj, (str, bytes, bytearray)):
             return attr in _STR_METHODS and isinstance(obj, str)
         if isinstance(obj, (list, tuple)):
-            return False
+            # A named tuple's fields are data, not methods: this lets a
+            # template read ``groupby``'s ``grouper`` and ``list``.
+            return attr in getattr(type(obj), '_fields', ())
         if isinstance(obj, dict):
             return attr in _DICT_METHODS
         return super().is_safe_attribute(obj, attr, value)
