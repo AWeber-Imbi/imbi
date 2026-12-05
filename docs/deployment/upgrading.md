@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.75.0
 
 1. Promotes: the promote status of each tag is now kept on the
    `Release` nodes of that tag, not only on the `Project` (UI-6). The
@@ -103,12 +103,41 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
    Each reply in an active thread costs one decision call, which counts
    against the spend cap of the model.
-2. Workflows: the new `release_recorded` trigger starts a run when a
+1. Workflows: the new `release_recorded` trigger starts a run when a
    releasable project (a library) is released. imbi-api creates its
    `workflows.release_outbox` table and partial index at startup, so
    there is no manual step. Activate a workflow with this trigger only
    after imbi-api and imbi-workflows both run the new release: an older
    imbi-workflows marks the binding `failed` until a new one syncs it.
+1. Workflows: a key template can now name alternatives
+   (`{{ a or b }}`) and list items (`pull_requests.0.number`) (#1392).
+   Optional: after the deploy, set the concurrency key of
+   `code-change-follow-up` to the line below, so that it runs one at a
+   time per pull request, not per repository:
+
+    ```text
+    {{ trigger.payload.repository.full_name }}#{{ trigger.payload.pull_request.number or trigger.payload.issue.number or trigger.payload.workflow_run.pull_requests.0.number }}
+    ```
+
+1. API clients: these routes can now refuse a request that they
+   accepted before.
+
+   Behavior changes:
+
+    - `POST /mfa/setup` returns `409` while MFA is enabled. Disable MFA
+      first (#1382).
+    - A TOTP code works one time, at login, `/mfa/verify` and
+      `/mfa/disable`. `/mfa/verify` returns `409` when a new setup
+      replaced the secret that it checked (#1387).
+    - `POST /tickets/{short_id}/reopen` returns `409 swarm_ticket` for a
+      swarm run ticket (#1385).
+    - A gating dependency that makes a cycle returns `409 gate_cycle`
+      (#1384).
+    - A release-period `PATCH` returns `409` when another write changed
+      the period after the read (#1388).
+    - An organization delete returns `409` while the organization has
+      scheduled jobs. An organization rename moves its scheduled jobs
+      to the new slug (#1386).
 
 ## 2.74.0
 
