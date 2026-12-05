@@ -2642,6 +2642,26 @@ class ResyncEndpointTestCase(ProjectDeploymentsTestCase):
         self.assertEqual(data['observed'], 3)
         self.assertEqual(data['events_recorded'], 2)
 
+    def test_get_promote_status_of_a_tag(self) -> None:
+        # UI-6: a watcher reads the record of its own tag.
+        from imbi.api.release_promote import service as promote_service
+
+        read = mock.AsyncMock(
+            return_value=promote_service.PromoteStatus(
+                status='success', tag='1.0.0'
+            )
+        )
+        with mock.patch.object(promote_service, 'read_status', read):
+            with testclient.TestClient(self.test_app) as client:
+                response = client.get(
+                    '/organizations/myorg/projects/proj1/deployments'
+                    '/promote-status',
+                    params={'tag': '1.0.0'},
+                )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'success')
+        read.assert_awaited_once_with(mock.ANY, 'proj1', '1.0.0')
+
 
 class ReleaseNotesSystemTestCase(unittest.TestCase):
     """The system prompt links Imbi ticket keys to Imbi."""
@@ -3288,6 +3308,36 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         # SYN-2: the identity a reclaimed job finds its deployment by.
         self.assertTrue(job.requested_at)
 
+    def test_the_run_status_is_written_before_the_enqueue(self) -> None:
+        """The watcher can finish before the endpoint writes again.
+
+        A 'building' write after the enqueue would hide its result.
+        """
+        self._enable_dispatch()
+        seen: list[list[str]] = []
+
+        async def enqueue(*_args: object) -> bool:
+            seen.append(
+                [c.kwargs['status'] for c in self.set_status.await_args_list]
+            )
+            return True
+
+        self.enqueue.side_effect = enqueue
+        self._promote()
+        self.assertEqual([['building']], seen)
+        self.assertEqual(1, self.set_status.await_count)
+
+    def test_the_building_write_is_owner_scoped(self) -> None:
+        """A newer promote can take over a stale claim of the tag.
+
+        The 'building' write after the dispatch must not replace it.
+        """
+        self._enable_dispatch()
+        self._promote()
+        building = self.set_status.await_args_list[0].kwargs
+        self.assertEqual('building', building['status'])
+        self.assertTrue(building['owner'])
+
     def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
         """A ClickHouse error leaves the dispatch gate the short sha."""
         self._enable_dispatch()
@@ -3310,6 +3360,11 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         data = self._promote().json()
         self.assertFalse(data['watched'])
         self.assertIn('could not queue a watcher', data['warning'])
+        # Valkey can have stored the job: keep a result of its watcher.
+        failed = self.set_status.await_args.kwargs
+        self.assertEqual('failed', failed['status'])
+        self.assertEqual('building', failed['while_status'])
+        self.assertTrue(failed['owner'])
 
     def test_missing_run_id_warns_and_skips_the_watch(self) -> None:
         self._enable_dispatch()
@@ -3468,6 +3523,8 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         deletes = self._deletes()
         self.assertEqual(1, len(deletes))
         self.assertEqual('rel1', deletes[0]['release_id'])
+        # Only while this promote owns the node.
+        self.assertTrue(deletes[0]['owner'])
 
     def _untags(self) -> list[dict[str, typing.Any]]:
         """Params of every tag-removal that ran."""
@@ -3492,12 +3549,22 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
                 return_value='rel-testing',
             )
         )
+        seen: list[int] = []
+        self.set_status.side_effect = lambda *_a, **_k: seen.append(
+            len(self._untags())
+        )
         with self.assertRaises(RuntimeError):
             self._promote()
         self.assertEqual([], self._deletes())
         untags = self._untags()
         self.assertEqual(1, len(untags))
         self.assertEqual('rel-testing', untags[0]['release_id'])
+        # The claim ends while the node still carries the tag, and only
+        # for the Releases this promote owns.
+        self.assertEqual([0], seen)
+        ended = self.set_status.await_args.kwargs
+        self.assertEqual('failed', ended['status'])
+        self.assertEqual(untags[0]['owner'], ended['owner'])
 
     def test_failed_dispatch_keeps_a_release_it_did_not_create(self) -> None:
         """Re-promoting a tag must not delete the earlier promote's node.

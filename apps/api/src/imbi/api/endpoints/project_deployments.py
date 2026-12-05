@@ -1453,6 +1453,18 @@ async def _existing_tag_for_committish(
     return None
 
 
+# Cypher SET items: clear the promote claim and record on Release ``r``.
+# A Release that gets or loses a tag must not keep the owner or the state
+# of an earlier promote into a new claim.
+_CLEAR_PROMOTE_OF_R: typing.LiteralString = (
+    'r.promote_owner = NULL, r.promote_status = NULL,'
+    ' r.promote_at = NULL, r.promote_by = NULL, r.promote_tag = NULL,'
+    ' r.promote_committish = NULL, r.promote_environment = NULL,'
+    ' r.promote_from_environment = NULL, r.promote_run_id = NULL,'
+    ' r.promote_run_url = NULL, r.promote_error = NULL'
+)
+
+
 async def _adopt_untagged_release(
     db: graph.Graph,
     *,
@@ -1523,13 +1535,13 @@ async def _adopt_untagged_release(
     # the two apart.  Standing down is safe: the caller's upsert then
     # creates the tagged node, which is what happened before adoption
     # existed at all.
-    adopt: typing.LiteralString = """
-    MATCH (r:Release {{id: {release_id}}})
-    WHERE r.tag IS NULL
-    SET r.tag = {tag},
-        r.updated_at = {now}
-    RETURN r.id AS rid
-    """
+    adopt: typing.LiteralString = (
+        'MATCH (r:Release {{id: {release_id}}})'
+        ' WHERE r.tag IS NULL'
+        ' SET r.tag = {tag}, r.updated_at = {now}, '
+        + _CLEAR_PROMOTE_OF_R
+        + ' RETURN r.id AS rid'
+    )
     adopted = await db.execute(
         adopt,
         {
@@ -3273,6 +3285,7 @@ async def get_promote_status(
             permissions.require_permission('project:deployment:read'),
         ),
     ],
+    tag: str | None = None,
 ) -> release_promote_service.PromoteStatus:
     """Return the project's in-flight (or last) promote state.
 
@@ -3287,9 +3300,16 @@ async def get_promote_status(
     leaves the tag shippable (redeploy it once the cause is fixed);
     ``failed`` means Imbi lost track of the build or the rollout, so the
     outcome is unknown and the tag is likewise left shippable.
+
+    Without ``tag``, this is the last promote of the project: a promote
+    of another tag writes over it. With ``tag``, this is the last
+    promote of that tag, so a watcher of one promote can always see its
+    result. The record of a tag is on its ``Release``: if the tag has no
+    ``Release``, only the project slot gets the promote, and a read with
+    ``tag`` returns ``idle``.
     """
     del org_slug
-    return await release_promote_service.read_status(db, project_id)
+    return await release_promote_service.read_status(db, project_id, tag)
 
 
 @project_deployments_router.get('/runs/{run_id}')
@@ -4074,7 +4094,7 @@ def _explain_dispatch_failure(
 
 
 async def _delete_release_node(
-    db: graph.Graph, *, project_id: str, release_id: str
+    db: graph.Graph, *, project_id: str, release_id: str, owner: str
 ) -> None:
     """Undo the ``Release`` node write a failed dispatch orphaned.
 
@@ -4088,11 +4108,13 @@ async def _delete_release_node(
 
     Not called for a node that already existed when the dispatch probed
     for one -- re-promoting a tag lands on the earlier release, and
-    deleting that would discard a real one.  The probe is a read, so two
-    promotes of the same ``(tag, committish)`` racing between it and the
-    upsert could still have the loser delete the winner's node; nothing
-    serializes concurrent promotes of one tag today, and closing that
-    would take a lock rather than a wider ``WHERE``.
+    deleting that would discard a real one.
+
+    The delete occurs only while *owner* owns the node.  Another promote
+    of the tag can claim the node after the failed dispatch ends its
+    claim; that node is not deleted.  The ``SET`` before the delete
+    takes the row lock, as in :func:`_owner_where`: a claim that commits
+    during the statement makes it fail and run again.
 
     Best-effort: a promote that already has an error to report should
     report *that*, not a cleanup failure stacked on top of it.
@@ -4100,11 +4122,20 @@ async def _delete_release_node(
     query: typing.LiteralString = """
     MATCH (:Project {{id: {project_id}}})
           -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
+    WHERE COALESCE(r.promote_owner, {owner}) = {owner}
+    SET r.promote_owner = r.promote_owner
+    WITH r
     DETACH DELETE r
     """
     try:
         await db.execute(
-            query, {'project_id': project_id, 'release_id': release_id}, []
+            query,
+            {
+                'project_id': project_id,
+                'release_id': release_id,
+                'owner': owner,
+            },
+            [],
         )
     except Exception:  # noqa: BLE001
         LOGGER.warning(
@@ -4116,8 +4147,29 @@ async def _delete_release_node(
         )
 
 
+async def _owned_status_write(
+    write: collections.abc.Callable[..., collections.abc.Awaitable[bool]],
+    *args: typing.Any,
+    **kwargs: typing.Any,
+) -> None:
+    """Run an owner-scoped promote status *write*, best-effort.
+
+    With an owner, :func:`release_promote_service.set_status` raises
+    when the write fails.  The dispatch already has a result to report,
+    so a failed status write is only logged.
+    """
+    try:
+        await write(*args, **kwargs)
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            'Could not write promote status %s',
+            kwargs.get('status'),
+            exc_info=True,
+        )
+
+
 async def _untag_release_node(
-    db: graph.Graph, *, project_id: str, release_id: str
+    db: graph.Graph, *, project_id: str, release_id: str, owner: str
 ) -> None:
     """Take back the tag a failed dispatch put on an adopted Release.
 
@@ -4133,21 +4185,30 @@ async def _untag_release_node(
     ``IS NOT NULL`` or ``COALESCE``, which cannot tell an absent
     property from a null one.
 
+    The same statement clears the promote owner and state of the node.
+    After the tag comes off, a status write by tag does not find the
+    node, so a retry would get a 409 for a build that never started,
+    and a stale owner would block a later adoption of the node.  The
+    failed state stays on the Project slot and on any other Release of
+    the tag (``_abandon`` writes it first).  A node that another promote
+    owns is left alone.
+
     Best-effort, for the same reason the delete is: a promote that
     already has an error to report should report *that*.
     """
-    query: typing.LiteralString = """
-    MATCH (:Project {{id: {project_id}}})
-          -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
-    SET r.tag = NULL,
-        r.updated_at = {now}
-    """
+    query: typing.LiteralString = (
+        'MATCH (:Project {{id: {project_id}}})'
+        '-[:HAS_RELEASE]->(r:Release {{id: {release_id}}})'
+        ' WHERE COALESCE(r.promote_owner, {owner}) = {owner}'
+        ' SET r.tag = NULL, r.updated_at = {now}, ' + _CLEAR_PROMOTE_OF_R
+    )
     try:
         await db.execute(
             query,
             {
                 'project_id': project_id,
                 'release_id': release_id,
+                'owner': owner,
                 'now': datetime.datetime.now(datetime.UTC).isoformat(),
             },
             [],
@@ -4208,6 +4269,22 @@ async def _claim_release_build(
                 f'finish before you start it again.'
             ),
         )
+
+
+def _watch_warning(*, run_id: str | None, watched: bool) -> str | None:
+    """Why no watcher finishes the release, or ``None`` if one does."""
+    if not run_id:
+        return (
+            'The release workflow was dispatched but the remote did not '
+            'report a run id, so Imbi cannot watch the build. Finish the '
+            'release from the workflow run once it is green.'
+        )
+    if not watched:
+        return (
+            'The release build is running, but Imbi could not queue a '
+            'watcher for it and will not finish the release automatically.'
+        )
+    return None
 
 
 async def _dispatch_release_build(
@@ -4337,18 +4414,12 @@ async def _dispatch_release_build(
         An adopted node predates the promote -- it carries the commit's
         testing history -- so only the tag this call put on it comes
         back off.  Deleting it would discard that history.
+
+        The claim ends first, on every ``Release`` of the tag that this
+        promote owns, while the node still carries the tag.
         """
-        if adopted_release_id is not None:
-            await _untag_release_node(
-                db, project_id=project_id, release_id=adopted_release_id
-            )
-        elif existing_release_id is None:
-            await _delete_release_node(
-                db, project_id=project_id, release_id=release_id
-            )
-        # Clear the claim: no build runs for it.
-        await release_promote_service.set_status(
-            db,
+        await _owned_status_write(
+            functools.partial(release_promote_service.set_status, db),
             project_id,
             status='failed',
             tag=tag,
@@ -4357,7 +4428,22 @@ async def _dispatch_release_build(
             from_environment=from_environment,
             requested_by=auth.principal_name,
             error='The release workflow was not dispatched.',
+            owner=requested_at,
         )
+        if adopted_release_id is not None:
+            await _untag_release_node(
+                db,
+                project_id=project_id,
+                release_id=adopted_release_id,
+                owner=requested_at,
+            )
+        elif existing_release_id is None:
+            await _delete_release_node(
+                db,
+                project_id=project_id,
+                release_id=release_id,
+                owner=requested_at,
+            )
 
     await _claim_release_build(
         db,
@@ -4429,25 +4515,10 @@ async def _dispatch_release_build(
         approved_sha=approved_sha,
         requested_at=requested_at,
     )
-    watched = bool(artifact.run_id) and (
-        await release_promote_queue.enqueue_release_promote(valkey_client, job)
-    )
-    warning: str | None = None
-    if not artifact.run_id:
-        warning = (
-            'The release workflow was dispatched but the remote did not '
-            'report a run id, so Imbi cannot watch the build. Finish the '
-            'release from the workflow run once it is green.'
-        )
-    elif not watched:
-        warning = (
-            'The release build is running, but Imbi could not queue a '
-            'watcher for it and will not finish the release automatically.'
-        )
-    await release_promote_service.set_status(
+    set_run_status = functools.partial(
+        release_promote_service.set_status,
         db,
         project_id,
-        status='building' if watched else 'failed',
         tag=tag,
         committish=committish,
         environment=to_environment,
@@ -4455,8 +4526,30 @@ async def _dispatch_release_build(
         artifact_run_id=artifact.run_id or '',
         artifact_run_url=artifact.run_url or '',
         requested_by=auth.principal_name,
-        error=warning or '',
     )
+    if artifact.run_id:
+        # Write the run before the enqueue: the watcher can finish
+        # first, and a later 'building' would write over its result.
+        # Only while this promote owns the tag: a newer promote can
+        # have taken over a stale claim.
+        await _owned_status_write(
+            set_run_status, status='building', owner=requested_at
+        )
+    watched = bool(artifact.run_id) and (
+        await release_promote_queue.enqueue_release_promote(valkey_client, job)
+    )
+    warning = _watch_warning(run_id=artifact.run_id, watched=watched)
+    if warning:
+        # A failed enqueue can still have stored the job, so a watcher
+        # can run.  Write only while the build is still 'building' and
+        # this promote owns it, so a result of the watcher stays.
+        await _owned_status_write(
+            set_run_status,
+            status='failed',
+            error=warning,
+            owner=requested_at,
+            while_status='building',
+        )
     LOGGER.info(
         'Release workflow dispatched: project=%s %s->%s tag=%s commit=%s '
         'plugin=%s actor=%s run_id=%s deploy=%s watched=%s',
@@ -5319,12 +5412,17 @@ async def fail_promote_build(
     tag: str,
     reason: str,
     requested_by: str = '',
-) -> None:
+    owner: str | None = None,
+) -> bool:
     """File a ``build-failure`` blocker after the release build failed.
 
     Scoped to the tag (see :func:`_create_blocker`): the build failed for
     this version, and the ordinary fix is to promote a bumped version off
     the same commit, which a commit-wide blocker would refuse.
+
+    With *owner*, block only while that promote owns the ``Release`` of
+    the tag (#1393).  Returns ``False`` when nothing was blocked: no
+    ``Release`` of the tag, or another owner.
     """
     blocked = await _create_blocker(
         db,
@@ -5336,24 +5434,26 @@ async def fail_promote_build(
         created_by=requested_by or principals.RELEASE_PROMOTE,
         external_ref=BUILD_FAILURE_REF,
         scope='tag',
+        owner=owner,
     )
     if blocked is None:
         # The promote creates the node before dispatching, so this means
-        # someone deleted it mid-build.  Nothing to block; the warning is
-        # the whole remedy.
+        # someone deleted it mid-build, or a newer promote owns it.
+        # Nothing to block; the warning is the whole remedy.
         LOGGER.warning(
-            'release-promote could not block tag %s on project %s: no '
-            'Release node found',
+            'release-promote did not block tag %s on project %s: no '
+            'Release node found for this promote',
             tag,
             project_id,
         )
-        return
+        return False
     LOGGER.info(
         'release-promote blocked tag %s on project %s: %s',
         tag,
         project_id,
         reason,
     )
+    return True
 
 
 async def _release_committish(
@@ -8099,6 +8199,7 @@ async def _create_blocker(
     created_by: str,
     external_ref: str | None = None,
     scope: typing.Literal['commit', 'tag'] = 'commit',
+    owner: str | None = None,
 ) -> ReleaseBlocker | None:
     """File a blocker against ``tag``.
 
@@ -8111,6 +8212,10 @@ async def _create_blocker(
     a second one.  Without a reference every call files a new blocker,
     because two people can legitimately block the same release for two
     different reasons.
+
+    With *owner*, the write occurs only while that promote owns the
+    ``Release`` (``promote_owner``; see :func:`_owner_where`).  Else the
+    result is ``None``.
     """
     if external_ref:
         existing = await _list_blockers(
@@ -8130,9 +8235,11 @@ async def _create_blocker(
                 blocker_id=existing[0].id,
                 blocker_type=blocker_type,
                 description=description,
+                owner=owner,
             )
     query: typing.LiteralString = (
         _RELEASE_FOR_BLOCKER
+        + _owner_where(owner)
         + """
     CREATE (r)-[:BLOCKED_BY]->(b:Blocker {{id: {id},
                                            type: {type},
@@ -8158,10 +8265,44 @@ async def _create_blocker(
             'scope': scope,
             'created_by': created_by,
             'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            'owner': owner,
         },
         ['blocker'],
     )
     return _blockers(rows)[0] if rows else None
+
+
+def _owner_where(owner: str | None) -> typing.LiteralString:
+    """Cypher: *owner* owns the ``Release`` ``r`` (no check for ``None``).
+
+    The check covers every ``Release`` of the tag, as the claim does
+    (:func:`release_promote.service.claim_build`): when another promote
+    owns one of them, no row remains.  Else ``r`` is each of them.
+
+    The check is in the statement that writes the blocker, so a newer
+    promote of the tag that takes over between a check and the write
+    cannot get the blocker of the old one (#1393).  An ownerless promote
+    (``''``) owns only a ``Release`` with no owner.  A ``Release`` with no
+    owner (claimed before the owner existed) is owned by every promote,
+    as in :func:`release_promote.service.set_status`: a job queued before
+    the upgrade then still blocks its failed build.
+
+    The ``SET`` writes the owner back unchanged.  A read takes no row
+    lock, so without a write a ``claim_build`` that commits during the
+    statement is not seen.  With the write, AGE fails the statement on
+    that conflict ("Entity failed to be updated"), the graph client
+    retries it, and the retry sees the new owner and matches no row.
+    """
+    if owner is None:
+        return ''
+    return (
+        '    WITH p, collect(r) AS rs\n'
+        '    WHERE all(x IN rs WHERE'
+        ' COALESCE(x.promote_owner, {owner}) = {owner})\n'
+        '    UNWIND rs AS r\n'
+        '    SET r.promote_owner = r.promote_owner\n'
+        '    WITH r\n'
+    )
 
 
 async def _update_blocker(
@@ -8173,10 +8314,15 @@ async def _update_blocker(
     blocker_id: str,
     blocker_type: BlockerType | None,
     description: str | None,
+    owner: str | None = None,
 ) -> ReleaseBlocker | None:
-    """Change a blocker's type or wording, leaving its history alone."""
+    """Change a blocker's type or wording, leaving its history alone.
+
+    *owner* is as for :func:`_create_blocker`.
+    """
     query: typing.LiteralString = (
         _RELEASE_FOR_BLOCKER
+        + _owner_where(owner)
         + """
     MATCH (r)-[:BLOCKED_BY]->(b:Blocker {{id: {blocker_id}}})
     SET b.type = COALESCE({type}, b.type),
@@ -8195,6 +8341,7 @@ async def _update_blocker(
             'type': blocker_type,
             'description': description,
             'now': datetime.datetime.now(datetime.UTC).isoformat(),
+            'owner': owner,
         },
         ['blocker'],
     )
@@ -8318,10 +8465,10 @@ async def _assert_no_release_in_flight(
     mistake to refuse, and the promote status carries no queue.
 
     Derived, not stored: an in-flight release is a phase of the last
-    promote, so this reads ``promote-status`` rather than adding a node
-    whose only job would be to be cleaned up.
+    promote of the tag, so this reads ``promote-status`` of the tag
+    rather than adding a node whose only job would be to be cleaned up.
     """
-    status = await release_promote_service.read_status(db, project_id)
+    status = await release_promote_service.read_status(db, project_id, tag)
     if status.status not in ('building', 'deploying'):
         return
     if not status.tag or status.tag != tag:

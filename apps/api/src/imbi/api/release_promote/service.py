@@ -15,7 +15,11 @@ the UI the promote was done while the rollout had not yet started.
 Progress is persisted as ``promote_*`` properties on the ``Project``
 node, mirroring :mod:`imbi.api.deployment_sync.service` -- the UI polls
 it through ``GET /deployments/promote-status`` rather than holding a
-connection open for the length of a build.
+connection open for the length of a build.  The ``Project`` properties
+are one slot: the last promote of the project writes over the others.
+So each write also goes on the ``Release`` nodes of the promote's tag,
+and ``promote-status?tag=`` reads that record, which no other promote
+changes (UI-6).
 
 Unlike the resync worker, the enqueueing user *is* used for attribution:
 a promote is something a person did, so ``requested_by`` reaches the
@@ -129,17 +133,16 @@ PROMOTE_STALE_AFTER = datetime.timedelta(
 )
 
 
-def promote_in_flight(tag: typing.LiteralString) -> typing.LiteralString:
-    """Cypher: the promote of ``p`` for *tag* is building or deploying.
+def promote_in_flight(node: typing.LiteralString) -> typing.LiteralString:
+    """Cypher: the promote recorded on the ``Release`` *node* is in flight.
 
-    The query needs the ``{stale_before}`` parameter, from
-    :func:`stale_before`.
+    In flight means building or deploying.  The query needs the
+    ``{stale_before}`` parameter, from :func:`stale_before`.
     """
     return (
-        "(COALESCE(p.promote_status, '') IN ['building', 'deploying']"
-        " AND COALESCE(p.promote_tag, '') = "
-        + tag
-        + " AND COALESCE(p.promote_at, '') >= {stale_before})"
+        '(COALESCE(' + node + ".promote_status, '')"
+        " IN ['building', 'deploying']"
+        ' AND COALESCE(' + node + ".promote_at, '') >= {stale_before})"
     )
 
 
@@ -150,19 +153,29 @@ def stale_before() -> str:
     ).isoformat()
 
 
-_SET_STATUS: typing.LiteralString = """
-    SET p.promote_status = {status},
-        p.promote_at = {at},
-        p.promote_by = {by},
-        p.promote_tag = {tag},
-        p.promote_committish = {committish},
-        p.promote_environment = {environment},
-        p.promote_from_environment = {from_environment},
-        p.promote_run_id = {run_id},
-        p.promote_run_url = {run_url},
-        p.promote_error = {error}
-    RETURN p.id AS id
-"""
+def _set_status_of(node: typing.LiteralString) -> typing.LiteralString:
+    """Cypher: a ``SET`` of the promote state on *node*."""
+    return (
+        f' SET {node}.promote_status = {{status}},'
+        f' {node}.promote_at = {{at}},'
+        f' {node}.promote_by = {{by}},'
+        f' {node}.promote_tag = {{tag}},'
+        f' {node}.promote_committish = {{committish}},'
+        f' {node}.promote_environment = {{environment}},'
+        f' {node}.promote_from_environment = {{from_environment}},'
+        f' {node}.promote_run_id = {{run_id}},'
+        f' {node}.promote_run_url = {{run_url}},'
+        f' {node}.promote_error = {{error}}'
+    )
+
+
+#: Cypher: the ``Project`` ``p`` and the list ``rs`` of its ``Release``
+#: nodes of ``{tag}``.  No row when there is no such ``Release``.
+_RELEASES_OF_TAG: typing.LiteralString = (
+    'MATCH (p:Project {{id: {project_id}}})'
+    '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+    ' WITH p, collect(r) AS rs'
+)
 
 
 def _status_params(
@@ -207,9 +220,13 @@ async def set_status(
     requested_by: str = '',
     error: str = '',
     retry: bool = True,
-    owner: str = '',
+    owner: str | None = None,
+    while_status: PromoteState | None = None,
 ) -> bool:
-    """Persist promote state on the ``Project`` node (best-effort).
+    """Persist promote state (best-effort).
+
+    It goes on the ``Project`` node (the slot of the last promote) and on
+    the ``Release`` nodes of *tag* (the record of this promote).
 
     *retry* re-attempts on AGE's transient concurrent-update conflict so
     the worker's authoritative transitions still land when a webhook
@@ -217,32 +234,30 @@ async def set_status(
     :func:`imbi.api.deployment_sync.service.set_status` does.
 
     With *owner* (the ``requested_at`` of the promote that wrote it), the
-    write occurs only while the status holds *tag* and that promote owns
-    it.  A newer promote can take over a stale claim
+    write occurs only while that promote owns every ``Release`` of *tag*,
+    and it writes all of them (:func:`claim_build`).
+    A newer promote of the same tag can take over a stale claim
     (:func:`claim_build`), and the watcher of the old one must then not
-    overwrite it (#1393).  A node that holds *tag* but has no owner yet
-    (claimed before the owner existed) matches.
+    overwrite it (#1393).  A promote of another tag does not change the
+    owner.  A ``Release`` that has no owner yet (claimed before the owner
+    existed) matches.  An empty *owner* (a job queued before the owner
+    existed) is still a check: it matches only a ``Release`` with no
+    owner.  With *owner* and no ``Release`` of *tag*, nothing is written
+    and the result is ``False``: there is no claim to own.
 
-    Returns ``False`` only when *owner* did not match and the status
-    holds the same *tag*: a newer promote of this tag took over.  When
-    the status holds another tag, the write is skipped and the result
-    is ``True``, so the caller still does the work for its own tag.
+    *while_status* (with *owner* only) adds a check in the same
+    statement: every ``Release`` of *tag* still has that status, or no
+    status (a ``Release`` that got the tag after the claim).  Else
+    nothing is written and the result is ``False``.
+
+    Returns ``False`` only when *owner* does not own the ``Release`` of
+    *tag*, or a *while_status* check fails.
 
     Without *owner*, a failed write is logged and returns ``True``.
     With *owner*, a failed write raises: the ownership is not known, so
     the watcher must stop before it finishes the release.  The queue
     then retries the job.
     """
-    query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}})'
-        + (
-            " WHERE COALESCE(p.promote_tag, '') = {tag}"
-            ' AND COALESCE(p.promote_owner, {owner}) = {owner}'
-            if owner
-            else ''
-        )
-        + _SET_STATUS
-    )
     params = _status_params(
         project_id,
         status=status,
@@ -254,19 +269,45 @@ async def set_status(
         artifact_run_url=artifact_run_url,
         requested_by=requested_by,
         error=error,
-    ) | {'owner': owner}
+    ) | {'owner': owner, 'while_status': while_status or ''}
+    query: typing.LiteralString
+    if owner is not None:
+        # The owner is on the Releases of the tag (claim_build), so
+        # check it there, on all of them, and write all of them.  The
+        # Project slot is written only after the check holds.
+        query = (
+            _RELEASES_OF_TAG + ' WHERE all(x IN rs WHERE'
+            ' COALESCE(x.promote_owner, {owner}) = {owner}'
+            " AND ({while_status} = ''"
+            ' OR COALESCE(x.promote_status, {while_status})'
+            ' = {while_status}))'
+            + _set_status_of('p')
+            + ' WITH p, rs UNWIND rs AS r'
+            + _set_status_of('r')
+            + ' RETURN r.id AS id'
+        )
+    else:
+        # The Release MATCH is OPTIONAL: with no Release of the tag, the
+        # Project still gets the state.
+        query = (
+            'MATCH (p:Project {{id: {project_id}}})'
+            + _set_status_of('p')
+            + ' WITH p OPTIONAL MATCH'
+            ' (p)-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            + _set_status_of('r')
+            + ' RETURN p.id AS id'
+        )
     attempts = _STATUS_WRITE_RETRIES if retry else 1
     for attempt in range(attempts):
         try:
-            if await db.execute(query, params, ['id']) or not owner:
-                return True
-            return not await superseded(db, project_id, tag=tag, owner=owner)
+            rows = await db.execute(query, params, ['id'])
+            return bool(rows) or owner is None
         except Exception as exc:
             conflict = _is_write_conflict(exc)
             if retry and conflict and attempt + 1 < attempts:
                 await asyncio.sleep(_STATUS_RETRY_BACKOFF * (attempt + 1))
                 continue
-            if owner:
+            if owner is not None:
                 raise
             if conflict:
                 LOGGER.debug(
@@ -285,25 +326,6 @@ async def set_status(
     return True
 
 
-async def superseded(
-    db: graph.Graph, project_id: str, *, tag: str, owner: str
-) -> bool:
-    """A newer promote of *tag* owns the status, not *owner* (#1393).
-
-    ``False`` when the status holds another tag or has no owner.
-    """
-    return bool(
-        await db.execute(
-            'MATCH (p:Project {{id: {project_id}}})'
-            " WHERE COALESCE(p.promote_tag, '') = {tag}"
-            ' AND COALESCE(p.promote_owner, {owner}) <> {owner}'
-            ' RETURN p.id AS id',
-            {'project_id': project_id, 'tag': tag, 'owner': owner},
-            ['id'],
-        )
-    )
-
-
 async def claim_build(
     db: graph.Graph,
     project_id: str,
@@ -318,15 +340,27 @@ async def claim_build(
     """Set the promote to ``building`` for *tag* before its dispatch.
 
     One statement does the check and the write, so of 2 requests for
-    one tag only one gets ``True`` and dispatches (SYN-8).  The winner
-    stores *owner* (its ``requested_at``), so the watcher of a promote
-    it took over stops (#1393, :func:`set_status`).
+    one tag only one gets ``True`` and dispatches (SYN-8).  The check
+    reads the record of the tag on its ``Release``, so a promote of
+    another tag in between does not hide it.  The ``Release`` must
+    exist: the promote writes it first.  The winner stores *owner* (its
+    ``requested_at``) on that ``Release``, so the watcher of a promote of
+    this tag that it took over stops (#1393, :func:`set_status`).
+
+    Two ``Release`` nodes can carry one tag (an adopted node, or another
+    committish).  The claim covers all of them: it is refused while any
+    of them is in flight, and it writes all of them.
     """
     query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}}) WHERE NOT '
-        + promote_in_flight('{tag}')
-        + ' SET p.promote_owner = {owner}'
-        + _SET_STATUS
+        _RELEASES_OF_TAG
+        + ' WHERE none(x IN rs WHERE '
+        + promote_in_flight('x')
+        + ')'
+        + _set_status_of('p')
+        + ' WITH p, rs UNWIND rs AS r'
+        + ' SET r.promote_owner = {owner}'
+        + _set_status_of('r')
+        + ' RETURN r.id AS id'
     )
     params = _status_params(
         project_id,
@@ -357,21 +391,41 @@ def _opt_dt(value: object) -> datetime.datetime | None:
         return None
 
 
-async def read_status(db: graph.Graph, project_id: str) -> PromoteStatus:
-    """Read promote state from the ``Project`` node (``idle`` default)."""
-    query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-    RETURN p.promote_status AS status,
-           p.promote_at AS at,
-           p.promote_by AS requested_by,
-           p.promote_tag AS tag,
-           p.promote_committish AS committish,
-           p.promote_environment AS environment,
-           p.promote_from_environment AS from_environment,
-           p.promote_run_id AS run_id,
-           p.promote_run_url AS run_url,
-           p.promote_error AS error
+_RETURN_STATUS: typing.LiteralString = """
+    RETURN n.promote_status AS status,
+           n.promote_at AS at,
+           n.promote_by AS requested_by,
+           n.promote_tag AS tag,
+           n.promote_committish AS committish,
+           n.promote_environment AS environment,
+           n.promote_from_environment AS from_environment,
+           n.promote_run_id AS run_id,
+           n.promote_run_url AS run_url,
+           n.promote_error AS error
+"""
+
+
+async def read_status(
+    db: graph.Graph, project_id: str, tag: str | None = None
+) -> PromoteStatus:
+    """Read promote state (``idle`` default).
+
+    Without *tag*, the last promote of the project (the ``Project``
+    slot). With *tag*, the last promote of that tag, which a promote of
+    another tag does not change.
     """
+    if tag:
+        query: typing.LiteralString = (
+            'MATCH (:Project {{id: {project_id}}})'
+            '-[:HAS_RELEASE]->(n:Release {{tag: {tag}}})'
+            ' WHERE n.promote_status IS NOT NULL'
+            + _RETURN_STATUS
+            + ' ORDER BY n.promote_at DESC LIMIT 1'
+        )
+        params = {'project_id': project_id, 'tag': tag}
+    else:
+        query = 'MATCH (n:Project {{id: {project_id}}})' + _RETURN_STATUS
+        params = {'project_id': project_id}
     keys = [
         'status',
         'at',
@@ -384,7 +438,7 @@ async def read_status(db: graph.Graph, project_id: str) -> PromoteStatus:
         'run_url',
         'error',
     ]
-    records = await db.execute(query, {'project_id': project_id}, keys)
+    records = await db.execute(query, params, keys)
     if not records:
         return PromoteStatus()
     row = {key: graph.parse_agtype(records[0].get(key)) for key in keys}
@@ -456,21 +510,24 @@ class StatusWriteFailed(Exception):
 
 
 async def _block(db: graph.Graph, job: WatchJob, reason: str) -> None:
-    """Block the release of *job.tag*, unless a newer promote owns it."""
+    """Block the release of *job*'s failed build.
+
+    The owner check and the blocker write are one statement.  When a
+    newer promote of the tag owns the build, or the ``Release`` of the
+    tag is gone, nothing is blocked and :class:`Superseded` is raised.
+    """
     from imbi.api.endpoints import project_deployments
 
-    if job.requested_at and await superseded(
-        db, job.project_id, tag=job.tag, owner=job.requested_at
-    ):
-        raise Superseded
-    await project_deployments.fail_promote_build(
+    if not await project_deployments.fail_promote_build(
         db,
         org_slug=job.org_slug,
         project_id=job.project_id,
         tag=job.tag,
         reason=reason,
         requested_by=job.requested_by,
-    )
+        owner=job.requested_at,
+    ):
+        raise Superseded
 
 
 async def _mark(
@@ -528,16 +585,15 @@ async def run_watch(
     left shippable, because the build may well have succeeded.
 
     Raises :class:`Superseded` when a newer promote of the same tag owns
-    the status.  The status write before ``complete_promote_build``
-    checks this, so a superseded watcher does not finish the release.
-    A failed build blocks its tag before the status write; only an
-    owner check (:func:`superseded`) comes first, so a superseded
-    watcher does not block the tag of the newer promote.  When the
-    status holds another tag, the watcher skips its status writes but
-    still blocks or finishes its own tag.
+    the status.  Each status write checks this before the watcher
+    finishes the release, so the watcher stops without effect on the
+    newer one.  A failed build blocks its release only when the job
+    owns the ``Release`` of the tag: a superseded watcher does not block
+    the tag that the newer promote builds.
 
-    Raises :class:`StatusWriteFailed` when a status write fails, also in
-    the rollout phase, so the queue leaves the job pending.
+    Raises :class:`StatusWriteFailed` when a status write fails (not a
+    lost ownership), also in the rollout phase, so the queue leaves the
+    job pending and a reclaim retries it.
     """
     from imbi.api.endpoints import project_deployments
 

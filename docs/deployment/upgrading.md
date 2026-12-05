@@ -77,6 +77,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Promotes: the promote status of each tag is now kept on the
+   `Release` nodes of that tag, not only on the `Project` (UI-6). The
+   in-flight check of a promote and the orphan-release purge read the
+   `Release` record. A promote that is building or deploying when you
+   deploy has its `Release` node, but no promote state on that node. A
+   2nd promote of the same tag is then not refused, and the
+   orphan-release purge does not see the build. The watcher of the old
+   promote can write that state at a later poll, but this is not
+   certain. Deploy when no promote is building or deploying.
 1. Slack bot: the bot can answer a reply without a mention in a channel
    thread where it answered before. A TypeSafe decision model decides if
    the reply is for the bot. This is off until you set

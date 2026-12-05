@@ -36,10 +36,10 @@ class OrphanSummary(typing.NamedTuple):
 
 
 # A promote writes the Release before its build creates the tag, so
-# while the build runs the tag is absent on the remote.  A release that
-# the project's promote is building or deploying is not an orphan.
+# while the build runs the tag is absent on the remote.  A release that a
+# promote is building or deploying is not an orphan.
 _PROMOTE_IN_FLIGHT: typing.Final[typing.LiteralString] = (
-    '\n  AND NOT ' + release_promote_service.promote_in_flight('r.tag') + '\n'
+    '\n  AND NOT ' + release_promote_service.promote_in_flight('r') + '\n'
 )
 
 _TAGGED_RELEASE_USAGE: typing.Final[typing.LiteralString] = (

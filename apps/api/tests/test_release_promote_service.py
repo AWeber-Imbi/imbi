@@ -11,7 +11,8 @@ from unittest import mock
 import dotenv
 import fastapi
 
-from imbi.api.release_promote import service
+from imbi.api.endpoints import project_deployments
+from imbi.api.release_promote import queue, service
 from imbi.common import graph
 from imbi.common.plugins import base as plugin_base
 
@@ -74,7 +75,13 @@ class _Harness:
         self.poll_rollout = mock.AsyncMock(
             side_effect=[_deployment(status) for status in rollout]
         )
-        self.fail = mock.AsyncMock()
+        # On the live graph the real blocker write runs: it holds the
+        # owner check.
+        self.fail = (
+            mock.AsyncMock(return_value=True)
+            if patch_status
+            else mock.AsyncMock(wraps=project_deployments.fail_promote_build)
+        )
         self.append = mock.AsyncMock(return_value=(mock.Mock(), 'appended'))
         self.complete_opslog = mock.AsyncMock(return_value=True)
         self.set_status = mock.AsyncMock()
@@ -571,6 +578,50 @@ class MarkAbandonedTests(unittest.IsolatedAsyncioTestCase):
             await queue._mark_abandoned(db, _job())
         set_status.assert_awaited_once()
 
+    async def test_a_superseded_promote_does_not_close(self) -> None:
+        # #1393: a newer promote of the tag owns the status and its
+        # deployment.
+        from imbi.api.release_promote import queue
+
+        with (
+            mock.patch(
+                'imbi.common.deployments.close_in_flight', mock.AsyncMock()
+            ) as close,
+            mock.patch.object(
+                queue, 'set_status', mock.AsyncMock(return_value=False)
+            ),
+        ):
+            await queue._mark_abandoned(mock.AsyncMock(), _job())
+        close.assert_not_awaited()
+
+    async def test_a_failed_status_write_leaves_the_message_pending(
+        self,
+    ) -> None:
+        # The owner's status write raises after its retries: do not
+        # dead-letter or ack, so a reclaim tries the abandonment again.
+        from imbi.api.release_promote import queue
+
+        client = mock.AsyncMock()
+        fields = {'job': _job().model_dump_json()}
+        with (
+            mock.patch.object(
+                queue.streams,
+                'delivery_count',
+                mock.AsyncMock(return_value=queue.MAX_DELIVERIES),
+            ),
+            mock.patch.object(
+                queue,
+                'set_status',
+                mock.AsyncMock(side_effect=RuntimeError('graph down')),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await queue._maybe_dead_letter(
+                client, mock.AsyncMock(), b'1-0', fields
+            )
+        client.xadd.assert_not_awaited()
+        client.xack.assert_not_awaited()
+
 
 class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_project_is_idle(self) -> None:
@@ -637,15 +688,23 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
     """
 
     _PROJECT = 'test-claim-build-project'
+    _ORG = 'test-claim-build-org'
 
     async def asyncSetUp(self) -> None:
         dotenv.load_dotenv()
         self.graph = graph.Graph()
         await self.graph.open()
         await self._cleanup()
+        # The promote writes the Release of the tag before the claim.
+        # The Team and Organization let a failed build file its blocker.
         await self.graph.execute(
-            'CREATE (p:Project {{id: {id}}}) RETURN p.id AS id',
-            {'id': self._PROJECT},
+            'CREATE (o:Organization {{slug: {org}}})'
+            '<-[:BELONGS_TO]-(t:Team {{slug: {org}}})'
+            '<-[:OWNED_BY]-(p:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(:Release {{tag: '1.0.0'}}) "
+            "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.0.1'}}) "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT, 'org': self._ORG},
             ['id'],
         )
 
@@ -655,10 +714,29 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
 
     async def _cleanup(self) -> None:
         await self.graph.execute(
-            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            'MATCH (p:Project {{id: {id}}}) '
+            'OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release) '
+            'OPTIONAL MATCH (r)-[:BLOCKED_BY]->(b:Blocker) '
+            'OPTIONAL MATCH (p)-[:OWNED_BY]->(t:Team)'
+            '-[:BELONGS_TO]->(o:Organization) '
+            'DETACH DELETE p, r, b, t, o RETURN 1 AS ok',
             {'id': self._PROJECT},
             ['ok'],
         )
+
+    def _job(self, **overrides: typing.Any) -> service.WatchJob:
+        return _job(project_id=self._PROJECT, org_slug=self._ORG, **overrides)
+
+    async def _blockers(self, tag: str = '1.0.0') -> int:
+        """Count the blockers on the ``Release`` of *tag*."""
+        rows = await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            '-[:HAS_RELEASE]->(:Release {{tag: {tag}}})'
+            '-[:BLOCKED_BY]->(b:Blocker) RETURN count(b) AS n',
+            {'id': self._PROJECT, 'tag': tag},
+            ['n'],
+        )
+        return int(graph.parse_agtype(rows[0]['n'])) if rows else 0
 
     async def _claim(self, tag: str = '1.0.0', owner: str = 'a') -> bool:
         return await service.claim_build(
@@ -682,11 +760,18 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self._claim('1.0.0'))
         self.assertTrue(await self._claim('1.0.1'))
 
+    async def test_another_tag_does_not_hide_a_claim(self) -> None:
+        # UI-6: the claim of 1.0.1 writes over the Project slot, but the
+        # build of 1.0.0 still runs.
+        self.assertTrue(await self._claim('1.0.0'))
+        self.assertTrue(await self._claim('1.0.1'))
+        self.assertFalse(await self._claim('1.0.0'))
+
     async def test_a_stale_claim_is_taken_over(self) -> None:
         self.assertTrue(await self._claim())
         await self.graph.execute(
-            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
-            'RETURN p.id AS id',
+            'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+            "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
             {'id': self._PROJECT},
             ['id'],
         )
@@ -699,70 +784,139 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
 
         The old watcher must not write its status or finish its build.
         """
-        self.assertTrue(await self._claim('1.2.3', owner='old'))
         await self.graph.execute(
-            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
+            'MATCH (p:Project {{id: {id}}}) '
+            "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.2.3'}}) "
             'RETURN p.id AS id',
             {'id': self._PROJECT},
             ['id'],
         )
+        self.assertTrue(await self._claim('1.2.3', owner='old'))
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+            "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
+            {'id': self._PROJECT},
+            ['id'],
+        )
         self.assertTrue(await self._claim('1.2.3', owner='new'))
-        old = _job(project_id=self._PROJECT, requested_at='old')
+        old = self._job(requested_at='old')
         with _Harness('success', patch_status=False) as harness:
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, old, sleep=harness.sleep)
         harness.complete.assert_not_awaited()
         harness.fail.assert_not_awaited()
-        status = await service.read_status(self.graph, self._PROJECT)
-        self.assertEqual('building', status.status)
-        self.assertIsNone(status.artifact_run_id)
+        for tag in (None, '1.2.3'):
+            status = await service.read_status(self.graph, self._PROJECT, tag)
+            self.assertEqual('building', status.status)
+            self.assertIsNone(status.artifact_run_id)
         # The owner's own watcher still writes.
-        new = _job(project_id=self._PROJECT, requested_at='new')
+        new = self._job(requested_at='new')
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, new, sleep=harness.sleep
             )
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
+        self.assertEqual(1, await self._blockers('1.2.3'))
 
-    async def test_a_superseded_watcher_does_not_block_the_new_promote(
+    async def test_a_superseded_failed_watcher_does_not_write_the_new_promote(
         self,
     ) -> None:
         """#1393: the old build fails after a same-tag takeover.
 
-        The tag belongs to the newer promote, so the old watcher must
-        not block it or write its status.
+        The old watcher does not block the tag that the newer promote
+        builds, does not write its status, and stops with Superseded.
         """
-        self.assertTrue(await self._claim('1.2.3', owner='old'))
+        self.assertTrue(await self._claim('1.0.0', owner='old'))
         await self.graph.execute(
-            "MATCH (p:Project {{id: {id}}}) SET p.promote_at = '2020-01-01' "
-            'RETURN p.id AS id',
+            'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+            "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
             {'id': self._PROJECT},
             ['id'],
         )
-        self.assertTrue(await self._claim('1.2.3', owner='new'))
-        old = _job(project_id=self._PROJECT, requested_at='old')
+        self.assertTrue(await self._claim('1.0.0', owner='new'))
+        old = self._job(tag='1.0.0', requested_at='old')
         with _Harness('failure', patch_status=False) as harness:
             with self.assertRaises(service.Superseded):
                 await service.run_watch(self.graph, old, sleep=harness.sleep)
-        harness.fail.assert_not_awaited()
-        status = await service.read_status(self.graph, self._PROJECT)
-        self.assertEqual('building', status.status)
-        self.assertIsNone(status.error)
+        self.assertEqual(0, await self._blockers())
+        for tag in (None, '1.0.0'):
+            status = await service.read_status(self.graph, self._PROJECT, tag)
+            self.assertEqual('building', status.status)
+            self.assertIsNone(status.error)
+
+    async def test_a_takeover_between_the_check_and_the_block_does_not_block(
+        self,
+    ) -> None:
+        """#1393: a newer promote takes over just before the block write.
+
+        The owner check and the blocker write are one statement, so the
+        old watcher cannot block the tag that the newer promote builds.
+        The takeover runs in ``_list_blockers``: after any check before
+        the write, and before the write.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='old'))
+        list_blockers = project_deployments._list_blockers
+
+        async def take_over(*args: typing.Any, **kwargs: typing.Any) -> object:
+            await self.graph.execute(
+                'MATCH (:Project {{id: {id}}})-[:HAS_RELEASE]->(r:Release) '
+                "SET r.promote_at = '2020-01-01' RETURN r.id AS id",
+                {'id': self._PROJECT},
+                ['id'],
+            )
+            self.assertTrue(await self._claim('1.0.0', owner='new'))
+            return await list_blockers(*args, **kwargs)
+
+        old = self._job(tag='1.0.0', requested_at='old')
+        with (
+            _Harness('failure', patch_status=False) as harness,
+            mock.patch.object(
+                project_deployments, '_list_blockers', take_over
+            ),
+        ):
+            with self.assertRaises(service.Superseded):
+                await service.run_watch(self.graph, old, sleep=harness.sleep)
+        self.assertEqual(0, await self._blockers())
+        status = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual(('building', None), (status.status, status.error))
+
+    async def test_a_claim_of_another_tag_does_not_supersede(self) -> None:
+        """The owner is per tag: claim B does not take over A.
+
+        A's build then fails: A blocks its release and records the
+        result, and B keeps its own record.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        self.assertTrue(await self._claim('1.0.1', owner='b'))
+        job_a = self._job(tag='1.0.0', requested_at='a')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, job_a, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+        self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        self.assertEqual(1, await self._blockers('1.0.0'))
+        a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual('build_failed', a.status)
+        b = await service.read_status(self.graph, self._PROJECT, '1.0.1')
+        self.assertEqual('building', b.status)
 
     async def test_a_claim_for_another_tag_does_not_unblock_a_failed_build(
         self,
     ) -> None:
-        """A claim for another tag takes the project slot mid-watch.
+        """A claim for another tag occurs mid-watch.
 
-        The watcher must still block its own tag when the build fails.
+        The watcher must still block its own tag when the build fails,
+        and the Release of the other tag keeps its own record.
         """
-        self.assertTrue(await self._claim('1.2.3', owner='a'))
-        job = _job(project_id=self._PROJECT, requested_at='a')
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        job = self._job(tag='1.0.0', requested_at='a')
         with _Harness('in_progress', 'failure', patch_status=False) as harness:
 
             async def claim_other_tag(_seconds: float) -> None:
-                self.assertTrue(await self._claim('2.0.0', owner='b'))
+                self.assertTrue(await self._claim('1.0.1', owner='b'))
 
             # No Superseded: another tag does not supersede this watch.
             state = await service.run_watch(
@@ -770,11 +924,11 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual('build_failed', state)
         harness.fail.assert_awaited_once()
-        self.assertEqual('1.2.3', harness.fail.await_args.kwargs['tag'])
-        # The slot of the other tag is not touched.
-        status = await service.read_status(self.graph, self._PROJECT)
-        self.assertEqual('building', status.status)
-        self.assertEqual('2.0.0', status.tag)
+        self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual('build_failed', a.status)
+        b = await service.read_status(self.graph, self._PROJECT, '1.0.1')
+        self.assertEqual('building', b.status)
 
     async def test_an_ownerless_claim_for_another_tag_is_not_written(
         self,
@@ -783,19 +937,479 @@ class ClaimBuildTests(unittest.IsolatedAsyncioTestCase):
 
         The watcher must not write over it, but still blocks its tag.
         """
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
         await self.graph.execute(
-            "MATCH (p:Project {{id: {id}}}) SET p.promote_status = 'building',"
-            " p.promote_tag = '2.0.0', p.promote_at = {at} RETURN p.id AS id",
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.1'}})"
+            " SET r.promote_status = 'building', r.promote_at = {at}"
+            ' RETURN r.id AS id',
             {'id': self._PROJECT, 'at': service.now_iso()},
             ['id'],
         )
-        job = _job(project_id=self._PROJECT, requested_at='a')
+        job = self._job(tag='1.0.0', requested_at='a')
         with _Harness('failure', patch_status=False) as harness:
             state = await service.run_watch(
                 self.graph, job, sleep=harness.sleep
             )
         self.assertEqual('build_failed', state)
-        self.assertEqual('1.2.3', harness.fail.await_args.kwargs['tag'])
-        status = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        other = await service.read_status(self.graph, self._PROJECT, '1.0.1')
+        self.assertEqual(('building', None), (other.status, other.error))
+
+    async def test_a_watcher_with_no_release_stops(self) -> None:
+        """The Release of the tag is gone: there is no claim to own.
+
+        The watcher is superseded: it writes nothing and the queue acks.
+        """
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}}) "
+            'DETACH DELETE r RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+        job = self._job(tag='1.0.0', requested_at='a')
+        with _Harness('success', patch_status=False) as harness:
+            # Returns without an error, so _run_job acks the message.
+            await queue._process_message(
+                self.graph, {'job': job.model_dump_json()}, None
+            )
+        harness.complete.assert_not_awaited()
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('building', last.status)
+        self.assertIsNone(last.artifact_run_id)
+
+    async def test_a_failed_build_with_no_release_does_not_block(
+        self,
+    ) -> None:
+        """No Release of the tag on the failure path: Superseded."""
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}}) "
+            'DETACH DELETE r RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+        job = self._job(tag='1.0.0', requested_at='a')
+        with _Harness('failure', patch_status=False) as harness:
+            with self.assertRaises(service.Superseded):
+                await service.run_watch(self.graph, job, sleep=harness.sleep)
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual(('building', None), (last.status, last.error))
+
+    async def test_an_ownerless_job_blocks_an_ownerless_release(
+        self,
+    ) -> None:
+        """A job and a claim from before the owner field: it blocks."""
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}})"
+            " SET r.promote_status = 'building', r.promote_at = {at}"
+            ' RETURN r.id AS id',
+            {'id': self._PROJECT, 'at': service.now_iso()},
+            ['id'],
+        )
+        job = self._job(tag='1.0.0')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, job, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        harness.fail.assert_awaited_once()
+        self.assertEqual('1.0.0', harness.fail.await_args.kwargs['tag'])
+        self.assertEqual(1, await self._blockers('1.0.0'))
+        a = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual('build_failed', a.status)
+
+    async def _legacy_claim(self) -> None:
+        """A claim from before the owner field: no owner on the Release."""
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}})"
+            " SET r.promote_status = 'building', r.promote_at = {at}"
+            ' RETURN r.id AS id',
+            {'id': self._PROJECT, 'at': service.now_iso()},
+            ['id'],
+        )
+
+    async def test_a_job_with_an_owner_blocks_an_ownerless_release(
+        self,
+    ) -> None:
+        """A job queued before the upgrade has an owner; its Release not.
+
+        Its failed build must still block, as the status write allows.
+        """
+        await self._legacy_claim()
+        job = self._job(tag='1.0.0', requested_at='2026-12-01T00:00:00')
+        with _Harness('failure', patch_status=False) as harness:
+            state = await service.run_watch(
+                self.graph, job, sleep=harness.sleep
+            )
+        self.assertEqual('build_failed', state)
+        self.assertEqual(1, await self._blockers('1.0.0'))
+
+    async def test_an_ownerless_job_does_not_write_an_owned_release(
+        self,
+    ) -> None:
+        """An empty owner is a check, not an unscoped write."""
+        self.assertTrue(await self._claim('1.0.0', owner='new'))
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                artifact_run_id='old-run',
+                owner='',
+            )
+        )
+        status = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual(
+            ('building', None), (status.status, status.artifact_run_id)
+        )
+
+    async def _set_release_id(self, tag: str, release_id: str) -> None:
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            ' SET r.id = {rid} RETURN r.id AS id',
+            {'id': self._PROJECT, 'tag': tag, 'rid': release_id},
+            ['id'],
+        )
+
+    async def test_an_untag_ends_the_claim_of_its_owner(self) -> None:
+        """A failed dispatch takes the tag off an adopted Release.
+
+        The claim ends in the same statement, so a retry that adopts
+        the node again can claim it.
+        """
+        await self._set_release_id('1.0.0', 'adopted')
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await project_deployments._untag_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='adopted',
+            owner='a',
+        )
+        await self.graph.execute(
+            "MATCH (r:Release {{id: 'adopted'}}) SET r.tag = '1.0.0' "
+            'RETURN r.id AS id',
+            {},
+            ['id'],
+        )
+        self.assertTrue(await self._claim('1.0.0', owner='b'))
+
+    async def _add_release_of_tag(self, tag: str = '1.0.0') -> None:
+        """A second Release with *tag* (adopted, or another committish)."""
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) '
+            'CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: {tag}}}) '
+            'RETURN p.id AS id',
+            {'id': self._PROJECT, 'tag': tag},
+            ['id'],
+        )
+
+    async def _release_states(self, tag: str = '1.0.0') -> list[list[str]]:
+        rows = await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            '-[:HAS_RELEASE]->(r:Release {{tag: {tag}}})'
+            ' RETURN r.promote_status AS status, r.promote_owner AS owner',
+            {'id': self._PROJECT, 'tag': tag},
+            ['status', 'owner'],
+        )
+        return [
+            [str(graph.parse_agtype(row[k])) for k in ('status', 'owner')]
+            for row in rows
+        ]
+
+    async def test_a_second_release_of_the_tag_does_not_dispatch_twice(
+        self,
+    ) -> None:
+        """A second Release gets the tag after the first claim.
+
+        The claim of the tag covers every Release of it, so the second
+        promote is refused while the first build runs.
+        """
+        self.assertTrue(await self._claim(owner='a'))
+        await self._add_release_of_tag()
+        self.assertFalse(await self._claim(owner='b'))
+        self.assertEqual(
+            [['building', 'a']],
+            [s for s in await self._release_states() if s[0] != 'None'],
+        )
+
+    async def test_a_status_write_updates_every_release_of_the_tag(
+        self,
+    ) -> None:
+        await self._add_release_of_tag()
+        self.assertTrue(await self._claim(owner='a'))
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='build_failed',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertEqual(
+            [['build_failed', 'a'], ['build_failed', 'a']],
+            await self._release_states(),
+        )
+        # Another owner on one Release of the tag: nothing is written.
+        await self.graph.execute(
+            'MATCH (:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(r:Release {{tag: '1.0.0'}})"
+            " WITH r LIMIT 1 SET r.promote_owner = 'b' RETURN r.id AS id",
+            {'id': self._PROJECT},
+            ['id'],
+        )
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='success',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertEqual(
+            ['build_failed', 'build_failed'],
+            sorted(s for s, _owner in await self._release_states()),
+        )
+        # The blocker write has the same check.
+        self.assertFalse(
+            await project_deployments.fail_promote_build(
+                self.graph,
+                org_slug=self._ORG,
+                project_id=self._PROJECT,
+                tag='1.0.0',
+                reason='build failed',
+                owner='a',
+            )
+        )
+        self.assertEqual(0, await self._blockers())
+
+    async def test_a_watcher_result_stays_after_a_failed_enqueue(
+        self,
+    ) -> None:
+        """The enqueue failed, but Valkey stored the job.
+
+        The watcher wrote build_failed first.  The 'failed' write of the
+        endpoint applies only while the build is still 'building'.
+        """
+        self.assertTrue(await self._claim(owner='a'))
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='build_failed',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                owner='a',
+                while_status='building',
+            )
+        )
+        for tag in (None, '1.0.0'):
+            status = await service.read_status(self.graph, self._PROJECT, tag)
+            self.assertEqual('build_failed', status.status)
+
+    async def test_a_failed_dispatch_does_not_delete_a_newer_claim(
+        self,
+    ) -> None:
+        """A's dispatch failed and ended its claim; B then claimed.
+
+        The cleanup of A must not delete the node that B builds.
+        """
+        await self._set_release_id('1.0.0', 'new-node')
+        self.assertTrue(await self._claim(owner='a'))
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                owner='a',
+            )
+        )
+        self.assertTrue(await self._claim(owner='b'))
+        await project_deployments._delete_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='new-node',
+            owner='a',
+        )
+        self.assertEqual([['building', 'b']], await self._release_states())
+        self.assertFalse(await self._claim(owner='c'))
+        # The owner can still delete its own node.
+        await project_deployments._delete_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='new-node',
+            owner='b',
+        )
+        self.assertEqual([], await self._release_states())
+
+    async def test_a_status_less_release_does_not_stop_a_failed_write(
+        self,
+    ) -> None:
+        """A Release got the tag after the claim, so it has no status.
+
+        The owner-scoped 'failed' write with while_status still applies.
+        """
+        self.assertTrue(await self._claim(owner='a'))
+        await self._add_release_of_tag()
+        self.assertTrue(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='failed',
+                tag='1.0.0',
+                owner='a',
+                while_status='building',
+            )
+        )
+        self.assertEqual(
+            ['failed', 'failed'],
+            sorted(s for s, _owner in await self._release_states()),
+        )
+
+    async def test_untag_and_adoption_clear_the_promote_owner(self) -> None:
+        """A stale owner must not go with a Release into a new claim."""
+        await self._set_release_id('1.0.0', 'adopted')
+        self.assertTrue(await self._claim('1.0.0', owner='a'))
+        await project_deployments._untag_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='adopted',
+            owner='a',
+        )
+        owner_status = (
+            "MATCH (r:Release {{id: 'adopted'}})"
+            ' RETURN r.promote_owner AS owner, r.promote_status AS status'
+        )
+        rows = await self.graph.execute(owner_status, {}, ['owner', 'status'])
+        self.assertEqual(
+            [None, None],
+            [graph.parse_agtype(rows[0][k]) for k in ('owner', 'status')],
+        )
+        # An untagged Release that still has an owner (written before
+        # this fix): adoption clears it.
+        await self.graph.execute(
+            "MATCH (r:Release {{id: 'adopted'}})"
+            " SET r.promote_owner = 'stale', r.committish = 'abc1234'"
+            ' RETURN r.id AS id',
+            {},
+            ['id'],
+        )
+        self.assertEqual(
+            'adopted',
+            await project_deployments._adopt_untagged_release(
+                self.graph,
+                project_id=self._PROJECT,
+                committish='abc1234',
+                tag='1.0.0',
+            ),
+        )
+        rows = await self.graph.execute(owner_status, {}, ['owner', 'status'])
+        self.assertIsNone(graph.parse_agtype(rows[0]['owner']))
+
+    async def test_an_untag_leaves_the_claim_of_another_owner(self) -> None:
+        await self._set_release_id('1.0.0', 'adopted')
+        self.assertTrue(await self._claim('1.0.0', owner='b'))
+        await project_deployments._untag_release_node(
+            self.graph,
+            project_id=self._PROJECT,
+            release_id='adopted',
+            owner='a',
+        )
+        status = await service.read_status(self.graph, self._PROJECT, '1.0.0')
         self.assertEqual('building', status.status)
-        self.assertEqual('2.0.0', status.tag)
+
+
+class TagStatusTests(unittest.IsolatedAsyncioTestCase):
+    """UI-6: a promote of another tag does not hide a promote's result.
+
+    Runs against the live graph.
+    """
+
+    _PROJECT = 'test-tag-status-project'
+
+    async def asyncSetUp(self) -> None:
+        dotenv.load_dotenv()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        await self._cleanup()
+        await self.graph.execute(
+            'CREATE (p:Project {{id: {id}}})'
+            "-[:HAS_RELEASE]->(:Release {{tag: '1.0.0'}}) "
+            "CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: '1.0.1'}}) "
+            'RETURN p.id AS id',
+            {'id': self._PROJECT},
+            ['id'],
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.graph.close()
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) '
+            'OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release) '
+            'DETACH DELETE p, r RETURN 1 AS ok',
+            {'id': self._PROJECT},
+            ['ok'],
+        )
+
+    async def test_each_tag_keeps_its_own_status(self) -> None:
+        # Promote 1 ends before a poll sees it; promote 2 starts after.
+        await service.set_status(
+            self.graph, self._PROJECT, status='success', tag='1.0.0'
+        )
+        await service.set_status(
+            self.graph, self._PROJECT, status='building', tag='1.0.1'
+        )
+
+        first = await service.read_status(self.graph, self._PROJECT, '1.0.0')
+        self.assertEqual(('success', '1.0.0'), (first.status, first.tag))
+        # The project slot still shows the last promote.
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual(('building', '1.0.1'), (last.status, last.tag))
+
+    async def test_a_tag_with_no_release_still_writes_the_slot(self) -> None:
+        self.assertTrue(
+            await service.set_status(
+                self.graph, self._PROJECT, status='building', tag='2.0.0'
+            )
+        )
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual(('building', '2.0.0'), (last.status, last.tag))
+
+    async def test_an_owner_needs_the_release_of_the_tag(self) -> None:
+        # The owner is on the Release: with no Release, nothing is owned.
+        self.assertFalse(
+            await service.set_status(
+                self.graph,
+                self._PROJECT,
+                status='building',
+                tag='2.0.0',
+                owner='a',
+            )
+        )
+        last = await service.read_status(self.graph, self._PROJECT)
+        self.assertEqual('idle', last.status)
+
+    async def test_a_tag_with_no_promote_is_idle(self) -> None:
+        status = await service.read_status(self.graph, self._PROJECT, '9.9.9')
+        self.assertEqual('idle', status.status)
