@@ -2875,7 +2875,8 @@ async def get_project(
     """Get a project by ID.
 
     ``project_id`` is the id of the project, not its slug. To find the
-    id from a slug, list projects with ``filter=slug:eq:<slug>``.
+    id from a slug, list projects with ``filter=slug:eq:<slug>`` and
+    ``include_archived=true``, so that archived projects also match.
     """
     response = await fetch_project(db, org_slug, project_id, request)
     if breakdown:

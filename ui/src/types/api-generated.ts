@@ -4260,7 +4260,8 @@ export interface paths {
          * @description Get a project by ID.
          *
          *     ``project_id`` is the id of the project, not its slug. To find the
-         *     id from a slug, list projects with ``filter=slug:eq:<slug>``.
+         *     id from a slug, list projects with ``filter=slug:eq:<slug>`` and
+         *     ``include_archived=true``, so that archived projects also match.
          */
         get: operations["get_project_api_organizations__org_slug__projects__project_id__get"];
         put?: never;
@@ -5127,7 +5128,8 @@ export interface paths {
          * @description Search project logs via the assigned logs plugin.
          *
          *     ``project_id`` is the id of the project, not its slug. To find the
-         *     id from a slug, list projects with ``filter=slug:eq:<slug>``.
+         *     id from a slug, list projects with ``filter=slug:eq:<slug>`` and
+         *     ``include_archived=true``, so that archived projects also match.
          *
          *     ``environment`` is a repeated query param: ``?environment=production
          *     &environment=staging``.  When two or more envs are passed, the
@@ -5758,7 +5760,8 @@ export interface paths {
          * @description Release history: ClickHouse tags joined to their ``Release`` nodes.
          *
          *     ``project_id`` is the id of the project, not its slug. To find the
-         *     id from a slug, list projects with ``filter=slug:eq:<slug>``.
+         *     id from a slug, list projects with ``filter=slug:eq:<slug>`` and
+         *     ``include_archived=true``, so that archived projects also match.
          *
          *     A ``Release`` node whose tag ClickHouse has not synced is listed too,
          *     flagged ``tag_synced=False`` -- see :func:`_unsynced_release_entry`
