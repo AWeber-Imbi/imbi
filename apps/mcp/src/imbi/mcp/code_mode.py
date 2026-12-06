@@ -63,10 +63,10 @@ WALL_CLOCK_SECONDS = 120
 SEARCH_LIMIT = 8
 MAX_RESULT_BYTES = 50_000
 
-#: Run before the caller's code, so `asyncio.gather` works as the tool
-#: descriptions say. Syntax error line numbers are shifted back by its
-#: length.
-_PRELUDE = 'import asyncio\n'
+#: Run before the caller's code, so `asyncio` and `json` work as the
+#: tool descriptions say. Syntax error line numbers are shifted back
+#: by its length.
+_PRELUDE = 'import asyncio\nimport json\n'
 _PRELUDE_LINES = _PRELUDE.count('\n')
 
 NO_RESULT = (
@@ -78,8 +78,9 @@ _HOW_TO = (
     'Find tools with `search` and read their parameters with '
     '`get_schema` first. In the code, `await call_tool(name, params)` '
     'calls one tool and returns its parsed JSON result. Run independent '
-    'calls together with `asyncio.gather` (`asyncio` is already '
-    'imported). End with `return` and return only what you need: filter '
+    'calls together with `asyncio.gather`, which takes the calls as '
+    'positional arguments only. `asyncio` and `json` are already '
+    'imported. End with `return` and return only what you need: filter '
     'and count in the code rather than returning whole lists. A result '
     f'over {MAX_RESULT_BYTES // 1000} KB is refused. At most '
     f'{MAX_TOOL_CALLS} tool calls per run. The code runs in a sandbox '
@@ -283,7 +284,7 @@ def _parameter_list(tool: fastmcp_tools.Tool) -> str:
 
 
 class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
-    """Monty, with `asyncio` imported and agent-readable results.
+    """Monty, with `asyncio` and `json` imported and agent-readable results.
 
     Checks each `call_tool`'s parameters against the tool's schema, so a
     misspelled filter fails instead of being dropped, and bounds what a

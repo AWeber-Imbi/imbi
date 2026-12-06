@@ -311,6 +311,13 @@ class CodeModeServerTestCase(_TestCase):
         self.assertFalse(result.is_error, _text(result))
         self.assertEqual('/projects/', _text(result))
 
+    async def test_json_needs_no_import(self) -> None:
+        result = await self.run_code(
+            'exec_read', "return json.dumps({'a': 1})"
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertIn('"a": 1', _text(result))
+
     async def test_no_return_value_says_so(self) -> None:
         result = await self.run_code(
             'exec_write',
