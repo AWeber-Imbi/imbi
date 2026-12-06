@@ -72,6 +72,9 @@ async def search_logs(
 ) -> models.LogResultResponse:
     """Search project logs via the assigned logs plugin.
 
+    ``project_id`` is the id of the project, not its slug. To find the
+    id from a slug, list projects with ``filter=slug:eq:<slug>``.
+
     ``environment`` is a repeated query param: ``?environment=production
     &environment=staging``.  When two or more envs are passed, the
     endpoint fans out one identity-scoped search per env in parallel,

@@ -7567,6 +7567,9 @@ async def get_release_history(
 ) -> list[ReleaseHistoryEntry]:
     """Release history: ClickHouse tags joined to their ``Release`` nodes.
 
+    ``project_id`` is the id of the project, not its slug. To find the
+    id from a slug, list projects with ``filter=slug:eq:<slug>``.
+
     A ``Release`` node whose tag ClickHouse has not synced is listed too,
     flagged ``tag_synced=False`` -- see :func:`_unsynced_release_entry`
     for why it cannot be left out.  Entries are newest tag first.
