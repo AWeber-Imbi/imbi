@@ -1525,6 +1525,100 @@ class WorkspaceTestCase(TaskTestCase):
         self.assertEqual(ctx.exception.reason, 'marketplace_fetch_failed')
         self.assertEqual(len(self.clone_calls()), 1)
 
+    def unanswered(self, *errors: Exception) -> None:
+        """imbi-api fails the first token requests with ``errors``,
+        then answers."""
+        pending = list(errors)
+
+        async def create(_token: str, body: dict[str, typing.Any]):
+            if pending:
+                raise pending.pop(0)
+            return created(body['purpose'])
+
+        self.client.create_resolution.side_effect = create
+        patcher = mock.patch.object(task.asyncio, 'sleep')
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_token_survives_an_imbi_restart(self) -> None:
+        # A rollout of imbi-api: the proxy answers 502/503, then the
+        # connection is refused, then imbi-api is back.
+        subject = self.make(
+            plugins=[self.plugin(url='https://ghe.example.com/acme/tools')],
+            github_app_binding=BINDING,
+        )
+        subject.bundle['repositories'] = []
+        self.unanswered(
+            api.Refused(502, '502'),
+            httpx.ConnectError('refused'),
+            api.Refused(503, '503'),
+            api.Refused(429, '429'),
+        )
+        self.call.return_value = {'exit_code': 0, 'output': ''}
+        await subject.build_workspace()
+        (request,) = self.clone_calls()
+        self.assertEqual(request['secret']['purpose'], 'marketplace_fetch')
+        self.assertEqual(self.client.create_resolution.await_count, 5)
+        self.assertEqual(
+            [c.args[0] for c in self.sleep.await_args_list],
+            [1.0, 2.0, 4.0, 8.0],
+        )
+
+    async def test_a_refusal_is_not_retried(self) -> None:
+        subject = self.make(github_app_binding=BINDING)
+        self.unanswered(api.Refused(403, 'secret_access_denied'))
+        with self.assertRaises(task.Failed) as ctx:
+            await subject.build_workspace()
+        self.assertEqual(ctx.exception.reason, 'workspace_checkout_refused')
+        self.assertEqual(self.client.create_resolution.await_count, 1)
+        self.sleep.assert_not_awaited()
+
+    async def test_imbi_unavailable(self) -> None:
+        attempts = task.SETUP_SECRET_ATTEMPTS
+        cases: list[tuple[dict[str, typing.Any], int | None]] = [
+            # A repository checkout.
+            ({}, None),
+            # A GHE marketplace: no anonymous fallback.
+            (
+                {
+                    'plugins': [
+                        self.plugin(url='https://ghe.example.com/acme/tools')
+                    ]
+                },
+                0,
+            ),
+            # A github.com marketplace whose anonymous clone fails: the
+            # reason says imbi-api, not the marketplace.
+            ({'plugins': [self.plugin()]}, 1),
+        ]
+        for config, clones in cases:
+            with self.subTest(config=config):
+                subject = self.make(github_app_binding=BINDING, **config)
+                if clones is not None:
+                    subject.bundle['repositories'] = []
+                self.call.reset_mock()
+                self.call.return_value = {'exit_code': 128, 'output': 'x'}
+                self.unanswered(*[api.Refused(503, '503')] * attempts)
+                with self.assertRaises(task.Failed) as ctx:
+                    await subject.build_workspace()
+                self.assertEqual(ctx.exception.reason, 'imbi_unavailable')
+                self.assertEqual(len(self.clone_calls()), clones or 0)
+
+    async def test_github_marketplace_falls_back_when_unanswered(
+        self,
+    ) -> None:
+        subject = self.make(
+            plugins=[self.plugin()], github_app_binding=BINDING
+        )
+        subject.bundle['repositories'] = []
+        self.unanswered(
+            *[httpx.ConnectError('x')] * task.SETUP_SECRET_ATTEMPTS
+        )
+        self.call.return_value = {'exit_code': 0, 'output': ''}
+        await subject.build_workspace()
+        (request,) = self.clone_calls()
+        self.assertNotIn('secret', request)
+
     async def test_marketplace_failures(self) -> None:
         cases = [
             ([self.plugin(sha=None)], 'plugin_not_pinned'),

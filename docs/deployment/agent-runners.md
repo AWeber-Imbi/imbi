@@ -729,6 +729,7 @@ Find the error code first:
 | `service_account_in_other_organizations` | The agent's service account is a member of more than one organization, so Imbi gives it no API token | Remove the service account from the other organizations |
 | `no_api_token` | The agent has Imbi tools, but Imbi gave no API token | Check the imbi-api log for the claim |
 | `executor_unavailable` | The runner cannot reach the executor socket | Check the `executor` container log |
+| `imbi_unavailable` | imbi-api did not answer a setup secret request (a connection error, a `5xx`, or a `429`) for about 15 seconds. The runner tries again with a backoff first, so a short restart of imbi-api does not fail the task | Check that imbi-api is up, then retry the task |
 | `harness_error` | An unexpected error in the runner | Check the `runner` container log |
 | `no_outcome_reported` | The agent stopped without calling `report_outcome`, and again after the runner asked it to. The runner log shows `ended without report_outcome` and whether the agent called a tool that changes data | Read the task's last turns. Tell the agent in its prompt to call `report_outcome` before it stops |
 
