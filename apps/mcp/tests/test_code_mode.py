@@ -10,6 +10,7 @@ from unittest import mock
 
 import fastmcp
 import httpx2
+import uvicorn
 from fastmcp import exceptions
 from fastmcp import tools as fastmcp_tools
 from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
@@ -279,6 +280,28 @@ class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
                 await client.get('/projects/a%0Ab')
         self.assertEqual(2, len(attempts))
         self.assertNotIn('\n', logs.records[0].getMessage())
+
+    def test_pool_closes_idle_connections_before_the_api_does(self) -> None:
+        # uvicorn closes a connection idle for timeout_keep_alive; a pool
+        # that keeps it as long sends requests on connections being closed.
+        spec = httpx2.Response(
+            200,
+            content=json.dumps(_spec()).encode(),
+            request=httpx2.Request('GET', f'{API_URL}/openapi.json'),
+        )
+        with (
+            mock.patch.object(server.httpx2, 'get', return_value=spec),
+            mock.patch.object(
+                server, '_ApiClient', wraps=server._ApiClient
+            ) as made,
+        ):
+            server.create_server(API_URL, mode='code')
+        limits: httpx2.Limits = made.call_args.kwargs['limits']
+        api_timeout = uvicorn.Config(
+            'imbi.api.app:create_app'
+        ).timeout_keep_alive
+        self.assertIsNotNone(limits.keepalive_expiry)
+        self.assertLess(limits.keepalive_expiry, api_timeout / 2)
 
 
 class _TestCase(unittest.IsolatedAsyncioTestCase):
