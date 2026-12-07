@@ -17,7 +17,12 @@ import nanoid
 import psycopg
 import pydantic
 
-from imbi.api import blueprint_attributes, blueprint_sections, secret_broker
+from imbi.api import (
+    blueprint_attributes,
+    blueprint_sections,
+    link_policy,
+    secret_broker,
+)
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import scoring as scoring_models
 from imbi.api.domain.models import ExistsInResponse
@@ -1853,6 +1858,8 @@ async def create_project(
             detail=f'Validation error: {e.errors()}',
         ) from e
 
+    await link_policy.validate_links(db, org_slug, data.links)
+
     now = datetime.datetime.now(datetime.UTC)
     project.created_at = now
     project.updated_at = now
@@ -3408,6 +3415,11 @@ async def _execute_project_update(
     existing_json = deserialize_json_fields(existing_p, _PROJECT_JSON_FIELDS)
     existing_links: dict[str, typing.Any] = existing_json['links']
     existing_identifiers: dict[str, typing.Any] = existing_json['identifiers']
+
+    if data.links is not None:
+        await link_policy.validate_links(
+            db, org_slug, data.links, existing_links
+        )
 
     # Merge provided fields with existing values.
     merged = {
