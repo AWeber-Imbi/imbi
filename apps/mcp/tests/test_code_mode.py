@@ -319,6 +319,15 @@ class CodeModeServerTestCase(_TestCase):
         self.assertTrue(write and not write.readOnlyHint)
         self.assertTrue(write and write.destructiveHint)
 
+    async def test_exec_tools_say_a_project_id_is_not_a_slug(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+        for name in ('exec_read', 'exec_write'):
+            with self.subTest(name=name):
+                description = tools[name].description or ''
+                self.assertIn('`project_id` is the id', description)
+                self.assertIn('slug:eq:', description)
+
     async def test_descriptions_point_to_each_other(self) -> None:
         async with fastmcp.Client(self.mcp) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
