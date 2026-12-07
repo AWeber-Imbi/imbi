@@ -145,9 +145,7 @@ def _summarized(
         ctx: fastmcp_context.Context,
     ) -> abc.Sequence[fastmcp_tools.Tool]:
         return [
-            _without_result_schema(tool).model_copy(
-                update={'description': summary(tool.description)}
-            )
+            tool.model_copy(update={'description': summary(tool.description)})
             for tool in await get_catalog(ctx)
         ]
 
@@ -159,7 +157,7 @@ def _result_schema(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
 
     FastMCP describes such a result as `{'result': ...}`, but `call_tool`
     unwraps it (see `_unwrapped`), so what agents read must describe the
-    value inside.
+    value inside. Definitions FastMCP left on the wrapper go with it.
     """
     schema = tool.output_schema or {}
     if not schema.get('x-fastmcp-wrap-result'):
@@ -167,7 +165,12 @@ def _result_schema(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
     properties = typing.cast(
         'dict[str, object]', schema.get('properties') or {}
     )
-    return typing.cast('dict[str, object]', properties.get('result') or {})
+    result = typing.cast('dict[str, object]', properties.get('result') or {})
+    shared = typing.cast('dict[str, object]', schema.get('$defs') or {})
+    if not shared:
+        return result
+    own = typing.cast('dict[str, object]', result.get('$defs') or {})
+    return {**result, '$defs': {**shared, **own}}
 
 
 def _described(schema: dict[str, object]) -> str:
@@ -238,6 +241,79 @@ def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
     return '\n\n'.join(blocks)
 
 
+def _rendered(
+    tools: abc.Sequence[fastmcp_tools.Tool],
+    detail: fastmcp_code_mode.ToolDetailLevel,
+) -> str:
+    """Render tools as FastMCP does, describing a result `call_tool`
+    unwraps as the value inside."""
+    if detail == 'full':
+        return json.dumps(
+            search_base.serialize_tools_for_output_json(
+                [
+                    tool
+                    if (result := _result_schema(tool)) is None
+                    else tool.model_copy(update={'output_schema': result})
+                    for tool in tools
+                ]
+            ),
+            indent=2,
+        )
+    if not tools:
+        return 'No tools matched the query.'
+    if detail == 'brief':
+        return '\n'.join(
+            f'- {tool.name}: {summary(tool.description)}' for tool in tools
+        )
+    return _render_detailed(tools)
+
+
+def _search(
+    get_catalog: fastmcp_code_mode.GetToolCatalog,
+) -> fastmcp_tools.Tool:
+    """FastMCP's `search`, rendered by `_rendered`."""
+
+    async def search(
+        query: typing.Annotated[str, 'Search query to find available tools'],
+        tags: typing.Annotated[
+            list[str] | None,
+            'Filter to tools with any of these tags before searching',
+        ] = None,
+        detail: typing.Annotated[
+            fastmcp_code_mode.ToolDetailLevel,
+            "'brief' for names and descriptions, 'detailed' for parameter "
+            "schemas as markdown, 'full' for complete JSON schemas",
+        ] = 'brief',
+        limit: typing.Annotated[
+            int | None, 'Maximum number of results to return'
+        ] = SEARCH_LIMIT,
+        ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
+    ) -> str:
+        """Search for available tools by query.
+
+        Returns matching tools ranked by relevance.
+        """
+        catalog = await get_catalog(ctx)
+        tools: abc.Sequence[fastmcp_tools.Tool] = catalog
+        if tags:
+            wanted = set(tags) - {'untagged'}
+            untagged = 'untagged' in tags
+            tools = [
+                tool
+                for tool in catalog
+                if (tool.tags & wanted) or (untagged and not tool.tags)
+            ]
+        results = await tool_search.search(tools, query)
+        if limit is not None:
+            results = results[: max(limit, 0)]
+        rendered = _rendered(results, detail)
+        if len(results) < len(catalog) and detail != 'full':
+            rendered = f'{len(results)} of {len(catalog)} tools:\n\n{rendered}'
+        return rendered
+
+    return fastmcp_tools.Tool.from_function(fn=search, name='search')
+
+
 def _get_schema(
     get_catalog: fastmcp_code_mode.GetToolCatalog,
 ) -> fastmcp_tools.Tool:
@@ -269,25 +345,13 @@ def _get_schema(
         missing = [name for name in tools if name not in by_name]
         if missing and not matched:
             return f'Tools not found: {", ".join(missing)}'
+        rendered = _rendered(matched, detail)
         if detail == 'full':
-            data = search_base.serialize_tools_for_output_json(
-                [
-                    tool
-                    if (result := _result_schema(tool)) is None
-                    else tool.model_copy(update={'output_schema': result})
-                    for tool in matched
-                ]
-            )
-            if missing:
-                data.append({'not_found': missing})
+            if not missing:
+                return rendered
+            data = json.loads(rendered)
+            data.append({'not_found': missing})
             return json.dumps(data, indent=2)
-        if detail == 'brief':
-            rendered = '\n'.join(
-                f'- {tool.name}: {summary(tool.description)}'
-                for tool in matched
-            )
-        else:
-            rendered = _render_detailed(matched)
         if missing:
             rendered += f'\n\nTools not found: {", ".join(missing)}'
         return rendered
@@ -484,14 +548,11 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
     def __init__(self, *, default_mode: Mode = 'code') -> None:
         sandbox = _Sandbox(lambda ctx: self.get_tool_catalog(ctx))
         tags = fastmcp_code_mode.GetTags()
-        search = fastmcp_code_mode.Search(
-            search_fn=tool_search.search, default_limit=SEARCH_LIMIT
-        )
         super().__init__(
             sandbox_provider=sandbox,
             discovery_tools=[
                 lambda get_catalog: tags(_summarized(get_catalog)),
-                lambda get_catalog: search(_summarized(get_catalog)),
+                lambda get_catalog: _search(_summarized(get_catalog)),
                 _get_schema,
             ],
             execute_tool_name=WRITE_TOOL,

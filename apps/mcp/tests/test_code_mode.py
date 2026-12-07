@@ -189,6 +189,34 @@ class DescribedResultTestCase(unittest.TestCase):
                 self.assertEqual(expected, code_mode._described(schema))
 
 
+class ResultSchemaTestCase(unittest.TestCase):
+    def test_keeps_the_definitions_the_result_refers_to(self) -> None:
+        node = {
+            'type': 'object',
+            'properties': {'children': {'items': {'$ref': '#/$defs/Node'}}},
+        }
+        tool = fastmcp_tools.Tool(
+            name='list_nodes',
+            parameters={'type': 'object'},
+            output_schema={
+                'type': 'object',
+                'properties': {
+                    'result': {
+                        'type': 'array',
+                        'items': {'$ref': '#/$defs/Node'},
+                        '$defs': {'Leaf': {'type': 'string'}},
+                    }
+                },
+                'x-fastmcp-wrap-result': True,
+                '$defs': {'Node': node, 'Leaf': {'type': 'integer'}},
+            },
+        )
+        self.assertEqual(
+            {'Node': node, 'Leaf': {'type': 'string'}},
+            (code_mode._result_schema(tool) or {})['$defs'],
+        )
+
+
 class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_api_calls_use_the_environment_proxy(self) -> None:
         request_lines: list[bytes] = []
@@ -363,6 +391,21 @@ class CodeModeServerTestCase(_TestCase):
         self.assertIn('list_environments', _text(result))
         self.assertNotIn('`result`', _text(result))
         self.assertNotIn('`value`', _text(result))
+
+    async def test_search_describes_a_list_result_as_a_list(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            detailed = await client.call_tool(
+                'search', {'query': 'environments', 'detail': 'detailed'}
+            )
+            full = await client.call_tool(
+                'search', {'query': 'environments', 'detail': 'full'}
+            )
+        self.assertIn('A list of objects', _text(detailed))
+        found = {tool['name']: tool for tool in json.loads(_text(full))}
+        self.assertEqual(
+            {'type': 'array', 'items': {'type': 'object'}},
+            found['list_environments']['outputSchema'],
+        )
 
     async def test_read_retries_a_dropped_connection(self) -> None:
         self.api.drops['GET /projects/'] = 1
