@@ -28,6 +28,8 @@ _USER = rf'^(?:[^@\s{{}}]+@[^@\s{{}}]+|{graph.REFERENCE})$'
 #: An email address, after rendering.
 EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 
+MENTION = re.compile(r'<@([^@\s<>|]+@[^@\s<>|]+\.[^@\s<>|]+)>')
+
 #: The ``error`` of the Slack route when the person has no Slack
 #: account, or the account is a bot. The step takes ``No Slack user``.
 NO_SLACK_USER = 'no_slack_user'
@@ -76,7 +78,9 @@ class Params(pydantic.BaseModel):
     text: str = pydantic.Field(
         min_length=1,
         max_length=MAX_TEXT,
-        description='The message, in Slack mrkdwn. Templates are allowed.',
+        description='The message, in Slack mrkdwn. Templates are allowed. '
+        'To mention a person, write their email address in <@ and >, for '
+        'example <@{{ trigger.assignee }}>.',
     )
     ticket: str | None = pydantic.Field(
         default=None,

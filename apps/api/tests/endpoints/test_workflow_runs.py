@@ -1353,28 +1353,29 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
         self.slack.chat_postMessage.assert_not_awaited()
 
-    async def _post_with_thread_ts(
-        self, thread_ts: str | None
+    async def _post_to_channel(
+        self, key: str = 'post', **params: typing.Any
     ) -> httpx.Response:
+        """Run the step with ``params``; ``key`` makes the idempotency key
+        of another call."""
         async with self.pool.connection() as conn:
             await conn.execute(
                 'UPDATE workflow_runtime.step_runs SET input = %s'
                 " WHERE run_id = %s AND node_id = 'post'",
                 (
                     workflows.runs.pg_json.Jsonb(
-                        {
-                            'channel': 'C0123456789',
-                            'text': 'Hi',
-                            'thread_ts': thread_ts,
-                        }
+                        {'channel': 'C0123456789', 'text': 'Hi', **params}
                     ),
                     self.run_id,
                 ),
             )
-        return await self.client.post(self.post_url, headers=self.headers)
+        return await self.client.post(
+            self.post_url,
+            headers={'Idempotency-Key': f'{self.run_id}:{key}'},
+        )
 
     async def test_thread_ts_posts_a_reply(self) -> None:
-        response = await self._post_with_thread_ts('1699999999.000200')
+        response = await self._post_to_channel(thread_ts='1699999999.000200')
         self.assertEqual(response.status_code, 200, response.text)
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
@@ -1384,7 +1385,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
 
     async def test_null_thread_ts_posts_to_the_channel(self) -> None:
-        response = await self._post_with_thread_ts(None)
+        response = await self._post_to_channel(thread_ts=None)
         self.assertEqual(response.status_code, 200, response.text)
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
@@ -1394,7 +1395,9 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
 
     async def test_invalid_thread_ts(self) -> None:
-        response = await self._post_with_thread_ts('{{ trigger.thread_ts }}')
+        response = await self._post_to_channel(
+            thread_ts='{{ trigger.thread_ts }}'
+        )
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(
             response.json()['detail'], {'error': 'invalid_thread_ts'}
@@ -1641,7 +1644,10 @@ class EngineSlackTestCase(WorkflowRunTestCase):
 
     async def test_failed_user_lookup_is_retried(self) -> None:
         self._slack_user()
-        self.slack.users_lookupByEmail.side_effect = TimeoutError()
+        self.slack.users_lookupByEmail.side_effect = [
+            TimeoutError(),
+            {'ok': True, 'user': {'id': 'U1'}},
+        ]
         response = await self._post_to_user()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(
@@ -1649,6 +1655,139 @@ class EngineSlackTestCase(WorkflowRunTestCase):
             {'error': 'slack_lookup_failed', 'retry': True},
         )
         self.slack.chat_postMessage.assert_not_awaited()
+        response = await self._post_to_user()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.slack.chat_postMessage.assert_awaited_once()
+
+    async def test_user_message_mentions_become_slack_mentions(self) -> None:
+        self._slack_user()
+        user_ids = {'ada@example.com': 'U1', 'bob@example.com': 'U2'}
+        self.slack.users_lookupByEmail.side_effect = lambda email: {
+            'ok': True,
+            'user': {'id': user_ids[email]},
+        }
+        response = await self._post_to_user(text='Review <@bob@example.com>')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.slack.conversations_open.assert_awaited_once_with(users='U1')
+        self.slack.chat_postMessage.assert_awaited_once_with(
+            channel='D0123456789',
+            text='Review <@U2>',
+            thread_ts=None,
+            unfurl_links=False,
+        )
+
+    def _mentioned(self, **users: typing.Any) -> None:
+        """Look up each email of ``users``: a user, or the code of a Slack
+        refusal. Any other email has no Slack user."""
+
+        async def lookup(email: str) -> dict[str, typing.Any]:
+            user = users.get(email, 'users_not_found')
+            if isinstance(user, str):
+                raise slack_errors.SlackApiError(
+                    user, {'ok': False, 'error': user}
+                )
+            return {'ok': True, 'user': user}
+
+        self.slack.users_lookupByEmail = mock.AsyncMock(side_effect=lookup)
+
+    async def test_email_mentions_become_slack_mentions(self) -> None:
+        self._mentioned(
+            **{
+                'ada@example.com': {'id': 'U1'},
+                'bot@example.com': {'id': 'U2', 'is_bot': True},
+                'gone@example.com': {'id': 'U3', 'deleted': True},
+                'scope@example.com': 'missing_scope',
+            }
+        )
+        response = await self._post_to_channel(
+            text='<@ada@example.com> <@bot@example.com> <@gone@example.com>'
+            ' <@scope@example.com> <@nobody@example.com> <@ada@example.com>'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.slack.users_lookupByEmail.await_count, 5)
+        self.slack.chat_postMessage.assert_awaited_once_with(
+            channel='C0123456789',
+            text='<@U1> bot@example.com gone@example.com scope@example.com'
+            ' nobody@example.com <@U1>',
+            thread_ts=None,
+            unfurl_links=False,
+        )
+
+    async def test_mention_repeat_returns_the_first_result(self) -> None:
+        self._mentioned(**{'ada@example.com': {'id': 'U1'}})
+        first = await self._post_to_channel(text='<@ada@example.com>')
+        self.assertEqual(first.status_code, 200, first.text)
+        self.slack.users_lookupByEmail.side_effect = TimeoutError()
+        again = await self._post_to_channel(text='<@ada@example.com>')
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json(), first.json())
+        self.slack.users_lookupByEmail.assert_awaited_once()
+        self.slack.chat_postMessage.assert_awaited_once()
+
+    async def test_mention_after_an_unknown_outcome(self) -> None:
+        self._mentioned(**{'ada@example.com': {'id': 'U1'}})
+        self.slack.chat_postMessage.side_effect = TimeoutError()
+        response = await self._post_to_channel(text='<@ada@example.com>')
+        self.assertEqual(response.status_code, 502, response.text)
+        self.slack.users_lookupByEmail.side_effect = TimeoutError()
+        response = await self._post_to_channel(text='<@ada@example.com>')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'outcome_unknown')
+        self.slack.users_lookupByEmail.assert_awaited_once()
+
+    async def test_failed_mention_lookup_is_retried(self) -> None:
+        for error in (
+            TimeoutError(),
+            slack_errors.SlackApiError(
+                'internal_error', {'ok': False, 'error': 'internal_error'}
+            ),
+        ):
+            with self.subTest(error=error):
+                self.slack.chat_postMessage.reset_mock()
+                self.slack.users_lookupByEmail = mock.AsyncMock(
+                    side_effect=[error, {'ok': True, 'user': {'id': 'U1'}}]
+                )
+                key = f'post:{type(error).__name__}'
+                response = await self._post_to_channel(
+                    key, text='<@ada@example.com>'
+                )
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(
+                    response.json()['detail'],
+                    {'error': 'slack_lookup_failed', 'retry': True},
+                )
+                self.slack.chat_postMessage.assert_not_awaited()
+                response = await self._post_to_channel(
+                    key, text='<@ada@example.com>'
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.slack.chat_postMessage.assert_awaited_once_with(
+                    channel='C0123456789',
+                    text='<@U1>',
+                    thread_ts=None,
+                    unfurl_links=False,
+                )
+
+    async def test_rate_limited_mention_lookup_is_retried(self) -> None:
+        self.slack.users_lookupByEmail = mock.AsyncMock(
+            side_effect=[
+                slack_errors.SlackApiError(
+                    'limited', {'ok': False, 'error': 'ratelimited'}
+                ),
+                {'ok': True, 'user': {'id': 'U1'}},
+            ]
+        )
+        response = await self._post_to_channel(text='<@ada@example.com>')
+        self.assertEqual(response.status_code, 429, response.text)
+        self.assertEqual(
+            response.json()['detail'], {'error': 'slack_ratelimited'}
+        )
+        self.slack.chat_postMessage.assert_not_awaited()
+        response = await self._post_to_channel(text='<@ada@example.com>')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self.slack.chat_postMessage.await_args.kwargs['text'], '<@U1>'
+        )
 
 
 class EngineAgentTaskTestCase(WorkflowRunTestCase):

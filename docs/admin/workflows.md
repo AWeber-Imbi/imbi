@@ -963,7 +963,7 @@ Errors:
 | `slack_ratelimited` | Slack rate-limited the post after every retry |
 | `outcome_unknown` | The call to Slack failed, Slack answered with a 5xx, or Slack answered `internal_error`, `fatal_error`, `request_timeout`, or `service_unavailable`. Slack may have posted the message. See [unknown outcome](#calls-with-an-unknown-outcome) |
 | `invalid_params`, `invalid_channel`, `invalid_user`, `invalid_thread_ts` | The rendered channel is not a channel ID, the rendered user is not an email address, the rendered ticket is not a short id, or the `thread_ts` reference has no value or is not a message timestamp |
-| `slack_lookup_failed` | The lookup of the Slack user of `user` failed. Nothing was posted, and the step tries again up to 3 times |
+| `slack_lookup_failed` | The lookup of the Slack user of `user`, or of a person mentioned in `text`, failed. Nothing was posted, and the step tries again up to 3 times |
 | `ticket_not_found` | The organization has no task with this short id |
 
 When Slack refuses a message, it posts nothing, and Imbi does not retry
@@ -976,6 +976,14 @@ a value from a webhook payload cannot add a mention such as `<!channel>`
 or a link. Mentions and links that you write in `text` yourself work.
 Keys are escaped too, so a key that holds one of those characters is
 looked up by its escaped form (`trigger['a &amp; b']`).
+
+To mention a person, write their email address between `<@` and `>` in
+`text`, for example `<@{{ ask.result.person_email }}>`. Imbi looks up
+the person's Slack user before it posts and sends a mention. The lookup
+needs the `users:read.email` scope. When no Slack user has the email,
+the user is a bot or is deactivated, or Slack refuses the lookup, the
+message shows the bare email. A lookup that times out or that Slack
+cannot answer is `slack_lookup_failed`.
 
 With `ticket`, Imbi reads the task when the step runs and adds a block
 below the message: the short id and title (a link to the task when
