@@ -396,6 +396,12 @@ async def _migrate_project_links(
     Runs when a link definition edit tightens a rule, so the stored
     links follow the rule from then on. The rewrite cannot be undone:
     loosening the rule again does not restore what was removed.
+
+    Best-effort: the definition is already saved, so a failure is logged
+    rather than failing the request, and one project's failure does not
+    stop the others. Each project is written on its own, with no
+    transaction spanning them; the Project Doctor link rule check finds
+    the links left behind and offers to fix them.
     Returns the number of links rewritten.
     """
     query: typing.LiteralString = """
@@ -404,12 +410,21 @@ async def _migrate_project_links(
     WHERE p.links CONTAINS {needle}
     RETURN p.id AS id, p.links AS links
     """
-    records = await db.execute(
-        query,
-        {'org_slug': org_slug, 'needle': f'"{slug}":'},
-        ['id', 'links'],
-    )
-    migrated = 0
+    try:
+        records = await db.execute(
+            query,
+            {'org_slug': org_slug, 'needle': f'"{slug}":'},
+            ['id', 'links'],
+        )
+    except Exception:
+        LOGGER.exception(
+            'Could not find the %s links in %s to migrate to the link '
+            'definition rules; the Project Doctor reports them',
+            slug,
+            org_slug,
+        )
+        return 0
+    migrated = failed = 0
     for record in records:
         raw = graph.parse_agtype(record['links'])
         links = json.loads(raw) if isinstance(raw, str) else raw
@@ -419,15 +434,31 @@ async def _migrate_project_links(
         if not isinstance(url, str) or not url:
             continue
         new_url = link_policy.normalize(url, policy)
+        if new_url == url:
+            continue
         project_id = str(graph.parse_agtype(record['id']))
-        if new_url != url and await update_project_link(
-            db, project_id, slug, new_url
-        ):
-            migrated += 1
+        try:
+            if await update_project_link(db, project_id, slug, new_url):
+                migrated += 1
+        except Exception:
+            failed += 1
+            LOGGER.exception(
+                'Could not migrate the %s link of project %s',
+                slug,
+                project_id,
+            )
     if migrated:
         LOGGER.info(
             'Migrated %d %s link(s) in %s to the link definition rules',
             migrated,
+            slug,
+            org_slug,
+        )
+    if failed:
+        LOGGER.warning(
+            'Could not migrate %d %s link(s) in %s; the Project Doctor '
+            'reports them',
+            failed,
             slug,
             org_slug,
         )

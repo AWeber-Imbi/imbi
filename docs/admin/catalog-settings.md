@@ -169,7 +169,10 @@ When you save a link definition that tightens a rule, Imbi rewrites the
 stored links of that definition to follow its rules: it removes the
 query string and the authorization segment, and changes `http` to
 `https`, each only when the rules call for it. Turning the rule back
-off does not restore what was removed. Turn off **Allow query parameters** on a Grafana
+off does not restore what was removed. The rewrite is best-effort: if
+Imbi cannot rewrite a link, the save still succeeds, and the
+[Project Doctor](../user-guide/doctor.md#link-rules-built-in) reports the
+link with a fix. Turn off **Allow query parameters** on a Grafana
 dashboard link definition, for example, so that the dashboard's own
 variable defaults apply instead of the variables in each link.
 Links that plugins write, such as the Grafana alert rule links, are not

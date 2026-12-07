@@ -628,3 +628,66 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         migrate_params = self.mock_db.execute.call_args_list[2].args[1]
         self.assertEqual(migrate_params['needle'], '"dashboards":')
+
+    def _patch_tightening(
+        self, *migration: typing.Any, update_side_effect: typing.Any = None
+    ) -> typing.Any:
+        """PATCH ``grafana`` to refuse query parameters, with the given
+        migration search result (or exception) queued."""
+        from imbi.common import models as common_models
+
+        existing_ld = self._link_def_data(slug='grafana')
+        self.mock_db.execute.side_effect = [
+            [{'ld': existing_ld, 'o': self._org_data()}],
+            [
+                {
+                    'ld': {**existing_ld, 'allow_query_parameters': False},
+                    'o': self._org_data(),
+                    'project_count': 2,
+                }
+            ],
+            *migration,
+        ]
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.common.blueprints.get_model',
+                return_value=common_models.LinkDefinition,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.link_definitions.update_project_link',
+                side_effect=update_side_effect,
+            ) as update_link,
+        ):
+            response = self.client.patch(
+                '/organizations/engineering/link-definitions/grafana',
+                json=[
+                    {
+                        'op': 'add',
+                        'path': '/allow_query_parameters',
+                        'value': False,
+                    }
+                ],
+            )
+        return response, update_link
+
+    def test_patch_migration_continues_past_a_failed_project(self) -> None:
+        """One project's failed rewrite neither stops nor fails the rest."""
+        dirty = json.dumps({'grafana': 'https://g.example.com/d/a?x=1'})
+        response, update_link = self._patch_tightening(
+            [{'id': 'p1', 'links': dirty}, {'id': 'p2', 'links': dirty}],
+            update_side_effect=[RuntimeError('boom'), True],
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(update_link.await_count, 2)
+
+    def test_patch_succeeds_when_migration_search_fails(self) -> None:
+        """The definition is saved even when the link search fails."""
+        response, update_link = self._patch_tightening(RuntimeError('boom'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['allow_query_parameters'])
+        update_link.assert_not_awaited()
