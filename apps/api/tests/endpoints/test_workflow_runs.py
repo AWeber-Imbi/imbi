@@ -978,18 +978,50 @@ class EngineEmailTestCase(WorkflowRunTestCase):
         headers = {'Idempotency-Key': f'{self.run_id}:k'}
         response = await self.client.post(url, headers=headers)
         self.assertEqual(response.status_code, 409)
+        task_id = str(uuid.uuid4())
         async with self.pool.connection() as conn:
             await conn.execute(
                 "UPDATE workflow_runtime.runs SET status = 'failed',"
-                " error = 'outcome_unknown' WHERE id = %s",
-                (self.run_id,),
+                " error = 'outcome_unknown', failed_step = %s WHERE id = %s",
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {
+                            'node_key': 'review',
+                            'title': 'Review',
+                            'node_type': 'agent',
+                            'attempt': 2,
+                            'error': 'agent_failed: secret task content',
+                            'output': {
+                                'task_id': task_id,
+                                'outcome': 'failed',
+                            },
+                        }
+                    ),
+                    self.run_id,
+                ),
             )
-        response = await self.client.post(url, headers=headers)
+        with mock.patch.object(
+            workflow_runs.api_settings, 'get_server_config'
+        ) as config:
+            config.return_value.ui_url = 'https://imbi.example.com'
+            response = await self.client.post(url, headers=headers)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
             response.json(), {'recipients': [self.email], 'failed': []}
         )
         self.assertEqual(self.sent[0].subject, 'Workflow Deploy guard failed')
+        slug = self.url.rsplit('/', 1)[1]
+        self.assertEqual(
+            self.sent[0].text_body,
+            'Workflow Deploy guard failed.\n\n'
+            f'Run: {self.run_id}\n'
+            'Failed step: Review (agent, attempt 2)\n'
+            f'Agent task: {task_id}\n'
+            'Outcome: failed\n'
+            'Error: agent_failed\n\n'
+            'View the run: https://imbi.example.com/agents/workflows/'
+            f'{slug}/runs/{self.run_id}\n',
+        )
 
 
 class EngineSlackTestCase(WorkflowRunTestCase):
