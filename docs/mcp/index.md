@@ -53,6 +53,7 @@ return {'projects': len(projects), 'teams': len(teams)}
 - A parameter the tool does not define fails the call and lists the valid parameters, so a misspelled filter is not silently dropped.
 - A result over 50 KB, measured as JSON, is refused with its size: the agent filters or counts in the code instead. Changes an `exec_write` run made before the end stand.
 - A run that returns nothing says so, and a syntax error names its line and column.
+- imbi-mcp logs each `search` query, each `call_tool` with its time and outcome, and how each run ended, under `imbi.mcp.code_mode`.
 
 ### Tools mode
 

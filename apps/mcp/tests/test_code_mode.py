@@ -540,6 +540,45 @@ class CodeModeServerTestCase(_TestCase):
         )
         self.assertIn('/projects/c/archive', _text(result))
 
+    async def test_logs_each_tool_call(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code(
+                'exec_read', "return await call_tool('list_projects', {})"
+            )
+        output = '\n'.join(logs.output)
+        self.assertRegex(output, r'call_tool list_projects ok in \d+ ms')
+        self.assertRegex(output, r'Code ran in \d+ ms with 1 tool call')
+
+    async def test_logs_a_failed_tool_call(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code(
+                'exec_write',
+                "return await call_tool('archive_project', "
+                "{'project_id': 'forbidden'})",
+            )
+        self.assertRegex(
+            '\n'.join(logs.output),
+            r'call_tool archive_project failed in \d+ ms: .*403',
+        )
+
+    async def test_logs_code_that_fails(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code('exec_read', "return {}['missing']")
+        self.assertRegex(
+            '\n'.join(logs.output),
+            r'Code failed in \d+ ms after 0 tool calls: .*KeyError',
+        )
+
+    async def test_logs_a_search_query(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            async with fastmcp.Client(self.mcp) as client:
+                await client.call_tool(
+                    'search', {'query': 'archive a project'}
+                )
+        self.assertRegex(
+            '\n'.join(logs.output), r"search 'archive a project' found \d+"
+        )
+
     async def test_api_error_is_reported(self) -> None:
         result = await self.run_code(
             'exec_write',
