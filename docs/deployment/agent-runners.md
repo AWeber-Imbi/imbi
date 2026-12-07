@@ -724,11 +724,13 @@ Find the error code first:
 | `branch_conflict` | The branch of a project run changed on GitHub after the clone, so the runner did not push | Retry the project run. It clones again |
 | `selection_failed` | The planner of a swarm could not select the projects | Read the notice on the ticket |
 | `marketplace_fetch_failed` | The clone of a plugin marketplace or plugin repository failed | When the binding's `repositories` is not empty, put each marketplace and external plugin repository in it. Install the App on each GitHub organization. A marketplace that is not on public github.com needs a token |
+| `marketplace_fetch_refused` | The broker refused the `marketplace_fetch` token, and no anonymous clone made up for it (a marketplace not on public github.com never falls back) | The task's `secret.resolution` event gives the reason. `no_grant`: give the agent a grant for `marketplace_fetch` on the marketplace's binding. Check the grants whenever a marketplace moves to a new binding |
 | `plugin_not_pinned` | A plugin in the configuration has no URL or commit | Save the agent again. A save pins each plugin to a commit |
 | `plugin_not_loaded` | The CLI did not load a pinned plugin | Look for the `SDK init` line in the runner log. It lists the plugins that loaded |
 | `service_account_in_other_organizations` | The agent's service account is a member of more than one organization, so Imbi gives it no API token | Remove the service account from the other organizations |
 | `no_api_token` | The agent has Imbi tools, but Imbi gave no API token | Check the imbi-api log for the claim |
 | `executor_unavailable` | The runner cannot reach the executor socket | Check the `executor` container log |
+| `imbi_unavailable` | imbi-api did not answer a setup secret request (a connection error, a `5xx`, or a `429`) for about 15 seconds. The runner tries again with a backoff first, so a short restart of imbi-api does not fail the task | Check that imbi-api is up, then retry the task |
 | `harness_error` | An unexpected error in the runner | Check the `runner` container log |
 | `no_outcome_reported` | The agent stopped without calling `report_outcome`, and again after the runner asked it to. The runner log shows `ended without report_outcome` and whether the agent called a tool that changes data | Read the task's last turns. Tell the agent in its prompt to call `report_outcome` before it stops |
 

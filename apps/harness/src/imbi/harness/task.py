@@ -70,6 +70,11 @@ SESSION_HEARTBEAT = 10
 #: The largest CLI message line that the SDK reads.
 SDK_BUFFER = 64 * 1024 * 1024
 RESOLUTION_TTL = 300
+#: Tries of a setup secret's resolution while imbi-api cannot answer
+#: (a rollout, a restart): the delay after each try doubles from
+#: SETUP_SECRET_BACKOFF, so the last try is ~15 seconds in.
+SETUP_SECRET_ATTEMPTS = 5
+SETUP_SECRET_BACKOFF = 1.0
 #: The longest reply id the API takes on a usage report; a longer one
 #: is left out, so the report and its cost still count.
 MESSAGE_ID_MAX = 200
@@ -586,6 +591,16 @@ def _secret_refusal(secret: Body, upstream: Body) -> str | None:
 
 def _decimal(value: typing.Any) -> decimal.Decimal | None:
     return None if value is None else decimal.Decimal(str(value))
+
+
+def _transient(status: int) -> bool:
+    """Whether imbi-api's answer means try again: it is overloaded
+    (``429``) or not serving (``5xx``, also a proxy's ``502``/``503``
+    while imbi-api restarts), not a refusal of the request."""
+    return (
+        status == http.HTTPStatus.TOO_MANY_REQUESTS
+        or status >= http.HTTPStatus.INTERNAL_SERVER_ERROR
+    )
 
 
 def _repository(url: str) -> str | None:
@@ -1549,7 +1564,17 @@ class TaskRun:
     ) -> Body | None:
         """A resolution for the runner's own use (H22), or ``None``
         when Imbi refuses it. ``repository`` (``owner/name``) limits a
-        ``marketplace_fetch`` token to one repository (#441)."""
+        ``marketplace_fetch`` token to one repository (#441).
+
+        A transport error or a ``5xx``/``429`` is not a refusal: imbi-api
+        is restarting or overloaded. Try again with a backoff, so that a
+        rollout of imbi-api does not fail the task.
+
+        Raises:
+            Failed: ``imbi_unavailable``, when imbi-api still cannot
+                answer after :data:`SETUP_SECRET_ATTEMPTS` tries.
+
+        """
         body: Body = {
             'reference': reference,
             'purpose': purpose,
@@ -1558,17 +1583,40 @@ class TaskRun:
         }
         if repository is not None:
             body['repository'] = repository
-        try:
-            created = await self.api.create_resolution(body)
-        except api.Refused as err:
-            LOGGER.warning('Refused %s secret: %s', purpose, err.detail)
-            return None
-        return {
-            'handle': created['handle'],
-            'resolution_id': created['resolution_id'],
-            'purpose': purpose,
-            'delivery': created['delivery'],
-        }
+        error = ''
+        for attempt in range(SETUP_SECRET_ATTEMPTS):
+            if attempt:
+                delay = SETUP_SECRET_BACKOFF * 2 ** (attempt - 1)
+                LOGGER.info(
+                    'imbi-api did not answer the %s secret (%s); '
+                    'trying again in %.0fs',
+                    purpose,
+                    error,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+            try:
+                created = await self.api.create_resolution(body)
+            except api.Refused as err:
+                if not _transient(err.status):
+                    LOGGER.warning(
+                        'Refused %s secret: %s', purpose, err.detail
+                    )
+                    return None
+                error = err.detail
+            except httpx.TransportError as err:
+                error = type(err).__name__
+            else:
+                return {
+                    'handle': created['handle'],
+                    'resolution_id': created['resolution_id'],
+                    'purpose': purpose,
+                    'delivery': created['delivery'],
+                }
+        LOGGER.warning(
+            'imbi-api did not answer the %s secret: %s', purpose, error
+        )
+        raise Failed('imbi_unavailable')
 
     # --- Workspace ----------------------------------------------------
 
@@ -1773,26 +1821,42 @@ class TaskRun:
         anonymous clone only for a public ``github.com`` marketplace; a
         marketplace on another host (GHE) fails the build. With no
         binding: anonymously.
+
+        Raises:
+            Failed: ``marketplace_fetch_refused`` when Imbi refused the
+                token (a grant is missing) and no anonymous clone made
+                up for it, ``imbi_unavailable`` when imbi-api did not
+                answer, else ``marketplace_fetch_failed``.
+
         """
         url, sha = str(plugin['url']), str(plugin['sha'])
         repository = _repository(url)
+        # Why there is no token, when that is the reason of a failure:
+        # marketplace_fetch_failed reads as a clone or network problem.
+        cause: Failed | None = None
         if binding:
             # No owner/name, no token: a token without a repository
             # would cover every repository of the binding.
             secret = None
             if repository is not None:
-                secret = await self.setup_secret(
-                    str(binding), 'marketplace_fetch', repository
-                )
+                try:
+                    secret = await self.setup_secret(
+                        str(binding), 'marketplace_fetch', repository
+                    )
+                except Failed as err:
+                    cause = err
+                else:
+                    if secret is None:
+                        cause = Failed('marketplace_fetch_refused')
             if secret is not None and await self.clone(url, dest, sha, secret):
                 LOGGER.info('Marketplace %s: cloned with a token', url)
                 return
             self._remove(dest)
             if urllib.parse.urlsplit(url).hostname != 'github.com':
-                raise Failed('marketplace_fetch_failed')
+                raise cause or Failed('marketplace_fetch_failed')
             LOGGER.info('Marketplace %s: no token, trying anonymously', url)
         if not await self.clone(url, dest, sha, None):
-            raise Failed('marketplace_fetch_failed')
+            raise cause or Failed('marketplace_fetch_failed')
         LOGGER.info('Marketplace %s: cloned anonymously', url)
 
     async def clone(  # noqa: PLR0913
