@@ -1,6 +1,8 @@
 import asyncio
+import functools
 import json
 import math
+import os
 import time
 import typing
 import unittest
@@ -153,10 +155,76 @@ def _build(api: _FakeApi, mode: code_mode.Mode) -> fastmcp.FastMCP:
     with (
         mock.patch.object(server.httpx2, 'get', return_value=spec),
         mock.patch.object(
-            server.httpx2, 'AsyncHTTPTransport', return_value=transport
+            server,
+            '_ApiClient',
+            functools.partial(server._ApiClient, transport=transport),
         ),
     ):
         return server.create_server(API_URL, mode=mode)
+
+
+class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_api_calls_use_the_environment_proxy(self) -> None:
+        request_lines: list[bytes] = []
+
+        async def proxy(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            head = await reader.readuntil(b'\r\n\r\n')
+            request_lines.append(head.split(b'\r\n', 1)[0])
+            writer.write(
+                b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                b'Content-Length: 2\r\nConnection: close\r\n\r\n[]'
+            )
+            await writer.drain()
+            writer.close()
+
+        listener = await asyncio.start_server(proxy, '127.0.0.1', 0)
+        port = listener.sockets[0].getsockname()[1]
+        spec = httpx2.Response(
+            200,
+            content=json.dumps(_spec()).encode(),
+            request=httpx2.Request('GET', f'{API_URL}/openapi.json'),
+        )
+        environment = {
+            name: ''
+            for name in ('http_proxy', 'https_proxy', 'no_proxy')
+            for name in (name, name.upper())
+        } | {'all_proxy': f'http://127.0.0.1:{port}', 'ALL_PROXY': ''}
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(server.httpx2, 'get', return_value=spec),
+        ):
+            mcp = server.create_server(API_URL, mode='code')
+            async with fastmcp.Client(mcp) as client:
+                await client.call_tool(
+                    'exec_read',
+                    {'code': "return await call_tool('list_projects', {})"},
+                    raise_on_error=False,
+                )
+        listener.close()
+        await listener.wait_closed()
+        self.assertIn(b'GET http://api/projects/ HTTP/1.1', request_lines)
+
+    async def test_retry_log_keeps_the_path_on_one_line(self) -> None:
+        attempts: list[httpx2.Request] = []
+
+        def api(request: httpx2.Request) -> httpx2.Response:
+            attempts.append(request)
+            if len(attempts) == 1:
+                raise httpx2.RemoteProtocolError(
+                    'Server disconnected without sending a response.',
+                    request=request,
+                )
+            return httpx2.Response(200, json={})
+
+        async with server._ApiClient(
+            base_url=API_URL, transport=httpx2.MockTransport(api)
+        ) as client:
+            with self.assertLogs('imbi.mcp.server', 'INFO') as logs:
+                await client.get('/projects/a%0Ab')
+        self.assertEqual(2, len(attempts))
+        self.assertNotIn('\n', logs.records[0].getMessage())
 
 
 class _TestCase(unittest.IsolatedAsyncioTestCase):

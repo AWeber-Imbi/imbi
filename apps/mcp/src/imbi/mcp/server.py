@@ -62,31 +62,30 @@ _RETRIED_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 _ATTEMPTS = 3
 
 
-class _RetryDroppedConnection(httpx2.AsyncBaseTransport):
-    """Send a read again when the API drops the connection."""
+class _ApiClient(httpx2.AsyncClient):
+    """The API client, which sends a read again when the API drops the
+    connection.
 
-    def __init__(self, transport: httpx2.AsyncBaseTransport) -> None:
-        self._transport = transport
+    The retry is in `send` rather than in a transport: an `AsyncClient`
+    given a transport ignores the proxy environment variables.
+    """
 
-    async def handle_async_request(
-        self, request: httpx2.Request
+    async def send(
+        self, request: httpx2.Request, **kwargs: typing.Any
     ) -> httpx2.Response:
         retries = _ATTEMPTS - 1 if request.method in _RETRIED_METHODS else 0
         for retry in range(1, retries + 1):
             try:
-                return await self._transport.handle_async_request(request)
+                return await super().send(request, **kwargs)
             except httpx2.RemoteProtocolError:
                 logger.info(
-                    'API dropped the connection for %s %s; retry %d of %d',
+                    'API dropped the connection for %s %r; retry %d of %d',
                     request.method,
                     request.url.path,
                     retry,
                     retries,
                 )
-        return await self._transport.handle_async_request(request)
-
-    async def aclose(self) -> None:
-        await self._transport.aclose()
+        return await super().send(request, **kwargs)
 
 
 async def _inject_auth(request: httpx2.Request) -> None:
@@ -247,11 +246,10 @@ def create_server(
     response.raise_for_status()
     spec = response.json()
 
-    client = httpx2.AsyncClient(
+    client = _ApiClient(
         base_url=api_url,
         timeout=30,
         event_hooks={'request': [_inject_auth]},
-        transport=_RetryDroppedConnection(httpx2.AsyncHTTPTransport()),
     )
 
     # FastMCP closes this lifespan with ``aclose()``, so it never sees
