@@ -33,7 +33,8 @@ analysis for one project. An administrator can run it for all projects
 An analysis runs these checks:
 
 1. The built-in blueprint compliance check.
-2. The analysis checks of each plugin that the project uses, at the same
+2. The built-in link rule check.
+3. The analysis checks of each plugin that the project uses, at the same
    time. Each plugin has a time limit (10 seconds by default,
    `IMBI_PLUGIN_TIMEOUT_SECONDS`).
 
@@ -54,8 +55,8 @@ Each finding shows:
 
 - a status icon and the title,
 - the status (**Fail**, **Warn**, or **Pass**),
-- the slug of the plugin that made the finding (`blueprint-compliance` for
-  the built-in check),
+- the slug of the plugin that made the finding (`blueprint-compliance` or
+  `link-rules` for the built-in checks),
 - when you expand it, a description and, if the finding has one, a fix
   button.
 
@@ -144,6 +145,20 @@ the Project blueprints that apply to the project types. See
 | All blueprint properties are correctly set | Pass | — |
 | No Project blueprints configured | Pass | — |
 | No blueprints apply to this project type | Pass | — |
+
+### Link rules (built-in)
+
+This check runs for every project. It compares each project link with the
+URL rules of its link definition. See
+[Link definitions](../admin/catalog-settings.md#link-definitions).
+
+| Finding | Status | Fix |
+|---|---|---|
+| Link breaks its link definition rules | Warn | **Rewrite the \<link\> link to follow its rules** (destructive), when Imbi can rewrite it. None when the link uses a scheme other than `http` or `https` under **Require HTTPS** |
+| Project links follow their link definition rules | Pass | — |
+
+When a link definition edit tightens a rule, Imbi rewrites the links of
+that definition. If a rewrite fails, this check finds the link.
 
 ### GitHub
 

@@ -24858,7 +24858,8 @@ export interface components {
          *
          *     ``remediation_id`` is the offer id the plugin emitted; ``plugin_id``
          *     routes to the emitting plugin (or ``'built-in'`` for the blueprint
-         *     compliance check). ``finding_slug`` is carried for audit/logging.
+         *     compliance check and ``'built-in-link-rules'`` for the link rule
+         *     check). ``finding_slug`` is carried for audit/logging.
          */
         RemediateRequest: {
             /** Plugin Id */
