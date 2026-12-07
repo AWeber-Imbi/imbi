@@ -390,8 +390,12 @@ describe('WorkflowsManagement', () => {
 
   it('sorts the runs by a column header', async () => {
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([
-      orgRun('b_reason', { created_at: '2026-12-02T00:00:00Z', id: 'run-old' }),
-      orgRun('a_reason', { created_at: '2026-12-03T00:00:00Z', id: 'run-new' }),
+      orgRun('b_reason', { created_at: '2026-12-03T00:00:00Z', id: 'run-old' }),
+      orgRun('a_reason', {
+        // As text, this sorts before the whole second above.
+        created_at: '2026-12-03T00:00:00.100000Z',
+        id: 'run-new',
+      }),
     ])
     renderAt('/agents/workflows?view=runs')
     const order = () =>

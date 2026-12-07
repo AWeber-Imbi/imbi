@@ -64,7 +64,8 @@ const SORT = {
   duration: runMs,
   origin: originLabel,
   run: (r: OrgRun) => r.workflow_name,
-  started: (r: OrgRun) => r.created_at,
+  // A time, not text: the API gives some times without a fraction.
+  started: (r: OrgRun) => Date.parse(r.created_at),
   step: (r: OrgRun) => r.failure?.title,
   task: (r: OrgRun) => r.failure?.task_id,
   why: (r: OrgRun) => r.reason,
