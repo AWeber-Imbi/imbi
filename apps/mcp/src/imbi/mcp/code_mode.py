@@ -171,9 +171,23 @@ def _result_schema(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
 
 
 def _described(schema: dict[str, object]) -> str:
+    """Name the type of a result schema, as `A list of objects`."""
+    branches = schema.get('anyOf') or schema.get('oneOf')
+    if isinstance(branches, list):
+        names = {
+            _described(branch)
+            for branch in typing.cast('list[dict[str, object]]', branches)
+            if branch.get('type') != 'null'
+        }
+        return names.pop() if len(names) == 1 else 'A value'
     kind = schema.get('type')
+    if isinstance(kind, list):
+        kinds = [k for k in typing.cast('list[object]', kind) if k != 'null']
+        kind = kinds[0] if len(kinds) == 1 else None
     if kind == 'array':
         items = typing.cast('dict[str, object]', schema.get('items') or {})
+        if '$ref' in items:
+            return 'A list of objects'
         return f'A list of {items["type"]}s' if 'type' in items else 'A list'
     return f'A {kind}' if isinstance(kind, str) else 'A value'
 

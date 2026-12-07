@@ -163,6 +163,32 @@ def _build(api: _FakeApi, mode: code_mode.Mode) -> fastmcp.FastMCP:
         return server.create_server(API_URL, mode=mode)
 
 
+class DescribedResultTestCase(unittest.TestCase):
+    def test_describes_each_result_shape(self) -> None:
+        objects = {'type': 'array', 'items': {'type': 'object'}}
+        cases = [
+            (objects, 'A list of objects'),
+            ({'type': 'array'}, 'A list'),
+            ({'type': 'string'}, 'A string'),
+            ({}, 'A value'),
+            (
+                {
+                    'anyOf': [
+                        {'type': 'array', 'items': {'$ref': '#/a'}},
+                        {'type': 'array', 'items': {'$ref': '#/b'}},
+                    ]
+                },
+                'A list of objects',
+            ),
+            ({'anyOf': [objects, {'type': 'null'}]}, 'A list of objects'),
+            ({'oneOf': [objects, {'type': 'string'}]}, 'A value'),
+            ({'type': ['array', 'null'], 'items': {}}, 'A list'),
+        ]
+        for schema, expected in cases:
+            with self.subTest(schema=schema):
+                self.assertEqual(expected, code_mode._described(schema))
+
+
 class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_api_calls_use_the_environment_proxy(self) -> None:
         request_lines: list[bytes] = []
