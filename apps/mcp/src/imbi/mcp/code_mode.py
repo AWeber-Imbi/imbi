@@ -145,11 +145,48 @@ def _summarized(
         ctx: fastmcp_context.Context,
     ) -> abc.Sequence[fastmcp_tools.Tool]:
         return [
-            tool.model_copy(update={'description': summary(tool.description)})
+            _without_result_schema(tool).model_copy(
+                update={'description': summary(tool.description)}
+            )
             for tool in await get_catalog(ctx)
         ]
 
     return catalog
+
+
+def _result_schema(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
+    """Return the schema of a list or scalar result, else `None`.
+
+    FastMCP describes such a result as `{'result': ...}`, but `call_tool`
+    unwraps it (see `_unwrapped`), so what agents read must describe the
+    value inside.
+    """
+    schema = tool.output_schema or {}
+    if not schema.get('x-fastmcp-wrap-result'):
+        return None
+    properties = typing.cast(
+        'dict[str, object]', schema.get('properties') or {}
+    )
+    return typing.cast('dict[str, object]', properties.get('result') or {})
+
+
+def _described(schema: dict[str, object]) -> str:
+    kind = schema.get('type')
+    if kind == 'array':
+        items = typing.cast('dict[str, object]', schema.get('items') or {})
+        return f'A list of {items["type"]}s' if 'type' in items else 'A list'
+    return f'A {kind}' if isinstance(kind, str) else 'A value'
+
+
+def _without_result_schema(tool: fastmcp_tools.Tool) -> fastmcp_tools.Tool:
+    """Return the tool without a result schema FastMCP would mislabel.
+
+    FastMCP renders a list result as a field named `value`, which agents
+    read as a key to index.
+    """
+    if _result_schema(tool) is None:
+        return tool
+    return tool.model_copy(update={'output_schema': None})
 
 
 def _properties(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
@@ -173,7 +210,14 @@ def _parameter_details(tool: fastmcp_tools.Tool) -> list[str]:
 def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
     blocks: list[str] = []
     for tool in tools:
-        block = search_base.serialize_tools_for_output_markdown([tool])
+        block = search_base.serialize_tools_for_output_markdown(
+            [_without_result_schema(tool)]
+        )
+        if (result := _result_schema(tool)) is not None:
+            block += (
+                f'\n\n**Returns**\n{_described(result)}, returned as is '
+                '(not inside an object).'
+            )
         if details := _parameter_details(tool):
             block = '\n\n'.join([block, '\n'.join(details)])
         blocks.append(block)
@@ -212,7 +256,14 @@ def _get_schema(
         if missing and not matched:
             return f'Tools not found: {", ".join(missing)}'
         if detail == 'full':
-            data = search_base.serialize_tools_for_output_json(matched)
+            data = search_base.serialize_tools_for_output_json(
+                [
+                    tool
+                    if (result := _result_schema(tool)) is None
+                    else tool.model_copy(update={'output_schema': result})
+                    for tool in matched
+                ]
+            )
             if missing:
                 data.append({'not_found': missing})
             return json.dumps(data, indent=2)
@@ -270,6 +321,21 @@ def _unknown_parameters(tool: fastmcp_tools.Tool, params: object) -> list[str]:
     return sorted(name for name in names if name not in properties)
 
 
+def _unwrapped(tool: fastmcp_tools.Tool | None, result: object) -> object:
+    """Return a list or scalar result as the API sent it.
+
+    FastMCP wraps a result whose schema is not an object as
+    `{'result': ...}`, so without this `(await call_tool(...))[0]` on
+    a list operation fails with `KeyError: 0`.
+    """
+    if tool is None or _result_schema(tool) is None:
+        return result
+    if not isinstance(result, dict):
+        return result
+    wrapped = typing.cast('dict[str, object]', result)
+    return wrapped['result'] if wrapped.keys() == {'result'} else wrapped
+
+
 def _parameter_list(tool: fastmcp_tools.Tool) -> str:
     required: object = (tool.parameters or {}).get('required')
     needed = (
@@ -309,7 +375,8 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
                     f'parameter(s): {", ".join(unknown)}\nValid parameters '
                     f'for {tool_name} (* = required): {_parameter_list(tool)}'
                 )
-            return await call_tool(tool_name, params)
+            result = await call_tool(tool_name, params)
+            return _unwrapped(tool, result)
 
         return checked
 
