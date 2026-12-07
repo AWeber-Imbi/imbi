@@ -82,6 +82,18 @@ imbi-mcp reads the spec one time. When imbi-api adds or changes an
 operation, restart imbi-mcp. When imbi-api is not reachable at startup,
 imbi-mcp does not start.
 
+### Making a new endpoint easy to find
+
+An agent in code mode finds a tool with `search`, which ranks a match in the tool's name highest, then its tags, then its description. These choices in imbi-api decide whether an agent finds the endpoint:
+
+- **Name the handler verb then noun.** The tool name comes from the operation id, which FastAPI builds from the handler's function name, so `archive_project` is found by "archive a project". Use the verbs `list`, `get`, `create`, `update` and `delete` where they fit: `search` maps synonyms onto them, so "add a team" finds `create_team` and "remove" finds `delete_*`.
+- **Use a plural noun for a list.** `list_projects`, not `list_project`. `search` reduces most plurals to the singular, so both "project" and "projects" find it. It misses some: irregular plurals ("person" does not find `list_people`), `-ies` words that are not `-y` words ("movie" does not find `list_movies`), and doubled-`z` plurals ("quiz" does not find `list_quizzes`). For those, put the singular in the first paragraph of the docstring, the only part `search` reads.
+- **Make the first paragraph of the docstring say what the endpoint does.** `tags` and `search` show only that paragraph. Put details, caveats and examples after the first blank line, where `get_schema` shows them.
+- **Tag the router.** The tag is the tool group in `tags` and counts in `search`. A new router gets a tag that names its area, like the existing ones.
+- **Describe each parameter.** `get_schema` shows each parameter's description, and `search` matches parameter names.
+- **Keep names unique.** When two operations get the same name, FastMCP adds a number to the second one, which tells an agent nothing about which route it calls. `test_tool_names_are_unique` in `apps/api/tests/test_agent_tools.py` fails on that.
+- **Decide whether an agent token may call the route.** An agent API token works only on the routes in `ALLOWED_ROUTES` (`apps/api/src/imbi/api/auth/agent_api_routes.py`). Some routes are refused without an entry: every route of a module in `REFUSED_MODULES`, and every write of a module in `READ_ONLY_MODULES` (`apps/api/src/imbi/api/auth/agent_api.py`). Those cannot be allowed. Add any other new route to `ALLOWED_ROUTES` or `REFUSED_ROUTES`; `test_agent_api.ClassificationTests` fails until you do. An allowed route with no organization in its path also needs an entry in `GLOBAL_SAFE` with a reason. The guard checks the organization only in the path, not in the query or the body. Add the entry only if the route neither returns nor changes data of another organization; otherwise put the organization in the path and have the handler act only on that organization, checking any other organization reference against it, or refuse the route.
+
 ### Tools are filtered for each caller
 
 `tools/list` in tools mode, and `search`, `get_schema`, and `call_tool` in
