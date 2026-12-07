@@ -2563,13 +2563,42 @@ async def send_failure_notice(
             org_id,
             to,
             f'Workflow {workflow["name"]} failed',
-            f'Run {run_id} of workflow {workflow["name"]} failed: '
-            f'{run["error"]}.',
+            _failure_notice_body(workflow['name'], slug, run),
         )
 
     return await runs.once(
         auth.principal_name, 'failure-notice', idempotency_key, call
     )
+
+
+def _failure_notice_body(
+    name: str, slug: str, run: dict[str, typing.Any]
+) -> str:
+    """Return the text of a failure notice.
+
+    The recipients may not hold ``ticket:read``, so the failed step is
+    shown as :func:`_failure` shows it without task content. The run
+    page shows the rest to those who can read it.
+    """
+    lines = [f'Workflow {name} failed.', '', f'Run: {run["id"]}']
+    # ``failed_step`` is ``{}`` when no step failed.
+    failure = _failure(run.get('failed_step') or None, task_content=False)
+    if failure:
+        lines.append(
+            f'Failed step: {failure["title"]} ({failure["node_type"]},'
+            f' attempt {failure["attempt"]})'
+        )
+        if failure['task_id']:
+            lines.append(f'Agent task: {failure["task_id"]}')
+        if failure['outcome']:
+            lines.append(f'Outcome: {failure["outcome"]}')
+    code = (failure or {}).get('error') or _error_code(run['error'])
+    lines.append(f'Error: {code or "see the run for details"}')
+    ui_url = api_settings.get_server_config().ui_url
+    if ui_url:
+        link = f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
+        lines += ['', f'View the run: {link}']
+    return '\n'.join(lines) + '\n'
 
 
 @workflow_runs_router.post(
