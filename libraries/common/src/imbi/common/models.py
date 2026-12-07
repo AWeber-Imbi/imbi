@@ -1998,6 +1998,17 @@ class LinkDefinition(Node):
     """
 
     url_template: str | None = None
+    # The URL rule defaults restrict nothing: they are what a definition
+    # stored before the rules existed reads as. A new definition sets
+    # all three explicitly (see ``imbi.api.link_policy.NEW_DEFINITION``).
+
+    #: Whether a link may carry a query string.
+    allow_query_parameters: bool = True
+    #: Whether a link may carry an authorization segment
+    #: (``user:password@``).
+    allow_authorization: bool = True
+    #: Whether a link must use the ``https`` scheme.
+    require_https: bool = False
     organization: BelongsToOrganization
 
 

@@ -20511,6 +20511,21 @@ export interface components {
             icon?: string | null;
             /** Url Template */
             url_template?: string | null;
+            /**
+             * Allow Query Parameters
+             * @default true
+             */
+            allow_query_parameters: boolean;
+            /**
+             * Allow Authorization
+             * @default false
+             */
+            allow_authorization: boolean;
+            /**
+             * Require Https
+             * @default true
+             */
+            require_https: boolean;
         };
         /**
          * LinkPresencePolicy
@@ -29866,6 +29881,21 @@ export interface components {
              * @default null
              */
             url_template: string | null;
+            /**
+             * Allow Query Parameters
+             * @default true
+             */
+            allow_query_parameters: boolean;
+            /**
+             * Allow Authorization
+             * @default true
+             */
+            allow_authorization: boolean;
+            /**
+             * Require Https
+             * @default false
+             */
+            require_https: boolean;
             organization: components["schemas"]["Organization"];
         };
         /** LinkDefinitionResponse */
@@ -29901,6 +29931,21 @@ export interface components {
              * @default null
              */
             url_template: string | null;
+            /**
+             * Allow Query Parameters
+             * @default true
+             */
+            allow_query_parameters: boolean;
+            /**
+             * Allow Authorization
+             * @default true
+             */
+            allow_authorization: boolean;
+            /**
+             * Require Https
+             * @default false
+             */
+            require_https: boolean;
             organization: components["schemas"]["Organization"];
             /**
              * Relationships

@@ -1,6 +1,7 @@
 """Tests for link definition CRUD endpoints."""
 
 import datetime
+import json
 import typing
 from unittest import mock
 
@@ -326,6 +327,8 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
                 )
 
         self.assertEqual(response.status_code, 200)
+        # Renaming tightens no URL rule, so no project link is migrated.
+        self.assertEqual(self.mock_db.execute.await_count, 2)
 
     def test_patch_preserves_string_icon_byte_for_byte(self) -> None:
         """Patching a non-icon field must not mutate a string ``icon``.
@@ -466,3 +469,162 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
             )
 
         self.assertEqual(response.status_code, 404)
+
+    # -- URL rules -----------------------------------------------------
+
+    def test_create_defaults_url_rules(self) -> None:
+        """A new definition allows queries, requires https, no auth."""
+        self.mock_db.execute.return_value = [
+            {'ld': self._link_def_data(), 'o': self._org_data()},
+        ]
+
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.post(
+                '/organizations/engineering/link-definitions/',
+                json={'name': 'GitHub Repository', 'slug': 'github-repo'},
+            )
+
+        self.assertEqual(response.status_code, 201)
+        params = self.mock_db.execute.call_args.args[1]
+        self.assertIs(params['allow_query_parameters'], True)
+        self.assertIs(params['allow_authorization'], False)
+        self.assertIs(params['require_https'], True)
+
+    def test_get_existing_definition_is_unrestricted(self) -> None:
+        """A definition stored before the rules existed restricts nothing."""
+        self.mock_db.execute.return_value = [
+            {
+                'ld': self._link_def_data(),
+                'o': self._org_data(),
+                'project_count': 0,
+            },
+        ]
+
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.get(
+                '/organizations/engineering/link-definitions/github-repo',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIs(data['allow_query_parameters'], True)
+        self.assertIs(data['allow_authorization'], True)
+        self.assertIs(data['require_https'], False)
+
+    def test_patch_migrates_project_links(self) -> None:
+        """Saving a definition rewrites stored links to its rules."""
+        from imbi.common import models as common_models
+
+        existing_ld = self._link_def_data(slug='grafana')
+        updated_ld = {
+            **existing_ld,
+            'allow_query_parameters': False,
+            'allow_authorization': False,
+            'require_https': True,
+        }
+        dirty = 'http://u:p@grafana.example.com/d/abc?var-env=testing'
+        clean = 'https://grafana.example.com/d/abc'
+        self.mock_db.execute.side_effect = [
+            [{'ld': existing_ld, 'o': self._org_data()}],
+            [
+                {
+                    'ld': updated_ld,
+                    'o': self._org_data(),
+                    'project_count': 2,
+                }
+            ],
+            [
+                {'id': 'p1', 'links': json.dumps({'grafana': dirty})},
+                {'id': 'p2', 'links': json.dumps({'grafana': clean})},
+            ],
+        ]
+
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.common.blueprints.get_model',
+                return_value=common_models.LinkDefinition,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.link_definitions.update_project_link',
+                return_value=True,
+            ) as update_link,
+        ):
+            response = self.client.patch(
+                '/organizations/engineering/link-definitions/grafana',
+                json=[
+                    {
+                        'op': 'add',
+                        'path': '/allow_query_parameters',
+                        'value': False,
+                    },
+                    {
+                        'op': 'add',
+                        'path': '/allow_authorization',
+                        'value': False,
+                    },
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200)
+        persist_params = self.mock_db.execute.call_args_list[1].args[1]
+        self.assertIs(persist_params['allow_query_parameters'], False)
+        self.assertIs(persist_params['allow_authorization'], False)
+        migrate_params = self.mock_db.execute.call_args_list[2].args[1]
+        self.assertEqual(migrate_params['needle'], '"grafana":')
+        update_link.assert_awaited_once_with(
+            self.mock_db, 'p1', 'grafana', clean
+        )
+
+    def test_patch_migrates_links_under_renamed_slug(self) -> None:
+        """A rename plus a tightened rule migrates the new slug's links."""
+        from imbi.common import models as common_models
+
+        existing_ld = self._link_def_data(slug='grafana')
+        updated_ld = {
+            **existing_ld,
+            'slug': 'dashboards',
+            'allow_query_parameters': False,
+        }
+        self.mock_db.execute.side_effect = [
+            [{'ld': existing_ld, 'o': self._org_data()}],
+            [
+                {
+                    'ld': updated_ld,
+                    'o': self._org_data(),
+                    'project_count': 0,
+                }
+            ],
+            [],
+        ]
+
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.common.blueprints.get_model',
+                return_value=common_models.LinkDefinition,
+            ),
+        ):
+            response = self.client.patch(
+                '/organizations/engineering/link-definitions/grafana',
+                json=[
+                    {'op': 'replace', 'path': '/slug', 'value': 'dashboards'},
+                    {
+                        'op': 'add',
+                        'path': '/allow_query_parameters',
+                        'value': False,
+                    },
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200)
+        migrate_params = self.mock_db.execute.call_args_list[2].args[1]
+        self.assertEqual(migrate_params['needle'], '"dashboards":')

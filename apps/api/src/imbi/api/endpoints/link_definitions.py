@@ -1,14 +1,19 @@
 """Link definition management endpoints."""
 
 import datetime
+import json
 import logging
 import typing
 
 import fastapi
 import pydantic
 
+from imbi.api import link_policy
 from imbi.api.auth import permissions
-from imbi.api.endpoints._helpers import conflict_on_unique_violation
+from imbi.api.endpoints._helpers import (
+    conflict_on_unique_violation,
+    update_project_link,
+)
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.relationships import RelationshipSpec, build_relationships
 from imbi.common import blueprints, graph, models
@@ -36,6 +41,12 @@ def _projects_relationship(
     )
 
 
+def _default_url_rules(ld: dict[str, typing.Any]) -> None:
+    """Report a URL rule a stored definition predates as unrestricted."""
+    for flag in link_policy.FLAGS:
+        ld.setdefault(flag, getattr(link_policy.STORED_DEFAULT, flag))
+
+
 class LinkDefinitionCreate(pydantic.BaseModel):
     """Request model for creating a link definition."""
 
@@ -44,6 +55,11 @@ class LinkDefinitionCreate(pydantic.BaseModel):
     description: str | None = None
     icon: pydantic.HttpUrl | str | None = None
     url_template: str | None = None
+    allow_query_parameters: bool = (
+        link_policy.NEW_DEFINITION.allow_query_parameters
+    )
+    allow_authorization: bool = link_policy.NEW_DEFINITION.allow_authorization
+    require_https: bool = link_policy.NEW_DEFINITION.require_https
 
 
 class OrganizationRef(pydantic.BaseModel):
@@ -61,6 +77,11 @@ class LinkDefinitionResponse(pydantic.BaseModel):
     description: str | None = None
     icon: pydantic.HttpUrl | str | None = None
     url_template: str | None = None
+    allow_query_parameters: bool = (
+        link_policy.STORED_DEFAULT.allow_query_parameters
+    )
+    allow_authorization: bool = link_policy.STORED_DEFAULT.allow_authorization
+    require_https: bool = link_policy.STORED_DEFAULT.require_https
     created_at: datetime.datetime | None = None
     updated_at: datetime.datetime | None = None
     organization: OrganizationRef
@@ -153,6 +174,7 @@ async def create_link_definition(
     )
     org = graph.parse_agtype(records[0]['o'])
     result['organization'] = org
+    _default_url_rules(result)
     result['relationships'] = _projects_relationship(0)
     return result
 
@@ -200,6 +222,7 @@ async def list_link_definitions(
         ld = graph.parse_agtype(record['ld'])
         org = graph.parse_agtype(record['o'])
         ld['organization'] = org
+        _default_url_rules(ld)
         pc = graph.parse_agtype(record['project_count'])
         ld['relationships'] = _projects_relationship(pc or 0)
         results.append(ld)
@@ -259,6 +282,7 @@ async def get_link_definition(
     )
     org = graph.parse_agtype(records[0]['o'])
     result['organization'] = org
+    _default_url_rules(result)
     pc = graph.parse_agtype(records[0]['project_count'])
     result['relationships'] = _projects_relationship(pc or 0)
     return result
@@ -355,9 +379,59 @@ async def _persist_link_definition(
     result: dict[str, typing.Any] = graph.parse_agtype(updated[0]['ld'])
     org = graph.parse_agtype(updated[0]['o'])
     result['organization'] = org
+    _default_url_rules(result)
     pc = graph.parse_agtype(updated[0]['project_count'])
     result['relationships'] = _projects_relationship(pc or 0)
     return result
+
+
+async def _migrate_project_links(
+    db: graph.Pool,
+    org_slug: str,
+    slug: str,
+    policy: link_policy.LinkPolicy,
+) -> int:
+    """Rewrite the organization's stored links to satisfy ``policy``.
+
+    Runs when a link definition edit tightens a rule, so the stored
+    links follow the rule from then on. The rewrite cannot be undone:
+    loosening the rule again does not restore what was removed.
+    Returns the number of links rewritten.
+    """
+    query: typing.LiteralString = """
+    MATCH (p:Project)-[:OWNED_BY]->(:Team)
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    WHERE p.links CONTAINS {needle}
+    RETURN p.id AS id, p.links AS links
+    """
+    records = await db.execute(
+        query,
+        {'org_slug': org_slug, 'needle': f'"{slug}":'},
+        ['id', 'links'],
+    )
+    migrated = 0
+    for record in records:
+        raw = graph.parse_agtype(record['links'])
+        links = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(links, dict):
+            continue
+        url = typing.cast('dict[str, typing.Any]', links).get(slug)
+        if not isinstance(url, str) or not url:
+            continue
+        new_url = link_policy.normalize(url, policy)
+        project_id = str(graph.parse_agtype(record['id']))
+        if new_url != url and await update_project_link(
+            db, project_id, slug, new_url
+        ):
+            migrated += 1
+    if migrated:
+        LOGGER.info(
+            'Migrated %d %s link(s) in %s to the link definition rules',
+            migrated,
+            slug,
+            org_slug,
+        )
+    return migrated
 
 
 @link_definitions_router.patch('/{slug}')
@@ -426,7 +500,7 @@ async def patch_link_definition(
     if 'slug' not in patched:
         patched['slug'] = slug
 
-    return await _persist_link_definition(
+    result = await _persist_link_definition(
         slug,
         org_slug,
         dynamic_model,
@@ -435,6 +509,11 @@ async def patch_link_definition(
         existing.get('created_at'),
         db,
     )
+    policy = link_policy.LinkPolicy.from_node(result)
+    if policy.tightens(link_policy.LinkPolicy.from_node(existing)):
+        # Project links are keyed by the definition's current slug.
+        await _migrate_project_links(db, org_slug, result['slug'], policy)
+    return result
 
 
 @link_definitions_router.delete('/{slug}', status_code=204)
