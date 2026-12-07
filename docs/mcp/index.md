@@ -101,7 +101,7 @@ An agent in code mode finds a tool with `search`, which ranks a match in the too
 code mode, show only the tools that you can call:
 
 1. imbi-mcp gets your profile from imbi-api (`/users/me`) with your
-   credential. For a service account, it gets `/users/me/permissions`.
+   credential. For a service account, it gets `/users/me/permissions`, and later lookups for that credential go straight there.
 2. It keeps each tool whose required permissions you hold. An admin gets
    all the tools. A tool that only an admin can call is hidden from all
    other callers.
