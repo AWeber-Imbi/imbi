@@ -43,6 +43,8 @@ import {
 } from './tooltip'
 
 export interface AdminTableColumn<T> {
+  /** The header's ``aria-sort``, for a column with a sort button. */
+  ariaSort?: 'ascending' | 'descending'
   cellAlign?: 'center' | 'left' | 'right'
   // A node, so a header can hold a control such as a FilterPopover.
   header: ReactNode
@@ -334,6 +336,7 @@ export function AdminTable<T>({
                 <TableRow>
                   {columns.map((col) => (
                     <TableHead
+                      aria-sort={col.ariaSort}
                       className={HEADER_ALIGN[col.headerAlign ?? 'left']}
                       key={col.key}
                     >

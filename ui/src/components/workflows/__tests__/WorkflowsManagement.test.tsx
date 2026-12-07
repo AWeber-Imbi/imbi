@@ -388,6 +388,26 @@ describe('WorkflowsManagement', () => {
     expect(screen.queryByText('Failure causes')).not.toBeInTheDocument()
   })
 
+  it('sorts the runs by a column header', async () => {
+    vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([
+      orgRun('b_reason', { created_at: '2026-12-02T00:00:00Z', id: 'run-old' }),
+      orgRun('a_reason', { created_at: '2026-12-03T00:00:00Z', id: 'run-new' }),
+    ])
+    renderAt('/agents/workflows?view=runs')
+    const order = () =>
+      screen.getAllByText(/^run-(old|new)$/).map((el) => el.textContent)
+    await waitFor(() => expect(order()).toEqual(['run-new', 'run-old']))
+    expect(
+      screen.getByRole('columnheader', { name: /Started/ }),
+    ).toHaveAttribute('aria-sort', 'descending')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Started' }))
+    expect(order()).toEqual(['run-old', 'run-new'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Why' }))
+    expect(order()).toEqual(['run-new', 'run-old'])
+  })
+
   it('counts a search on the server, past the listed runs (#1336)', async () => {
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([
       orgRun('marketplace_fetch_failed', { id: 'run-bbbb-1' }),

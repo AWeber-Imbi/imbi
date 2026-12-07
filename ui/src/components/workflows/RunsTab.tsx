@@ -13,6 +13,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
 
@@ -59,6 +60,17 @@ const TRIGGERS = [
   ['webhook', 'Webhook'],
   ['workflow', 'Workflow'],
 ]
+const SORT = {
+  duration: runMs,
+  origin: originLabel,
+  run: (r: OrgRun) => r.workflow_name,
+  started: (r: OrgRun) => r.created_at,
+  step: (r: OrgRun) => r.failure?.title,
+  task: (r: OrgRun) => r.failure?.task_id,
+  why: (r: OrgRun) => r.reason,
+}
+type SortKey = keyof typeof SORT
+
 /** A run that waited this long for an engine shows the wait. */
 const QUEUED_NOTE_MS = 30_000
 
@@ -130,6 +142,19 @@ export function RunsTab({
     const match = SEGMENTS.find((s) => s.value === segment)!.match
     return base.filter((r) => match(r) && (!cause || r.reason === cause))
   }, [base, cause, segment])
+  const sort = useSort<OrgRun, SortKey>(shown, SORT, {
+    dir: 'desc',
+    key: 'started',
+  })
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
 
   const setWorkflow = (slug: string) => {
     const next = new URLSearchParams(params)
@@ -217,13 +242,11 @@ export function RunsTab({
                 : `${shown.length} in the last ${windowLabel(days)}`}
             </span>
           </div>
-          <span className="text-tertiary text-xs">Newest first</span>
         </div>
         <AdminTable
           columns={[
             {
-              header: 'Run',
-              key: 'run',
+              ...header('run', 'Run'),
               render: (r) => (
                 <div className="flex min-w-0 flex-col gap-1">
                   <span className="flex items-center gap-2">
@@ -239,15 +262,13 @@ export function RunsTab({
               ),
             },
             {
-              header: 'Origin',
-              key: 'origin',
+              ...header('origin', 'Origin'),
               render: (r) => (
                 <span className="text-secondary text-sm">{originLabel(r)}</span>
               ),
             },
             {
-              header: 'Failed step',
-              key: 'step',
+              ...header('step', 'Failed step'),
               render: (r) =>
                 r.failure ? (
                   <div className="flex flex-col">
@@ -261,14 +282,12 @@ export function RunsTab({
                 ),
             },
             {
-              header: 'Why',
-              key: 'why',
+              ...header('why', 'Why'),
               render: (r) => <Why run={r} />,
             },
             {
-              header: 'Task',
+              ...header('task', 'Task'),
               interactive: true,
-              key: 'task',
               render: (r) =>
                 r.failure?.task_id ? (
                   <Link
@@ -282,17 +301,15 @@ export function RunsTab({
                 ),
             },
             {
-              header: 'Started',
-              key: 'started',
+              ...header('started', 'Started'),
               render: (r) => (
                 <RelativeTime className="text-sm" value={r.created_at} />
               ),
             },
             {
               cellAlign: 'right',
-              header: 'Duration',
+              ...header('duration', 'Duration'),
               headerAlign: 'right',
-              key: 'duration',
               render: (r) => <RunDuration run={r} />,
             },
           ]}
@@ -303,7 +320,7 @@ export function RunsTab({
           getRowKey={(r) => r.id}
           getRowLabel={(r) => `Run ${r.id.slice(0, 8)} of ${r.workflow_name}`}
           loading={runs.isLoading}
-          rows={shown}
+          rows={sort.sorted}
         />
       </section>
     </div>
@@ -437,11 +454,7 @@ function RunDuration({ run }: { run: OrgRun }) {
   const queued = durationMs(run.created_at, run.started_at)
   return (
     <div className="flex flex-col items-end">
-      <span className="text-sm">
-        {formatDuration(
-          durationMs(run.started_at ?? run.created_at, run.closed_at),
-        )}
-      </span>
+      <span className="text-sm">{formatDuration(runMs(run))}</span>
       {queued !== null && queued >= QUEUED_NOTE_MS && (
         <span className="text-warning text-xs">
           queued {formatDuration(queued)}
@@ -449,6 +462,11 @@ function RunDuration({ run }: { run: OrgRun }) {
       )}
     </div>
   )
+}
+
+/** How long a run ran, or has run so far. */
+function runMs(run: OrgRun) {
+  return durationMs(run.started_at ?? run.created_at, run.closed_at)
 }
 
 function Why({ run }: { run: OrgRun }) {
