@@ -1821,13 +1821,19 @@ class TaskRun:
         anonymous clone only for a public ``github.com`` marketplace; a
         marketplace on another host (GHE) fails the build. With no
         binding: anonymously.
+
+        Raises:
+            Failed: ``marketplace_fetch_refused`` when Imbi refused the
+                token (a grant is missing) and no anonymous clone made
+                up for it, ``imbi_unavailable`` when imbi-api did not
+                answer, else ``marketplace_fetch_failed``.
+
         """
         url, sha = str(plugin['url']), str(plugin['sha'])
         repository = _repository(url)
-        # imbi-api did not answer the token request: the reason of a
-        # failure, not marketplace_fetch_failed, which sends a person
-        # to the binding's grants.
-        unanswered: Failed | None = None
+        # Why there is no token, when that is the reason of a failure:
+        # marketplace_fetch_failed reads as a clone or network problem.
+        cause: Failed | None = None
         if binding:
             # No owner/name, no token: a token without a repository
             # would cover every repository of the binding.
@@ -1838,16 +1844,19 @@ class TaskRun:
                         str(binding), 'marketplace_fetch', repository
                     )
                 except Failed as err:
-                    unanswered = err
+                    cause = err
+                else:
+                    if secret is None:
+                        cause = Failed('marketplace_fetch_refused')
             if secret is not None and await self.clone(url, dest, sha, secret):
                 LOGGER.info('Marketplace %s: cloned with a token', url)
                 return
             self._remove(dest)
             if urllib.parse.urlsplit(url).hostname != 'github.com':
-                raise unanswered or Failed('marketplace_fetch_failed')
+                raise cause or Failed('marketplace_fetch_failed')
             LOGGER.info('Marketplace %s: no token, trying anonymously', url)
         if not await self.clone(url, dest, sha, None):
-            raise unanswered or Failed('marketplace_fetch_failed')
+            raise cause or Failed('marketplace_fetch_failed')
         LOGGER.info('Marketplace %s: cloned anonymously', url)
 
     async def clone(  # noqa: PLR0913

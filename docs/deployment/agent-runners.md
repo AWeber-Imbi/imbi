@@ -724,6 +724,7 @@ Find the error code first:
 | `branch_conflict` | The branch of a project run changed on GitHub after the clone, so the runner did not push | Retry the project run. It clones again |
 | `selection_failed` | The planner of a swarm could not select the projects | Read the notice on the ticket |
 | `marketplace_fetch_failed` | The clone of a plugin marketplace or plugin repository failed | When the binding's `repositories` is not empty, put each marketplace and external plugin repository in it. Install the App on each GitHub organization. A marketplace that is not on public github.com needs a token |
+| `marketplace_fetch_refused` | The broker refused the `marketplace_fetch` token, and no anonymous clone made up for it (a marketplace not on public github.com never falls back) | The task's `secret.resolution` event gives the reason. `no_grant`: give the agent a grant for `marketplace_fetch` on the marketplace's binding. Check the grants whenever a marketplace moves to a new binding |
 | `plugin_not_pinned` | A plugin in the configuration has no URL or commit | Save the agent again. A save pins each plugin to a commit |
 | `plugin_not_loaded` | The CLI did not load a pinned plugin | Look for the `SDK init` line in the runner log. It lists the plugins that loaded |
 | `service_account_in_other_organizations` | The agent's service account is a member of more than one organization, so Imbi gives it no API token | Remove the service account from the other organizations |

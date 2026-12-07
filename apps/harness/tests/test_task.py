@@ -1525,6 +1525,34 @@ class WorkspaceTestCase(TaskTestCase):
         self.assertEqual(ctx.exception.reason, 'marketplace_fetch_failed')
         self.assertEqual(len(self.clone_calls()), 1)
 
+    async def test_refused_token_is_its_own_reason(self) -> None:
+        # A marketplace moved to a binding that the agent has no grant
+        # for: say so, not marketplace_fetch_failed.
+        cases = [
+            # GHE: no anonymous fallback.
+            ('https://ghe.example.com/acme/tools', 0),
+            # github.com: the anonymous clone fails too.
+            ('https://github.com/acme/tools', 1),
+        ]
+        self.client.create_resolution.side_effect = api.Refused(
+            403, 'secret_access_denied', reason='no_grant'
+        )
+        self.call.return_value = {'exit_code': 128, 'output': 'denied'}
+        for url, clones in cases:
+            with self.subTest(url=url):
+                self.call.reset_mock()
+                subject = self.make(
+                    plugins=[self.plugin(url=url)],
+                    github_app_binding=BINDING,
+                )
+                subject.bundle['repositories'] = []
+                with self.assertRaises(task.Failed) as ctx:
+                    await subject.build_workspace()
+                self.assertEqual(
+                    ctx.exception.reason, 'marketplace_fetch_refused'
+                )
+                self.assertEqual(len(self.clone_calls()), clones)
+
     def unanswered(self, *errors: Exception) -> None:
         """imbi-api fails the first token requests with ``errors``,
         then answers."""
