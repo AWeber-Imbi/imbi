@@ -362,6 +362,22 @@ def _expiry(value: object) -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC) + _DEFAULT_TTL
 
 
+def _check_pinned(
+    locator: dict[str, typing.Any], installation_id: str
+) -> None:
+    """A binding that names an installation gives no token of another.
+
+    Raises:
+        BrokerError: ``repository_outside_installation``.
+
+    """
+    pinned = locator.get('installation_id')
+    if pinned and str(pinned) != installation_id:
+        raise secrets.BrokerError(
+            'secret_access_denied', 'repository_outside_installation'
+        )
+
+
 class GitHubApp(secrets.SecretProvider):
     """GitHub App installation access tokens, one for each resolution."""
 
@@ -707,7 +723,8 @@ class GitHubApp(secrets.SecretProvider):
         repository of the installation. The installation is the one of
         the ``owner/name`` repository of the request (the swarm planner
         names one for each owner), else the ``installation_id`` of the
-        binding. With neither, the request fails with
+        binding. A binding with an ``installation_id`` gives no token of
+        another installation. With neither, the request fails with
         ``no_repositories``, also when the binding lists repositories.
 
         Raises:
@@ -788,6 +805,7 @@ class GitHubApp(secrets.SecretProvider):
                         client, lookup, repository_ids
                     )
                     installation_id = str(installation['id'])
+                    _check_pinned(locator, installation_id)
                 elif repositories or optional:
                     installation = await self._installation(
                         client, installation_id

@@ -600,8 +600,7 @@ class GitHubAppTestCase(unittest.IsolatedAsyncioTestCase):
             _context('swarm_read', repository='tools/lint'), project_ids=()
         )
         locator = {k: v for k, v in LOCATOR.items() if k != 'installation_id'}
-        # The installation_id of a binding is not used: it is one owner.
-        for binding in (locator, LOCATOR):
+        for binding in (locator, LOCATOR | {'installation_id': '77'}):
             await APP.resolve(
                 CONFIG, binding | {'repositories': []}, None, planner
             )
@@ -612,6 +611,16 @@ class GitHubAppTestCase(unittest.IsolatedAsyncioTestCase):
             body = json.loads(tokens.calls.last.request.content)
             self.assertNotIn('repositories', body)
             self.assertNotIn('repository_ids', body)
+        # A binding that names another installation keeps it.
+        minted = tokens.call_count
+        with self.assertRaises(secrets.BrokerError) as ctx:
+            await APP.resolve(
+                CONFIG, LOCATOR | {'repositories': []}, None, planner
+            )
+        self.assertEqual(
+            ctx.exception.reason, 'repository_outside_installation'
+        )
+        self.assertEqual(tokens.call_count, minted)
         # A binding list limits the token to the repositories of the owner.
         await APP.resolve(
             CONFIG,
