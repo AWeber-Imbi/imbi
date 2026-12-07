@@ -136,18 +136,6 @@ class GitHubScopeTestCase(unittest.TestCase):
                 )
             )
 
-    def test_api_url(self) -> None:
-        self.assertEqual(
-            swarm_broker.github_api('github.com'), 'https://api.github.com'
-        )
-        self.assertEqual(
-            swarm_broker.github_api('acme.ghe.com'), 'https://api.acme.ghe.com'
-        )
-        self.assertEqual(
-            swarm_broker.github_api('git.acme.io'),
-            'https://git.acme.io/api/v3',
-        )
-
 
 class ImbiScopeTestCase(unittest.TestCase):
     def test_project_run(self) -> None:
@@ -198,11 +186,16 @@ class Owner:
         self.heads: list[tuple[str, str | None, str]] = []
         self.events: list[dict[str, typing.Any]] = []
         self.candidates: list[str] = []
+        self.token_repositories: list[str | None] = []
         self.on_write: typing.Callable[[], None] | None = None
 
     async def github_token(
-        self, purpose: str, failed: str | None = None
+        self,
+        purpose: str,
+        failed: str | None = None,
+        repository: str | None = None,
     ) -> str:
+        self.token_repositories.append(repository)
         if failed is not None:
             self.tokens[purpose] = failed + '-new'
         return self.tokens.get(purpose, purpose)
@@ -416,6 +409,28 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
             'GET', '/github/repositories/5', {}, b''
         )
         self.assertEqual(status, 200)
+
+    async def test_planner_names_the_repository_of_each_token(self) -> None:
+        self.answer = httpx.Response(200, json={'full_name': 'octo/app'})
+        subject = self.broker(PLANNER)
+        # A repository id names no owner, so no installation.
+        status, _, body = await subject.reply(
+            'GET', '/github/repositories/5', {}, b''
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body)['error'], 'route_not_allowed')
+        self.assertEqual(self.sent, [])
+        for path in ('/github/repos/octo/app', '/github/repos/tools/lint'):
+            status, _, _ = await subject.reply('GET', path, {}, b'')
+            self.assertEqual(status, 200)
+        self.assertEqual(
+            self.owner.token_repositories, ['octo/app', 'tools/lint']
+        )
+
+    async def test_project_run_token_names_no_repository(self) -> None:
+        self.answer = httpx.Response(200, json={'full_name': 'acme/app'})
+        await self.broker().reply('GET', '/github/repositories/5', {}, b'')
+        self.assertEqual(self.owner.token_repositories, [None])
 
     async def test_channel(self) -> None:
         subject = self.broker(PLANNER)

@@ -80,6 +80,19 @@ class ImbiEnvironmentTestCase(unittest.TestCase):
         self.assertEqual(env.slug, 'prod-us-east')
 
 
+class GitHubApiTestCase(unittest.TestCase):
+    def test_api_url(self) -> None:
+        for host, expected in (
+            ('github.com', 'https://api.github.com'),
+            ('acme.ghe.com', 'https://api.acme.ghe.com'),
+            ('git.acme.io', 'https://git.acme.io/api/v3'),
+        ):
+            with self.subTest(host=host):
+                self.assertEqual(
+                    models.configuration.github_api(host), expected
+                )
+
+
 class ImbiProjectServicesTestCase(unittest.TestCase):
     """Test cases for ImbiProject integration services."""
 
@@ -102,23 +115,51 @@ class ImbiProjectServicesTestCase(unittest.TestCase):
                     'integration_name': 'GitHub Enterprise Cloud',
                     'identifier': '123456',
                     'canonical_url': (
-                        'https://api.github.example.com/repositories/123456'
+                        'https://api.example.ghe.com/repositories/123456'
                     ),
                     'dashboard_url': 'https://github.example.com/org/repo',
                 }
             ]
         )
         self.assertEqual(project.services[0].integration_slug, 'ghec')
-        self.assertEqual(project.service_identifier('ghec'), '123456')
-
-    def test_service_identifier_missing_integration(self) -> None:
-        project = self.make_project(
-            [{'integration_slug': 'sonarqube', 'identifier': 'key'}]
+        self.assertEqual(
+            project.github_repository_id('example.ghe.com'), '123456'
         )
-        self.assertIsNone(project.service_identifier('ghec'))
 
-    def test_service_identifier_empty(self) -> None:
-        project = self.make_project(
-            [{'integration_slug': 'ghec', 'identifier': ''}]
+    def test_github_repository_id_by_host(self) -> None:
+        cases = (
+            ('github.com', 'https://api.github.com/repositories/7', '7'),
+            ('a.ghe.com', 'https://api.a.ghe.com/repositories/7', '7'),
+            (
+                'ghes.example.com',
+                'https://ghes.example.com/api/v3/repositories/7',
+                '7',
+            ),
+            ('a.ghe.com', 'https://api.github.com/repositories/7', None),
+            ('github.com', 'https://api.github.com/repositories/8', None),
+            ('github.com', None, None),
         )
-        self.assertIsNone(project.service_identifier('ghec'))
+        for host, url, expected in cases:
+            with self.subTest(host=host, url=url):
+                project = self.make_project(
+                    [
+                        {
+                            'integration_slug': 'any',
+                            'identifier': '7',
+                            'canonical_url': url,
+                        }
+                    ]
+                )
+                self.assertEqual(project.github_repository_id(host), expected)
+
+    def test_github_repository_id_empty_identifier(self) -> None:
+        project = self.make_project(
+            [
+                {
+                    'integration_slug': 'ghec',
+                    'identifier': '',
+                    'canonical_url': 'https://api.github.com/repositories/',
+                }
+            ]
+        )
+        self.assertIsNone(project.github_repository_id('github.com'))

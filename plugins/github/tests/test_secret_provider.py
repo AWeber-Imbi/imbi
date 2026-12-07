@@ -579,6 +579,53 @@ class GitHubAppTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('repository_ids', body)
 
     @respx.mock
+    async def test_swarm_planner_token_is_for_the_owner_installation(
+        self,
+    ) -> None:
+        """A planner that names a repository gets a token of its
+        installation: the binding needs no installation_id, and each
+        owner has its own installation."""
+        tools = {'id': 77, 'account': {'login': 'tools'}}
+        respx.get(f'{BASE}/repos/tools/lint/installation').mock(
+            return_value=httpx.Response(200, json=tools)
+        )
+        tokens = respx.post(url__regex=rf'{BASE}/app/installations/\d+/.*')
+        tokens.mock(
+            return_value=httpx.Response(
+                201,
+                json={'token': TOKEN, 'expires_at': '2099-01-01T00:00:00Z'},
+            )
+        )
+        planner = dataclasses.replace(
+            _context('swarm_read', repository='tools/lint'), project_ids=()
+        )
+        locator = {k: v for k, v in LOCATOR.items() if k != 'installation_id'}
+        # The installation_id of a binding is not used: it is one owner.
+        for binding in (locator, LOCATOR):
+            await APP.resolve(
+                CONFIG, binding | {'repositories': []}, None, planner
+            )
+            self.assertEqual(
+                str(tokens.calls.last.request.url),
+                f'{BASE}/app/installations/77/access_tokens',
+            )
+            body = json.loads(tokens.calls.last.request.content)
+            self.assertNotIn('repositories', body)
+            self.assertNotIn('repository_ids', body)
+        # A binding list limits the token to the repositories of the owner.
+        await APP.resolve(
+            CONFIG,
+            locator | {'repositories': ['octo/plugins', 'tools/lint']},
+            None,
+            planner,
+        )
+        body = json.loads(tokens.calls.last.request.content)
+        self.assertEqual(body['repositories'], ['lint'])
+        with self.assertRaises(secrets.BrokerError) as ctx:
+            await APP.resolve(CONFIG, locator, None, planner)
+        self.assertEqual(ctx.exception.reason, 'no_repositories')
+
+    @respx.mock
     async def test_disallowed_host_gets_no_jwt(self) -> None:
         """A host that left the allowlist after the provider was saved."""
         route = respx.route().mock(return_value=httpx.Response(200))

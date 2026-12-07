@@ -405,12 +405,46 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             )
         # The runner keeps the token: the executor does not release it.
         fetch.assert_awaited_with(
-            test_task.BINDING, 'swarm_read', 'swarm_read', release=False
+            test_task.BINDING,
+            'swarm_read',
+            'swarm_read',
+            release=False,
+            repository=None,
         )
         # The resolution expires before the GitHub token: renew before.
         self.assertLess(
-            self.subject.tokens['swarm_read'].credential.expires_at,
+            self.subject.tokens['swarm_read', None].credential.expires_at,
             expires - datetime.timedelta(minutes=50),
+        )
+        for refresher in self.subject.tokens.values():
+            refresher.stop()
+
+    async def test_planner_has_one_github_token_for_each_owner(
+        self,
+    ) -> None:
+        values = iter(['ghs_octo', 'ghs_tools'])
+        fetch = mock.AsyncMock(
+            side_effect=lambda *_, **__: {'material': next(values)}
+        )
+        with mock.patch.object(self.subject, 'fetch', fetch):
+            for repository, token in (
+                ('octo/app', 'ghs_octo'),
+                ('Octo/other', 'ghs_octo'),
+                ('tools/lint', 'ghs_tools'),
+            ):
+                self.assertEqual(
+                    await self.subject.github_token(
+                        'swarm_read', repository=repository
+                    ),
+                    token,
+                )
+        self.assertEqual(
+            [c.kwargs['repository'] for c in fetch.await_args_list],
+            ['octo/app', 'tools/lint'],
+        )
+        self.assertEqual(
+            set(self.subject.tokens),
+            {('swarm_read', 'octo'), ('swarm_read', 'tools')},
         )
         for refresher in self.subject.tokens.values():
             refresher.stop()

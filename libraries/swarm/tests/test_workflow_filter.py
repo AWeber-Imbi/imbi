@@ -124,7 +124,11 @@ class WorkflowFilterTestCase(base.AsyncTestCase):
 
     async def test_github_integration_required_other_integration(self) -> None:
         project = make_project(
-            services=[factories.make_service('abc', 'sonarqube')]
+            services=[
+                factories.make_service(
+                    'abc', 'sonarqube', 'https://sonar.example.com/api/abc'
+                )
+            ]
         )
         wf = models.WorkflowFilter(github_integration_required=True)
         self.assertIsNone(await self.filter.filter_project(project, wf))
@@ -161,8 +165,8 @@ class WorkflowFilterTestCase(base.AsyncTestCase):
                     None if expected else models.NotSelectedReason.filter,
                 )
 
-    async def test_github_integration_required_custom_slug(self) -> None:
-        self.configuration.imbi.github_integration = 'github'
+    async def test_github_integration_required_other_host(self) -> None:
+        self.configuration.github.host = 'example.ghe.com'
         project = make_project(services=[factories.make_service()])
         wf = models.WorkflowFilter(github_integration_required=True)
         self.assertIsNone(await self.filter.filter_project(project, wf))

@@ -186,34 +186,61 @@ class GitHubRepositoryTestCase(base.AsyncTestCase):
         """Test repository retrieval via the GitHub integration ID."""
         captured: dict[str, str] = {}
         client = self.capturing_client(captured)
-        project = create_test_project(services=[factories.make_service()])
+        project = create_test_project(
+            services=[factories.make_service()],
+            links={'github-repository': 'https://github.com/org/test-repo'},
+        )
 
         result = await client.get_repository(project)
 
-        self.assertEqual(captured['path'], '/github/repositories/12345')
+        self.assertEqual(captured['path'], '/github/repos/org/test-repo')
         self.assertEqual(result.full_name, 'org/test-repo')
         self.assertEqual(result.default_branch, 'main')
 
-    async def test_get_repository_uses_configured_integration(self) -> None:
-        """Test the configured github_integration slug selects the ID."""
-        self.config.imbi.github_integration = 'github'
+    async def test_get_repository_uses_configured_host(self) -> None:
+        """Test the configured GitHub host selects the ID, not the slug."""
+        self.config.github.host = 'example.ghe.com'
         project = create_test_project(
             services=[
                 factories.make_service('111'),
-                factories.make_service('222', integration_slug='github'),
-            ]
+                factories.make_service(
+                    '12345',
+                    integration_slug='any-slug',
+                    canonical_url=(
+                        'https://api.example.ghe.com/repositories/12345'
+                    ),
+                ),
+            ],
+            links={
+                'github-repository': 'https://example.ghe.com/org/test-repo'
+            },
         )
         captured: dict[str, str] = {}
         client = self.capturing_client(captured)
 
         await client.get_repository(project)
 
-        self.assertEqual(captured['path'], '/github/repositories/222')
+        self.assertEqual(captured['path'], '/github/repos/org/test-repo')
+
+    async def test_get_repository_checks_the_verified_id(self) -> None:
+        """Test a link to another repository than the verified id."""
+        captured: dict[str, str] = {}
+        client = self.capturing_client(captured)
+        project = create_test_project(
+            services=[factories.make_service('999')],
+            links={'github-repository': 'https://github.com/org/test-repo'},
+        )
+
+        self.assertIsNone(await client.get_repository(project))
 
     async def test_get_repository_no_github_integration(self) -> None:
         """Test retrieval returns None without a GitHub integration."""
         project = create_test_project(
-            services=[factories.make_service('abc', 'sonarqube')]
+            services=[
+                factories.make_service(
+                    'abc', 'sonarqube', 'https://sonar.example.com/api/abc'
+                )
+            ]
         )
 
         result = await self.client.get_repository(project)
@@ -252,7 +279,10 @@ class GitHubRepositoryTestCase(base.AsyncTestCase):
 
     async def test_get_repository_rate_limit(self) -> None:
         """Test rate limit error handling."""
-        project = create_test_project(services=[factories.make_service()])
+        project = create_test_project(
+            services=[factories.make_service()],
+            links={'github-repository': 'https://github.com/org/test-repo'},
+        )
 
         self.http_client_side_effect = httpx.Response(
             403, json={'message': 'API rate limit exceeded'}
@@ -263,7 +293,10 @@ class GitHubRepositoryTestCase(base.AsyncTestCase):
 
     async def test_get_repository_forbidden(self) -> None:
         """Test forbidden access error handling."""
-        project = create_test_project(services=[factories.make_service()])
+        project = create_test_project(
+            services=[factories.make_service()],
+            links={'github-repository': 'https://github.com/org/test-repo'},
+        )
 
         self.http_client_side_effect = httpx.Response(
             403, json={'message': 'Access forbidden'}

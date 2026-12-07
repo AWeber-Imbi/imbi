@@ -12,10 +12,11 @@ parse → patch → serialize without being mentioned by name here.
 
 import datetime
 import typing
+import urllib.parse
 
 import pydantic
 
-from . import base
+from . import base, configuration
 
 
 class ImbiOrganization(base.BaseModel):
@@ -136,17 +137,39 @@ class ImbiProject(base.BaseModel):
     score: float | None = None
     relationships: ImbiRelationships | None = None
 
-    def service_identifier(self, integration_slug: str) -> str | None:
-        """Return the project's identifier in the given integration."""
-        return next(
-            (
-                service.identifier
-                for service in self.services
-                if service.integration_slug == integration_slug
-                and service.identifier
-            ),
-            None,
+    def github_repository_id(self, host: str) -> str | None:
+        """Return the id of the project's repository on GitHub ``host``.
+
+        The GitHub plugin sets the canonical URL of the service to
+        ``<API base>/repositories/<id>``. The integration slug is not
+        used: an organization can give its GitHub integration any slug.
+        """
+        base = f'{configuration.github_api(host.lower())}/repositories/'
+        for service in self.services:
+            if service.identifier and (
+                service.canonical_url or ''
+            ).lower() == (base + service.identifier):
+                return service.identifier
+        return None
+
+    def github_repository(
+        self, host: str, link_slug: str
+    ) -> tuple[str, str] | None:
+        """Return the verified id and the ``owner/name`` of the
+        project's repository on GitHub ``host``. The name comes from the
+        repository link; the GitHub client checks that the repository of
+        that name has the verified id."""
+        repository_id = self.github_repository_id(host)
+        link = self.links.get(link_slug)
+        if not repository_id or link is None:
+            return None
+        url = urllib.parse.urlsplit(str(link))
+        owner, _, name = (
+            url.path.strip('/').removesuffix('.git').partition('/')
         )
+        if url.netloc.lower() != host.lower() or not owner or not name:
+            return None
+        return repository_id, f'{owner}/{name}'.lower()
 
 
 class ImbiDocument(base.BaseModel):

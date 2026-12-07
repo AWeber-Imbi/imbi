@@ -336,7 +336,13 @@ identity. To change it, a person needs `swarm_source:write`.
 | `max_cost_per_run` | none |
 | `ai_commits` | false |
 | `git_user_name`, `git_user_email` | the CLI defaults |
-| `identifiers`, `links` | the CLI defaults |
+| `links` | the CLI defaults |
+
+The engine finds the repository of a project from the GitHub host of
+the agent: the name comes from the repository link, and the repository
+must have the id that the GitHub plugin verified for that host (the
+service whose canonical URL is on that host, whatever the integration
+slug is).
 
 ## Tickets
 

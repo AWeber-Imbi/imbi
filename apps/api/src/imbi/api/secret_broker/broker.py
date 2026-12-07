@@ -344,7 +344,8 @@ class ResolutionRequest:
     delivery_mode: str
     delivery_target: str | None = None
     idempotency_key: str | None = None
-    #: The ``owner/name`` repository a ``marketplace_fetch`` token is for.
+    #: The ``owner/name`` repository a ``marketplace_fetch`` token is for,
+    #: or, for the swarm planner, a repository of the installation owner.
     repository: str | None = None
 
 

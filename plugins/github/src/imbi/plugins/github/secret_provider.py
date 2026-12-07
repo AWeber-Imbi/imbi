@@ -704,10 +704,11 @@ class GitHubApp(secrets.SecretProvider):
         no verified repository adds none. An
         :data:`INSTALLATION_PURPOSES` purpose of a task with no project
         gets the repositories that the binding lists, else each
-        repository of the installation. This needs an
-        ``installation_id`` on the binding: without one, the request
-        fails with ``no_repositories``, also when the binding lists
-        repositories.
+        repository of the installation. The installation is the one of
+        the ``owner/name`` repository of the request (the swarm planner
+        names one for each owner), else the ``installation_id`` of the
+        binding. With neither, the request fails with
+        ``no_repositories``, also when the binding lists repositories.
 
         Raises:
             BrokerError: The purpose is unknown, the task has no
@@ -749,12 +750,19 @@ class GitHubApp(secrets.SecretProvider):
                     'secret_access_denied', 'project_repository_unverified'
                 )
             repository_ids = sorted(found)
-        installation_wide = (
+        planner = (
             context.purpose in INSTALLATION_PURPOSES
             and not context.project_ids
-            and bool(locator.get('installation_id'))
         )
-        if installation_wide:
+        # The swarm planner names a repository for each owner: the token
+        # is for the installation of that repository, so the binding
+        # needs no installation_id and each owner has its installation.
+        owner_repository = context.repository if planner else None
+        installation_id = (
+            None if owner_repository else locator.get('installation_id')
+        )
+        lookup = [owner_repository] if owner_repository else repositories
+        if planner and (owner_repository or installation_id):
             # The swarm planner checks the repositories of many projects:
             # those that the binding lists, else each repository of the
             # installation.
@@ -774,17 +782,28 @@ class GitHubApp(secrets.SecretProvider):
                 consumer=context.binding_id,
                 task_id=context.task_id,
             ) as client:
-                installation_id = locator.get('installation_id')
                 installation = None
                 if not installation_id:
                     installation = await self._installation_for(
-                        client, repositories, repository_ids
+                        client, lookup, repository_ids
                     )
                     installation_id = str(installation['id'])
                 elif repositories or optional:
                     installation = await self._installation(
                         client, installation_id
                     )
+                if owner_repository and repositories:
+                    # The listed repositories of this installation only.
+                    account = _account(installation or {}).lower()
+                    repositories = [
+                        name
+                        for name in repositories
+                        if name.partition('/')[0].lower() == account
+                    ]
+                    if not repositories:
+                        raise secrets.BrokerError(
+                            'secret_access_denied', 'no_repositories'
+                        )
                 names = None
                 if installation is not None and repositories:
                     names = _names(installation, repositories)
