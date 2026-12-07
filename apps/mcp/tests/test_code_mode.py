@@ -1,6 +1,8 @@
 import asyncio
+import functools
 import json
 import math
+import os
 import time
 import typing
 import unittest
@@ -69,6 +71,26 @@ def _spec() -> dict[str, typing.Any]:
                     'responses': ok,
                 },
             },
+            '/environments/': {
+                'get': {
+                    'operationId': 'list_environments',
+                    'summary': 'List environments',
+                    'tags': ['Environments'],
+                    'responses': {
+                        '200': {
+                            'description': 'OK',
+                            'content': {
+                                'application/json': {
+                                    'schema': {
+                                        'type': 'array',
+                                        'items': {'type': 'object'},
+                                    }
+                                }
+                            },
+                        }
+                    },
+                },
+            },
             '/slow': {
                 'get': {
                     'operationId': 'slow_report',
@@ -87,10 +109,18 @@ class _FakeApi:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.profile_down = False
+        self.drops: dict[str, int] = {}
 
     async def __call__(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         credential = request.headers.get('authorization')
+        if self.drops.get(key := f'{request.method} {path}'):
+            self.drops[key] -= 1
+            self.calls.append(f'dropped {key}')
+            raise httpx2.RemoteProtocolError(
+                'Server disconnected without sending a response.',
+                request=request,
+            )
         if path == '/users/me' and self.profile_down:
             return httpx2.Response(503)
         if path == '/users/me':
@@ -102,6 +132,10 @@ class _FakeApi:
             return httpx2.Response(200, json={'is_admin': True})
         if path == '/slow':
             await asyncio.sleep(5)
+        if path == '/environments/':
+            return httpx2.Response(
+                200, json=[{'slug': 'production'}, {'slug': 'staging'}]
+            )
         if not path.startswith(('/projects/', '/slow')):
             return httpx2.Response(200, json=[])
         self.calls.append(f'{request.method} {path}')
@@ -112,10 +146,6 @@ class _FakeApi:
 
 def _build(api: _FakeApi, mode: code_mode.Mode) -> fastmcp.FastMCP:
     transport = httpx2.MockTransport(api)
-    real_client = httpx2.AsyncClient
-
-    def client(**kwargs: typing.Any) -> httpx2.AsyncClient:
-        return real_client(transport=transport, **kwargs)
 
     spec = httpx2.Response(
         200,
@@ -124,9 +154,131 @@ def _build(api: _FakeApi, mode: code_mode.Mode) -> fastmcp.FastMCP:
     )
     with (
         mock.patch.object(server.httpx2, 'get', return_value=spec),
-        mock.patch.object(server.httpx2, 'AsyncClient', client),
+        mock.patch.object(
+            server,
+            '_ApiClient',
+            functools.partial(server._ApiClient, transport=transport),
+        ),
     ):
         return server.create_server(API_URL, mode=mode)
+
+
+class DescribedResultTestCase(unittest.TestCase):
+    def test_describes_each_result_shape(self) -> None:
+        objects = {'type': 'array', 'items': {'type': 'object'}}
+        cases = [
+            (objects, 'A list of objects'),
+            ({'type': 'array'}, 'A list'),
+            ({'type': 'string'}, 'A string'),
+            ({}, 'A value'),
+            (
+                {
+                    'anyOf': [
+                        {'type': 'array', 'items': {'$ref': '#/a'}},
+                        {'type': 'array', 'items': {'$ref': '#/b'}},
+                    ]
+                },
+                'A list of objects',
+            ),
+            ({'anyOf': [objects, {'type': 'null'}]}, 'A list of objects'),
+            ({'oneOf': [objects, {'type': 'string'}]}, 'A value'),
+            ({'type': ['array', 'null'], 'items': {}}, 'A list'),
+        ]
+        for schema, expected in cases:
+            with self.subTest(schema=schema):
+                self.assertEqual(expected, code_mode._described(schema))
+
+
+class ResultSchemaTestCase(unittest.TestCase):
+    def test_keeps_the_definitions_the_result_refers_to(self) -> None:
+        node = {
+            'type': 'object',
+            'properties': {'children': {'items': {'$ref': '#/$defs/Node'}}},
+        }
+        tool = fastmcp_tools.Tool(
+            name='list_nodes',
+            parameters={'type': 'object'},
+            output_schema={
+                'type': 'object',
+                'properties': {
+                    'result': {
+                        'type': 'array',
+                        'items': {'$ref': '#/$defs/Node'},
+                        '$defs': {'Leaf': {'type': 'string'}},
+                    }
+                },
+                'x-fastmcp-wrap-result': True,
+                '$defs': {'Node': node, 'Leaf': {'type': 'integer'}},
+            },
+        )
+        self.assertEqual(
+            {'Node': node, 'Leaf': {'type': 'string'}},
+            (code_mode._result_schema(tool) or {})['$defs'],
+        )
+
+
+class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_api_calls_use_the_environment_proxy(self) -> None:
+        request_lines: list[bytes] = []
+
+        async def proxy(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            head = await reader.readuntil(b'\r\n\r\n')
+            request_lines.append(head.split(b'\r\n', 1)[0])
+            writer.write(
+                b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                b'Content-Length: 2\r\nConnection: close\r\n\r\n[]'
+            )
+            await writer.drain()
+            writer.close()
+
+        listener = await asyncio.start_server(proxy, '127.0.0.1', 0)
+        port = listener.sockets[0].getsockname()[1]
+        spec = httpx2.Response(
+            200,
+            content=json.dumps(_spec()).encode(),
+            request=httpx2.Request('GET', f'{API_URL}/openapi.json'),
+        )
+        environment = {
+            name: ''
+            for name in ('http_proxy', 'https_proxy', 'no_proxy')
+            for name in (name, name.upper())
+        } | {'all_proxy': f'http://127.0.0.1:{port}', 'ALL_PROXY': ''}
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(server.httpx2, 'get', return_value=spec),
+        ):
+            mcp = server.create_server(API_URL, mode='code')
+            async with fastmcp.Client(mcp) as client:
+                await client.call_tool(
+                    'exec_read',
+                    {'code': "return await call_tool('list_projects', {})"},
+                    raise_on_error=False,
+                )
+        listener.close()
+        await listener.wait_closed()
+        self.assertIn(b'GET http://api/projects/ HTTP/1.1', request_lines)
+
+    async def test_retry_log_keeps_the_path_on_one_line(self) -> None:
+        attempts: list[httpx2.Request] = []
+
+        def api(request: httpx2.Request) -> httpx2.Response:
+            attempts.append(request)
+            if len(attempts) == 1:
+                raise httpx2.RemoteProtocolError(
+                    'Server disconnected without sending a response.',
+                    request=request,
+                )
+            return httpx2.Response(200, json={})
+
+        async with server._ApiClient(
+            base_url=API_URL, transport=httpx2.MockTransport(api)
+        ) as client:
+            with self.assertLogs('imbi.mcp.server', 'INFO') as logs:
+                await client.get('/projects/a%0Ab')
+        self.assertEqual(2, len(attempts))
+        self.assertNotIn('\n', logs.records[0].getMessage())
 
 
 class _TestCase(unittest.IsolatedAsyncioTestCase):
@@ -202,6 +354,104 @@ class CodeModeServerTestCase(_TestCase):
         self.assertFalse(result.is_error, _text(result))
         self.assertEqual('/projects/', _text(result))
         self.assertEqual(['GET /projects/'], self.api.calls)
+
+    async def test_list_result_can_be_indexed(self) -> None:
+        result = await self.run_code(
+            'exec_read',
+            "envs = await call_tool('list_environments', {})\n"
+            "return envs[0]['slug']",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual('production', _text(result))
+
+    async def test_get_schema_describes_a_list_result_as_a_list(
+        self,
+    ) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            detailed = await client.call_tool(
+                'get_schema', {'tools': ['list_environments']}
+            )
+            full = await client.call_tool(
+                'get_schema',
+                {'tools': ['list_environments'], 'detail': 'full'},
+            )
+        self.assertNotIn('`result`', _text(detailed))
+        self.assertNotIn('`value`', _text(detailed))
+        self.assertIn('A list of objects', _text(detailed))
+        self.assertEqual(
+            {'type': 'array', 'items': {'type': 'object'}},
+            json.loads(_text(full))[0]['outputSchema'],
+        )
+
+    async def test_search_does_not_name_a_wrapper_key(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            result = await client.call_tool(
+                'search', {'query': 'environments', 'detail': 'detailed'}
+            )
+        self.assertIn('list_environments', _text(result))
+        self.assertNotIn('`result`', _text(result))
+        self.assertNotIn('`value`', _text(result))
+
+    async def test_search_describes_a_list_result_as_a_list(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            detailed = await client.call_tool(
+                'search', {'query': 'environments', 'detail': 'detailed'}
+            )
+            full = await client.call_tool(
+                'search', {'query': 'environments', 'detail': 'full'}
+            )
+        self.assertIn('A list of objects', _text(detailed))
+        found = {tool['name']: tool for tool in json.loads(_text(full))}
+        self.assertEqual(
+            {'type': 'array', 'items': {'type': 'object'}},
+            found['list_environments']['outputSchema'],
+        )
+
+    async def test_read_retries_a_dropped_connection(self) -> None:
+        self.api.drops['GET /projects/'] = 1
+        result = await self.run_code(
+            'exec_read',
+            "r = await call_tool('list_projects', {})\nreturn r['path']",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual('/projects/', _text(result))
+        self.assertEqual(
+            ['dropped GET /projects/', 'GET /projects/'], self.api.calls
+        )
+
+    async def test_read_survives_two_stale_connections_in_a_row(
+        self,
+    ) -> None:
+        self.api.drops['GET /projects/'] = 2
+        result = await self.run_code(
+            'exec_read',
+            "r = await call_tool('list_projects', {})\nreturn r['path']",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual('/projects/', _text(result))
+
+    async def test_read_gives_up_after_three_dropped_connections(
+        self,
+    ) -> None:
+        self.api.drops['GET /projects/'] = 3
+        result = await self.run_code(
+            'exec_read', "return await call_tool('list_projects', {})"
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('Server disconnected', _text(result))
+        self.assertEqual(3 * ['dropped GET /projects/'], self.api.calls)
+
+    async def test_write_is_not_retried_after_a_dropped_connection(
+        self,
+    ) -> None:
+        self.api.drops['POST /projects/p/archive'] = 1
+        result = await self.run_code(
+            'exec_write',
+            "return await call_tool('archive_project', {'project_id': 'p'})",
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('Server disconnected', _text(result))
+        self.assertEqual(['dropped POST /projects/p/archive'], self.api.calls)
 
     async def test_exec_read_refuses_a_write_tool(self) -> None:
         result = await self.run_code(
@@ -444,7 +694,13 @@ class ToolsModeServerTestCase(_TestCase):
             names = {tool.name for tool in await client.list_tools()}
             result = await client.call_tool('list_projects', {})
         self.assertEqual(
-            {'profile', 'list_projects', 'archive_project', 'slow_report'},
+            {
+                'profile',
+                'list_projects',
+                'archive_project',
+                'list_environments',
+                'slow_report',
+            },
             names,
         )
         self.assertFalse(result.is_error)
@@ -598,6 +854,14 @@ class PermissionsOverHttpTestCase(HttpTestCase):
         self.assertTrue(is_error)
         self.assertIn('Unknown tool', text)
         self.assertEqual([], self.api.calls)
+
+    async def test_dropped_permission_lookup_still_hides_the_tool(
+        self,
+    ) -> None:
+        self.api.drops['GET /users/me'] = 1
+        names = await self.names(path='/mcp?mode=tools', credential=READER)
+        self.assertIn('list_projects', names)
+        self.assertNotIn('archive_project', names)
 
     async def test_reader_can_read(self) -> None:
         is_error, text = await self.tool(

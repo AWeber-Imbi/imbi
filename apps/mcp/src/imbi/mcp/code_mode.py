@@ -152,6 +152,60 @@ def _summarized(
     return catalog
 
 
+def _result_schema(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
+    """Return the schema of a list or scalar result, else `None`.
+
+    FastMCP describes such a result as `{'result': ...}`, but `call_tool`
+    unwraps it (see `_unwrapped`), so what agents read must describe the
+    value inside. Definitions FastMCP left on the wrapper go with it.
+    """
+    schema = tool.output_schema or {}
+    if not schema.get('x-fastmcp-wrap-result'):
+        return None
+    properties = typing.cast(
+        'dict[str, object]', schema.get('properties') or {}
+    )
+    result = typing.cast('dict[str, object]', properties.get('result') or {})
+    shared = typing.cast('dict[str, object]', schema.get('$defs') or {})
+    if not shared:
+        return result
+    own = typing.cast('dict[str, object]', result.get('$defs') or {})
+    return {**result, '$defs': {**shared, **own}}
+
+
+def _described(schema: dict[str, object]) -> str:
+    """Name the type of a result schema, as `A list of objects`."""
+    branches = schema.get('anyOf') or schema.get('oneOf')
+    if isinstance(branches, list):
+        names = {
+            _described(branch)
+            for branch in typing.cast('list[dict[str, object]]', branches)
+            if branch.get('type') != 'null'
+        }
+        return names.pop() if len(names) == 1 else 'A value'
+    kind = schema.get('type')
+    if isinstance(kind, list):
+        kinds = [k for k in typing.cast('list[object]', kind) if k != 'null']
+        kind = kinds[0] if len(kinds) == 1 else None
+    if kind == 'array':
+        items = typing.cast('dict[str, object]', schema.get('items') or {})
+        if '$ref' in items:
+            return 'A list of objects'
+        return f'A list of {items["type"]}s' if 'type' in items else 'A list'
+    return f'A {kind}' if isinstance(kind, str) else 'A value'
+
+
+def _without_result_schema(tool: fastmcp_tools.Tool) -> fastmcp_tools.Tool:
+    """Return the tool without a result schema FastMCP would mislabel.
+
+    FastMCP renders a list result as a field named `value`, which agents
+    read as a key to index.
+    """
+    if _result_schema(tool) is None:
+        return tool
+    return tool.model_copy(update={'output_schema': None})
+
+
 def _properties(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
     properties: object = (tool.parameters or {}).get('properties')
     if not isinstance(properties, dict):
@@ -173,11 +227,91 @@ def _parameter_details(tool: fastmcp_tools.Tool) -> list[str]:
 def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
     blocks: list[str] = []
     for tool in tools:
-        block = search_base.serialize_tools_for_output_markdown([tool])
+        block = search_base.serialize_tools_for_output_markdown(
+            [_without_result_schema(tool)]
+        )
+        if (result := _result_schema(tool)) is not None:
+            block += (
+                f'\n\n**Returns**\n{_described(result)}, returned as is '
+                '(not inside an object).'
+            )
         if details := _parameter_details(tool):
             block = '\n\n'.join([block, '\n'.join(details)])
         blocks.append(block)
     return '\n\n'.join(blocks)
+
+
+def _rendered(
+    tools: abc.Sequence[fastmcp_tools.Tool],
+    detail: fastmcp_code_mode.ToolDetailLevel,
+) -> str:
+    """Render tools as FastMCP does, describing a result `call_tool`
+    unwraps as the value inside."""
+    if detail == 'full':
+        return json.dumps(
+            search_base.serialize_tools_for_output_json(
+                [
+                    tool
+                    if (result := _result_schema(tool)) is None
+                    else tool.model_copy(update={'output_schema': result})
+                    for tool in tools
+                ]
+            ),
+            indent=2,
+        )
+    if not tools:
+        return 'No tools matched the query.'
+    if detail == 'brief':
+        return '\n'.join(
+            f'- {tool.name}: {summary(tool.description)}' for tool in tools
+        )
+    return _render_detailed(tools)
+
+
+def _search(
+    get_catalog: fastmcp_code_mode.GetToolCatalog,
+) -> fastmcp_tools.Tool:
+    """FastMCP's `search`, rendered by `_rendered`."""
+
+    async def search(
+        query: typing.Annotated[str, 'Search query to find available tools'],
+        tags: typing.Annotated[
+            list[str] | None,
+            'Filter to tools with any of these tags before searching',
+        ] = None,
+        detail: typing.Annotated[
+            fastmcp_code_mode.ToolDetailLevel,
+            "'brief' for names and descriptions, 'detailed' for parameter "
+            "schemas as markdown, 'full' for complete JSON schemas",
+        ] = 'brief',
+        limit: typing.Annotated[
+            int | None, 'Maximum number of results to return'
+        ] = SEARCH_LIMIT,
+        ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
+    ) -> str:
+        """Search for available tools by query.
+
+        Returns matching tools ranked by relevance.
+        """
+        catalog = await get_catalog(ctx)
+        tools: abc.Sequence[fastmcp_tools.Tool] = catalog
+        if tags:
+            wanted = set(tags) - {'untagged'}
+            untagged = 'untagged' in tags
+            tools = [
+                tool
+                for tool in catalog
+                if (tool.tags & wanted) or (untagged and not tool.tags)
+            ]
+        results = await tool_search.search(tools, query)
+        if limit is not None:
+            results = results[: max(limit, 0)]
+        rendered = _rendered(results, detail)
+        if len(results) < len(catalog) and detail != 'full':
+            rendered = f'{len(results)} of {len(catalog)} tools:\n\n{rendered}'
+        return rendered
+
+    return fastmcp_tools.Tool.from_function(fn=search, name='search')
 
 
 def _get_schema(
@@ -211,18 +345,13 @@ def _get_schema(
         missing = [name for name in tools if name not in by_name]
         if missing and not matched:
             return f'Tools not found: {", ".join(missing)}'
+        rendered = _rendered(matched, detail)
         if detail == 'full':
-            data = search_base.serialize_tools_for_output_json(matched)
-            if missing:
-                data.append({'not_found': missing})
+            if not missing:
+                return rendered
+            data = json.loads(rendered)
+            data.append({'not_found': missing})
             return json.dumps(data, indent=2)
-        if detail == 'brief':
-            rendered = '\n'.join(
-                f'- {tool.name}: {summary(tool.description)}'
-                for tool in matched
-            )
-        else:
-            rendered = _render_detailed(matched)
         if missing:
             rendered += f'\n\nTools not found: {", ".join(missing)}'
         return rendered
@@ -270,6 +399,21 @@ def _unknown_parameters(tool: fastmcp_tools.Tool, params: object) -> list[str]:
     return sorted(name for name in names if name not in properties)
 
 
+def _unwrapped(tool: fastmcp_tools.Tool | None, result: object) -> object:
+    """Return a list or scalar result as the API sent it.
+
+    FastMCP wraps a result whose schema is not an object as
+    `{'result': ...}`, so without this `(await call_tool(...))[0]` on
+    a list operation fails with `KeyError: 0`.
+    """
+    if tool is None or _result_schema(tool) is None:
+        return result
+    if not isinstance(result, dict):
+        return result
+    wrapped = typing.cast('dict[str, object]', result)
+    return wrapped['result'] if wrapped.keys() == {'result'} else wrapped
+
+
 def _parameter_list(tool: fastmcp_tools.Tool) -> str:
     required: object = (tool.parameters or {}).get('required')
     needed = (
@@ -309,7 +453,8 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
                     f'parameter(s): {", ".join(unknown)}\nValid parameters '
                     f'for {tool_name} (* = required): {_parameter_list(tool)}'
                 )
-            return await call_tool(tool_name, params)
+            result = await call_tool(tool_name, params)
+            return _unwrapped(tool, result)
 
         return checked
 
@@ -403,14 +548,11 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
     def __init__(self, *, default_mode: Mode = 'code') -> None:
         sandbox = _Sandbox(lambda ctx: self.get_tool_catalog(ctx))
         tags = fastmcp_code_mode.GetTags()
-        search = fastmcp_code_mode.Search(
-            search_fn=tool_search.search, default_limit=SEARCH_LIMIT
-        )
         super().__init__(
             sandbox_provider=sandbox,
             discovery_tools=[
                 lambda get_catalog: tags(_summarized(get_catalog)),
-                lambda get_catalog: search(_summarized(get_catalog)),
+                lambda get_catalog: _search(_summarized(get_catalog)),
                 _get_schema,
             ],
             execute_tool_name=WRITE_TOOL,

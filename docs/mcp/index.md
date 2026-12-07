@@ -35,7 +35,7 @@ projects, teams = await asyncio.gather(
     call_tool('list_projects_api_organizations', {'org_slug': 'acme'}),
     call_tool('list_teams_api_organizations', {'org_slug': 'acme'}),
 )
-return {'projects': len(projects['result']), 'teams': len(teams['result'])}
+return {'projects': len(projects), 'teams': len(teams)}
 ```
 
 - `call_tool` is a normal tool call: it uses your credential and your
@@ -49,6 +49,7 @@ return {'projects': len(projects['result']), 'teams': len(teams['result'])}
 - `exec_read` refuses a tool that is not read only and names
   `exec_write` instead.
 - `asyncio` is already imported.
+- A tool that returns a list gives the list itself, so `projects[0]` is the first project.
 - A parameter the tool does not define fails the call and lists the valid parameters, so a misspelled filter is not silently dropped.
 - A result over 50 KB, measured as JSON, is refused with its size: the agent filters or counts in the code instead. Changes an `exec_write` run made before the end stand.
 - A run that returns nothing says so, and a syntax error names its line and column.

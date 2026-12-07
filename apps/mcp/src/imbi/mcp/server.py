@@ -52,6 +52,41 @@ if typing.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Methods sent again after the API drops the connection before it
+#: answers. A pooled connection the API closed while recycling a worker
+#: fails this way, and the request never reached a handler.
+_RETRIED_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
+
+#: A recycled worker drops every idle connection it held, so the pool
+#: can hand out more than one dead connection in a row.
+_ATTEMPTS = 3
+
+
+class _ApiClient(httpx2.AsyncClient):
+    """The API client, which sends a read again when the API drops the
+    connection.
+
+    The retry is in `send` rather than in a transport: an `AsyncClient`
+    given a transport ignores the proxy environment variables.
+    """
+
+    async def send(
+        self, request: httpx2.Request, **kwargs: typing.Any
+    ) -> httpx2.Response:
+        retries = _ATTEMPTS - 1 if request.method in _RETRIED_METHODS else 0
+        for retry in range(1, retries + 1):
+            try:
+                return await super().send(request, **kwargs)
+            except httpx2.RemoteProtocolError:
+                logger.info(
+                    'API dropped the connection for %s %r; retry %d of %d',
+                    request.method,
+                    request.url.path,
+                    retry,
+                    retries,
+                )
+        return await super().send(request, **kwargs)
+
 
 async def _inject_auth(request: httpx2.Request) -> None:
     """Forward the MCP caller's Authorization header to the API."""
@@ -211,7 +246,7 @@ def create_server(
     response.raise_for_status()
     spec = response.json()
 
-    client = httpx2.AsyncClient(
+    client = _ApiClient(
         base_url=api_url,
         timeout=30,
         event_hooks={'request': [_inject_auth]},
