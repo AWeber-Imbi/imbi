@@ -164,9 +164,9 @@ class ImbiProject(base.BaseModel):
         if not repository_id or link is None:
             return None
         url = urllib.parse.urlsplit(str(link))
-        owner, _, name = (
-            url.path.strip('/').removesuffix('.git').partition('/')
-        )
+        # The owner and the name are the first two segments of the path.
+        owner, _, rest = url.path.strip('/').partition('/')
+        name = rest.partition('/')[0].removesuffix('.git')
         if url.netloc.lower() != host.lower() or not owner or not name:
             return None
         return repository_id, f'{owner}/{name}'.lower()

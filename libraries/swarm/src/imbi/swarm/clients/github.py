@@ -69,7 +69,10 @@ class GitHub(http.BaseURLHTTPClient):
                 repository.id,
                 repository_id,
             )
-            return None
+            # Not cached: selection reports repository_not_readable.
+            raise errors.GitHubNotFoundError(
+                f'Repository {name} does not have id {repository_id}'
+            )
         return repository
 
     def _parse_repository_response(

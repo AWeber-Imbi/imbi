@@ -71,8 +71,9 @@ class Filter(mixins.WorkflowLoggerMixin):
         if (
             (
                 workflow_filter.github_integration_required
-                and not project.github_repository_id(
-                    self.configuration.github.host
+                and not project.github_repository(
+                    self.configuration.github.host,
+                    self.configuration.imbi.github_link,
                 )
             )
             or (

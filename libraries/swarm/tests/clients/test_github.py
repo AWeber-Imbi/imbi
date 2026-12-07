@@ -231,7 +231,8 @@ class GitHubRepositoryTestCase(base.AsyncTestCase):
             links={'github-repository': 'https://github.com/org/test-repo'},
         )
 
-        self.assertIsNone(await client.get_repository(project))
+        with self.assertRaises(errors.GitHubNotFoundError):
+            await client.get_repository(project)
 
     async def test_get_repository_no_github_integration(self) -> None:
         """Test retrieval returns None without a GitHub integration."""

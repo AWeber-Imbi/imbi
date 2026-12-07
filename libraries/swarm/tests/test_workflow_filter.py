@@ -139,11 +139,20 @@ class WorkflowFilterTestCase(base.AsyncTestCase):
         self.assertIsNone(await self.filter.filter_project(project, wf))
 
     async def test_github_integration_required_has_github(self) -> None:
-        project = make_project(services=[factories.make_service()])
+        project = make_project(
+            services=[factories.make_service()],
+            links={'github-repository': 'https://github.com/org/repo'},
+        )
         wf = models.WorkflowFilter(github_integration_required=True)
         result = await self.filter.filter_project(project, wf)
         self.assertIsNotNone(result)
         self.assertEqual(result.id, 'proj_123')
+
+    async def test_github_integration_required_no_link(self) -> None:
+        """A verified repository needs a link to find it by name."""
+        project = make_project(services=[factories.make_service()])
+        wf = models.WorkflowFilter(github_integration_required=True)
+        self.assertIsNone(await self.filter.filter_project(project, wf))
 
     def test_unknown_filter_key_rejected(self) -> None:
         with self.assertRaises(pydantic.ValidationError):

@@ -62,6 +62,7 @@ class WorkflowFilterAdvancedTestCase(base.AsyncTestCase):
             services=services,
             score=score,
             attributes=attributes,
+            links={'github-repository': 'https://github.com/org/repo'},
         )
 
     # -- Blueprint attribute filtering ----------------------------------

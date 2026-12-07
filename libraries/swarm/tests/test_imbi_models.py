@@ -152,6 +152,37 @@ class ImbiProjectServicesTestCase(unittest.TestCase):
                 )
                 self.assertEqual(project.github_repository_id(host), expected)
 
+    def test_github_repository_from_link(self) -> None:
+        cases = (
+            ('https://github.com/Octo/Demo', ('7', 'octo/demo')),
+            ('https://github.com/octo/demo.git', ('7', 'octo/demo')),
+            ('https://github.com/octo/demo/tree/main', ('7', 'octo/demo')),
+            ('https://github.com/octo', None),
+            ('https://example.com/octo/demo', None),
+        )
+        for link, expected in cases:
+            with self.subTest(link=link):
+                project = models.ImbiProject.model_validate(
+                    self.make_project(
+                        [
+                            {
+                                'integration_slug': 'any',
+                                'identifier': '7',
+                                'canonical_url': (
+                                    'https://api.github.com/repositories/7'
+                                ),
+                            }
+                        ]
+                    ).model_dump()
+                    | {'links': {'github-repository': link}}
+                )
+                self.assertEqual(
+                    project.github_repository(
+                        'github.com', 'github-repository'
+                    ),
+                    expected,
+                )
+
     def test_github_repository_id_empty_identifier(self) -> None:
         project = self.make_project(
             [
