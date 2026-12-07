@@ -920,6 +920,7 @@ class RegistryTestCase(unittest.TestCase):
             ('<@ada @example.com>', []),
             ('<@U0123456789>', []),
             ('ada@example.com', []),
+            ('<@a@' + '.' * slack_step.MAX_TEXT + ' ', []),
         ):
             with self.subTest(text=text):
                 self.assertEqual(slack_step.MENTION.findall(text), emails)

@@ -28,7 +28,7 @@ _USER = rf'^(?:[^@\s{{}}]+@[^@\s{{}}]+|{graph.REFERENCE})$'
 #: An email address, after rendering.
 EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 
-MENTION = re.compile(r'<@([^@\s<>|]+@[^@\s<>|]+\.[^@\s<>|]+)>')
+MENTION = re.compile(r'<@([^@\s<>|]+@[^@\s<>|]+\.[^@\s<>|.]+)>')
 
 #: The ``error`` of the Slack route when the person has no Slack
 #: account, or the account is a bot. The step takes ``No Slack user``.
