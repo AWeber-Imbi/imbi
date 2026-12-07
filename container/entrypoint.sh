@@ -253,7 +253,9 @@ fi
 # OTEL_SERVICE_NAME defaults to the command, so each service in 'all' mode
 # reports under its own name. The Prometheus exporter binds to localhost by
 # default, so OTEL_EXPORTER_PROMETHEUS_HOST defaults to 0.0.0.0 here: a
-# scraper outside the container can then read /metrics.
+# scraper outside the container can then read /metrics. imbi-mcp turns off
+# the mcp instrumentation: it fails to wrap the streamable HTTP transport
+# and logs a warning for every session, and FastMCP traces its own calls.
 run_service() {
     if [ "${OTEL_TRACES_EXPORTER:-none}" = "none" ] &&
         [ "${OTEL_METRICS_EXPORTER:-none}" = "none" ] &&
@@ -264,11 +266,16 @@ run_service() {
         export OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED="${OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED:-true}"
     fi
     export OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}"
+    local disabled="${OTEL_PYTHON_DISABLED_INSTRUMENTATIONS:-}"
+    if [ "$1" = "imbi-mcp" ]; then
+        disabled="${disabled:+$disabled,}mcp"
+    fi
     OTEL_TRACES_EXPORTER="${OTEL_TRACES_EXPORTER:-none}" \
         OTEL_METRICS_EXPORTER="${OTEL_METRICS_EXPORTER:-none}" \
         OTEL_LOGS_EXPORTER="${OTEL_LOGS_EXPORTER:-none}" \
         OTEL_EXPORTER_PROMETHEUS_HOST="${OTEL_EXPORTER_PROMETHEUS_HOST:-0.0.0.0}" \
         OTEL_SERVICE_NAME="${OTEL_SERVICE_NAME:-$1}" \
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="$disabled" \
         exec opentelemetry-instrument "$@"
 }
 
