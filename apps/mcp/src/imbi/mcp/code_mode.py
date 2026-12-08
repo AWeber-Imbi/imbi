@@ -85,8 +85,8 @@ _HOW_TO = (
     'positional arguments only. `asyncio` and `json` are already '
     'imported. A `project_id` is the id of a project, not its slug: to '
     'find a project by slug, list projects with '
-    "`filter='slug:eq:<slug>'` and `include_archived=True`. End with `return` and return only what "
-    'you need: filter '
+    "`filter='slug:eq:<slug>'` and `include_archived=True`. End with "
+    '`return` and return only what you need: filter '
     'and count in the code rather than returning whole lists. A result '
     f'over {MAX_RESULT_BYTES // 1000} KB is refused. At most '
     f'{MAX_TOOL_CALLS} tool calls per run. The code runs in a sandbox '
