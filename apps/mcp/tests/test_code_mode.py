@@ -549,7 +549,7 @@ class CodeModeServerTestCase(_TestCase):
                 'exec_read', "return await call_tool('list_projects', {})"
             )
         output = '\n'.join(logs.output)
-        self.assertRegex(output, r"call_tool 'list_projects' ok in \d+ ms")
+        self.assertRegex(output, r'call_tool list_projects ok in \d+ ms')
         self.assertRegex(output, r'Code ran in \d+ ms with 1 tool call')
 
     async def test_logs_a_failed_tool_call(self) -> None:
@@ -561,7 +561,8 @@ class CodeModeServerTestCase(_TestCase):
             )
         self.assertRegex(
             '\n'.join(logs.output),
-            r"call_tool 'archive_project' failed in \d+ ms: .*403",
+            r'call_tool archive_project failed in \d+ ms: '
+            r'ToolError \(HTTP 403\)',
         )
 
     async def test_tool_call_log_keeps_the_name_on_one_line(self) -> None:
@@ -576,61 +577,23 @@ class CodeModeServerTestCase(_TestCase):
         ]
         self.assertEqual(1, len(calls))
         self.assertNotIn('\n', calls[0])
+        self.assertIn('<unknown>', calls[0])
 
-    def test_logged_error_redacts_credentials(self) -> None:
-        error = exceptions.ToolError(
-            "Error 422: {'detail': [{'input': {'api_key': 'sk-live-123', "
-            "'password': 'hunter2'}}]}"
-        )
-        line = code_mode._first_line(error)
-        self.assertNotIn('sk-live-123', line)
-        self.assertNotIn('hunter2', line)
-
-    def test_loggable_redacts_unquoted_assignments(self) -> None:
-        for text in (
-            'projects password=Summer2026x',
-            'projects api_key: sk-live-123',
-            'projects ik_abcdef1234567890abcdef',
-        ):
-            with self.subTest(text=text):
-                loggable = code_mode._loggable(text)
-                self.assertNotIn('Summer2026x', loggable)
-                self.assertNotIn('sk-live-123', loggable)
-                self.assertNotIn('ik_abcdef1234567890abcdef', loggable)
-                self.assertTrue(loggable.startswith('projects '))
-
-    def test_loggable_is_fast_on_a_long_word(self) -> None:
-        started = time.monotonic()
-        loggable = code_mode._loggable('key' * 100_000 + '=x')
-        self.assertLess(time.monotonic() - started, 0.5)
-        self.assertLessEqual(len(loggable), 300)
-
-    async def test_tool_call_log_redacts_a_credential_as_the_name(
-        self,
-    ) -> None:
+    async def test_logs_no_error_message(self) -> None:
         with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
             await self.run_code(
-                'exec_read',
-                "return await call_tool('ik_abcdef1234567890abcdef', {})",
+                'exec_read', "raise ValueError('password=hunter2')"
             )
-        self.assertNotIn('ik_abcdef1234567890abcdef', '\n'.join(logs.output))
-
-    def test_logged_error_leaves_out_the_echoed_input(self) -> None:
-        error = exceptions.ToolError(
-            'HTTP error 422: Unprocessable Content - {"detail": [{"loc": '
-            '["body", "password"], "input": "Summer2026x"}]}'
-        )
-        self.assertEqual(
-            'ToolError: HTTP error 422: Unprocessable Content',
-            code_mode._first_line(error),
-        )
+        output = '\n'.join(logs.output)
+        self.assertNotIn('hunter2', output)
+        self.assertRegex(output, r'Code failed in \d+ ms .*: ValueError$')
 
     async def test_logs_code_that_fails(self) -> None:
         with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
             await self.run_code('exec_read', "return {}['missing']")
         self.assertRegex(
             '\n'.join(logs.output),
-            r'Code failed in \d+ ms after 0 tool calls: .*KeyError',
+            r'Code failed in \d+ ms after 0 tool calls: KeyError$',
         )
 
     async def test_logs_a_search_query(self) -> None:
@@ -640,10 +603,10 @@ class CodeModeServerTestCase(_TestCase):
                     'search', {'query': 'archive a project'}
                 )
         self.assertRegex(
-            '\n'.join(logs.output), r"search 'archive a project' found \d+"
+            '\n'.join(logs.output), r'search of 3 words found \d+ tools'
         )
 
-    async def test_search_log_redacts_a_credential(self) -> None:
+    async def test_search_log_leaves_out_the_query(self) -> None:
         with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
             async with fastmcp.Client(self.mcp) as client:
                 await client.call_tool(
@@ -651,7 +614,7 @@ class CodeModeServerTestCase(_TestCase):
                 )
         output = '\n'.join(logs.output)
         self.assertNotIn('ik_abcdef1234567890abcdef', output)
-        self.assertIn('[redacted]', output)
+        self.assertIn('search of 2 words found', output)
 
     async def test_api_error_is_reported(self) -> None:
         result = await self.run_code(

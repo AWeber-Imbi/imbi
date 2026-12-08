@@ -35,7 +35,7 @@ from fastmcp.server import context as fastmcp_context
 from fastmcp.server import dependencies
 from fastmcp.server.transforms.search import base as search_base
 
-from imbi.common import cache, redact
+from imbi.common import cache
 from imbi.common import mcp as common_mcp
 from imbi.mcp import search as tool_search
 from mcp import types as mcp_types
@@ -450,21 +450,25 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
     ) -> abc.Callable[..., abc.Awaitable[typing.Any]]:
         async def checked(tool_name: str, params: typing.Any) -> typing.Any:
             calls.append(tool_name)
+            catalog = await self._get_catalog(dependencies.get_context())
+            logged = (
+                tool_name
+                if any(tool.name == tool_name for tool in catalog)
+                else '<unknown>'
+            )
             started = time.monotonic()
             try:
                 result = await call(tool_name, params)
             except Exception as error:
                 LOGGER.info(
-                    'call_tool %r failed in %d ms: %s',
-                    _loggable(tool_name),
+                    'call_tool %s failed in %d ms: %s',
+                    logged,
                     _elapsed_ms(started),
-                    _first_line(error),
+                    _error_kind(error),
                 )
                 raise
             LOGGER.info(
-                'call_tool %r ok in %d ms',
-                _loggable(tool_name),
-                _elapsed_ms(started),
+                'call_tool %s ok in %d ms', logged, _elapsed_ms(started)
             )
             return result
 
@@ -512,7 +516,7 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
                 'Code failed in %d ms after %s: %s',
                 _elapsed_ms(started),
                 _tool_calls(len(calls)),
-                _first_line(error),
+                _error_kind(error),
             )
             if isinstance(error, pydantic_monty.MontySyntaxError):
                 raise exceptions.ToolError(
@@ -535,40 +539,35 @@ def _tool_calls(count: int) -> str:
     return f'{count} tool call' if count == 1 else f'{count} tool calls'
 
 
-def _first_line(error: BaseException) -> str:
-    """The first line of an error, without the payload an API error
-    appends: it can repeat the request body, secrets included."""
-    text = f'{type(error).__name__}: {error}'.strip().splitlines()[0]
-    text = re.split(r'[{\[]', text, maxsplit=1)[0].rstrip(' -')
-    return _loggable(text)
+#: A Python exception name at the start of a sandbox error message.
+_INNER_ERROR = re.compile(r'(\w{1,64}(?:Error|Exception))\b')
+_HTTP_STATUS = re.compile(r'HTTP error (\d{3})')
 
 
-_ASSIGNMENT = re.compile(r'\b(\w+)\s*[=:]\s*\S+')
-_SECRET_NAME = re.compile(r'(?i)password|secret|token|key')
+def _error_kind(error: BaseException) -> str:
+    """Name an error by its type and HTTP status, without its message.
 
-#: Agent text is cut before it is redacted, so a long input costs no
-#: more than a short one.
-_LOGGED_CHARS = 300
-
-
-def _loggable(text: str) -> str:
-    """Agent-supplied text, cut short, with anything credential-shaped
-    redacted."""
-
-    def redacted(match: re.Match[str]) -> str:
-        name = match.group(1)
-        if _SECRET_NAME.search(name):
-            return f'{name}=[redacted]'
-        return match.group(0)
-
-    return _ASSIGNMENT.sub(redacted, redact.scrub(text[:_LOGGED_CHARS]))
+    The message can carry agent text or an API response that repeats
+    the request body, credentials included, so none of it is logged.
+    """
+    kind = type(error).__name__
+    text = str(error)[:500]
+    if isinstance(error, pydantic_monty.MontyRuntimeError) and (
+        inner := _INNER_ERROR.match(text)
+    ):
+        kind = inner.group(1)
+    if status := _HTTP_STATUS.search(text):
+        kind = f'{kind} (HTTP {status.group(1)})'
+    return kind
 
 
 async def _logged_search(
     tools: abc.Sequence[fastmcp_tools.Tool], query: str
 ) -> abc.Sequence[fastmcp_tools.Tool]:
     found = await tool_search.search(tools, query)
-    LOGGER.info('search %r found %d tools', _loggable(query), len(found))
+    LOGGER.info(
+        'search of %d words found %d tools', len(query.split()), len(found)
+    )
     return found
 
 
