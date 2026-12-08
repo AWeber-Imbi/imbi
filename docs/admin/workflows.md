@@ -504,7 +504,9 @@ ticket. Use `{{ trigger.<field> }}`.
 
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed), `labels` among them: the labels when
-the run starts, which a later write can have changed.
+Imbi made the run. A run that waits in the queue still has them, so a
+write after the change can have changed the labels before the run
+starts. Read the ticket with a Get ticket step for its current labels.
 
 To start one run per ticket at a time, set **Concurrency** to **One run
 per key**, then set the concurrency key to `{{ trigger.task_id }}`.
