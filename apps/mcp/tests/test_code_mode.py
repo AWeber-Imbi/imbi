@@ -350,6 +350,7 @@ class CodeModeServerTestCase(_TestCase):
                 description = tools[name].description or ''
                 self.assertIn('`project_id` is the id', description)
                 self.assertIn('slug:eq:', description)
+                self.assertIn('include_archived=True', description)
 
     async def test_descriptions_point_to_each_other(self) -> None:
         async with fastmcp.Client(self.mcp) as client:
@@ -546,7 +547,7 @@ class CodeModeServerTestCase(_TestCase):
                 'exec_read', "return await call_tool('list_projects', {})"
             )
         output = '\n'.join(logs.output)
-        self.assertRegex(output, r'call_tool list_projects ok in \d+ ms')
+        self.assertRegex(output, r"call_tool 'list_projects' ok in \d+ ms")
         self.assertRegex(output, r'Code ran in \d+ ms with 1 tool call')
 
     async def test_logs_a_failed_tool_call(self) -> None:
@@ -558,8 +559,21 @@ class CodeModeServerTestCase(_TestCase):
             )
         self.assertRegex(
             '\n'.join(logs.output),
-            r'call_tool archive_project failed in \d+ ms: .*403',
+            r"call_tool 'archive_project' failed in \d+ ms: .*403",
         )
+
+    async def test_tool_call_log_keeps_the_name_on_one_line(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code(
+                'exec_read', "return await call_tool('a\\nfake line', {})"
+            )
+        calls = [
+            record.getMessage()
+            for record in logs.records
+            if record.getMessage().startswith('call_tool')
+        ]
+        self.assertEqual(1, len(calls))
+        self.assertNotIn('\n', calls[0])
 
     async def test_logs_code_that_fails(self) -> None:
         with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:

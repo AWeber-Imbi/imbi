@@ -85,7 +85,7 @@ _HOW_TO = (
     'positional arguments only. `asyncio` and `json` are already '
     'imported. A `project_id` is the id of a project, not its slug: to '
     'find a project by slug, list projects with '
-    "`filter='slug:eq:<slug>'`. End with `return` and return only what "
+    "`filter='slug:eq:<slug>'` and `include_archived=True`. End with `return` and return only what "
     'you need: filter '
     'and count in the code rather than returning whole lists. A result '
     f'over {MAX_RESULT_BYTES // 1000} KB is refused. At most '
@@ -455,14 +455,14 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
                 result = await call(tool_name, params)
             except Exception as error:
                 LOGGER.info(
-                    'call_tool %s failed in %d ms: %s',
+                    'call_tool %r failed in %d ms: %s',
                     tool_name,
                     _elapsed_ms(started),
                     _first_line(error),
                 )
                 raise
             LOGGER.info(
-                'call_tool %s ok in %d ms', tool_name, _elapsed_ms(started)
+                'call_tool %r ok in %d ms', tool_name, _elapsed_ms(started)
             )
             return result
 
