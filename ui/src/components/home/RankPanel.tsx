@@ -9,6 +9,7 @@ import {
   useTicketMutation,
 } from '@/components/agents/taskQueries'
 import { Button } from '@/components/ui/button'
+import { Item, ItemGroup } from '@/components/ui/item'
 import { queryKeys } from '@/lib/queryKeys'
 import type { TicketTodoItem } from '@/types'
 
@@ -72,26 +73,29 @@ export function RankPanel({
     })
 
   const target = (
-    <li className="border-amber-border bg-primary my-1 grid grid-cols-[34px_64px_minmax(0,1fr)_70px] items-center gap-x-2.5 rounded-lg border-[1.5px] border-dashed py-1.5 text-sm">
+    <Item
+      className="border-amber-border bg-primary my-1 grid grid-cols-[34px_64px_minmax(0,1fr)_70px] items-center gap-x-2.5 rounded-lg border-[1.5px] border-dashed p-0 py-1.5"
+      role="listitem"
+    >
       <span className="text-amber-text text-right font-medium tabular-nums">
         {slot + 1}
       </span>
       <span className="font-mono text-xs font-medium">{t.short_id}</span>
       <span className="truncate font-medium">{t.title}</span>
       <span className="text-secondary">{t.priority}</span>
-    </li>
+    </Item>
   )
   const gap = (at: number) => (
-    <li>
-      <button
+    <Item className="block rounded-none border-0 p-0" role="listitem">
+      <Button
         aria-label={`Rank at #${at + 1}`}
-        className="block h-3 w-full cursor-pointer"
+        className="block h-3 w-full rounded-none p-0 hover:bg-transparent"
         onClick={() => setPicked(at)}
-        type="button"
+        variant="ghost"
       >
         <span className="bg-tertiary ml-11 block h-px" />
-      </button>
-    </li>
+      </Button>
+    </Item>
   )
 
   return (
@@ -137,18 +141,24 @@ export function RankPanel({
           </p>
         )}
       </div>
-      <ol
+      <ItemGroup
         aria-label="Your ranked backlog"
-        className="flex min-w-0 flex-[1_1_560px] flex-col"
+        className="min-w-0 flex-[1_1_560px]"
+        role="list"
       >
         {!data ? (
-          <li className="text-tertiary text-sm">Loading…</li>
+          <Item className="text-tertiary p-0" role="listitem">
+            Loading…
+          </Item>
         ) : (
           <>
             {slot === 0 ? target : gap(0)}
             {backlog.map((b, i) => (
               <Fragment key={b.short_id}>
-                <li className="grid grid-cols-[34px_64px_minmax(0,1fr)_70px] items-center gap-x-2.5 py-1.5 text-sm">
+                <Item
+                  className="grid grid-cols-[34px_64px_minmax(0,1fr)_70px] items-center gap-x-2.5 rounded-none border-0 p-0 py-1.5"
+                  role="listitem"
+                >
                   <span className="text-tertiary text-right tabular-nums">
                     {i + 1 + (i >= slot ? 1 : 0)}
                   </span>
@@ -157,13 +167,13 @@ export function RankPanel({
                   </span>
                   <span className="truncate">{b.title}</span>
                   <span className="text-secondary">{b.priority}</span>
-                </li>
+                </Item>
                 {slot === i + 1 ? target : gap(i + 1)}
               </Fragment>
             ))}
           </>
         )}
-      </ol>
+      </ItemGroup>
     </div>
   )
 }
