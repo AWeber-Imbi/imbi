@@ -7,6 +7,10 @@ Each ticket is in one stage, the first that applies:
 - ``review``: the ticket is ``needs_review``. The clock starts at the
   last change to ``needs_review`` in the event log (the last update when
   the log has no such event).
+- ``verify`` / ``merge``: a person ticket that the caller handed to
+  another person with a ``return_step`` came back to them (the other
+  person closed it as done). The clock starts when it came back. The
+  target is the ``review`` target.
 - ``ship``: a pull request linked to the ticket is merged and its
   project has not deployed to a terminal environment since, by the rule
   of ``GET …/pull-requests/pending-deploy``. The clock starts at the
@@ -45,7 +49,9 @@ from imbi.common import clickhouse, graph, models
 
 ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
 
-Stage = typing.Literal['answer', 'review', 'ship', 'go_no_go', 'held']
+Stage = typing.Literal[
+    'answer', 'review', 'verify', 'merge', 'ship', 'go_no_go', 'held'
+]
 
 #: The label of a parked ticket: it leaves Go / no-go.
 PARKED_LABEL = 'parked'
@@ -104,6 +110,10 @@ class TodoTicket(pydantic.BaseModel):
     #: The oldest open request, for ``answer``.
     request_id: str | None = None
     request_title: str | None = None
+    #: ``verify`` or ``merge`` while the ticket waits to return to its
+    #: owner, and after it returned.
+    return_step: str | None = None
+    progress_note: str | None = None
     projects: list[TodoProject]
     pull_requests: list[TodoPullRequest]
     #: The releases of the project by environment, in pipeline order;
@@ -222,6 +232,8 @@ def _classify(
         return 'answer', row['answer_since']
     if row['review_since'] is not None:
         return 'review', row['review_since']
+    if row['return_step'] and row['assignee'] == row['owner']:
+        return row['return_step'], row['assigned_since']
     merges = [p.merged_at for p in prs if p.unshipped and p.merged_at]
     if merges:
         return 'ship', min(merges)
@@ -256,11 +268,11 @@ async def list_ticket_todo(
     ],
 ) -> TodoResponse:
     """List the tickets that wait on the caller, in the order to do
-    them, each in one To do stage (``answer``, ``review``, ``ship``,
-    ``go_no_go``, or ``held``) with when its clock started, the open
-    tickets that depend on it, its pull requests, and the releases of
-    its project. ``targets`` are the stage targets of the organization,
-    in hours. A caller that is not a person has none.
+    them, each in one To do stage (``answer``, ``review``, ``verify``,
+    ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
+    started, the open tickets that depend on it, its pull requests, and
+    the releases of its project. ``targets`` are the stage targets of
+    the organization, in hours. A caller that is not a person has none.
 
     Raises:
         403: The caller is not a member of the org.
@@ -291,6 +303,8 @@ async def list_ticket_todo(
     target_by_stage: dict[Stage, int | None] = {
         'answer': targets.answer,
         'review': targets.review,
+        'verify': targets.review,
+        'merge': targets.review,
         'ship': targets.ship,
         'go_no_go': targets.go_no_go,
         'held': None,
@@ -334,6 +348,8 @@ async def list_ticket_todo(
                 if row['request_id']
                 else None,
                 request_title=row['request_title'],
+                return_step=row['return_step'],
+                progress_note=row['progress_note'],
                 projects=ticket_projects,
                 pull_requests=linked,
                 track=[

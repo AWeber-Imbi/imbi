@@ -226,6 +226,10 @@ AgentActivity = typing.Literal[
     'working', 'subagent', 'approval', 'person', 'stalled'
 ]
 TicketType = typing.Literal['bug', 'task', 'feature']
+#: The step of the owner when a person ticket returns to them.
+ReturnStep = typing.Literal['verify', 'merge']
+#: The longest progress note of a person ticket.
+MAX_PROGRESS_NOTE_LENGTH = 120
 #: The longest label or role name, after normalization.
 MAX_LABEL_LENGTH = 50
 
@@ -335,7 +339,8 @@ _WAITING_COUNT: typing.LiteralString = (
 _TODO: typing.LiteralString = (
     'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
-    ' t.backlog_rank, t.labels, r.id AS request_id,'
+    ' t.backlog_rank, t.labels, t.return_step, t.progress_note,'
+    ' r.id AS request_id,'
     ' r.title AS request_title,'
     ' r.opened_at AS answer_since,'
     " CASE WHEN t.status = 'needs_review' THEN COALESCE("
@@ -956,6 +961,9 @@ class HandOff:
     #: ``False`` asks the slackbot not to send the handoff message, so
     #: that a workflow can send its own. The event keeps it.
     notify: bool = True
+    #: ``verify`` or ``merge``: a done close by the new person returns
+    #: the ticket to its owner for that step (see :func:`_close`).
+    return_step: ReturnStep | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2856,6 +2864,34 @@ class TicketStore:
             )
         return write.task, event
 
+    async def set_progress_note(
+        self,
+        organization_id: str,
+        short_id: str,
+        note: str | None,
+        actor: Actor,
+    ) -> Row:
+        """Set or clear (``None``) the progress note of an open person
+        ticket, with ``progress_note.changed``. The same note changes
+        nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            WrongAssigneeKind: The task is an agent ticket.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            if write.task['assignee_kind'] != 'person':
+                raise WrongAssigneeKind(short_id)
+            old = write.task['progress_note']
+            if old != note:
+                await write.event(
+                    'progress_note.changed', {'from': old, 'to': note}, actor
+                )
+                await write.update({'progress_note': note})
+        return write.task
+
     async def unrank(
         self, organization_id: str, short_id: str, actor: Actor
     ) -> Row:
@@ -4602,7 +4638,13 @@ class TicketStore:
                         },
                         actor,
                     )
-                    await write.update({'assignee': to.assignee})
+                    await write.update(
+                        {
+                            'assignee': to.assignee,
+                            'return_step': to.return_step,
+                            'progress_note': None,
+                        }
+                    )
             else:
                 await _hand_off(write, to, actor)
         # Every change of the hand-off writes an event.
@@ -4856,6 +4898,50 @@ async def _release_dependents(
     return released
 
 
+def _returns(task: Row, outcome: Outcome, actor: Actor) -> bool:
+    """Whether a close of ``task`` returns it to its owner instead: it
+    has a ``return_step``, is with a person who is not the owner, the
+    outcome is done, and the owner does not close it."""
+    owner = (task['owner'] or '').lower()
+    return bool(
+        task['return_step']
+        and owner
+        and outcome in DONE_OUTCOMES
+        and task['assignee_kind'] == 'person'
+        and (task['assignee'] or '').lower() != owner
+        and (actor.id or '').lower() != owner
+    )
+
+
+async def _return_to_owner(
+    write: _Write, reason: str | None, actor: Actor
+) -> None:
+    """Give a person ticket back to its owner as ``open`` for its
+    ``return_step``, with ``assignee.changed`` (reason ``returned``,
+    ``reason`` as the note), so the owner gets a handoff message. The
+    step stays until the owner closes the ticket."""
+    task = write.task
+    await write.event(
+        'assignee.changed',
+        {
+            'from': task['assignee'],
+            'to': task['owner'],
+            'note': reason,
+            'reason': 'returned',
+        },
+        actor,
+    )
+    if task['status'] != 'open':
+        await write.event(
+            'state.changed',
+            {'from': task['status'], 'to': 'open', 'reason': 'returned'},
+            actor,
+        )
+    await write.update(
+        {'assignee': task['owner'], 'status': 'open', 'progress_note': None}
+    )
+
+
 async def _close(
     write: _Write,
     outcome: Outcome,
@@ -4884,6 +4970,9 @@ async def _close(
             review=outcome,
         )
         return
+    if _returns(write.task, outcome, actor):
+        await _return_to_owner(write, reason, actor)
+        return
     await _close_sessions(write, 'task_closed', actor)
     await _withdraw_requests(write, actor)
     await write.event(
@@ -4904,6 +4993,8 @@ async def _close(
             'outcome': outcome,
             'outcome_reason': reason,
             'closed_at': datetime.datetime.now(datetime.UTC),
+            'return_step': None,
+            'progress_note': None,
         }
     )
     if outcome in DONE_OUTCOMES:
@@ -5116,6 +5207,8 @@ async def _hand_off(
         'control': 'run',
         'period_started_at': datetime.datetime.now(datetime.UTC),
         'runner_lost_count': 0,
+        'return_step': to.return_step,
+        'progress_note': None,
         **await _assignee_columns(write.conn, task, to),
     }
     if to.assignee_kind == 'agent':

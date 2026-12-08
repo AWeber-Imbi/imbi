@@ -7771,10 +7771,10 @@ export interface paths {
         /**
          * List Ticket Todo
          * @description List the tickets that wait on the caller, in the order to do
-         *     them, each in one To do stage (``answer``, ``review``, ``ship``,
-         *     ``go_no_go``, or ``held``) with when its clock started, the open
-         *     tickets that depend on it, its pull requests, and the releases of
-         *     its project. ``targets`` are the stage targets of the organization,
+         *     them, each in one To do stage (``answer``, ``review``, ``verify``,
+         *     ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
+         *     started, the open tickets that depend on it, its pull requests, and
+         *     the releases of its project. ``targets`` are the stage targets of the organization,
          *     in hours. A caller that is not a person has none.
          *
          *     Raises:
@@ -8499,6 +8499,35 @@ export interface paths {
          *         409: The task is closed.
          */
         delete: operations["unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/progress-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Progress Note
+         * @description Set or clear the progress note of an open person ticket, with
+         *     ``progress_note.changed``. The owner and the assignee set it; other
+         *     callers need ``ticket:manage``. A handoff or a close clears it.
+         *
+         *     Raises:
+         *         403: The caller is not the owner or the assignee and has no
+         *             ``ticket:manage``.
+         *         404: No such task.
+         *         409: The task is closed, or is an agent ticket
+         *             (``agent_ticket``).
+         */
+        put: operations["set_progress_note_api_organizations__org_slug__tickets__short_id__progress_note_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -15516,6 +15545,10 @@ export interface components {
             };
             /** Backlog Rank */
             backlog_rank?: number | null;
+            /** Return Step */
+            return_step?: ("verify" | "merge") | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Phase */
             phase?: string | null;
             /** Outcome */
@@ -15695,6 +15728,10 @@ export interface components {
             };
             /** Backlog Rank */
             backlog_rank?: number | null;
+            /** Return Step */
+            return_step?: ("verify" | "merge") | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Phase */
             phase?: string | null;
             /** Outcome */
@@ -15977,6 +16014,10 @@ export interface components {
             };
             /** Backlog Rank */
             backlog_rank?: number | null;
+            /** Return Step */
+            return_step?: ("verify" | "merge") | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Phase */
             phase?: string | null;
             /** Outcome */
@@ -28581,6 +28622,11 @@ export interface components {
              * @description Why, for the new assignee.
              */
             note?: string | null;
+            /**
+             * Return Step
+             * @description For a person: when that person closes the ticket as done, it returns to its owner for this step instead of closing.
+             */
+            return_step?: ("verify" | "merge") | null;
         };
         /** TicketHistory */
         TicketHistory: {
@@ -28646,6 +28692,11 @@ export interface components {
              * @description The short id of the new parent. ``null`` makes the ticket a root.
              */
             parent: string | null;
+        };
+        /** TicketProgressNote */
+        TicketProgressNote: {
+            /** Note */
+            note?: string | null;
         };
         /** TicketRank */
         TicketRank: {
@@ -28963,7 +29014,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "answer" | "review" | "ship" | "go_no_go" | "held";
+            stage: "answer" | "review" | "verify" | "merge" | "ship" | "go_no_go" | "held";
             /**
              * Since
              * Format: date-time
@@ -28981,6 +29032,10 @@ export interface components {
             request_id?: string | null;
             /** Request Title */
             request_title?: string | null;
+            /** Return Step */
+            return_step?: string | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Projects */
             projects: components["schemas"]["TodoProject"][];
             /** Pull Requests */
@@ -44436,6 +44491,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_progress_note_api_organizations__org_slug__tickets__short_id__progress_note_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketProgressNote"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

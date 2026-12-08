@@ -360,6 +360,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/tickets/{short_id}/slack-channel/start',
         'POST /organizations/{org_slug}/tickets/{short_id}/status',
         'PUT /organizations/{org_slug}/tickets/{short_id}/parent',
+        'PUT /organizations/{org_slug}/tickets/{short_id}/progress-note',
         'PUT /organizations/{org_slug}/tickets/{short_id}/projects/{project_id}',
         'PUT /organizations/{org_slug}/tickets/{short_id}/requires/{prerequisite}',
         'PUT /organizations/{org_slug}/tickets/{short_id}/slack-channel',
