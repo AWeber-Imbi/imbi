@@ -5979,6 +5979,28 @@ class PersistLinkWritebackTestCase(unittest.IsolatedAsyncioTestCase):
             await persist_link_writeback(db, self._ctx(wb))
 
 
+class ReadProjectLinksTestCase(unittest.IsolatedAsyncioTestCase):
+    """Strict vs. lenient reads of a project's links."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.db = mock.AsyncMock()
+        self.db.execute.return_value = [{'links': 'not json'}]
+
+    async def test_read_raises_for_unreadable_links(self) -> None:
+        with self.assertRaises(ValueError):
+            await _helpers.read_project_links(self.db, 'proj1')
+
+    async def test_lookup_returns_empty_for_unreadable_links(self) -> None:
+        self.assertEqual(
+            {}, await _helpers.lookup_project_links(self.db, 'proj1')
+        )
+
+
 class UpdateProjectLinkTestCase(unittest.IsolatedAsyncioTestCase):
     """Unit coverage for ``_helpers.update_project_link``."""
 

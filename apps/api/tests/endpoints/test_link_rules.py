@@ -26,7 +26,7 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
         }
         self.lookup = self._start(
             mock.patch(
-                f'{_MODULE}.lookup_project_links',
+                f'{_MODULE}.read_project_links',
                 side_effect=lambda *_: dict(self.links),
             )
         )
@@ -56,6 +56,12 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
         [item] = await _link_rules.check_link_rules(self.db, 'eng', 'p1')
         self.assertEqual('pass', item.status)
         self.assertEqual('link-rules:ok', item.slug)
+
+    async def test_check_warns_when_links_cannot_be_read(self) -> None:
+        self.lookup.side_effect = ValueError('unreadable')
+        [item] = await _link_rules.check_link_rules(self.db, 'eng', 'p1')
+        self.assertEqual('warn', item.status)
+        self.assertEqual('link-rules:unreadable', item.slug)
 
     async def test_check_reports_unparsable_link(self) -> None:
         self.links = {
@@ -142,6 +148,14 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
             self.db, 'eng', 'p1', 'normalize-link:grafana'
         )
         self.assertEqual('failed', result.status)
+
+    async def test_remediate_fails_when_links_cannot_be_read(self) -> None:
+        self.lookup.side_effect = RuntimeError('graph down')
+        result = await _link_rules.remediate_link_rules(
+            self.db, 'eng', 'p1', 'normalize-link:grafana'
+        )
+        self.assertEqual('failed', result.status)
+        self.update.assert_not_awaited()
 
     async def test_remediate_fails_for_unparsable_link(self) -> None:
         self.links = {'grafana': 'http://[::1/x?x=1'}

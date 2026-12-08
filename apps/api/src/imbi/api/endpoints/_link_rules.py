@@ -18,7 +18,7 @@ import logging
 from imbi.api import link_policy
 from imbi.api.endpoints._helpers import (
     ProjectLinksChangedError,
-    lookup_project_links,
+    read_project_links,
     update_project_link,
 )
 from imbi.common import graph
@@ -97,7 +97,21 @@ async def check_link_rules(
     Returns a single ``pass`` item when every link follows its rules,
     so the Doctor card always shows something for this check.
     """
-    links = await lookup_project_links(db, project_id)
+    try:
+        links = await read_project_links(db, project_id)
+    except Exception:
+        LOGGER.exception('Could not read the links of %s', project_id)
+        return [
+            AnalysisResultItem(
+                slug=f'{LINK_RULES_PLUGIN_SLUG}:unreadable',
+                title='Project links could not be read',
+                description=(
+                    'The project links could not be read, so they were '
+                    'not checked against their link definition rules.'
+                ),
+                status='warn',
+            )
+        ]
     policies = await link_policy.load_policies(db, org_slug) if links else {}
     items = [
         item
@@ -139,7 +153,14 @@ async def remediate_link_rules(
             status='failed',
             message=f'Unknown link rule remediation {remediation_id!r}.',
         )
-    url = (await lookup_project_links(db, project_id)).get(link_slug)
+    try:
+        url = (await read_project_links(db, project_id)).get(link_slug)
+    except Exception:
+        LOGGER.exception('Could not read the links of %s', project_id)
+        return RemediationResult(
+            status='failed',
+            message='The project links could not be read.',
+        )
     if not url:
         return RemediationResult(
             status='noop',

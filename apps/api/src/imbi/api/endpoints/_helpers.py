@@ -563,19 +563,34 @@ async def lookup_project_links(
     a GitHub owner/repo from the ``github-repository`` link) so that
     callers don't have to duplicate the data as assignment options.
     """
-    query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}}) RETURN p.links AS links'
-    )
     try:
-        records = await db.execute(
-            query, {'project_id': project_id}, ['links']
-        )
+        return await read_project_links(db, project_id)
     except Exception:  # noqa: BLE001
         LOGGER.debug('Project links lookup failed', exc_info=True)
         return {}
+
+
+async def read_project_links(
+    db: graph.Graph,
+    project_id: str,
+) -> dict[str, str]:
+    """Return the project's external link map, raising if unreadable.
+
+    Unlike :func:`lookup_project_links`, a failed query raises and links
+    that cannot be decoded raise :class:`ValueError`, so a caller can
+    tell an unreadable map from an empty one. Returns ``{}`` when the
+    project does not exist or has no links.
+    """
+    query: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}}) RETURN p.links AS links'
+    )
+    records = await db.execute(query, {'project_id': project_id}, ['links'])
     if not records:
         return {}
-    return _decode_links(graph.parse_agtype(records[0].get('links'))) or {}
+    links = _decode_links(graph.parse_agtype(records[0].get('links')))
+    if links is None:
+        raise ValueError(f'Project {project_id} has unreadable links')
+    return links
 
 
 async def update_project_link(
