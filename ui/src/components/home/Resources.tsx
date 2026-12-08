@@ -2,10 +2,7 @@ import { ArrowUpRight } from 'lucide-react'
 
 import { List, ListRow, Panel } from './ui'
 
-const RESOURCES = [
-  ['API docs', '/docs'],
-  ['MCP server', '/mcp/'],
-]
+const RESOURCES = [['API docs', '/docs']]
 
 /** Links to the APIs of this Imbi, and how to connect the MCP server. */
 export function Resources() {

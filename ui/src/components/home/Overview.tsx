@@ -1,3 +1,5 @@
+import type { ReactElement } from 'react'
+
 import { Link } from 'react-router-dom'
 
 import { formatMoney } from '@/components/agents/agentDraft'
@@ -5,6 +7,7 @@ import { useAgentUsage } from '@/components/agents/agentQueries'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { formatCount, sumTotals } from '@/components/agents/agentUsage'
 import { StatCard } from '@/components/ui/stat-card'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useRecentDeployments } from '@/hooks/useRecentDeployments'
 
 import { BusiestAgents } from './BusiestAgents'
@@ -33,7 +36,7 @@ import { Resources } from './Resources'
 const CATALOG = 'Catalog activity'
 
 interface Group {
-  items: { label: string; to?: string; value: string }[]
+  items: { hint?: string; label: string; to?: string; value: string }[]
   note: string
   title: string
 }
@@ -48,7 +51,7 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
       {groups.length > 0 && (
         <section
           aria-label="Metrics"
-          className="grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-6"
+          className="grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-6 max-[1079px]:grid-cols-1"
         >
           {groups.map((g) => (
             <MetricGroup key={g.title} {...g} />
@@ -80,48 +83,62 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
   )
 }
 
+/** The full name of a figure with a short label, as a tooltip. */
+function Hint({ children, hint }: { children: ReactElement; hint?: string }) {
+  return hint ? <IconTooltip label={hint}>{children}</IconTooltip> : children
+}
+
 /**
  * A titled group of figures: a 2-column grid of stat cards, or, for
- * Catalog activity, one card with a row per figure.
+ * Catalog activity, one card with a row per figure. Below 1080px the
+ * groups stack and each puts its figures in one line (two by two on a
+ * phone).
  */
 function MetricGroup({ items, note, title }: Group) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2.5">
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2.5">
       <div className="flex items-baseline gap-2">
         <h2 className="m-0 text-sm font-semibold">{title}</h2>
         <span className="text-tertiary text-xs">{note}</span>
       </div>
       {title === CATALOG ? (
-        <div className="border-tertiary bg-primary flex flex-1 flex-col justify-around divide-y rounded-lg border px-[18px] py-1.5">
+        <div className="border-tertiary bg-primary flex flex-1 flex-col justify-around rounded-lg border px-[18px] py-1.5 max-[1079px]:grid max-[1079px]:grid-cols-2 sm:max-[1079px]:flex sm:max-[1079px]:flex-row">
           {items.map((i) => (
-            <div
-              className="flex items-baseline justify-between py-2.5"
-              key={i.label}
-            >
-              <span className="text-overline text-tertiary uppercase">
-                {i.label}
-              </span>
-              <span className="font-mono text-[22px] tabular-nums">
-                {i.value}
-              </span>
-            </div>
+            <Hint hint={i.hint} key={i.label}>
+              <div
+                aria-label={i.hint && `${i.hint}: ${i.value}`}
+                className="flex items-baseline justify-between border-t py-2.5 first:border-t-0 max-[1079px]:min-w-0 max-[1079px]:flex-col max-[1079px]:items-start max-[1079px]:gap-2 max-[1079px]:border-t-0 sm:max-[1079px]:flex-1 sm:max-[1079px]:border-l sm:max-[1079px]:px-3 sm:max-[1079px]:first:border-l-0 sm:max-[1079px]:first:pl-0"
+                role={i.hint && 'group'}
+              >
+                <span className="text-overline text-tertiary uppercase">
+                  {i.label}
+                </span>
+                <span className="font-mono text-[22px] leading-none tabular-nums">
+                  {i.value}
+                </span>
+              </div>
+            </Hint>
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3">
-          {items.map(({ label, to, value }) =>
-            to ? (
-              <Link
-                className="hover:[&>div]:border-secondary focus-visible:ring-ring rounded-lg focus-visible:ring-2 focus-visible:outline-none"
-                key={label}
-                to={to}
-              >
-                <StatCard label={label} value={value} />
-              </Link>
-            ) : (
-              <StatCard key={label} label={label} value={value} />
-            ),
-          )}
+        <div className="grid grid-cols-2 gap-3 sm:max-[1079px]:flex">
+          {items.map(({ hint, label, to, value }) => (
+            <Hint hint={hint} key={label}>
+              {to ? (
+                <Link
+                  aria-label={hint && `${hint}: ${value}`}
+                  className="focus-visible:ring-ring hover:[&>div]:border-secondary rounded-lg focus-visible:ring-2 focus-visible:outline-none max-[1079px]:min-w-0 sm:max-[1079px]:flex-1"
+                  to={to}
+                >
+                  <StatCard label={label} value={value} />
+                </Link>
+              ) : (
+                <div className="max-[1079px]:min-w-0 sm:max-[1079px]:flex-1">
+                  <StatCard label={label} value={value} />
+                </div>
+              )}
+            </Hint>
+          ))}
         </div>
       )}
     </section>
@@ -143,7 +160,8 @@ function useAgentsGroup(orgSlug: string, canReadTickets: boolean) {
     group.items.push(
       { label: 'Running', value: formatCount(running) },
       {
-        label: 'Waiting on people',
+        hint: 'Waiting on people: tickets that need input',
+        label: 'Waiting',
         // ponytail: the Needs input filter; needs_review tickets also
         // count here but have no state filter on the list.
         to: `${ticketsPath()}?state=blocked`,
@@ -160,7 +178,7 @@ function useAgentsGroup(orgSlug: string, canReadTickets: boolean) {
     )
     group.items.push(
       { label: 'Runs', value: formatCount(runs) },
-      { label: 'Spend MTD', value: formatMoney(mtd) },
+      { hint: 'Spend, month to date', label: 'Spend', value: formatMoney(mtd) },
     )
   }
   return { group, summary }
@@ -172,14 +190,18 @@ function useCatalogGroup(orgSlug: string, canRead: boolean): Group {
   // Deployments are the Releases figure of Delivery, from the same rows.
   const series = data
     ? ([
-        ['New versions', data.releases],
-        ['Events', data.events],
-        ['Ops log entries', data.ops_log],
-        ['Pull requests', data.pull_requests],
+        ['Versions', 'New versions', data.releases],
+        ['Events', undefined, data.events],
+        ['Ops log', 'Ops log entries', data.ops_log],
+        ['PRs', 'Pull requests', data.pull_requests],
       ] as const)
     : []
   return {
-    items: series.map(([label, s]) => ({ label, value: formatCount(s.total) })),
+    items: series.map(([label, hint, s]) => ({
+      hint,
+      label,
+      value: formatCount(s.total),
+    })),
     note: '7 days · all organizations',
     title: CATALOG,
   }
