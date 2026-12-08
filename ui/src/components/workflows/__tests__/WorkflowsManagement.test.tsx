@@ -1079,6 +1079,19 @@ describe('WorkflowsManagement', () => {
     )
   })
 
+  it('puts the page in the zone shell with view tabs', async () => {
+    renderAt('/agents/workflows')
+    await screen.findByText('Deploy guard')
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Workflows' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Definitions/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Runs' })).toBeInTheDocument()
+  })
+
   it('hides New workflow without workflow:create', async () => {
     auth.user = {
       is_admin: false,

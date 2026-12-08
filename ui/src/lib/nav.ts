@@ -193,7 +193,7 @@ export const PAGES: NavPage[] = [
     zone: 'automate',
   },
   {
-    gate: { anyPermission: ['agent:read'] },
+    gate: { anyPermission: ['workflow:read'] },
     icon: Workflow,
     id: 'workflows',
     label: 'Workflows',

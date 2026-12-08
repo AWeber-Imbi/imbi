@@ -42,7 +42,7 @@ const PAGES: Record<AgentsSection, ReactNode> = {
 
 // The list pages of these sections are zone pages (ZonePage), which
 // give their own shell and tab title.
-const ZONED = new Set<AgentsSection>(['manage'])
+const ZONED = new Set<AgentsSection>(['manage', 'swarms', 'workflows'])
 
 /**
  * The Agents area: the page for the section in the URL. The header menu

@@ -2,14 +2,14 @@ import { useState } from 'react'
 
 import { Link, useParams } from 'react-router-dom'
 
-import { GitBranch } from 'lucide-react'
+import { GitBranch, Plus } from 'lucide-react'
 
 import { AdminSection } from '@/components/admin/AdminSection'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { Breadcrumb } from '@/components/Breadcrumb'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
+import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 
@@ -38,10 +38,16 @@ export function SwarmsManagement() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
   if (!orgSlug) {
-    return (
+    return slug ? (
       <div className="text-tertiary p-8 text-center">
         Select an organization to see swarms.
       </div>
+    ) : (
+      <ZonePage>
+        <div className="text-tertiary text-center">
+          Select an organization to see swarms.
+        </div>
+      </ZonePage>
     )
   }
   if (slug === 'new' || (slug && action === 'edit')) {
@@ -98,18 +104,18 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
   )
 
   return (
-    <div className="flex flex-col gap-6 p-8">
-      <div className="flex items-end justify-between">
-        <div>
-          <Breadcrumb />
-          <h1 className="text-h1">Swarms</h1>
-        </div>
-        {canWrite && (
+    <ZonePage
+      actions={
+        canWrite && (
           <Button asChild>
-            <Link to={agentsPath('swarms', 'new')}>New swarm</Link>
+            <Link to={agentsPath('swarms', 'new')}>
+              <Plus className="mr-2 size-4" />
+              New swarm
+            </Link>
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
       <AdminSection
         error={list.error}
         errorTitle="Failed to load swarms"
@@ -201,6 +207,6 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
           swarm={running}
         />
       )}
-    </div>
+    </ZonePage>
   )
 }

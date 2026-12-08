@@ -85,7 +85,6 @@ export function WorkflowList({
   const navigate = useNavigate()
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
-  const canCreate = useHasPermission('workflow:create', orgSlug)
   const canRun = useHasPermission('workflow:run', orgSlug)
   const recent = useOrgRunCounts(orgSlug, 7)
   // `null` until the run history loads: no history is not "no failures".
@@ -212,12 +211,8 @@ export function WorkflowList({
 
   return (
     <AdminSection
-      createLabel="New workflow"
       error={error}
       errorTitle="Failed to load workflows"
-      onCreate={
-        canCreate ? () => navigate(agentsPath('workflows', 'new')) : undefined
-      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search workflows"

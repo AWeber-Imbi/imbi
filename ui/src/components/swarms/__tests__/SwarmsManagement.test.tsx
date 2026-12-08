@@ -183,6 +183,13 @@ describe('SwarmsManagement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Agent removed'))
   })
 
+  it('puts the list in the zone shell', async () => {
+    renderAt('/agents/swarms')
+    await screen.findByText('Python 3.12 upgrade')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Swarm')
+    expect(document.title).toBe('Imbi ⸱ Swarm')
+  })
+
   it('confirms a push to the default branch on all projects', async () => {
     vi.mocked(endpoints.startSwarmRun).mockResolvedValue(RUN)
     renderAt('/agents/swarms')
