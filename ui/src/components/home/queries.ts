@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 
 import {
   countTickets,
+  getDashboardMetrics,
   getDeploymentMetrics,
   getMonthlyImprovement,
   getOrgPendingDeployPullRequests,
+  getProjectsSlim,
   getScoreRollup,
   listTeams,
   listTickets,
@@ -22,6 +24,20 @@ const POLL_MS = 60_000
 const WAITING_LIMIT = 100
 // The pending-deploy API returns at most 500 rows (oldest first).
 const PENDING_LIMIT = 500
+
+/**
+ * Releases, events, ops log entries and pull requests per day, 7 days,
+ * over all of the user's organizations. The route is for platform
+ * administrators (`admin:dashboard:read`).
+ */
+export function useActivityMetrics(orgSlug: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryFn: ({ signal }) => getDashboardMetrics(orgSlug, signal),
+    queryKey: ['activityMetrics', orgSlug],
+    refetchInterval: POLL_MS,
+  })
+}
 
 /** Deploys per day and environment, last 7 days in the user's zone. */
 export function useDeploymentMetrics(orgSlug: string, enabled: boolean) {
@@ -46,6 +62,8 @@ export function useEnvironmentName(orgSlug: string) {
 export function useOverviewAccess(orgSlug: string) {
   return {
     deploys: useHasPermission('operations_log:read', orgSlug),
+    // A platform permission, so no organization.
+    platform: useHasPermission('admin:dashboard:read'),
     projects: useHasPermission('project:read', orgSlug),
     tickets: useHasPermission('ticket:read', orgSlug),
   }
@@ -183,5 +201,14 @@ export function useOwnedTickets(orgSlug: string, enabled: boolean) {
       listTickets(orgSlug, { limit: LIST_LIMIT, mine: true }, signal),
     queryKey: queryKeys.tickets(orgSlug, { limit: LIST_LIMIT, mine: true }),
     refetchInterval: POLL_MS,
+  })
+}
+
+/** The projects of the organization with their scores. */
+export function useProjectScores(orgSlug: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
+    queryKey: queryKeys.projectsSlim(orgSlug),
   })
 }

@@ -17,7 +17,9 @@ import {
   type SummaryFigures,
   teamHealthRows,
 } from './overviewMath'
+import { ProjectHealth } from './ProjectHealth'
 import {
+  useActivityMetrics,
   useDeploymentMetrics,
   useEnvironmentName,
   useOverviewAccess,
@@ -28,6 +30,7 @@ import {
 } from './queries'
 import { RecentRuns } from './RecentRuns'
 import { ReleasesByEnvironment } from './ReleasesByEnvironment'
+import { Resources } from './Resources'
 import { StackHealth } from './StackHealth'
 import { Sparkline } from './ui'
 import { UnshippedMerges } from './UnshippedMerges'
@@ -68,8 +71,10 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
         {access.tickets && <RecentRuns orgSlug={orgSlug} />}
         <div className="flex flex-col gap-4">
+          {access.projects && <ProjectHealth orgSlug={orgSlug} />}
           {access.tickets && <WaitingOnPeople orgSlug={orgSlug} />}
           {access.deploys && <Deploying orgSlug={orgSlug} />}
+          <Resources />
         </div>
       </div>
     </section>
@@ -113,6 +118,7 @@ function useFigures(orgSlug: string) {
   const pending = usePendingDeploys(orgSlug, access.projects)
   const health = useTeamHealth(orgSlug, access.projects)
   const envName = useEnvironmentName(orgSlug)
+  const activity = useActivityMetrics(orgSlug, access.platform)
 
   const summary: SummaryFigures = {}
   const tiles: TileProps[] = []
@@ -182,6 +188,24 @@ function useFigures(orgSlug: string) {
       sparkLabel: 'Releases per day, 7 days',
       value: formatCount(total),
     })
+  }
+  if (activity.data) {
+    // Deployments are the Releases tile above, from the same rows.
+    const series = [
+      ['New versions', activity.data.releases],
+      ['Events', activity.data.events],
+      ['Ops log entries', activity.data.ops_log],
+      ['Pull requests', activity.data.pull_requests],
+    ] as const
+    for (const [label, s] of series) {
+      tiles.push({
+        label,
+        note: '7 days, all your organizations',
+        spark: s.daily,
+        sparkLabel: `${label} per day, 7 days`,
+        value: formatCount(s.total),
+      })
+    }
   }
   const agentPrs = pending.agents.data
   if (agentPrs) {
