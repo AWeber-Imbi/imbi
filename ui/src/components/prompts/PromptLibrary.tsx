@@ -13,7 +13,6 @@ import { toast } from 'sonner'
 
 import { createPrompt, listPrompts } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
-import { FilterSelect } from '@/components/admin/FilterSelect'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -22,6 +21,10 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { PageTabs } from '@/components/ZonePage'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -52,6 +55,8 @@ const SORT = {
   updated: (p: Prompt) => (p.updated_at ? Date.parse(p.updated_at) : null),
 }
 type SortKey = keyof typeof SORT
+
+const NAMESPACE_FACET = ['namespace'] as const
 
 /**
  * Every prompt in the organization (or one namespace) as a table. A row
@@ -111,7 +116,7 @@ function PromptDetail({
   return (
     <div>
       <Link
-        className="text-secondary hover:text-primary mb-4 inline-flex items-center gap-1.5 text-sm"
+        className="mb-4 inline-flex items-center gap-1.5 text-sm text-secondary hover:text-primary"
         to={back}
       >
         <ArrowLeft className="size-3.5" />
@@ -119,7 +124,7 @@ function PromptDetail({
       </Link>
       <PromptEditor
         emptyState={
-          <p className="text-tertiary py-12 text-center text-sm">
+          <p className="py-12 text-center text-sm text-tertiary">
             No prompt {promptRef}.
           </p>
         }
@@ -169,7 +174,6 @@ function PromptList({
   const setCreating = onCreatingChange ?? setOwnCreating
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
-  const [shownNamespace, setShownNamespace] = useState('')
 
   const promptsQuery = useQuery({
     queryFn: ({ signal }) => listPrompts(signal, orgSlug),
@@ -183,11 +187,16 @@ function PromptList({
     [namespace, promptsQuery.data],
   )
   const namespaces = [...new Set(prompts.map((p) => p.namespace))].sort()
+  const { facet, matches } = useTableFacets(
+    NAMESPACE_FACET,
+    (p: Prompt) => [p.namespace],
+    prompts,
+  )
   const needle = search.trim().toLowerCase()
   const rows = prompts.filter(
     (p) =>
       MATCHES[filter](p) &&
-      (!shownNamespace || p.namespace === shownNamespace) &&
+      matches(p) &&
       `${p.ref} ${p.name}`.toLowerCase().includes(needle),
   )
   const sort = useSort<Prompt, SortKey>(rows, SORT, {
@@ -222,30 +231,20 @@ function PromptList({
       error={promptsQuery.error}
       errorTitle="Failed to load prompts"
       headerExtras={
-        <>
-          <SegmentedControl
-            ariaLabel="Filter"
-            onValueChange={(v) => setFilter(v as Filter)}
-            value={filter}
-          >
-            {FILTERS.map(([key, label]) => (
-              <SegmentedControlItem key={key} value={key}>
-                {label}
-                <span className="font-medium">
-                  {prompts.filter(MATCHES[key]).length}
-                </span>
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-          {namespaces.length > 1 && (
-            <FilterSelect
-              label="Namespace"
-              onChange={setShownNamespace}
-              options={namespaces.map((n) => [n, n])}
-              value={shownNamespace}
-            />
-          )}
-        </>
+        <SegmentedControl
+          ariaLabel="Filter"
+          onValueChange={(v) => setFilter(v as Filter)}
+          value={filter}
+        >
+          {FILTERS.map(([key, label]) => (
+            <SegmentedControlItem key={key} value={key}>
+              {label}
+              <span className="font-medium">
+                {prompts.filter(MATCHES[key]).length}
+              </span>
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       }
       onCreate={
         canCreate && !onCreatingChange ? () => setCreating(true) : undefined
@@ -260,7 +259,7 @@ function PromptList({
             ...header('prompt', 'Prompt'),
             render: (p) => (
               <div>
-                <div className="text-primary flex items-center gap-2 font-medium">
+                <div className="flex items-center gap-2 font-medium text-primary">
                   {p.name}
                   {p.kind === 'decision' && (
                     <Badge variant="info">decision</Badge>
@@ -269,12 +268,19 @@ function PromptList({
                     <Badge variant="warning">custom</Badge>
                   )}
                 </div>
-                <div className="text-tertiary font-mono text-xs">{p.ref}</div>
+                <div className="font-mono text-xs text-tertiary">{p.ref}</div>
               </div>
             ),
           },
           {
             ...header('namespace', 'Namespace'),
+            header: headerWithFilter(
+              <SortButton column="namespace" sort={sort}>
+                Namespace
+              </SortButton>,
+              namespaces.length > 1 &&
+                facet('namespace', 'Namespace', (n) => n),
+            ),
             render: (p) => (
               <span className="font-mono text-xs">{p.namespace}</span>
             ),

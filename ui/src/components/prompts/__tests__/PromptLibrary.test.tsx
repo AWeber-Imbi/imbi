@@ -152,8 +152,8 @@ describe('PromptLibrary', () => {
   it('filters by the namespace picked', async () => {
     await renderLibrary()
     await screen.findByText('mender/core')
-    fireEvent.click(screen.getByRole('combobox', { name: 'Namespace' }))
-    fireEvent.click(screen.getByRole('option', { name: 'mender' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Namespace' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^mender/ }))
     expect(screen.getByText('mender/core')).toBeInTheDocument()
     expect(screen.queryByText('imbi-assistant/system')).not.toBeInTheDocument()
   })
