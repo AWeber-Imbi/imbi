@@ -29790,6 +29790,11 @@ export interface components {
             changed: boolean;
             /** Handed Off */
             handed_off?: boolean | null;
+            /**
+             * Stage Refused
+             * @default false
+             */
+            stage_refused: boolean;
             /** Error */
             error?: string | null;
         };

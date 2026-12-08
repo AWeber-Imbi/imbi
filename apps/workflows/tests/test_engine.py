@@ -1548,6 +1548,18 @@ class CrashTestCase(EngineTestCase):
             self.assertEqual(step['port'], port, handed_off)
             self.assertEqual(step['output'], output)
 
+    async def test_update_ticket_stage_refused_takes_fourth_port(
+        self,
+    ) -> None:
+        output = {'task_id': 'T-1', 'handed_off': None, 'stage_refused': True}
+        step = await self._ticket_run(
+            'update_ticket',
+            {'ticket': 'T-1', 'stage': 'done', 'stage_from': ['testing']},
+            httpx.Response(200, json=output),
+        )
+        self.assertEqual(step['port'], 3)
+        self.assertEqual(step['output'], output)
+
     async def test_update_ticket_refused_after_a_change_fails(self) -> None:
         self.api.ticket_step = lambda _request: httpx.Response(
             200, json={'task_id': 'T-1', 'error': 'session_open'}

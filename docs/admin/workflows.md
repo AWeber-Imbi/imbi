@@ -156,7 +156,7 @@ with one output port has no port name.
 | `slack` | Slack message | Actions | `Posted`, `No Slack user` |
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
 | `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
-| `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found` |
+| `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found`, `Stage refused` |
 | `create_ticket` | Create ticket | Actions | `Created`, `Failed` |
 | `deploy` | Deploy | Actions | `Succeeded`, `Failed` |
 | `release` | Release | Actions | `Succeeded`, `Failed` |
@@ -1157,8 +1157,8 @@ give an agent context in `hand_off.note` instead.
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
-| `stage_from` | Set the stage only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage |
-| `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. `stage_from` guards only the stage: the other fields are set either way |
+| `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
+| `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
@@ -1197,8 +1197,9 @@ already, the hand-off changes nothing.
 The step takes the `Nobody` port when `hand_off` matches no one: no role
 has a person, no other field names someone, and `fallback_owner` and
 `fallback_unassigned` are `false`. The other changes are still made. It takes the `Not found` port
-when the organization has no such ticket. Otherwise it takes `Updated`,
-also when nothing changed.
+when the organization has no such ticket, and `Stage refused` when
+`stage_from` does not allow the current stage. Otherwise it takes
+`Updated`, also when nothing changed.
 
 Errors:
 
@@ -1230,6 +1231,7 @@ A workflow with this step needs `ticket:manage` to activate, and
 **Output:** `task_id`, `stage`, `custom_fields`, `assignee`, `assignee_kind`, `roles`,
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
+`stage_refused` (`true` when `stage_from` did not allow the current stage),
 and `error` (`null` unless the step failed after a change).
 
 ### Create ticket
