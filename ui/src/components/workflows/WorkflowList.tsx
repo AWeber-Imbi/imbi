@@ -3,23 +3,20 @@ import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Star } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { startWorkflowRun, starWorkflow, unstarWorkflow } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
-import { FilterSelect } from '@/components/admin/FilterSelect'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable } from '@/components/ui/admin-table'
-import { Button } from '@/components/ui/button'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from '@/components/ui/segmented-control'
-import { useTableSort } from '@/components/ui/table-controls'
+  headerWithFilter as header,
+  useTableFacets,
+  useTableSort,
+} from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -48,17 +45,16 @@ import type {
 import { useOrgRunCounts, workflowVersionQuery } from './workflowQueries'
 import { LABEL as STATUS_LABEL, StatusBadge } from './WorkflowStatusBadge'
 
-type SortKey =
-  | 'author'
-  | 'failed'
-  | 'last'
-  | 'name'
-  | 'runs'
-  | 'status'
-  | 'tags'
-  | 'team'
-  | 'trigger'
-const STATUSES: WorkflowStatus[] = ['active', 'draft', 'paused']
+const FACET_KEYS = [
+  'author',
+  'last',
+  'status',
+  'tag',
+  'team',
+  'trigger',
+] as const
+type FacetKey = (typeof FACET_KEYS)[number]
+type SortKey = 'failed' | 'name' | 'runs' | 'tags' | Exclude<FacetKey, 'tag'>
 
 const OUTCOME_TONE: Record<string, string> = {
   danger: 'text-danger',
@@ -181,24 +177,11 @@ export function WorkflowList({
     return STATUS_LABEL[w.status]
   }
   const { sortButton, sorted } = useTableSort(sortValue)
+  const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, workflows)
 
-  const [status, setStatus] = useState<'all' | WorkflowStatus>('all')
-  const [trigger, setTrigger] = useState('')
-  const [tag, setTag] = useState('')
-  const [team, setTeam] = useState('')
-  const [author, setAuthor] = useState('')
-  const [last, setLast] = useState('')
-  const [onlyStarred, setOnlyStarred] = useState(false)
   const q = search.trim().toLowerCase()
-  // The status counts take the search and the other filters.
-  const filtered = workflows.filter(
+  const rows = workflows.filter(
     (w) =>
-      (!trigger || triggers(w).includes(trigger)) &&
-      (!tag || w.tags.some((t) => t.slug === tag)) &&
-      (!team || w.owner_team_slug === team) &&
-      (!author || w.created_by === author) &&
-      (!last || w.last_run_status === last) &&
-      (!onlyStarred || w.starred) &&
       (!q ||
         [
           w.name,
@@ -210,100 +193,20 @@ export function WorkflowList({
         ]
           .join(' ')
           .toLowerCase()
-          .includes(q)),
+          .includes(q)) &&
+      matches(w),
   )
-  const rows = filtered.filter((w) => status === 'all' || w.status === status)
   const teamNames = Object.fromEntries(
     workflows.map((w) => [w.owner_team_slug ?? '', w.owner_team_name ?? '']),
   )
   const tagNames = Object.fromEntries(
     workflows.flatMap((w) => w.tags.map((t) => [t.slug, t.name])),
   )
-  const triggerTypes = [...new Set(workflows.flatMap(triggers))]
-  const byText = (a: string[], b: string[]) => a[1].localeCompare(b[1])
-  const options = (
-    values: (null | string | undefined)[],
-    text: (v: string) => string,
-  ) =>
-    [...new Set(values.filter((v): v is string => !!v))]
-      .map((v) => [v, text(v)])
-      .sort(byText)
 
   return (
     <AdminSection
       error={error}
       errorTitle="Failed to load workflows"
-      headerExtras={
-        <>
-          <SegmentedControl
-            ariaLabel="Status"
-            onValueChange={(v) => setStatus(v as 'all' | WorkflowStatus)}
-            value={status}
-          >
-            <SegmentedControlItem value="all">
-              All<span className="font-medium">{filtered.length}</span>
-            </SegmentedControlItem>
-            {STATUSES.map((k) => (
-              <SegmentedControlItem key={k} value={k}>
-                {STATUS_LABEL[k]}
-                <span className="font-medium">
-                  {filtered.filter((w) => w.status === k).length}
-                </span>
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-          <FilterSelect
-            label="Trigger"
-            onChange={setTrigger}
-            options={options(triggerTypes, (t) => labels[t] ?? t)}
-            value={trigger}
-          />
-          <FilterSelect
-            label="Tag"
-            onChange={setTag}
-            options={Object.entries(tagNames).sort(byText)}
-            value={tag}
-          />
-          <FilterSelect
-            label="Owner team"
-            onChange={setTeam}
-            options={options(
-              workflows.map((w) => w.owner_team_slug),
-              (t) => teamNames[t],
-            )}
-            value={team}
-          />
-          <FilterSelect
-            label="Author"
-            onChange={setAuthor}
-            options={options(
-              workflows.map((w) => w.created_by),
-              nameOf,
-            )}
-            value={author}
-          />
-          <FilterSelect
-            label="Last run"
-            onChange={setLast}
-            options={options(
-              workflows.map((w) => w.last_run_status),
-              (v) => STATUS[v as RunStatus]?.label ?? v,
-            )}
-            value={last}
-          />
-          <Button
-            aria-pressed={onlyStarred}
-            onClick={() => setOnlyStarred(!onlyStarred)}
-            variant={onlyStarred ? 'default' : 'outline'}
-          >
-            <Star className="mr-1.5 size-4" />
-            Starred
-            <span className="ml-1.5 font-medium">
-              {workflows.filter((w) => w.starred).length}
-            </span>
-          </Button>
-        </>
-      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search workflows"
@@ -334,14 +237,20 @@ export function WorkflowList({
             ),
           },
           {
-            header: sortButton('team', 'Owner team'),
+            header: header(
+              sortButton('team', 'Owner team'),
+              facet('team', 'Owner team', (s) => teamNames[s]),
+            ),
             key: 'team',
             render: (w) => (
               <span className="text-sm">{w.owner_team_name ?? '—'}</span>
             ),
           },
           {
-            header: sortButton('author', 'Author'),
+            header: header(
+              sortButton('author', 'Author'),
+              facet('author', 'Author', nameOf),
+            ),
             // The profile link stacks above the row link.
             interactive: true,
             key: 'author',
@@ -354,12 +263,18 @@ export function WorkflowList({
             ),
           },
           {
-            header: sortButton('tags', 'Tags'),
+            header: header(
+              sortButton('tags', 'Tags'),
+              facet('tag', 'Tags', (s) => tagNames[s]),
+            ),
             key: 'tags',
             render: (w) => <TagChips tags={w.tags} />,
           },
           {
-            header: sortButton('trigger', 'Trigger'),
+            header: header(
+              sortButton('trigger', 'Trigger'),
+              facet('trigger', 'Trigger', (s) => labels[s] ?? s),
+            ),
             // Only a Run button stacks above the row link.
             interactive: runnable,
             key: 'trigger',
@@ -373,7 +288,14 @@ export function WorkflowList({
             ),
           },
           {
-            header: sortButton('last', 'Last run'),
+            header: header(
+              sortButton('last', 'Last run'),
+              facet(
+                'last',
+                'Last run',
+                (s) => STATUS[s as RunStatus]?.label ?? s,
+              ),
+            ),
             key: 'last',
             render: (w) => <LastRun workflow={w} />,
           },
@@ -400,7 +322,14 @@ export function WorkflowList({
               ),
           },
           {
-            header: sortButton('status', 'Status'),
+            header: header(
+              sortButton('status', 'Status'),
+              facet(
+                'status',
+                'Status',
+                (s) => STATUS_LABEL[s as WorkflowStatus],
+              ),
+            ),
             key: 'status',
             render: (w) => <StatusBadge status={w.status} />,
           },
@@ -430,6 +359,15 @@ export function WorkflowList({
       )}
     </AdminSection>
   )
+}
+
+function facetValues(w: WorkflowSummary, key: FacetKey): string[] {
+  if (key === 'author') return [w.created_by]
+  if (key === 'last') return w.last_run_status ? [w.last_run_status] : []
+  if (key === 'status') return [w.status]
+  if (key === 'tag') return w.tags.map((t) => t.slug)
+  if (key === 'team') return w.owner_team_slug ? [w.owner_team_slug] : []
+  return triggers(w)
 }
 
 function FailedCell({

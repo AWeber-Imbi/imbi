@@ -177,13 +177,7 @@ describe('WorkflowsManagement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Manual run'))
     expect(row).toHaveTextContent('Draft')
     expect(row).toHaveTextContent('—')
-    expect(screen.getByRole('table')).toHaveTextContent('Active')
-
-    // The status chips filter the rows and count them.
-    fireEvent.click(screen.getByRole('radio', { name: /^Draft/ }))
-    expect(screen.getByText('Deploy guard')).toBeInTheDocument()
-    expect(screen.queryByText('Dependency sweep')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: /^All/ }))
+    expect(screen.getByText('Active')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Search workflows'), {
       target: { value: 'weekly' },
@@ -219,10 +213,6 @@ describe('WorkflowsManagement', () => {
       'aria-pressed',
       'true',
     )
-    // The Starred toggle in the toolbar shows only starred workflows.
-    fireEvent.click(screen.getByRole('button', { name: /^Starred/ }))
-    expect(names()).toHaveLength(1)
-    expect(names()[0]).toContain('Zulu')
   })
 
   it('starts a run from the trigger cell of an active manual workflow', async () => {
