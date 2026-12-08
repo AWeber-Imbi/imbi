@@ -133,7 +133,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
     <AdminSection
       error={error}
       errorTitle="Failed to load agents"
-      headerExtras={
+      headerActions={
         <ColumnPicker
           columns={OPTIONAL_COLUMNS}
           hidden={hidden}

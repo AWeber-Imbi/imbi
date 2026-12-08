@@ -184,28 +184,28 @@ function ScheduledJobsList() {
     <AdminSection
       error={tasksQuery.error}
       errorTitle="Failed to load scheduled jobs"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       headerExtras={
-        <>
-          <SegmentedControl
-            ariaLabel="Filter"
-            onValueChange={(v) => setFilter(v as Filter)}
-            value={filter}
-          >
-            {FILTERS.map(([key, label]) => (
-              <SegmentedControlItem key={key} value={key}>
-                {label}
-                <span className="font-medium">
-                  {tasks.filter(matches[key]).length}
-                </span>
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-          <ColumnPicker
-            columns={OPTIONAL_COLUMNS}
-            hidden={hidden}
-            onChange={setHidden}
-          />
-        </>
+        <SegmentedControl
+          ariaLabel="Filter"
+          onValueChange={(v) => setFilter(v as Filter)}
+          value={filter}
+        >
+          {FILTERS.map(([key, label]) => (
+            <SegmentedControlItem key={key} value={key}>
+              {label}
+              <span className="font-medium">
+                {tasks.filter(matches[key]).length}
+              </span>
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       }
       onSearchChange={setSearch}
       search={search}
