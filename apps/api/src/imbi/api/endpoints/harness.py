@@ -455,7 +455,9 @@ class SecretResolutionCreate(pydantic.BaseModel):
         pattern=r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$',
         description=(
             'The owner/name repository that a marketplace_fetch token is '
-            'for. It must be in the repositories of the binding.'
+            'for. It must be in the repositories of the binding. For the '
+            'swarm planner (swarm_read), a repository of the owner whose '
+            'installation the token is for.'
         ),
     )
 

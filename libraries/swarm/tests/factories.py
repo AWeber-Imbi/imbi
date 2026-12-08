@@ -28,14 +28,19 @@ def auth_response(
 
 
 def make_service(
-    identifier: str = '12345', integration_slug: str = 'ghec'
-) -> dict[str, str]:
-    """Return a project ``services`` entry for an integration."""
+    identifier: str = '12345',
+    integration_slug: str = 'ghec',
+    canonical_url: str | None = None,
+) -> dict[str, str | None]:
+    """Return a project ``services`` entry for an integration. The
+    canonical URL defaults to the one the GitHub plugin writes for
+    github.com."""
     return {
         'integration_slug': integration_slug,
         'integration_name': integration_slug.upper(),
         'identifier': identifier,
-        'canonical_url': f'https://api.github.com/repositories/{identifier}',
+        'canonical_url': canonical_url
+        or f'https://api.github.com/repositories/{identifier}',
     }
 
 

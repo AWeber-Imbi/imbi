@@ -594,15 +594,6 @@ class SwarmSettings(pydantic.BaseModel):
         default='Imbi Automations', min_length=1
     )
     git_user_email: pydantic.EmailStr = 'automations@imbi.ai'
-    #: The project identifier slugs that the engine reads, by service.
-    identifiers: dict[str, str] = pydantic.Field(
-        default_factory=lambda: {
-            'github': 'github',
-            'pagerduty': 'pagerduty',
-            'sentry': 'sentry',
-            'sonarqube': 'sonarqube',
-        }
-    )
     #: The project link slugs that the engine reads, by service.
     links: dict[str, str] = pydantic.Field(
         default_factory=lambda: {

@@ -23,6 +23,7 @@ Two kinds of ticket have the origin kind ``swarm_run``:
 """
 
 import asyncio
+import collections
 import datetime
 import logging
 import pathlib
@@ -46,6 +47,7 @@ from imbi.harness import (
     task,
 )
 from imbi.swarm import workspace
+from imbi.swarm.models.configuration import github_api
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -260,8 +262,14 @@ class SwarmRun(task.TaskRun):
         #: The body of ``POST /swarm/result``.
         self.engine_result: Body | None = None
         self.engine: asyncio.Task[ipc.Message] | None = None
-        self.tokens: dict[str, credential.Refresher] = {}
-        self.tokens_lock = asyncio.Lock()
+        #: By purpose and repository owner (the planner has one token
+        #: for each owner; a project run has the owner ``None``).
+        self.tokens: dict[tuple[str, str | None], credential.Refresher] = {}
+        #: One lock for each token key: a new owner's token does not
+        #: wait for another owner's.
+        self.token_locks: collections.defaultdict[
+            tuple[str, str | None], asyncio.Lock
+        ] = collections.defaultdict(asyncio.Lock)
         self.cancel_timer: asyncio.TimerHandle | None = None
 
     @property
@@ -341,7 +349,7 @@ class SwarmRun(task.TaskRun):
                 self,
                 git,
                 http,
-                github_api_url=swarm_broker.github_api(host),
+                github_api_url=github_api(host),
                 imbi_url=str(self.api.client.http.base_url),
                 remote_url=remote,
                 heads=heads,
@@ -500,11 +508,9 @@ class SwarmRun(task.TaskRun):
         """What the engine process reads from ``GET /swarm/spec``.
         ``archive``: the archive that a resume starts from."""
         settings: Body = self.ticket.get('settings') or {}
-        identifiers: Body = settings.get('identifiers') or {}
         links: Body = settings.get('links') or {}
         imbi: Body = {
             'organization': str(self.claim['organization_slug']),
-            'github_integration': identifiers.get('github'),
             **{f'{name}_link': links.get(name) for name in links},
         }
         options: Body = self.ticket.get('options') or {}
@@ -644,22 +650,31 @@ class SwarmRun(task.TaskRun):
     # --- The broker's owner -------------------------------------------
 
     async def github_token(
-        self, purpose: str, failed: str | None = None
+        self,
+        purpose: str,
+        failed: str | None = None,
+        repository: str | None = None,
     ) -> str:
-        async with self.tokens_lock:
-            refresher = self.tokens.get(purpose)
+        key = (
+            purpose,
+            repository.partition('/')[0].lower() if repository else None,
+        )
+        async with self.token_locks[key]:
+            refresher = self.tokens.get(key)
             if refresher is None:
                 binding = self.config.get('github_app_binding')
                 if not binding:
                     raise task.Failed('github_app_binding_missing')
                 refresher = credential.Refresher(
-                    lambda: self._github_secret(str(binding), purpose),
+                    lambda: self._github_secret(
+                        str(binding), purpose, repository
+                    ),
                     purpose,
                     self.api.short_id,
                     task.SECRET_ERRORS,
                 )
                 await refresher.start()
-                self.tokens[purpose] = refresher
+                self.tokens[key] = refresher
                 # TaskRun stops it with the other setup secrets.
                 self.header_secrets.append(refresher)
                 return refresher.credential.value
@@ -668,12 +683,14 @@ class SwarmRun(task.TaskRun):
         return refresher.credential.value
 
     async def _github_secret(
-        self, binding: str, purpose: str
+        self, binding: str, purpose: str, repository: str | None = None
     ) -> proxy.Credential:
         """A GitHub token. It expires with its resolution, which imbi-api
         revokes then, so the refresher gets a new one before that. The
         runner keeps it, so the executor does not release it."""
-        token = await self.secret(binding, purpose, purpose, release=False)
+        token = await self.secret(
+            binding, purpose, purpose, release=False, repository=repository
+        )
         cap = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
             seconds=task.RESOLUTION_TTL
         )

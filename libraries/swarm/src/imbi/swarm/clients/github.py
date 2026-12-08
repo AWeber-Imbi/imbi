@@ -43,23 +43,37 @@ class GitHub(http.BaseURLHTTPClient):
     async def get_repository(
         self, project: models.ImbiProject
     ) -> models.GitHubRepository | None:
-        """Get a project's repository via its GitHub integration ID."""
-        repository_id = project.service_identifier(
-            self.configuration.imbi.github_integration
+        """Get a project's repository on the configured GitHub host: by
+        the name of its link, when it has the id that the GitHub plugin
+        verified. The broker takes the owner from the path, for the
+        token of that owner's installation."""
+        found = project.github_repository(
+            self.configuration.github.host, self.configuration.imbi.github_link
         )
-        if not repository_id:
+        if found is None:
             return None
         # Selection asks for the same repository in more than one check.
         return await self._cached(
-            ('repository', repository_id),
-            lambda: self._fetch_repository(repository_id),
+            ('repository', *found), lambda: self._fetch_repository(*found)
         )
 
     async def _fetch_repository(
-        self, repository_id: str
+        self, repository_id: str, name: str
     ) -> models.GitHubRepository | None:
-        response = await self.get(f'/repositories/{repository_id}')
-        return self._parse_repository_response(response, f'ID {repository_id}')
+        response = await self.get(f'/repos/{name}')
+        repository = self._parse_repository_response(response, name)
+        if repository is not None and str(repository.id) != repository_id:
+            LOGGER.warning(
+                'Repository %s has id %s, not the verified id %s',
+                name,
+                repository.id,
+                repository_id,
+            )
+            # Not cached: selection reports repository_not_readable.
+            raise errors.GitHubNotFoundError(
+                f'Repository {name} does not have id {repository_id}'
+            )
+        return repository
 
     def _parse_repository_response(
         self, response: httpx.Response, identifier: str

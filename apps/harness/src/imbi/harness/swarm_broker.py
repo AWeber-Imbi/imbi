@@ -118,18 +118,6 @@ class GitError(Exception):
     """A git command failed for a reason that is not a conflict."""
 
 
-def github_api(host: str) -> str:
-    """The REST API of a GitHub host: ``api.github.com``, ``api.<tenant>
-    .ghe.com``, or ``/api/v3`` of a GitHub Enterprise Server.
-
-    The same rule as ``host_to_api_base`` of the GitHub plugin
-    (``plugins/github/src/imbi/plugins/github/_hosts.py``); the harness
-    does not depend on the plugin. Change both together."""
-    if host == 'github.com' or host.endswith('.ghe.com'):
-        return f'https://api.{host}'
-    return f'https://{host}/api/v3'
-
-
 def json_value(value: typing.Any) -> str:
     """A repository attribute value in one form, to compare values."""
     return json.dumps(value, sort_keys=True, separators=(',', ':'))
@@ -253,9 +241,14 @@ class Owner(typing.Protocol):
     SwarmRun`)."""
 
     async def github_token(
-        self, purpose: str, failed: str | None = None
+        self,
+        purpose: str,
+        failed: str | None = None,
+        repository: str | None = None,
     ) -> str:
-        """A token of ``purpose``; a new one when ``failed`` is current."""
+        """A token of ``purpose``; a new one when ``failed`` is current.
+        ``repository`` (``owner/name``, the planner only): a token of the
+        installation of its owner."""
         ...
 
     def imbi_token(self) -> str: ...
@@ -706,7 +699,7 @@ class Broker:
         )
         return None
 
-    async def github(
+    async def github(  # noqa: PLR0911 - one return for each refusal
         self,
         method: str,
         path: str,
@@ -737,11 +730,26 @@ class Broker:
             )
         if (early := await self._write('github', method, path)) is not None:
             return early
+        repository = None
+        if self.scope.planner:
+            # One token for each installation: a GitHub App installation
+            # is for one owner (organization).
+            match = _REPOSITORY.fullmatch(path)
+            if match is None:
+                return _refused(
+                    403,
+                    'route_not_allowed',
+                    'A planner request names its repository: /repos/<owner>',
+                )
+            repository = f'{match["owner"]}/{match["name"]}'
+
         url = f'{self.github_api_url}{path}' + (f'?{query}' if query else '')
-        token = await self.owner.github_token(purpose)
+        token = await self.owner.github_token(purpose, repository=repository)
         response = await self._send(method, url, headers, body, token)
         if response.status_code == 401:  # noqa: PLR2004
-            token = await self.owner.github_token(purpose, failed=token)
+            token = await self.owner.github_token(
+                purpose, failed=token, repository=repository
+            )
             response = await self._send(method, url, headers, body, token)
         if (
             path.startswith('/repositories/')

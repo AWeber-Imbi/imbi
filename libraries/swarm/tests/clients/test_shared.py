@@ -134,7 +134,8 @@ class SharedHTTPTestCase(base.AsyncTestCase):
         imbi = clients.Imbi.get_instance(config=self.config)
         github = clients.GitHub.get_instance(config=self.config)
         project = factories.make_project(
-            services=[factories.make_service('456')]
+            services=[factories.make_service('456')],
+            links={'github-repository': 'https://github.com/org/test-repo'},
         )
         for _ in range(2):
             self.assertEqual(await imbi.get_environments(), [])

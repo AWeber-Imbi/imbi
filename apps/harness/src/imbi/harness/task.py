@@ -1486,7 +1486,13 @@ class TaskRun:
         )
 
     async def secret(
-        self, reference: str, purpose: str, name: str, *, release: bool = True
+        self,
+        reference: str,
+        purpose: str,
+        name: str,
+        *,
+        release: bool = True,
+        repository: str | None = None,
     ) -> proxy.Credential:
         """A setup secret that the runner holds in memory: the model key
         or an MCP header secret.
@@ -1500,7 +1506,9 @@ class TaskRun:
             Failed: as :meth:`fetch`.
 
         """
-        reply = await self.fetch(reference, purpose, name, release=release)
+        reply = await self.fetch(
+            reference, purpose, name, release=release, repository=repository
+        )
         expires_at = reply.get('expires_at')
         return proxy.Credential(
             str(reply['material']),
@@ -1528,7 +1536,13 @@ class TaskRun:
         return str((await self.fetch(reference, purpose, name))['material'])
 
     async def fetch(
-        self, reference: str, purpose: str, name: str, *, release: bool = True
+        self,
+        reference: str,
+        purpose: str,
+        name: str,
+        *,
+        release: bool = True,
+        repository: str | None = None,
     ) -> Body:
         """The executor reply for a setup secret: ``material``, and
         ``expires_at`` for a dynamic credential. The material goes to
@@ -1540,7 +1554,7 @@ class TaskRun:
                 ``<name>_unavailable``.
 
         """
-        secret = await self.setup_secret(reference, purpose)
+        secret = await self.setup_secret(reference, purpose, repository)
         if secret is None:
             raise Failed(f'{name}_refused')
         try:

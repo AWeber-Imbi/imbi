@@ -198,7 +198,7 @@ these tokens; the engine of the swarm never gets them.
 
 | Purpose | GitHub permissions | Used for |
 |---|---|---|
-| `swarm_read` | Contents, Pull requests, Actions, Checks: read | The clone, the remote heads, and GitHub reads. For the planner, a token for all repositories of the installation |
+| `swarm_read` | Contents, Pull requests, Actions, Checks: read | The clone, the remote heads, and GitHub reads. For the planner, one token for each GitHub organization of the candidates, for all repositories of its installation |
 | `swarm_write` | Contents, Pull requests, Workflows: write | The push, the branch delete, and the pull request |
 | `swarm_admin` | Administration: write | The `github` actions of a definition (environments, repository settings) |
 
@@ -206,12 +206,12 @@ these tokens; the engine of the swarm never gets them.
    `github` action does not need **Administration**.
 2. Add a grant with the purposes `swarm_read`, `swarm_write`, and
    `swarm_admin`, and the delivery mode `file_descriptor`.
-3. Set `installation_id` in the binding locator. The planner's
-   `swarm_read` token is for all repositories of one installation, and
-   it has no project to find the installation from. Without
-   `installation_id`, the planner fails with `no_repositories`. To keep
-   access to more than one GitHub organization for other tasks, use a
-   different binding (and agent) for those tasks.
+3. Install the GitHub App in each GitHub organization of the projects.
+   The planner finds the installation of each organization from the
+   repository link of a candidate, so the binding needs no
+   `installation_id`. When the binding lists `repositories`, the
+   planner token of an organization covers only the listed repositories
+   of that organization.
 
 ### 7. Install the chart
 

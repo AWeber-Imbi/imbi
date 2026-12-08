@@ -46,6 +46,19 @@ class GitConfiguration(pydantic.BaseModel):
     user_email: str = 'automations@imbi.ai'
 
 
+def github_api(host: str) -> str:
+    """The REST API of a GitHub host: ``api.github.com``, ``api.<tenant>
+    .ghe.com``, or ``/api/v3`` of a GitHub Enterprise Server.
+
+    The same rule as ``host_to_api_base`` of the GitHub plugin
+    (``plugins/github/src/imbi/plugins/github/_hosts.py``), which writes
+    the canonical URL of a repository with it; the swarm library does
+    not depend on the plugin. Change both together."""
+    if host == 'github.com' or host.endswith('.ghe.com'):
+        return f'https://api.{host}'
+    return f'https://{host}/api/v3'
+
+
 class GitHubConfiguration(pydantic.BaseModel):
     """GitHub settings. The broker holds the token."""
 
@@ -55,11 +68,10 @@ class GitHubConfiguration(pydantic.BaseModel):
 class ImbiConfiguration(pydantic.BaseModel):
     """Imbi settings. The broker holds the agent API token.
 
-    ``integration`` and ``link`` slugs are organization-defined.
+    ``link`` slugs are organization-defined.
     """
 
     organization: str
-    github_integration: str = 'ghec'
     github_link: str = 'github-repository'
     grafana_link: str = 'grafana-dashboard'
     pagerduty_link: str = 'pagerduty'

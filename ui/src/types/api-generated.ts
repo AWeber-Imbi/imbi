@@ -26440,7 +26440,7 @@ export interface components {
             delivery: components["schemas"]["SecretDelivery"];
             /**
              * Repository
-             * @description The owner/name repository that a marketplace_fetch token is for. It must be in the repositories of the binding.
+             * @description The owner/name repository that a marketplace_fetch token is for. It must be in the repositories of the binding. For the swarm planner (swarm_read), a repository of the owner whose installation the token is for.
              */
             repository?: string | null;
         };
@@ -27609,10 +27609,6 @@ export interface components {
              * @default automations@imbi.ai
              */
             git_user_email: string;
-            /** Identifiers */
-            identifiers?: {
-                [key: string]: string;
-            };
             /** Links */
             links?: {
                 [key: string]: string;
@@ -27652,10 +27648,6 @@ export interface components {
              * @default automations@imbi.ai
              */
             git_user_email: string;
-            /** Identifiers */
-            identifiers?: {
-                [key: string]: string;
-            };
             /** Links */
             links?: {
                 [key: string]: string;
@@ -30618,10 +30610,6 @@ export interface components {
              * @default automations@imbi.ai
              */
             git_user_email: string;
-            /** Identifiers */
-            identifiers?: {
-                [key: string]: string;
-            };
             /** Links */
             links?: {
                 [key: string]: string;
