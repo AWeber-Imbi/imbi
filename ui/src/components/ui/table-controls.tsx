@@ -9,7 +9,7 @@ type SortValue = number | string
 /** A column header with a filter control after the title. */
 export function headerWithFilter(text: ReactNode, control: ReactNode) {
   return (
-    <span className="flex items-center gap-1">
+    <span className="flex items-center gap-1 whitespace-nowrap">
       {text}
       {control}
     </span>
