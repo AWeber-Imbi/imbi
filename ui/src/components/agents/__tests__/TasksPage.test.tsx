@@ -9,7 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketListItem } from '@/types'
 
 import { AgentsArea } from '../AgentsArea'
-import { groupOf, groupTasks } from '../taskEvents'
+import { groupOf } from '../taskEvents'
 import { EVENT_POLL_MS } from '../taskQueries'
 import { TasksPage } from '../TasksPage'
 import { agent, catalog, promptVersion } from './fixtures'
@@ -172,8 +172,14 @@ function serve(tasks: TicketListItem[]) {
   vi.mocked(endpoints.listTickets).mockImplementation(async (_org, params) => {
     const found = matching(params)
     if (!params.group) return found
-    const group =
-      groupTasks(found).find((g) => g.id === params.group)?.tasks ?? []
+    const time = (value: null | string | undefined) =>
+      value ? Date.parse(value) : 0
+    const group = found.filter((t) => groupOf(t) === params.group)
+    // The API sorts waiting tasks oldest block first, closed newest first.
+    if (params.group === 'input')
+      group.sort((a, b) => time(a.blocked_since) - time(b.blocked_since))
+    if (params.group === 'closed')
+      group.sort((a, b) => time(b.closed_at) - time(a.closed_at))
     const offset = params.offset ?? 0
     return group.slice(offset, offset + (params.limit ?? 50))
   })

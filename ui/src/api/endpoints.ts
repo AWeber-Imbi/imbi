@@ -4399,10 +4399,6 @@ export const controlTicket = (
 export const startTicketSlackChannel = (orgSlug: string, shortId: string) =>
   apiClient.post<void>(`${ticketPath(orgSlug, shortId)}/slack-channel/start`)
 
-/** Mark a closed task as needing no more attention. */
-export const acknowledgeTicket = (orgSlug: string, shortId: string) =>
-  apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/acknowledge`)
-
 /**
  * Make a new task that does a closed task again, with what happened to
  * it and an optional note.
