@@ -764,7 +764,7 @@ function TaskInbox({
             <IconTooltip label="Reveal in list">
               <Button
                 aria-label="Reveal in list"
-                className="border-input size-8 shrink-0"
+                className="size-8 shrink-0 border-input"
                 disabled={!selected || selectedInView}
                 onClick={() => void reveal()}
                 size="icon"
@@ -808,7 +808,7 @@ function TaskInbox({
             <IconTooltip label="Waiting on me">
               <Button
                 asChild
-                className="border-input size-8 shrink-0"
+                className="size-8 shrink-0 border-input"
                 size="icon"
                 variant="outline"
               >
@@ -821,7 +821,7 @@ function TaskInbox({
               <IconTooltip label="New ticket">
                 <Button
                   aria-label="New ticket"
-                  className="border-input size-8 shrink-0"
+                  className="size-8 shrink-0 border-input"
                   onClick={() => setCreating(true)}
                   size="icon"
                   variant="outline"
@@ -842,7 +842,7 @@ function TaskInbox({
         owners={owners}
         search={
           <div className="relative min-w-0 flex-1">
-            <Search className="text-tertiary pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-tertiary" />
             <Input
               aria-label="Filter tickets"
               className="h-8 rounded-r-none pl-8 text-sm"
@@ -857,7 +857,7 @@ function TaskInbox({
       {error && (
         <Alert className="m-3" title="Could not load tickets" variant="danger">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-secondary min-w-0 truncate">
+            <span className="min-w-0 truncate text-secondary">
               {error.message}
             </span>
             <Button
@@ -885,7 +885,7 @@ function TaskInbox({
           </div>
         )}
         {counts.data && !error && total === 0 && (
-          <p className="text-tertiary p-6 text-center text-sm">
+          <p className="p-6 text-center text-sm text-tertiary">
             {!q && !filtered
               ? canCreate
                 ? 'No tickets yet. Create one with New ticket.'
@@ -969,7 +969,7 @@ function TaskInbox({
         </div>
       </div>
       {counts.data && (
-        <div className="border-tertiary text-tertiary shrink-0 border-t py-2 text-center text-xs">
+        <div className="shrink-0 border-t border-tertiary py-2 text-center text-xs text-tertiary">
           {footerText(total, byRun ? counts.data.tickets : undefined, byRun)}
         </div>
       )}
@@ -1077,100 +1077,104 @@ function TaskRow({
     .map((p) => ({ ...p, parts: marked('project', p.project_id) }))
     .sort((a, b) => Number(!!b.parts) - Number(!!a.parts))
   return (
-    <Link
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        'flex items-start gap-3 border-b border-tertiary px-4 py-3 transition-colors',
-        active ? 'bg-secondary' : 'hover:bg-secondary',
-        drag && 'cursor-grab',
-        drag?.dragging && 'opacity-50',
-        over === 'above' &&
-          'shadow-[inset_0_2px_0_var(--border-color-amber-border)]',
-        over === 'below' &&
-          'shadow-[inset_0_-2px_0_var(--border-color-amber-border)]',
-      )}
-      to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
-      {...dnd}
-    >
-      <MaybeTooltip label={task.assignee ?? agent?.name}>
-        <span className="mt-px flex shrink-0">
-          {task.assignee ? (
-            <PersonMark email={task.assignee} />
-          ) : agent ? (
-            <AgentMark agent={agent} />
-          ) : (
-            <span
-              aria-hidden
-              className="flex size-5 items-center justify-center rounded bg-tertiary text-secondary"
-            >
-              <Bot className="size-3" />
-            </span>
-          )}
-          {task.assignee ? (
-            <span className="sr-only">Assigned to {task.assignee}</span>
-          ) : (
-            agent &&
-            !agentMatch && <span className="sr-only">{agent.name}</span>
-          )}
-        </span>
-      </MaybeTooltip>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            <Marked parts={marked('title')} text={task.title} />
-          </span>
-          <RelativeTime
-            className="shrink-0 font-mono text-xs text-tertiary"
-            tooltip={false}
-            value={since}
-            variant="narrow"
-          />
-        </span>
-        <span className="flex items-center gap-2 text-xs text-tertiary">
-          <span className="shrink-0 font-mono">
-            <Marked parts={marked('short_id')} text={task.short_id} />
-          </span>
-          <AgentActivityIcon activity={task.agent_activity} />
-          {label !== GROUP_SAYS[group] && (
-            <Badge className="shrink-0 py-0" variant={statusVariant(task)}>
-              {label}
-            </Badge>
-          )}
-          <TypeIcon type={task.type} />
-          <PriorityBadge priority={task.priority} />
-          <DueDate due={task.due_date} />
-          {agentMatch && (
-            <span className="max-w-1/2 shrink-0 truncate text-secondary">
-              <Marked parts={agentMatch} text="" />
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate font-mono text-secondary">
-            {projects.map((p, i) => (
-              <Fragment key={p.project_id}>
-                {i > 0 && ', '}
-                <ProjectMark icon={task.project_icons?.[p.project_id]} />
-                <Marked parts={p.parts} text={p.project_slug} />
-              </Fragment>
-            ))}
-            {task.labels.length > 0 && (
-              <span className="text-tertiary">
-                {projects.length > 0 && ' · '}
-                {task.labels.slice(0, 2).join(', ')}
-                {task.labels.length > 2 && ` +${task.labels.length - 2}`}
+    <MaybeTooltip label={drag ? 'Drag to change the backlog order' : undefined}>
+      <Link
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'flex items-start gap-3 border-b border-tertiary px-4 py-3 transition-colors',
+          active ? 'bg-secondary' : 'hover:bg-secondary',
+          drag && 'cursor-grab',
+          drag?.dragging && 'opacity-50',
+          over === 'above' &&
+            'shadow-[inset_0_2px_0_var(--border-color-amber-border)]',
+          over === 'below' &&
+            'shadow-[inset_0_-2px_0_var(--border-color-amber-border)]',
+        )}
+        to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
+        {...dnd}
+      >
+        <MaybeTooltip label={task.assignee ?? agent?.name}>
+          <span className="mt-px flex shrink-0">
+            {task.assignee ? (
+              <PersonMark email={task.assignee} />
+            ) : agent ? (
+              <AgentMark agent={agent} />
+            ) : (
+              <span
+                aria-hidden
+                className="flex size-5 items-center justify-center rounded bg-tertiary text-secondary"
+              >
+                <Bot className="size-3" />
               </span>
             )}
+            {task.assignee ? (
+              <span className="sr-only">Assigned to {task.assignee}</span>
+            ) : (
+              agent &&
+              !agentMatch && <span className="sr-only">{agent.name}</span>
+            )}
           </span>
-          <IconTooltip label={trigger.label}>
-            <span className="flex shrink-0">
-              <TriggerIcon aria-hidden className="size-3" />
-              <span className="sr-only">{trigger.label}</span>
+        </MaybeTooltip>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex items-baseline gap-2">
+            <IconTooltip label={task.title}>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                <Marked parts={marked('title')} text={task.title} />
+              </span>
+            </IconTooltip>
+            <RelativeTime
+              className="shrink-0 font-mono text-xs text-tertiary"
+              tooltip={false}
+              value={since}
+              variant="narrow"
+            />
+          </span>
+          <span className="flex items-center gap-2 text-xs text-tertiary">
+            <span className="shrink-0 font-mono">
+              <Marked parts={marked('short_id')} text={task.short_id} />
             </span>
-          </IconTooltip>
-          <PersonMark email={task.owner} title={task.owner} />
-          <span className="sr-only">Owned by {task.owner}</span>
+            <AgentActivityIcon activity={task.agent_activity} />
+            {label !== GROUP_SAYS[group] && (
+              <Badge className="shrink-0 py-0" variant={statusVariant(task)}>
+                {label}
+              </Badge>
+            )}
+            <TypeIcon type={task.type} />
+            <PriorityBadge priority={task.priority} />
+            <DueDate due={task.due_date} />
+            {agentMatch && (
+              <span className="max-w-1/2 shrink-0 truncate text-secondary">
+                <Marked parts={agentMatch} text="" />
+              </span>
+            )}
+            <span className="min-w-0 flex-1 truncate font-mono text-secondary">
+              {projects.map((p, i) => (
+                <Fragment key={p.project_id}>
+                  {i > 0 && ', '}
+                  <ProjectMark icon={task.project_icons?.[p.project_id]} />
+                  <Marked parts={p.parts} text={p.project_slug} />
+                </Fragment>
+              ))}
+              {task.labels.length > 0 && (
+                <span className="text-tertiary">
+                  {projects.length > 0 && ' · '}
+                  {task.labels.slice(0, 2).join(', ')}
+                  {task.labels.length > 2 && ` +${task.labels.length - 2}`}
+                </span>
+              )}
+            </span>
+            <IconTooltip label={trigger.label}>
+              <span className="flex shrink-0">
+                <TriggerIcon aria-hidden className="size-3" />
+                <span className="sr-only">{trigger.label}</span>
+              </span>
+            </IconTooltip>
+            <PersonMark email={task.owner} title={task.owner} />
+            <span className="sr-only">Owned by {task.owner}</span>
+          </span>
         </span>
-      </span>
-    </Link>
+      </Link>
+    </MaybeTooltip>
   )
 }
 

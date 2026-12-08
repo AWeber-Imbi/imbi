@@ -101,14 +101,16 @@ export function TaskUnitRow({
           to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
         >
           <span className="flex items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              {title}
-              {unit.workflow_name && unit.workflow_name !== title && (
-                <span className="ml-2 font-normal text-tertiary">
-                  {unit.workflow_name}
-                </span>
-              )}
-            </span>
+            <IconTooltip label={title}>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                {title}
+                {unit.workflow_name && unit.workflow_name !== title && (
+                  <span className="ml-2 font-normal text-tertiary">
+                    {unit.workflow_name}
+                  </span>
+                )}
+              </span>
+            </IconTooltip>
             <RelativeTime
               className="shrink-0 font-mono text-xs text-tertiary"
               tooltip={false}
@@ -247,14 +249,16 @@ function UnitTree({
         <span className="shrink-0 font-mono text-tertiary">
           {item.short_id}
         </span>
-        <span className="min-w-0 flex-1 truncate">
-          {item.node_key && (
-            <span className="mr-1.5 font-mono text-tertiary">
-              {item.node_key}
-            </span>
-          )}
-          {item.title}
-        </span>
+        <IconTooltip label={item.title}>
+          <span className="min-w-0 flex-1 truncate">
+            {item.node_key && (
+              <span className="mr-1.5 font-mono text-tertiary">
+                {item.node_key}
+              </span>
+            )}
+            {item.title}
+          </span>
+        </IconTooltip>
         {name(item) && (
           <span className="max-w-1/4 shrink-0 truncate text-tertiary">
             {name(item)}
