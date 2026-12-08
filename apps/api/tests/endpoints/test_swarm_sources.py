@@ -323,6 +323,34 @@ class SyncTests(SourceTestCase):
         # The draft that no one activated is retired.
         self.assertEqual(states, {1: 'retired', 2: 'draft'})
 
+    async def test_a_sync_keeps_the_slack_settings(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        url = f'{self.base}/bump/slack'
+        response = await self.client.put(url, json={'slack_channel': 'a b'})
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self.client.put(
+            url, json={'slack_notify': False, 'slack_channel': ' #runs '}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            (
+                response.json()['slack_notify'],
+                response.json()['slack_channel'],
+            ),
+            (False, 'runs'),
+        )
+
+        self.repo.commit(
+            {'swarms/bump/workflow.toml': DEFINITION + 'description = "x"\n'}
+        )
+        source = await self.sync()
+        self.assertEqual(source['directories'][0]['result'], 'new')
+        swarm = (await self.client.get(f'{self.base}/bump')).json()
+        self.assertEqual(
+            (swarm['slack_notify'], swarm['slack_channel']), (False, 'runs')
+        )
+
     async def test_the_same_commit_is_not_read_again(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         await self.add()

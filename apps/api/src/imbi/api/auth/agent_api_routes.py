@@ -426,6 +426,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/resume',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/retry-failed',
         'PUT /organizations/{org_slug}/swarms/{slug}',
+        'PUT /organizations/{org_slug}/swarms/{slug}/slack',
         'POST /organizations/{org_slug}/swarms/{slug}/duplicate',
         # Swarm sources: a source decides what the swarms of the org run.
         'DELETE /organizations/{org_slug}/swarm-sources/{slug}',

@@ -249,6 +249,32 @@ class SwarmStore:
             )
         return True
 
+    async def set_slack(
+        self,
+        organization_id: str,
+        swarm: Row,
+        slack_notify: bool,
+        slack_channel: str | None,
+    ) -> bool:
+        """Change only the Slack notice settings, also of a sourced
+        swarm. Return ``False`` as :meth:`save` does."""
+        return (
+            await self._one(
+                'UPDATE swarms.swarms SET slack_notify = %s,'
+                ' slack_channel = %s, updated_at = NOW()'
+                ' WHERE organization_id = %s AND id = %s'
+                ' AND owner_team_id = %s RETURNING id',
+                (
+                    slack_notify,
+                    slack_channel,
+                    organization_id,
+                    swarm['id'],
+                    swarm['owner_team_id'],
+                ),
+            )
+            is not None
+        )
+
     async def delete(
         self,
         organization_id: str,
