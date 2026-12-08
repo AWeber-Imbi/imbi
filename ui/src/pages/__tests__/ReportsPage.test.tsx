@@ -1,6 +1,6 @@
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ReportsPage } from '../ReportsPage'
@@ -66,5 +66,29 @@ describe('System Health report', () => {
     expect(screen.getByTestId('path')).toHaveTextContent(
       '/reports/monthly-improvement',
     )
+  })
+})
+
+describe('Reports shell', () => {
+  it('shows the breadcrumb and the report header', () => {
+    renderAt('/reports/monthly-improvement')
+    const crumb = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(crumb).toHaveTextContent('Reports›Monthly Improvement')
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Monthly Improvement' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { current: 'page' })).toHaveTextContent(
+      'Monthly Improvement',
+    )
+  })
+
+  it('filters the sidebar by name', () => {
+    renderAt('/reports/monthly-improvement')
+    const nav = screen.getByRole('navigation', { name: 'Reports' })
+    fireEvent.change(screen.getByLabelText('Find a report'), {
+      target: { value: 'team' },
+    })
+    expect(nav).toHaveTextContent('Team KPI')
+    expect(nav).not.toHaveTextContent('Score History')
   })
 })
