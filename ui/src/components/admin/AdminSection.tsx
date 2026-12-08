@@ -51,8 +51,8 @@ export function AdminSection({
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <div className="flex flex-1 items-center gap-3">
-          <div className="relative max-w-md flex-1">
+        <div className="flex flex-1 flex-wrap items-center gap-3">
+          <div className="relative max-w-md min-w-64 flex-1">
             <Search
               className={
                 'text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2'
