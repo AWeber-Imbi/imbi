@@ -29,7 +29,7 @@ exposing one Integration (`grafana`) with four capabilities:
 Options: `service_url` (the Grafana URL, required), `org_id` (the
 Grafana organization ID, required; the token must belong to it), and
 `label` (the alert rule label that names the project, default
-`service`).
+`imbi`).
 
 The Imbi host discovers the package by scanning `imbi.plugins.*` and
 reads the module-level `PLUGIN` attribute; there are no entry points.
