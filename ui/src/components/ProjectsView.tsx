@@ -53,7 +53,6 @@ import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
-import { Breadcrumb } from './Breadcrumb'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -68,6 +67,7 @@ import { Input } from './ui/input'
 import { Keystroke } from './ui/keystroke'
 import { ScoreBadge } from './ui/score-badge'
 import { Sk } from './ui/skeleton'
+import { ZonePage } from './ZonePage'
 
 // The dropdown filters, each backed by its own URL search param.
 type DriftCellProject = Pick<
@@ -544,127 +544,123 @@ export function ProjectsView() {
   const scoreFilterOptions = withCounts(scoreOptions, facetCounts.scores)
 
   return (
-    <div className="mx-auto max-w-screen-2xl px-6 py-8">
+    <ZonePage
+      actions={
+        <Button
+          className="bg-action text-action-foreground hover:bg-action-hover"
+          disabled={isLoading}
+          onClick={() => setNewProjectDialogOpen(true)}
+          size="sm"
+        >
+          <Plus className="mr-2 size-4" />
+          New Project
+        </Button>
+      }
+    >
       <div className="mb-6">
-        <Breadcrumb />
-        <div className="mb-4 flex items-center justify-between">
-          <h1 className="text-primary text-2xl font-semibold">Projects</h1>
-          <Button
-            className="bg-action text-action-foreground hover:bg-action-hover"
-            disabled={isLoading}
-            onClick={() => setNewProjectDialogOpen(true)}
-            size="sm"
-          >
-            <Plus className="mr-2 size-4" />
-            New Project
-          </Button>
-        </div>
-
         {/* Search and Filters */}
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="relative w-80 shrink-0">
-              <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-              <Input
-                className="pr-8 pl-9"
-                onBlur={() => setSearchFocused(false)}
-                onChange={(e) => setInputQuery(e.target.value)}
-                onFocus={() => setSearchFocused(true)}
-                placeholder="Search projects..."
-                ref={searchInputRef}
-                type="text"
-                value={inputQuery}
-              />
-              {!inputQuery && !searchFocused && (
-                <div className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2">
-                  <Keystroke value="/" />
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-1 items-center gap-2">
-              <StatBadge hidden label="Healthy" value={0} variant="success" />
-              <StatBadge hidden label="Deploying" value={0} variant="warning" />
-              <StatBadge hidden label="Failed" value={0} variant="danger" />
-              <StatBadge
-                active={hasDrift}
-                disabled={isLoading}
-                label="Drifted"
-                onClick={toggleDrift}
-                value={totalDriftProjects}
-                variant="amber"
-              />
-              <StatBadge
-                active={hasOpenPRs}
-                disabled={isLoading}
-                label="Open PRs"
-                onClick={toggleOpenPRs}
-                value={totalOpenPRs}
-                variant="accent"
-              />
-              <StatBadge
-                active={hasMyOpenPRs}
-                disabled={isLoading}
-                label="My PRs"
-                onClick={toggleMyOpenPRs}
-                value={totalMyOpenPRs}
-                variant="info"
-              />
-              <StatBadge
-                active={hasMyTeams}
-                disabled={isLoading}
-                label="My Teams"
-                onClick={toggleMyTeams}
-                value={totalMyTeamProjects}
-                variant="teal"
-              />
-              <StatBadge
-                active={hasStarred}
-                disabled={isLoading}
-                label="Starred"
-                onClick={toggleStarred}
-                value={totalStarred}
-              />
-            </div>
-
-            <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
-              <Button
-                aria-label="List view"
-                className={`rounded-r-none ${viewMode === 'list' ? 'bg-amber-bg text-amber-text' : ''}`}
-                disabled={isLoading}
-                onClick={() => setViewMode('list')}
-                size="sm"
-                variant="ghost"
-              >
-                <List className="size-4" />
-              </Button>
-              <Button
-                aria-label="Grid view"
-                className={`rounded-l-none ${viewMode === 'grid' ? 'bg-amber-bg text-amber-text' : ''}`}
-                disabled={isLoading}
-                onClick={() => setViewMode('grid')}
-                size="sm"
-                variant="ghost"
-              >
-                <Grid3x3 className="size-4" />
-              </Button>
-            </div>
-
-            <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
-              <Button
-                aria-label="Refresh"
-                disabled={isFetching || isLoading}
-                onClick={() => refetch()}
-                size="sm"
-                variant="ghost"
-              >
-                <RefreshCw
-                  className={`size-4${isFetching ? ' animate-spin' : ''}`}
-                />
-              </Button>
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="relative w-80 shrink-0">
+            <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+            <Input
+              className="pr-8 pl-9"
+              onBlur={() => setSearchFocused(false)}
+              onChange={(e) => setInputQuery(e.target.value)}
+              onFocus={() => setSearchFocused(true)}
+              placeholder="Search projects..."
+              ref={searchInputRef}
+              type="text"
+              value={inputQuery}
+            />
+            {!inputQuery && !searchFocused && (
+              <div className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2">
+                <Keystroke value="/" />
+              </div>
+            )}
           </div>
-        </Card>
+
+          <div className="flex flex-1 items-center gap-2">
+            <StatBadge hidden label="Healthy" value={0} variant="success" />
+            <StatBadge hidden label="Deploying" value={0} variant="warning" />
+            <StatBadge hidden label="Failed" value={0} variant="danger" />
+            <StatBadge
+              active={hasDrift}
+              disabled={isLoading}
+              label="Drifted"
+              onClick={toggleDrift}
+              value={totalDriftProjects}
+              variant="amber"
+            />
+            <StatBadge
+              active={hasOpenPRs}
+              disabled={isLoading}
+              label="Open PRs"
+              onClick={toggleOpenPRs}
+              value={totalOpenPRs}
+              variant="accent"
+            />
+            <StatBadge
+              active={hasMyOpenPRs}
+              disabled={isLoading}
+              label="My PRs"
+              onClick={toggleMyOpenPRs}
+              value={totalMyOpenPRs}
+              variant="info"
+            />
+            <StatBadge
+              active={hasMyTeams}
+              disabled={isLoading}
+              label="My Teams"
+              onClick={toggleMyTeams}
+              value={totalMyTeamProjects}
+              variant="teal"
+            />
+            <StatBadge
+              active={hasStarred}
+              disabled={isLoading}
+              label="Starred"
+              onClick={toggleStarred}
+              value={totalStarred}
+            />
+          </div>
+
+          <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
+            <Button
+              aria-label="List view"
+              className={`rounded-r-none ${viewMode === 'list' ? 'bg-amber-bg text-amber-text' : ''}`}
+              disabled={isLoading}
+              onClick={() => setViewMode('list')}
+              size="sm"
+              variant="ghost"
+            >
+              <List className="size-4" />
+            </Button>
+            <Button
+              aria-label="Grid view"
+              className={`rounded-l-none ${viewMode === 'grid' ? 'bg-amber-bg text-amber-text' : ''}`}
+              disabled={isLoading}
+              onClick={() => setViewMode('grid')}
+              size="sm"
+              variant="ghost"
+            >
+              <Grid3x3 className="size-4" />
+            </Button>
+          </div>
+
+          <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
+            <Button
+              aria-label="Refresh"
+              disabled={isFetching || isLoading}
+              onClick={() => refetch()}
+              size="sm"
+              variant="ghost"
+            >
+              <RefreshCw
+                className={`size-4${isFetching ? ' animate-spin' : ''}`}
+              />
+            </Button>
+          </div>
+        </div>
       </div>
       {isLoading ? (
         <ProjectsSkeleton viewMode={viewMode === 'grid' ? 'grid' : 'table'} />
@@ -853,7 +849,7 @@ export function ProjectsView() {
         onClose={() => setNewProjectDialogOpen(false)}
         onProjectCreated={(id) => navigate(`/projects/${id}`)}
       />
-    </div>
+    </ZonePage>
   )
 }
 
