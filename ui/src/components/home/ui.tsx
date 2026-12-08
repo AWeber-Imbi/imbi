@@ -3,8 +3,6 @@ import type { ComponentProps, ReactNode } from 'react'
 import { TableCell, TableHead } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
-import { linePath } from './overviewMath'
-
 // Home's lists moved to the shared ui; kept here for Home's imports.
 export { List, ListRow } from '@/components/ui/list'
 
@@ -55,7 +53,10 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="text-tertiary py-4 text-sm">{children}</p>
 }
 
-/** A card of the Overview tab: a title, an optional note, the content. */
+/**
+ * A card of the Overview tab: a header with the title and an optional
+ * note, then the content. It grows to fill its column.
+ */
 export function Panel({
   children,
   className,
@@ -71,56 +72,18 @@ export function Panel({
     <section
       aria-label={title}
       className={cn(
-        'flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card p-4',
+        'flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-card text-card-foreground shadow-sm',
         className,
       )}
     >
-      <h2 className="text-base font-medium">
-        {title}
+      <div className="border-tertiary flex items-baseline justify-between gap-3 border-b px-6 py-5">
+        <h2 className="text-card-title m-0 font-medium">{title}</h2>
         {note != null && (
-          <span className="text-tertiary text-[13px] font-normal">
-            {' '}
-            · {note}
-          </span>
+          <span className="text-muted-foreground text-sm">{note}</span>
         )}
-      </h2>
-      {children}
+      </div>
+      <div className="flex flex-col gap-4 px-6 pt-5 pb-6">{children}</div>
     </section>
-  )
-}
-
-/** A line sparkline; the last point is an amber dot. */
-export function Sparkline({
-  height,
-  label,
-  max,
-  values,
-  width,
-}: {
-  height: number
-  label: string
-  max?: number
-  values: number[]
-  width: number
-}) {
-  if (values.length === 0) return null
-  const { cx, cy, d } = linePath(values, width, height, max)
-  return (
-    <svg
-      aria-label={label}
-      height={height}
-      role="img"
-      viewBox={`0 0 ${width} ${height}`}
-      width={width}
-    >
-      <path
-        d={d}
-        fill="none"
-        stroke="var(--ds-text-tertiary)"
-        strokeWidth={1}
-      />
-      <circle cx={cx} cy={cy} fill="#ba7517" r={2} />
-    </svg>
   )
 }
 

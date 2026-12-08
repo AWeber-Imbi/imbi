@@ -16,7 +16,7 @@ const BANDS = [
     color: 'var(--color-status-failed-dot)',
     label: 'Unhealthy',
     min: -Infinity,
-    range: '< 50',
+    range: 'under 50',
   },
 ]
 
@@ -35,10 +35,14 @@ export function ProjectHealth({ orgSlug }: { orgSlug: string }) {
         .length,
   )
   return (
-    <Panel note={`average ${average}`} title="Project health">
+    <Panel
+      className="flex-none"
+      note={`${scores.length} projects · average ${average}`}
+      title="Project health"
+    >
       <div
         aria-hidden
-        className="flex h-2 gap-0.5 overflow-hidden rounded-[4px]"
+        className="flex h-2 gap-[3px] overflow-hidden rounded-[4px]"
       >
         {BANDS.map((b, i) => (
           <div
@@ -53,7 +57,7 @@ export function ProjectHealth({ orgSlug }: { orgSlug: string }) {
             <TableRow className="border-0 hover:bg-transparent" key={b.label}>
               <Td className="text-secondary py-1">
                 <span
-                  className="mr-2 inline-block size-2 rounded-sm"
+                  className="mr-2 inline-block size-2 rounded-full"
                   style={{ background: b.color }}
                 />
                 {b.label}{' '}

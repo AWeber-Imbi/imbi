@@ -18,7 +18,7 @@ export function Resources() {
         {RESOURCES.map(([name, path]) => (
           <ListRow key={name}>
             <a
-              className="hover:text-primary text-secondary inline-flex items-center gap-1.5"
+              className="hover:text-primary text-secondary flex items-center justify-between"
               href={`${base}${path}`}
               rel="noreferrer"
               target="_blank"

@@ -10,7 +10,7 @@ export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
   if (!data) return null
   const max = Math.max(0, ...data.environments.flatMap((e) => e.daily))
   return (
-    <Panel note="7 days by environment, one scale" title="Releases">
+    <Panel note="7 days" title="Releases by environment">
       {data.environments.length === 0 ? (
         <Empty>No releases in the last 7 days.</Empty>
       ) : (

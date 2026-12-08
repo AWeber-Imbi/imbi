@@ -60,15 +60,17 @@ describe('Home Overview', () => {
   it('shows the activity tiles, project health and resources to an admin', async () => {
     member(true, [])
     render(<Overview orgSlug="acme" />)
-    expect(await screen.findByText('Ops log entries')).toBeInTheDocument()
-    expect(screen.getByText('40')).toBeInTheDocument()
-    expect(screen.getByText('New versions')).toBeInTheDocument()
-    expect(screen.getByText('Pull requests')).toBeInTheDocument()
+    const catalog = await screen.findByRole('region', {
+      name: 'Catalog activity',
+    })
+    expect(catalog).toHaveTextContent('Ops log entries40')
+    expect(catalog).toHaveTextContent('New versions3')
+    expect(catalog).toHaveTextContent('Pull requests7')
     const health = await screen.findByRole('region', {
       name: 'Project health',
     })
     // (90 + 80 + 40) / 3, rounded; the unscored project is left out.
-    expect(health).toHaveTextContent('average 70')
+    expect(health).toHaveTextContent('3 projects · average 70')
     expect(screen.getByRole('region', { name: 'Resources' })).toHaveTextContent(
       'claude mcp add imbi',
     )
@@ -81,6 +83,8 @@ describe('Home Overview', () => {
       await screen.findByRole('region', { name: 'Project health' }),
     ).toBeInTheDocument()
     expect(endpoints.getDashboardMetrics).not.toHaveBeenCalled()
-    expect(screen.queryByText('Ops log entries')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: 'Catalog activity' }),
+    ).not.toBeInTheDocument()
   })
 })

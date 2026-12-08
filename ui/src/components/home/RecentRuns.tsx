@@ -10,18 +10,11 @@ import {
   statusLabel,
   statusVariant,
 } from '@/components/agents/taskEvents'
+import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableHeader, TableRow } from '@/components/ui/table'
 
 import { useRecentTickets } from './queries'
 import { Empty, Panel, Td, Th } from './ui'
-
-const TONE = {
-  danger: 'text-danger font-medium',
-  info: 'text-info',
-  neutral: 'text-tertiary',
-  success: 'text-success',
-  warning: 'text-amber-text font-medium',
-}
 
 /** The newest agent tickets. */
 export function RecentRuns({ orgSlug }: { orgSlug: string }) {
@@ -34,12 +27,17 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
   const runs = data.filter((t) => t.assignee_kind === 'agent').slice(0, 8)
   const input = runs.filter((t) => statusVariant(t) === 'warning').length
   const failed = runs.filter((t) => statusVariant(t) === 'danger').length
+  const cost = runs.reduce((n, t) => n + Number(t.cost_total), 0)
   const note = [
     input && `${input} needs input`,
     failed && `${failed} failed`,
+    runs.length > 0 && formatMoney(cost),
   ].filter(Boolean)
   return (
-    <Panel note={note.length ? note.join(', ') : undefined} title="Recent runs">
+    <Panel
+      note={note.length ? note.join(' · ') : undefined}
+      title="Recent runs"
+    >
       {runs.length === 0 ? (
         <Empty>No agent runs yet.</Empty>
       ) : (
@@ -75,7 +73,9 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
                   {assigneeOf(t, nameOf)}
                 </Td>
                 <Td className="truncate">{t.title}</Td>
-                <Td className={TONE[statusVariant(t)]}>{statusLabel(t)}</Td>
+                <Td>
+                  <Badge variant={statusVariant(t)}>{statusLabel(t)}</Badge>
+                </Td>
                 <Td className="text-secondary text-right tabular-nums">
                   {formatMoney(t.cost_total)}
                 </Td>

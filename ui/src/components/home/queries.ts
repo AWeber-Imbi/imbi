@@ -19,9 +19,6 @@ import { queryKeys } from '@/lib/queryKeys'
 import { previousMonth } from './overviewMath'
 
 const POLL_MS = 60_000
-// ponytail: the waiting list reads the first 100 tickets, as Agents ›
-// Overview does; a server aggregate if an org has more.
-const WAITING_LIMIT = 100
 // The pending-deploy API returns at most 500 rows (oldest first).
 const PENDING_LIMIT = 500
 
@@ -69,9 +66,9 @@ export function useOverviewAccess(orgSlug: string) {
   }
 }
 
-/** Merged agent PRs not in a terminal environment, and the user's. */
+/** Merged agent PRs not in a terminal environment, oldest first. */
 export function usePendingDeploys(orgSlug: string, enabled: boolean) {
-  const agents = useQuery({
+  return useQuery({
     enabled,
     queryFn: ({ signal }) =>
       getOrgPendingDeployPullRequests(
@@ -82,18 +79,6 @@ export function usePendingDeploys(orgSlug: string, enabled: boolean) {
     queryKey: ['pendingDeploy', orgSlug, 'bots', PENDING_LIMIT],
     staleTime: POLL_MS,
   })
-  const mine = useQuery({
-    enabled,
-    queryFn: ({ signal }) =>
-      getOrgPendingDeployPullRequests(
-        orgSlug,
-        { author: '@me', limit: 1 },
-        signal,
-      ),
-    queryKey: ['pendingDeploy', orgSlug, '@me', 1],
-    staleTime: POLL_MS,
-  })
-  return { agents, mine }
 }
 
 /** The newest tickets, for Recent runs. */
@@ -157,20 +142,6 @@ export function useTodo(orgSlug: string, enabled: boolean) {
     queryFn: ({ signal }) => listTicketTodo(orgSlug, signal),
     // Under `tickets`, so every ticket mutation refreshes it.
     queryKey: queryKeys.tickets(orgSlug, { todo: true }),
-    refetchInterval: POLL_MS,
-  })
-}
-
-/** Tickets that wait on a person, oldest wait first. */
-export function useWaitingTickets(orgSlug: string, enabled: boolean) {
-  return useQuery({
-    enabled,
-    queryFn: ({ signal }) =>
-      listTickets(orgSlug, { group: 'input', limit: WAITING_LIMIT }, signal),
-    queryKey: queryKeys.tickets(orgSlug, {
-      group: 'input',
-      limit: WAITING_LIMIT,
-    }),
     refetchInterval: POLL_MS,
   })
 }

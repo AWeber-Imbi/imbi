@@ -4,7 +4,6 @@ import type { Team } from '@/types'
 /** Pure helpers of the Home › Overview tab: the summary and the charts. */
 
 const DAY_MS = 86_400_000
-const WEEK_MS = 7 * DAY_MS
 
 export const MONTH_NAMES = [
   'January',
@@ -105,28 +104,6 @@ export function daysSince(at: string, now: number): number {
   return Math.max(0, Math.floor((now - Date.parse(at)) / DAY_MS))
 }
 
-/**
- * An SVG line path through `values` in a `w` × `h` box, scaled to `max`
- * (default: the largest value), and the position of the last point.
- */
-export function linePath(
-  values: number[],
-  w: number,
-  h: number,
-  max?: number,
-): { cx: number; cy: number; d: string } {
-  const top = max || Math.max(0, ...values) || 1
-  const n = values.length
-  const pts = values.map((v, i) => [
-    n > 1 ? 2 + (i * (w - 4)) / (n - 1) : w / 2,
-    h - 2 - (v / top) * (h - 4),
-  ])
-  const f = (x: number) => Math.round(x * 10) / 10
-  const d = 'M' + pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(' L')
-  const [cx, cy] = pts[n - 1] ?? [0, 0]
-  return { cx: f(cx), cy: f(cy), d }
-}
-
 /** The calendar month before the one of `now` (local time). */
 export function previousMonth(now: Date): { month: number; year: number } {
   const d = new Date(now.getFullYear(), now.getMonth() - 1, 1)
@@ -155,19 +132,6 @@ export function teamHealthRows(
       }
     })
     .sort((a, b) => b.now - a.now)
-}
-
-/**
- * Counts of `mergedAt` times by whole weeks since the merge: 0, 1, 2,
- * 3, 4, and 5 or more.
- */
-export function weekBuckets(mergedAt: string[], now: number): number[] {
-  const buckets = [0, 0, 0, 0, 0, 0]
-  for (const at of mergedAt) {
-    const weeks = Math.floor((now - Date.parse(at)) / WEEK_MS)
-    buckets[Math.min(5, Math.max(0, weeks))] += 1
-  }
-  return buckets
 }
 
 function points(p: number): string {
