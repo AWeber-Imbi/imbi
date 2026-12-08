@@ -311,6 +311,30 @@ describe('AgentsArea', () => {
     expect(names()).toEqual(['Herald', 'Mender'])
   })
 
+  it('hides an agent list column from the column picker', async () => {
+    renderAt('/agents/manage')
+    await screen.findByText('Mender')
+    expect(
+      screen.getByRole('columnheader', { name: /Author/ }),
+    ).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Author' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('columnheader', { name: /Author/ }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.agents',
+      '["author"]',
+    )
+  })
+
   it('sends the old Usage page to the Agent Usage report', async () => {
     renderAt('/agents/usage')
     await waitFor(() =>

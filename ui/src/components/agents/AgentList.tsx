@@ -6,8 +6,9 @@ import { toast } from 'sonner'
 
 import { patchAgent, starAgent, unstarAgent } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { TagChips } from '@/components/tags/TagChip'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { ListStar } from '@/components/ui/ListStar'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -49,9 +50,21 @@ const USAGE_METRICS = {
 } as const
 type UsageKey = keyof typeof USAGE_METRICS
 
+// The columns the user can hide; Name always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['team', 'Owner team'],
+  ['author', 'Author'],
+  ['runs', 'Runs 30d'],
+  ['cost', 'Cost 30d'],
+  ['avg', 'Avg / run'],
+  ['tags', 'Tags'],
+  ['status', 'Status'],
+]
+
 export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
   const canWrite = useHasPermission('agent:write', orgSlug)
   const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('agents')
   const toggleEnabled = useToggleEnabled(orgSlug)
   const { data: usage } = useAgentUsage(orgSlug)
   const { displayNames } = useUserDisplayNames()
@@ -120,95 +133,104 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
     <AdminSection
       error={error}
       errorTitle="Failed to load agents"
+      headerExtras={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search agents, teams, authors, tags…"
     >
       <AdminTable
-        columns={[
-          {
-            header: header(
-              sortButton('name', 'Name'),
-              facet('starred', 'Starred', starredLabel),
-            ),
-            key: 'name',
-            render: (a) => <AgentNameCell agent={a} orgSlug={orgSlug} />,
-          },
-          {
-            header: header(
-              sortButton('team', 'Owner team'),
-              facet('team', 'Owner team', (s) => teamNames[s]),
-            ),
-            key: 'team',
-            render: (a) => (
-              <span className="text-secondary text-sm">
-                {a.team?.name ?? '—'}
-              </span>
-            ),
-          },
-          {
-            header: header(
-              sortButton('author', 'Author'),
-              facet('author', 'Author', nameOf),
-            ),
-            // The profile link stacks above the row link.
-            interactive: true,
-            key: 'author',
-            render: (a) =>
-              a.created_by ? (
-                <UserIdentity
-                  displayNames={displayNames}
-                  email={a.created_by}
-                  size="small"
-                />
-              ) : (
-                <span className="text-tertiary text-sm">—</span>
+        columns={(
+          [
+            {
+              header: header(
+                sortButton('name', 'Name'),
+                facet('starred', 'Starred', starredLabel),
               ),
-          },
-          usageColumn('runs', 'Runs 30d'),
-          usageColumn('cost', 'Cost 30d'),
-          usageColumn('avg', 'Avg / run'),
-          {
-            header: header(
-              sortButton('tags', 'Tags'),
-              facet('tag', 'Tags', (s) => tagNames[s]),
-            ),
-            key: 'tags',
-            render: (a) => <TagChips tags={a.tags} />,
-          },
-          {
-            header: header(
-              'Status',
-              facet('status', 'Status', (s) =>
-                s === 'enabled' ? 'Enabled' : 'Disabled',
+              key: 'name',
+              render: (a) => <AgentNameCell agent={a} orgSlug={orgSlug} />,
+            },
+            {
+              header: header(
+                sortButton('team', 'Owner team'),
+                facet('team', 'Owner team', (s) => teamNames[s]),
               ),
-            ),
-            interactive: true,
-            key: 'status',
-            render: (a) => (
-              <div
-                className="flex items-center gap-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {canWrite && (
-                  <Switch
-                    aria-label={`${a.enabled ? 'Disable' : 'Enable'} ${a.name}`}
-                    checked={a.enabled}
-                    disabled={toggleEnabled.isPending}
-                    onCheckedChange={(enabled) =>
-                      toggleEnabled.mutate({ enabled, slug: a.slug })
-                    }
-                  />
-                )}
-                <span
-                  className={`text-xs whitespace-nowrap ${a.enabled ? 'text-secondary' : 'text-tertiary'}`}
-                >
-                  {a.enabled ? 'Enabled' : 'Disabled'}
+              key: 'team',
+              render: (a) => (
+                <span className="text-secondary text-sm">
+                  {a.team?.name ?? '—'}
                 </span>
-              </div>
-            ),
-          },
-        ]}
+              ),
+            },
+            {
+              header: header(
+                sortButton('author', 'Author'),
+                facet('author', 'Author', nameOf),
+              ),
+              // The profile link stacks above the row link.
+              interactive: true,
+              key: 'author',
+              render: (a) =>
+                a.created_by ? (
+                  <UserIdentity
+                    displayNames={displayNames}
+                    email={a.created_by}
+                    size="small"
+                  />
+                ) : (
+                  <span className="text-tertiary text-sm">—</span>
+                ),
+            },
+            usageColumn('runs', 'Runs 30d'),
+            usageColumn('cost', 'Cost 30d'),
+            usageColumn('avg', 'Avg / run'),
+            {
+              header: header(
+                sortButton('tags', 'Tags'),
+                facet('tag', 'Tags', (s) => tagNames[s]),
+              ),
+              key: 'tags',
+              render: (a) => <TagChips tags={a.tags} />,
+            },
+            {
+              header: header(
+                'Status',
+                facet('status', 'Status', (s) =>
+                  s === 'enabled' ? 'Enabled' : 'Disabled',
+                ),
+              ),
+              interactive: true,
+              key: 'status',
+              render: (a) => (
+                <div
+                  className="flex items-center gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {canWrite && (
+                    <Switch
+                      aria-label={`${a.enabled ? 'Disable' : 'Enable'} ${a.name}`}
+                      checked={a.enabled}
+                      disabled={toggleEnabled.isPending}
+                      onCheckedChange={(enabled) =>
+                        toggleEnabled.mutate({ enabled, slug: a.slug })
+                      }
+                    />
+                  )}
+                  <span
+                    className={`text-xs whitespace-nowrap ${a.enabled ? 'text-secondary' : 'text-tertiary'}`}
+                  >
+                    {a.enabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+              ),
+            },
+          ] satisfies AdminTableColumn<Agent>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
           agents.length === 0
             ? 'No agents yet.'
