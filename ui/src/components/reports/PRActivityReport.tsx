@@ -5,9 +5,24 @@ import { Download, RefreshCw } from 'lucide-react'
 
 import { getPRActivity } from '@/api/endpoints'
 import type { PRActivityResponse, PRActivityRow } from '@/api/endpoints'
+import { Button } from '@/components/ui/button'
 import { DatePicker } from '@/components/ui/date-picker'
+import { Label } from '@/components/ui/label'
 import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { downloadCsv } from '@/lib/csv'
@@ -39,9 +54,9 @@ const ACTIVITY_SORT: Record<string, (row: PRActivityRow) => number | string> = {
 }
 
 const TONE_BACKGROUNDS: Record<CountTone, string> = {
-  danger: 'var(--background-color-danger)',
-  info: 'var(--background-color-info)',
-  warning: 'var(--background-color-warning)',
+  danger: 'bg-danger',
+  info: 'bg-info',
+  warning: 'bg-warning',
 }
 
 export function PRActivityReport() {
@@ -68,9 +83,8 @@ export function PRActivityReport() {
         since={since}
       />
 
-      {/* Table card */}
       <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-        <ActivityTableCard
+        <ActivityTable
           appliedSince={appliedSince}
           error={error}
           loading={loading}
@@ -83,110 +97,24 @@ export function PRActivityReport() {
 }
 
 function ActivityRowsSkeleton() {
-  return (
-    <table aria-busy className="w-full text-sm">
-      <tbody>
-        {Array.from({ length: 8 }, (_, i) => (
-          <tr className="border-tertiary border-b last:border-0" key={i}>
-            <td className="px-[18px] py-2.5">
-              <div className="flex items-center gap-2">
-                <Sk h={20} r={999} w={20} />
-                <Sk line w={120} />
-              </div>
-            </td>
-            {COUNT_COLUMNS.map((col, c) => (
-              <td className={`${countCellX(c)} py-2.5`} key={col.key}>
-                <div className="flex justify-end">
-                  <Sk h={16} r={3} w="70%" />
-                </div>
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
+  return Array.from({ length: 8 }, (_, i) => (
+    <TableRow aria-busy className="hover:bg-transparent" key={i}>
+      <TableCell className="px-[18px] py-2.5">
+        <div className="flex items-center gap-2">
+          <Sk circle h={20} w={20} />
+          <Sk line w={120} />
+        </div>
+      </TableCell>
+      {COUNT_COLUMNS.map((col, c) => (
+        <TableCell className={`${countCellX(c)} py-2.5`} key={col.key}>
+          <Sk className="ml-auto" h={24} r={3} w="70%" />
+        </TableCell>
+      ))}
+    </TableRow>
+  ))
 }
 
-function ActivityTable({ rows }: { rows: PRActivityRow[] }) {
-  const sort = useSort(rows, ACTIVITY_SORT, { dir: 'desc', key: 'merged' })
-  const maxes = COUNT_COLUMNS.map((col) =>
-    rows.reduce((m, r) => Math.max(m, col.pick(r)), 0),
-  )
-  const totals = COUNT_COLUMNS.map((col) =>
-    rows.reduce((s, r) => s + col.pick(r), 0),
-  )
-  return (
-    <table className="w-full text-sm">
-      <thead>
-        <tr className="border-tertiary border-b">
-          <SortHeader
-            className="text-overline text-tertiary px-[18px] py-2.5 text-left font-normal tracking-wide uppercase"
-            column="member"
-            sort={sort}
-          >
-            Member
-          </SortHeader>
-          {COUNT_COLUMNS.map((col, c) => (
-            <SortHeader
-              className={`text-overline text-tertiary w-32 ${countCellX(c)} py-2.5 text-right font-normal tracking-wide uppercase`}
-              column={col.key}
-              key={col.key}
-              sort={sort}
-            >
-              {col.label}
-            </SortHeader>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {sort.sorted.map((row, i) => (
-          <tr
-            className={`border-tertiary hover:bg-secondary transition-colors ${
-              i === rows.length - 1 ? 'border-0' : 'border-b'
-            }`}
-            key={row.login}
-          >
-            <td className="px-[18px] py-2.5">
-              <UserIdentity
-                actor={row.login}
-                displayName={row.display_name}
-                email={row.email}
-                size="small"
-              />
-            </td>
-            {COUNT_COLUMNS.map((col, c) => (
-              <td className={`${countCellX(c)} py-2.5`} key={col.key}>
-                <CountCell
-                  max={maxes[c]}
-                  tone={col.tone}
-                  value={col.pick(row)}
-                />
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-      <tfoot>
-        <tr className="border-tertiary border-t">
-          <td className="text-secondary px-[18px] py-3 text-xs font-medium tracking-wide uppercase">
-            Total ({rows.length})
-          </td>
-          {COUNT_COLUMNS.map((col, c) => (
-            <td
-              className={`text-primary ${countCellX(c)} py-3 text-right font-mono text-xs tabular-nums`}
-              key={col.key}
-            >
-              {totals[c]}
-            </td>
-          ))}
-        </tr>
-      </tfoot>
-    </table>
-  )
-}
-
-function ActivityTableCard({
+function ActivityTable({
   appliedSince,
   error,
   loading,
@@ -199,25 +127,119 @@ function ActivityTableCard({
   refetch: () => Promise<unknown>
   rows: PRActivityRow[]
 }) {
-  if (loading) return <ActivityRowsSkeleton />
-  if (error) {
-    return (
-      <div className="text-danger py-10 text-center text-sm">
-        Failed to load PR activity.{' '}
-        <button className="underline" onClick={() => void refetch()}>
-          Retry
-        </button>
-      </div>
-    )
+  const { facet, matches } = useTableFacets(
+    ['member'] as const,
+    (r: PRActivityRow) => [r.login],
+    rows,
+  )
+  const shown = rows.filter(matches)
+  const sort = useSort(shown, ACTIVITY_SORT, { dir: 'desc', key: 'merged' })
+  const maxes = COUNT_COLUMNS.map((col) =>
+    shown.reduce((m, r) => Math.max(m, col.pick(r)), 0),
+  )
+  const totals = COUNT_COLUMNS.map((col) =>
+    shown.reduce((s, r) => s + col.pick(r), 0),
+  )
+  const memberName = (login: string) => {
+    const r = rows.find((x) => x.login === login)
+    return r?.display_name ?? login
   }
-  if (rows.length === 0) {
-    return (
-      <div className="text-tertiary py-10 text-center text-sm">
-        No pull request activity since {appliedSince}.
-      </div>
-    )
-  }
-  return <ActivityTable rows={rows} />
+  const message = loading ? null : error ? (
+    <span className="text-danger">
+      Failed to load PR activity.{' '}
+      <Button
+        className="h-auto p-0 text-sm"
+        onClick={() => void refetch()}
+        variant="link"
+      >
+        Retry
+      </Button>
+    </span>
+  ) : rows.length === 0 ? (
+    `No pull request activity since ${appliedSince}.`
+  ) : shown.length === 0 ? (
+    'No members match these filters.'
+  ) : null
+  return (
+    <Table aria-label="PR activity by member">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead aria-sort={sort.ariaSort('member')} className="px-[18px]">
+            {headerWithFilter(
+              <SortButton column="member" sort={sort}>
+                Member
+              </SortButton>,
+              facet('member', 'member', memberName),
+            )}
+          </TableHead>
+          {COUNT_COLUMNS.map((col, c) => (
+            <TableHead
+              aria-sort={sort.ariaSort(col.key)}
+              className={`w-32 ${countCellX(c)} text-right`}
+              key={col.key}
+            >
+              <SortButton column={col.key} sort={sort}>
+                {col.label}
+              </SortButton>
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {loading && <ActivityRowsSkeleton />}
+        {message && (
+          <TableRow className="hover:bg-transparent">
+            <TableCell
+              className="text-tertiary py-10 text-center text-sm"
+              colSpan={COUNT_COLUMNS.length + 1}
+            >
+              {message}
+            </TableCell>
+          </TableRow>
+        )}
+        {!loading &&
+          !error &&
+          sort.sorted.map((row) => (
+            <TableRow key={row.login}>
+              <TableCell className="px-[18px] py-2.5">
+                <UserIdentity
+                  actor={row.login}
+                  displayName={row.display_name}
+                  email={row.email}
+                  size="small"
+                />
+              </TableCell>
+              {COUNT_COLUMNS.map((col, c) => (
+                <TableCell className={`${countCellX(c)} py-2.5`} key={col.key}>
+                  <CountCell
+                    max={maxes[c]}
+                    tone={col.tone}
+                    value={col.pick(row)}
+                  />
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+      </TableBody>
+      {!loading && !error && shown.length > 0 && (
+        <TableFooter className="bg-transparent">
+          <TableRow className="hover:bg-transparent">
+            <TableCell className="text-secondary px-[18px] py-3 text-xs font-medium tracking-wide uppercase">
+              Total ({shown.length})
+            </TableCell>
+            {COUNT_COLUMNS.map((col, c) => (
+              <TableCell
+                className={`text-primary ${countCellX(c)} py-3 text-right font-mono text-xs tabular-nums`}
+                key={col.key}
+              >
+                {totals[c]}
+              </TableCell>
+            ))}
+          </TableRow>
+        </TableFooter>
+      )}
+    </Table>
+  )
 }
 
 /** Apply the chosen `since`; refetch directly when it is unchanged. */
@@ -249,21 +271,14 @@ function CountCell({
     <div className="relative flex h-6 items-center justify-end">
       {value > 0 ? (
         <div
-          className="absolute inset-y-0 left-0 rounded-sm"
-          style={{
-            background: TONE_BACKGROUNDS[tone],
-            width: `${pct}%`,
-          }}
+          className={`absolute inset-y-0 left-0 rounded-sm ${TONE_BACKGROUNDS[tone]}`}
+          style={{ width: `${pct}%` }}
         />
       ) : null}
       <span
-        className="relative z-10 px-2 font-mono text-xs tabular-nums"
-        style={{
-          color:
-            value > 0
-              ? 'var(--text-color-primary)'
-              : 'var(--text-color-tertiary)',
-        }}
+        className={`relative z-10 px-2 font-mono text-xs tabular-nums ${
+          value > 0 ? 'text-primary' : 'text-tertiary'
+        }`}
       >
         {value}
       </span>
@@ -349,42 +364,38 @@ function Toolbar({
   since: string
 }) {
   return (
-    <div className="border-tertiary bg-primary flex flex-wrap items-end gap-4 rounded-lg border p-[18px]">
-      <div className="flex flex-col gap-1">
-        <label
-          className="text-overline text-tertiary tracking-wide uppercase"
-          htmlFor="pr-activity-since"
-        >
-          Since (inclusive)
-        </label>
-        <DatePicker
-          id="pr-activity-since"
-          onChange={onSinceChange}
-          required
-          value={since}
-        />
-      </div>
-      <button
-        className="bg-warning text-warning inline-flex h-8 items-center gap-1.5 rounded px-3 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+    <div className="flex flex-wrap items-center gap-2">
+      <Label className="text-secondary text-sm" htmlFor="pr-activity-since">
+        Since
+      </Label>
+      <DatePicker
+        id="pr-activity-since"
+        onChange={onSinceChange}
+        required
+        value={since}
+      />
+      <Button
         disabled={!orgSlug || isFetching}
         onClick={() =>
           applySince(since, appliedSince, setAppliedSince, refetch)
         }
+        size="sm"
       >
-        <RefreshCw className={isFetching ? 'animate-spin' : ''} size={11} />
+        <RefreshCw className={isFetching ? 'animate-spin' : ''} />
         Fetch activity
-      </button>
-      <button
-        className="border-tertiary text-primary hover:bg-secondary inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs transition-colors disabled:opacity-50"
-        disabled={rows.length === 0}
-        onClick={() => exportCsv(rows, appliedSince)}
-      >
-        <Download size={11} />
-        Download CSV
-      </button>
-      <span className="text-tertiary ml-auto self-center text-xs">
+      </Button>
+      <span className="text-tertiary ml-auto text-xs">
         <StatusText data={data} error={error} isFetching={isFetching} />
       </span>
+      <Button
+        disabled={rows.length === 0}
+        onClick={() => exportCsv(rows, appliedSince)}
+        size="sm"
+        variant="outline"
+      >
+        <Download />
+        Download CSV
+      </Button>
     </div>
   )
 }
