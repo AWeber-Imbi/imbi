@@ -2989,19 +2989,27 @@ async def hand_off_ticket(
 
     Raises:
         403: The caller is not the owner or the assignee and has no
-            ``ticket:manage``; or, to an agent, the caller has no
-            ``ticket:create`` or the owner cannot make tickets
+            ``ticket:manage``; or, to take an unassigned ticket, the
+            caller has no ``ticket:read``; or, to an agent, the caller
+            has no ``ticket:create`` or the owner cannot make tickets
             (``owner_forbidden``).
         404: No such task.
         409: The task is closed, is an agent ticket and goes to an agent
             (``agent_ticket``), has an open session (``session_open``),
             has a pinned chain (``chain_pinned``), or a cancel is not
-            done yet. The agent is disabled.
+            done yet. The agent is disabled. Another person took the
+            unassigned ticket first (``ticket_changed``).
         422: The agent or the person is not in the org.
 
     """
     task = await _get_task(store, org_id, short_id)
-    if not _picks_up(auth, task, data):
+    check: abc.Callable[[dict[str, typing.Any]], bool] | None = None
+    if _picks_up(auth, task, data):
+        await _require_read(auth)
+        # A second Take must not overwrite the first: the locked row
+        # must still have no assignee.
+        check = _unassigned
+    else:
         await _require_party_or_manage(auth, task)
     if data.assignee_kind == 'agent' == task['assignee_kind']:
         raise _agent_ticket(short_id)
@@ -3018,7 +3026,12 @@ async def hand_off_ticket(
                 task['short_id'],
                 dataclasses.replace(to, note=data.note),
                 _actor(auth),
+                check=check,
             )
+    except tickets.TaskChanged as e:
+        raise _conflict(
+            'ticket_changed', f'Task {short_id} was taken; read it again'
+        ) from e
     except tickets.WrongAssigneeKind as e:
         raise _agent_ticket(short_id) from e
     except tickets.SessionOpen as e:
@@ -3049,6 +3062,11 @@ def _picks_up(
         and data.assignee_kind == 'person'
         and (data.assignee or '').lower() == auth.user.email.lower()
     )
+
+
+def _unassigned(row: dict[str, typing.Any]) -> bool:
+    """Whether the locked row is a person ticket with no assignee."""
+    return row['assignee_kind'] == 'person' and row['assignee'] is None
 
 
 async def _require_party_or_manage(

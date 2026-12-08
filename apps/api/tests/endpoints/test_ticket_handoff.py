@@ -13,6 +13,7 @@ from valkey import asyncio as valkey_asyncio
 from apps.api.tests.endpoints import test_agent_task_harness, test_harness
 from imbi.api import tickets
 from imbi.api.endpoints import harness as harness_api
+from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import announce, handoffs
 from imbi.common import settings as imbi_settings
 
@@ -368,6 +369,47 @@ class HandOffTests(HandOffTestCase):
             )
         response = await self.to_person(assignee=self.email)
         self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_take_needs_read(self) -> None:
+        await self.to_person(assignee=None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s'
+                ' WHERE organization_id = %s',
+                ('other@example.com', self.org),
+            )
+        self.permissions = set()
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIsNone((await self.task_row())['assignee'])
+
+    async def test_take_after_another_take_is_refused(self) -> None:
+        await self.to_person(assignee=None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s'
+                ' WHERE organization_id = %s',
+                ('other@example.com', self.org),
+            )
+        self.permissions = {'ticket:read'}
+        # Another person takes it after the endpoint read the ticket.
+        real = tickets_api._get_task
+
+        async def stale(*args: typing.Any) -> dict[str, typing.Any]:
+            task = await real(*args)
+            await self.store.hand_off(
+                self.org,
+                'T-1',
+                tickets.HandOff('person', self.member),
+                tickets.Actor('human', self.member, 'web'),
+            )
+            return task
+
+        with mock.patch.object(tickets_api, '_get_task', stale):
+            response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual((await self.task_row())['assignee'], self.member)
 
     async def test_agent_target_needs_create(self) -> None:
         await self.to_person()
