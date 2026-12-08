@@ -35,7 +35,7 @@ Imbi already uses this pattern for drift. CI decides for each commit whether the
 
 A repository can publish two reports about itself. CI computes each report once, when the fact becomes true, and stores it next to the commit it describes. Imbi reads the reports. Imbi never asks the repository a question and waits for the answer.
 
-- A **change report** says which units a commit changes. CI writes one for each commit on the default branch and for the head commit of each open pull request.
+- A **change report** says which units a commit changes. CI writes one for each commit on the default branch, and a pull request report for each open pull request.
 - A **release report** says which unit versions a release made. The release workflow writes one after each release.
 
 A **unit** is one thing in the repository that is released and deployed on its own, for example an application such as `app-a` or a library such as `libs/button`. Imbi treats every unit the same way. The repository names its units. Imbi does not interpret the names; it only compares them with the unit a project declares.
@@ -64,7 +64,17 @@ The change report extends the drift note on `refs/notes/imbi-drift`, so the webh
 - A report can also list a unit that the commit does not change, with `drift_detected: false`, to name its checks. CI names the checks of every unit it runs checks for, so a check of an unchanged unit gates only that unit.
 - A note with a `units` object is a complete report: a unit that it does not list has no drift from the commit, so `"units": {}` means that the commit changes no unit. A note with no `units` key does not attribute the commit.
 - The top-level `drift_detected` and `drift_paths` keep their meaning for projects without a unit.
-- A report on a merge commit covers every commit of its pull request, as the classifier's answer does in ADR 0033. A report on the head commit of a pull request describes the whole pull request against its base.
+- A report on a merge commit covers every commit of its pull request, as the classifier's answer does in ADR 0033.
+- A pull request report describes the whole pull request against its merge base. CI adds it to the note on the pull request's head commit, under `pull_requests`, keyed by the merge-base SHA. Two pull requests that share a head commit but have different bases each keep their own report, and a pull request whose base moved has no report for its new merge base until CI runs again:
+
+    ```json
+    {
+      "schema": 1,
+      "pull_requests": {
+        "9f2c1e7": {"units": {"app-a": {"drift_detected": true, "checks": ["build app-a"]}}}
+      }
+    }
+    ```
 - The release workflow also writes a change report for its version-bump commit. Without it, each release of one unit shows as drift on every other unit.
 
 ### Release report
@@ -91,6 +101,7 @@ A batch comes from the repository's release workflow only. When Imbi starts a re
 
 - Unit verdicts go to a new ClickHouse table, `commit_unit_drift`, one row for each commit and unit, with the unit's `checks`. Each row has the `recorded_at` of the commit's `commit_drift` row, so a later note that drops a unit also drops it for readers.
 - `commit_drift` gets `units_reported`, true when the note had a `units` object. Classifier rows keep `false`.
+- Pull request reports go to a new table, `pull_request_unit_drift`, one row for each head commit, merge base and unit. They never become commit verdicts.
 - Release reports go to a new table, `release_unit_reports`, one row for each release commit and unit.
 - Rows are keyed by project, as in `commit_drift`. Each project on a shared repository already ingests each notes push on its own.
 
@@ -123,7 +134,7 @@ Projects with the same empty `tag_prefix` share one version line. A repository t
 | Promote and cut release | The dispatch of `artifact_workflow` adds a `unit` input. Imbi expects the tag `<tag_prefix><version>`, and the existing-tag check and version drafting use the prefix. The `_REF` pattern of the release and deploy steps also accepts `<name>@<version>` and `@<scope>/<name>@<version>`. |
 | CI status before promote | The unit's checks and the checks that no unit names. A check that the unit names but that has no check run on the commit makes the status unknown. |
 | Webhooks and workflows | A tag or release delivery goes only to the projects whose `tag_prefix` the tag has. A deployment delivery goes only to the projects whose `deployment_match` its payload matches. A push delivery goes to every project on the repository, as today, because its report does not exist yet. |
-| Commits and pull requests | The lists show the commits that change the unit (its verdict is `drift_detected: true`, or the commit is not attributed and no whole-commit `false` clears it), with a toggle to show the whole repository. A unit listed only to name its checks does not put the commit in its list. A pull request is in the list when the report on its head commit, which covers the whole pull request, says the unit changes. When that report is missing, the pull request is in the list if any of its commits is. |
+| Commits and pull requests | The lists show the commits that change the unit (its verdict is `drift_detected: true`, or the commit is not attributed and no whole-commit `false` clears it), with a toggle to show the whole repository. A unit listed only to name its checks does not put the commit in its list. A pull request is in the list when its report for its current merge base says the unit changes. When no report matches the merge base, also after the base branch moves, the pull request is in the list if any of its commits is. |
 | GitHub doctor, homepage | When several projects point at the repository, the check passes when the homepage is the Imbi page of any of them. The lifecycle plugin and the fix action do not replace a homepage that points at another project on the repository. |
 | SBoM | Stored on the unit's release, as ADR 0015 already does for each release. |
 
@@ -180,7 +191,7 @@ The confirmation covers other projects, so:
 - Imbi trusts the reports as it already trusts drift notes, and for more. A report now also decides which checks gate a unit and which units deploy together. A person who can push to the notes refs can change both.
 - Each CI run does more work: one query for the affected units and one notes push for each commit. A repository whose CI already finds the affected units pays only for the push.
 - Each project ingests each notes push on its own, so the GitHub API calls and the stored rows grow with the number of projects on the repository.
-- The notes ref gets a note for each push to a pull request. The repository must prune notes of commits that no longer exist, and CI must retry a notes push that loses a race.
+- The notes ref gets a note for each push to a pull request. The repository must prune notes of commits that no longer exist. CI must retry a notes push that loses a race, and must add its `pull_requests` entry to the note without removing the entries of other bases.
 - Existing projects keep their behavior (see "Existing projects do not change").
 - The release workflow of a repository that uses units must declare a `unit` input, because `workflow_dispatch` refuses undeclared inputs with a `422`.
 
