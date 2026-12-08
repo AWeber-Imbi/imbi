@@ -2,7 +2,7 @@ import { formatElapsed } from '@/components/agents/taskEvents'
 import { useRecentDeployments } from '@/hooks/useRecentDeployments'
 
 import { useEnvironmentName } from './queries'
-import { Empty, Panel } from './ui'
+import { Empty, List, ListRow, Panel } from './ui'
 
 /** Deploys that have started and not completed. */
 export function Deploying({ orgSlug }: { orgSlug: string }) {
@@ -17,11 +17,11 @@ export function Deploying({ orgSlug }: { orgSlug: string }) {
       {open.length === 0 ? (
         <Empty>Nothing is deploying.</Empty>
       ) : (
-        <ul className="text-secondary flex flex-col gap-1 text-[13px]">
+        <List className="text-secondary">
           {open.map((d) => {
             const age = dataUpdatedAt - Date.parse(d.occurred_at)
             return (
-              <li className="truncate" key={d.id}>
+              <ListRow key={d.id}>
                 <span className="text-tertiary inline-block w-9 tabular-nums">
                   {age < 60_000 ? 'now' : formatElapsed(age).split(' ')[0]}
                 </span>
@@ -30,10 +30,10 @@ export function Deploying({ orgSlug }: { orgSlug: string }) {
                   .filter(Boolean)
                   .join(' ')}
                 {d.performed_by && `, ${d.performed_by}`}
-              </li>
+              </ListRow>
             )
           })}
-        </ul>
+        </List>
       )}
     </Panel>
   )

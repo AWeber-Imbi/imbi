@@ -10,17 +10,10 @@ import {
   statusLabel,
   statusVariant,
 } from '@/components/agents/taskEvents'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableHeader, TableRow } from '@/components/ui/table'
 
 import { useRecentTickets } from './queries'
-import { Empty, Panel } from './ui'
+import { Empty, Panel, Td, Th } from './ui'
 
 const TONE = {
   danger: 'text-danger font-medium',
@@ -45,8 +38,6 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
     input && `${input} needs input`,
     failed && `${failed} failed`,
   ].filter(Boolean)
-  const head = 'text-overline text-tertiary h-auto px-0 py-1.5 uppercase'
-  const cell = 'px-0 py-1.5'
   return (
     <Panel note={note.length ? note.join(', ') : undefined} title="Recent runs">
       {runs.length === 0 ? (
@@ -55,19 +46,19 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
         <Table className="table-fixed">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className={`${head} w-12`}>Age</TableHead>
-              <TableHead className={`${head} w-20`}>Ticket</TableHead>
-              <TableHead className={`${head} w-48`}>Agent</TableHead>
-              <TableHead className={head}>Subject</TableHead>
-              <TableHead className={`${head} w-28`}>Outcome</TableHead>
-              <TableHead className={`${head} w-16 text-right`}>Cost</TableHead>
+              <Th className="w-12">Age</Th>
+              <Th className="w-20">Ticket</Th>
+              <Th className="w-48">Agent</Th>
+              <Th>Subject</Th>
+              <Th className="w-28">Outcome</Th>
+              <Th className="w-16 text-right">Cost</Th>
             </TableRow>
           </TableHeader>
           <TableBody>
             {runs.map((t) => (
               // The link covers the row, as in AdminTable.
               <TableRow className="relative cursor-pointer" key={t.id}>
-                <TableCell className={`${cell} text-tertiary tabular-nums`}>
+                <Td className="text-tertiary tabular-nums">
                   <Link
                     aria-label={`Open ${t.short_id}: ${t.title}`}
                     className="focus-visible:ring-ring absolute inset-0 rounded-sm focus-visible:ring-2 focus-visible:outline-none"
@@ -78,22 +69,16 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
                       dataUpdatedAt - Date.parse(t.created_at),
                     ).split(' ')[0]
                   }
-                </TableCell>
-                <TableCell className={`${cell} font-mono text-xs`}>
-                  {t.short_id}
-                </TableCell>
-                <TableCell className={`${cell} text-secondary truncate`}>
+                </Td>
+                <Td className="font-mono text-xs">{t.short_id}</Td>
+                <Td className="text-secondary truncate">
                   {assigneeOf(t, nameOf)}
-                </TableCell>
-                <TableCell className={`${cell} truncate`}>{t.title}</TableCell>
-                <TableCell className={`${cell} ${TONE[statusVariant(t)]}`}>
-                  {statusLabel(t)}
-                </TableCell>
-                <TableCell
-                  className={`${cell} text-secondary text-right tabular-nums`}
-                >
+                </Td>
+                <Td className="truncate">{t.title}</Td>
+                <Td className={TONE[statusVariant(t)]}>{statusLabel(t)}</Td>
+                <Td className="text-secondary text-right tabular-nums">
                   {formatMoney(t.cost_total)}
-                </TableCell>
+                </Td>
               </TableRow>
             ))}
           </TableBody>

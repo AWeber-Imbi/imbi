@@ -1,8 +1,9 @@
 import { formatElapsed } from '@/components/agents/taskEvents'
+import { Table, TableBody, TableHeader, TableRow } from '@/components/ui/table'
 import { UserIdentity } from '@/components/ui/user-identity'
 
 import { useWaitingTickets } from './queries'
-import { Empty, Panel } from './ui'
+import { Empty, Panel, Td, Th } from './ui'
 
 /** Tickets that wait on a person, by owner, longest wait first. */
 export function WaitingOnPeople({ orgSlug }: { orgSlug: string }) {
@@ -14,43 +15,37 @@ export function WaitingOnPeople({ orgSlug }: { orgSlug: string }) {
     const wait = dataUpdatedAt - Date.parse(t.blocked_since ?? t.updated_at)
     owners.set(t.owner, [...(owners.get(t.owner) ?? []), wait])
   }
-  const head = 'text-overline text-tertiary py-1.5 font-medium uppercase'
   return (
     <Panel title="Waiting on people">
       {owners.size === 0 ? (
         <Empty>Nobody is waiting on a request.</Empty>
       ) : (
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <tr className="border-border border-b text-left">
-              <th className={head}>Person</th>
-              <th className={`${head} text-right`}>Tickets</th>
-              <th className={`${head} text-right`}>Oldest</th>
-              <th className={`${head} text-right`}>Median</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <Th>Person</Th>
+              <Th className="text-right">Tickets</Th>
+              <Th className="text-right">Oldest</Th>
+              <Th className="text-right">Median</Th>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {[...owners].map(([owner, waits]) => (
-              <tr
-                className="border-border border-b last:border-b-0"
-                key={owner}
-              >
-                <td className="py-1.5">
+              <TableRow key={owner}>
+                <Td>
                   <UserIdentity email={owner} size="small" />
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
-                  {waits.length}
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
+                </Td>
+                <Td className="text-right tabular-nums">{waits.length}</Td>
+                <Td className="text-right tabular-nums">
                   {formatElapsed(Math.max(...waits))}
-                </td>
-                <td className="py-1.5 text-right tabular-nums">
+                </Td>
+                <Td className="text-right tabular-nums">
                   {formatElapsed(median(waits))}
-                </td>
-              </tr>
+                </Td>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </Panel>
   )

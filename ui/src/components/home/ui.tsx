@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
+import { Item, ItemGroup } from '@/components/ui/item'
+import { TableCell, TableHead } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
 import { linePath } from './overviewMath'
@@ -52,6 +54,39 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 /** A card of the Overview tab: a title, an optional note, the content. */
+/** A dense list of one-line rows in a panel (the shadcn Item group). */
+export function List({
+  children,
+  className,
+}: {
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <ItemGroup className={cn('gap-1 text-[13px]', className)} role="list">
+      {children}
+    </ItemGroup>
+  )
+}
+
+/** One truncated row of a List. */
+export function ListRow({
+  children,
+  className,
+}: {
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <Item
+      className={cn('block truncate rounded-none border-0 p-0', className)}
+      role="listitem"
+    >
+      {children}
+    </Item>
+  )
+}
+
 export function Panel({
   children,
   className,
@@ -117,5 +152,23 @@ export function Sparkline({
       />
       <circle cx={cx} cy={cy} fill="#ba7517" r={2} />
     </svg>
+  )
+}
+
+/** A dense table cell of a panel table (the shadcn TableCell). */
+export function Td({ className, ...props }: ComponentProps<typeof TableCell>) {
+  return <TableCell className={cn('px-0 py-1.5', className)} {...props} />
+}
+
+/** A dense column header of a panel table (the shadcn TableHead). */
+export function Th({ className, ...props }: ComponentProps<typeof TableHead>) {
+  return (
+    <TableHead
+      className={cn(
+        'text-overline text-tertiary h-auto px-0 py-1.5 uppercase',
+        className,
+      )}
+      {...props}
+    />
   )
 }

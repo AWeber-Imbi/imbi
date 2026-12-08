@@ -1,6 +1,6 @@
 import { daysSince, weekBuckets } from './overviewMath'
 import { usePendingDeploys } from './queries'
-import { Empty, Panel } from './ui'
+import { Empty, List, ListRow, Panel } from './ui'
 
 /** Merged agent PRs that no terminal environment has, by age. */
 export function UnshippedMerges({ orgSlug }: { orgSlug: string }) {
@@ -34,9 +34,9 @@ export function UnshippedMerges({ orgSlug }: { orgSlug: string }) {
               The chart counts the oldest {prs.length} of {total}.
             </p>
           )}
-          <ul className="flex flex-col gap-1 text-[13px]">
+          <List>
             {prs.slice(0, 4).map((p) => (
-              <li className="truncate" key={p.pr_id}>
+              <ListRow key={p.pr_id}>
                 <span className="text-danger inline-block w-9 font-medium tabular-nums">
                   {daysSince(p.merged_at, now)}d
                 </span>
@@ -49,9 +49,9 @@ export function UnshippedMerges({ orgSlug }: { orgSlug: string }) {
                   {prRef(p.url, p.pr_number)}
                 </a>{' '}
                 {p.title}
-              </li>
+              </ListRow>
             ))}
-          </ul>
+          </List>
         </>
       )}
     </Panel>
