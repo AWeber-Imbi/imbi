@@ -2016,16 +2016,20 @@ async def send_step_slack(
         502: ``slack_unreachable``: the call to Slack failed, and Slack
             may have posted the message.
         503: ``slack_not_configured``: imbi-api has no bot token, or
-            ``slack_lookup_failed``: the lookup of the user failed, and
-            nothing was posted.
+            ``slack_lookup_failed``: the lookup of the user or of a
+            mentioned person failed, and nothing was posted.
 
     A refusal from Slack is not an error here: the response has its
     code in ``error``, and the engine fails the step. ``no_slack_user``
     is not a failure: the step takes its ``No Slack user`` port.
 
-    A step with a ``ticket`` shows the task below the message (see
-    :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
-    sends a direct message (:func:`_send_step_slack_user`).
+    Each ``<@email>`` in the text becomes a mention of the person
+    (:func:`_with_mentions`). When Slack has no active person for the
+    email, or refuses the lookup, the text keeps the bare email, which
+    notifies no one. A step with a ``ticket`` shows the ticket
+    below the message (see :func:`workflow_tickets.with_ticket_block`).
+    A step with a ``user`` sends a direct message
+    (:func:`_send_step_slack_user`).
 
     """
     step = await _running_step(store, runs, org_id, slug, run_id, node_id)
@@ -2064,25 +2068,25 @@ async def send_step_slack(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'ticket_not_found'}
             )
+    # A repeat returns the first result before the lookups, which can
+    # differ now (the person left Slack) or fail.
+    recorded = await runs.recorded(
+        auth.principal_name, 'step-slack', idempotency_key
+    )
+    if recorded is not None:
+        return recorded
+    text = await _with_mentions(token, params.text)
     if params.user is not None:
-        # A repeat returns the first result before the lookup, which can
-        # differ now (the person left Slack) or fail.
-        recorded = await runs.recorded(
-            auth.principal_name, 'step-slack', idempotency_key
-        )
-        if recorded is not None:
-            return recorded
         return await _send_step_slack_user(
             token,
             params.user,
-            params.text,
+            text,
             task,
             org_slug,
             lambda call: runs.once(
                 auth.principal_name, 'step-slack', idempotency_key, call
             ),
         )
-    text = params.text
     if task is not None:
         text = workflow_tickets.with_ticket_block(text, task, org_slug)
 
@@ -2157,6 +2161,64 @@ async def _send_step_slack_user(
     return await once(call)
 
 
+async def _with_mentions(token: str, text: str) -> str:
+    """Return ``text`` with each ``<@email>`` replaced by a mention of the
+    Slack user of the email, or by the bare email when there is no such
+    user or Slack refuses the lookup (:func:`_slack_user_id`).
+
+    Raises:
+        429: ``slack_ratelimited``.
+        503: ``slack_lookup_failed``, retried: nothing was posted.
+
+    """
+    emails = set(slack_step.MENTION.findall(text))
+    if not emails:
+        return text
+    client: SlackClient = slack_client.AsyncWebClient(
+        token=token, timeout=_SLACK_TIMEOUT, retry_handlers=[]
+    )
+    user_ids = {
+        email: await _slack_user_id(client, email, any_refusal=True)
+        for email in emails
+    }
+    return slack_step.MENTION.sub(
+        lambda match: (
+            f'<@{user_ids[match[1]]}>' if user_ids[match[1]] else match[1]
+        ),
+        text,
+    )
+
+
+async def _slack_user_id(
+    client: SlackClient, email: str, *, any_refusal: bool = False
+) -> str | None:
+    """Return the Slack user id of ``email``; ``None`` when there is none,
+    or the user is a bot or is deactivated. With ``any_refusal``, a
+    refusal from Slack other than a rate limit is ``None`` too.
+
+    Raises:
+        429: ``slack_ratelimited``.
+        503: ``slack_lookup_failed``, retried: nothing was posted.
+
+    """
+    try:
+        found = await client.users_lookupByEmail(email=email)
+        user: typing.Any = found.get('user') or {}
+        user_id = str(user['id'])
+    except slack_errors.SlackApiError as error:
+        refusal = _slack_refusal(error)
+        if refusal == 'users_not_found' or (
+            any_refusal and refusal not in (None, 'ratelimited')
+        ):
+            return None
+        raise _lookup_error(error) from None
+    except (*_SLACK_TRANSPORT_ERRORS, KeyError):
+        raise _lookup_failed() from None
+    if user.get('is_bot') or user.get('deleted'):
+        return None
+    return user_id
+
+
 async def _direct_channel(client: SlackClient, email: str) -> str | None:
     """Return the direct message channel with the Slack user of
     ``email``; ``None`` when there is none, or the user is a bot or is
@@ -2167,24 +2229,26 @@ async def _direct_channel(client: SlackClient, email: str) -> str | None:
         503: ``slack_lookup_failed``, retried: nothing was posted.
 
     """
+    user_id = await _slack_user_id(client, email)
+    if user_id is None:
+        return None
     try:
-        found = await client.users_lookupByEmail(email=email)
-        user: typing.Any = found.get('user') or {}
-        if user.get('is_bot') or user.get('deleted'):
+        opened = await client.conversations_open(users=user_id)
+        return str(opened['channel']['id'])
+    except slack_errors.SlackApiError as error:
+        if _slack_refusal(error) == 'users_not_found':
             return None
-        opened = await client.conversations_open(users=user['id'])
-    except slack_errors.SlackApiError as e:
-        refusal = _slack_refusal(e)
-        if refusal == 'users_not_found':
-            return None
-        if refusal == 'ratelimited':
-            raise fastapi.HTTPException(
-                status_code=429, detail={'error': 'slack_ratelimited'}
-            ) from None
-        raise _lookup_failed() from None
+        raise _lookup_error(error) from None
     except (*_SLACK_TRANSPORT_ERRORS, KeyError):
         raise _lookup_failed() from None
-    return str(opened['channel']['id'])
+
+
+def _lookup_error(error: slack_errors.SlackApiError) -> fastapi.HTTPException:
+    if _slack_refusal(error) == 'ratelimited':
+        return fastapi.HTTPException(
+            status_code=429, detail={'error': 'slack_ratelimited'}
+        )
+    return _lookup_failed()
 
 
 def _lookup_failed() -> fastapi.HTTPException:

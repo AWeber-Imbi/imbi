@@ -9412,16 +9412,20 @@ export interface paths {
          *         502: ``slack_unreachable``: the call to Slack failed, and Slack
          *             may have posted the message.
          *         503: ``slack_not_configured``: imbi-api has no bot token, or
-         *             ``slack_lookup_failed``: the lookup of the user failed, and
-         *             nothing was posted.
+         *             ``slack_lookup_failed``: the lookup of the user or of a
+         *             mentioned person failed, and nothing was posted.
          *
          *     A refusal from Slack is not an error here: the response has its
          *     code in ``error``, and the engine fails the step. ``no_slack_user``
          *     is not a failure: the step takes its ``No Slack user`` port.
          *
-         *     A step with a ``ticket`` shows the task below the message (see
-         *     :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
-         *     sends a direct message (:func:`_send_step_slack_user`).
+         *     Each ``<@email>`` in the text becomes a mention of the person
+         *     (:func:`_with_mentions`). When Slack has no active person for the
+         *     email, or refuses the lookup, the text keeps the bare email, which
+         *     notifies no one. A step with a ``ticket`` shows the ticket
+         *     below the message (see :func:`workflow_tickets.with_ticket_block`).
+         *     A step with a ``user`` sends a direct message
+         *     (:func:`_send_step_slack_user`).
          */
         post: operations["send_step_slack_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__slack_post"];
         delete?: never;

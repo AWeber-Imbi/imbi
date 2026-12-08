@@ -771,14 +771,22 @@ class RunStore:
         self, principal: str, action: str, idempotency_key: str
     ) -> dict[str, typing.Any] | None:
         """Return the result that :meth:`once` stored for the key, or
-        ``None`` when no call with the key finished."""
+        ``None`` when no call with the key started.
+
+        Raises:
+            fastapi.HTTPException: ``409 outcome_unknown``: a call with
+                the key started and did not finish.
+
+        """
         found = await self._all(
             'SELECT response FROM workflow_runtime.side_effects'
-            ' WHERE key = %s AND response IS NOT NULL',
+            ' WHERE key = %s',
             (side_effect_key(principal, action, idempotency_key),),
         )
         if not found:
             return None
+        if found[0]['response'] is None:
+            raise _outcome_unknown()
         return typing.cast(dict[str, typing.Any], found[0]['response'])
 
     async def once(
@@ -821,14 +829,7 @@ class RunStore:
             # No row: the first call was refused and released the key
             # after this INSERT saw it. Its outcome is still unknown here.
             if not found or found[0]['response'] is None:
-                raise fastapi.HTTPException(
-                    status_code=409,
-                    detail={
-                        'error': 'outcome_unknown',
-                        'message': 'A call with this idempotency key '
-                        'started and did not finish',
-                    },
-                )
+                raise _outcome_unknown()
             return typing.cast(dict[str, typing.Any], found[0]['response'])
         try:
             response = await call()
@@ -1214,3 +1215,14 @@ async def _reopen(
         await runtime.append_step_event(conn, run_id, pending, 'step.pending')
     await conn.execute(f'NOTIFY {runtime.NOTIFY_CHANNEL}')
     return int(seq[0])
+
+
+def _outcome_unknown() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=409,
+        detail={
+            'error': 'outcome_unknown',
+            'message': 'A call with this idempotency key started and did '
+            'not finish',
+        },
+    )

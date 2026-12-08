@@ -7,6 +7,7 @@ import unittest
 import pydantic
 
 from imbi.common.workflows import graph, registry, validation
+from imbi.common.workflows.registry import slack as slack_step
 
 
 def _node(
@@ -908,6 +909,21 @@ class RegistryTestCase(unittest.TestCase):
                 [('start', 0, 'ask')],
             )
             self.assertEqual(_codes(issues), codes, parent)
+
+    def test_slack_mention(self) -> None:
+        for text, emails in (
+            ('<@ada@example.com>', ['ada@example.com']),
+            ('<@a@b.co><@c@d.co>', ['a@b.co', 'c@d.co']),
+            ('<@a&amp;b@example.com>', ['a&amp;b@example.com']),
+            ('<@ada@example>', []),
+            ('<@ada@example.com|Ada>', []),
+            ('<@ada @example.com>', []),
+            ('<@U0123456789>', []),
+            ('ada@example.com', []),
+            ('<@a@' + '.' * slack_step.MAX_TEXT + ' ', []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(slack_step.MENTION.findall(text), emails)
 
     def test_slack_params(self) -> None:
         for params, codes in (
