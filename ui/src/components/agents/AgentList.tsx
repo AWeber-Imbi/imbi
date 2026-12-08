@@ -18,7 +18,7 @@ import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { useIcon } from '@/lib/icons'
 import { queryKeys } from '@/lib/queryKeys'
-import { starredFacet, starredFirst, starredLabel } from '@/lib/stars'
+import { starredFirst } from '@/lib/stars'
 import type { Agent } from '@/types'
 
 import { formatMoney } from './agentDraft'
@@ -34,7 +34,7 @@ interface AgentListProps {
   orgSlug: string
 }
 
-const FACET_KEYS = ['author', 'starred', 'status', 'tag', 'team'] as const
+const FACET_KEYS = ['author', 'status', 'tag', 'team'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 type SortKey = 'author' | 'name' | 'tags' | 'team' | UsageKey
 type Usage = { cost: number; runs: number }
@@ -142,10 +142,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
         columns={(
           [
             {
-              header: header(
-                sortButton('name', 'Name'),
-                facet('starred', 'Starred', starredLabel),
-              ),
+              header: sortButton('name', 'Name'),
               key: 'name',
               render: (a) => <AgentNameCell agent={a} orgSlug={orgSlug} />,
             },
@@ -247,7 +244,6 @@ function AgentNameCell({ agent, orgSlug }: { agent: Agent; orgSlug: string }) {
 }
 
 function facetValues(agent: Agent, key: FacetKey): string[] {
-  if (key === 'starred') return starredFacet(agent)
   if (key === 'author') return agent.created_by ? [agent.created_by] : []
   if (key === 'team') return agent.team ? [agent.team.slug] : []
   if (key === 'tag') return agent.tags.map((t) => t.slug)

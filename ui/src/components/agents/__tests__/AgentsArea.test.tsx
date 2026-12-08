@@ -193,6 +193,22 @@ describe('AgentsArea', () => {
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
 
+  it('lists starred agents first, with no Starred filter', async () => {
+    vi.mocked(endpoints.listAgents).mockResolvedValue([
+      agent(),
+      agent({ id: 'agt-2', name: 'Herald', slug: 'herald', starred: true }),
+    ])
+    renderAt('/agents/manage')
+    await screen.findByText('Herald')
+    const names = screen
+      .getAllByText(/^(Herald|Mender)$/)
+      .map((e) => e.textContent)
+    expect(names).toEqual(['Herald', 'Mender'])
+    expect(
+      screen.queryByRole('button', { name: 'Filter by Starred' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('enables a disabled agent from its page', async () => {
     vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
     renderAt('/agents/manage/herald')
