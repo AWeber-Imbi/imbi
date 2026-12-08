@@ -161,9 +161,8 @@ export const PAGES: NavPage[] = [
     icon: Activity,
     id: 'activity',
     label: 'Activity',
-    match: ['/reports/operations-log'],
     note: 'The operations log',
-    path: '/reports/operations-log',
+    path: '/activity',
     zone: 'work',
   },
   {
@@ -336,7 +335,11 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 ]
 
 /** Old path prefix → new path prefix. Filled as pages move. */
-export const REDIRECTS: [string, string][] = []
+export const REDIRECTS: [string, string][] = [
+  ['/operations-log', '/activity'],
+  ['/opslog', '/activity'],
+  ['/reports/operations-log', '/activity'],
+]
 
 /** Whether a user with `access` sees an entry with `gate`. */
 export function canSee(gate: NavGate | undefined, access: NavAccess): boolean {

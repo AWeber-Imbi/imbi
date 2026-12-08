@@ -182,7 +182,7 @@ function DeploymentRow({
   const performer = d.performed_by ?? d.recorded_by
   const to = project
     ? projectPath(project)
-    : `/reports/operations-log?entry=${encodeURIComponent(d.id)}`
+    : `/activity?entry=${encodeURIComponent(d.id)}`
 
   return (
     <Link

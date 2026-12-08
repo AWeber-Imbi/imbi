@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect } from 'react'
 
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import { Toaster } from 'sonner'
 
+import { redirectFor } from '@/lib/nav'
 import { session } from '@/lib/storage'
 
 import { ApiUnavailable } from './components/ApiUnavailable'
@@ -15,9 +16,11 @@ import { OrganizationProvider } from './contexts/OrganizationContext'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { useAuth } from './hooks/useAuth'
 import { useVersionCheck } from './hooks/useVersionCheck'
-import { LegacyOperationsLogRedirect } from './pages/LegacyOperationsLogRedirect'
 import { LegacyTasksRedirect } from './pages/LegacyTasksRedirect'
 
+const ActivityPage = lazy(() =>
+  import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })),
+)
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 )
@@ -110,85 +113,98 @@ function App() {
         <ErrorBoundary>
           <Suspense fallback={<PageFallback />}>
             <BootstrapGate fallback={<PageFallback />}>
-              <Routes>
-                <Route element={<LoginPage />} path="/login" />
-                <Route element={<ResetPasswordPage />} path="/reset-password" />
-                <Route element={<OAuthCallbackPage />} path="/auth/callback" />
+              <OldPathRedirect>
+                <Routes>
+                  <Route element={<LoginPage />} path="/login" />
+                  <Route
+                    element={<ResetPasswordPage />}
+                    path="/reset-password"
+                  />
+                  <Route
+                    element={<OAuthCallbackPage />}
+                    path="/auth/callback"
+                  />
 
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <AppShell fallback={<PageBodyFallback />} />
-                    </ProtectedRoute>
-                  }
-                >
-                  <Route element={<DashboardPage />} path="/dashboard" />
-                  <Route element={<ProjectsPage />} path="/projects" />
-                  <Route element={<ProjectDetailPage />} path="/projects/*" />
-                  <Route
-                    element={<LegacyOperationsLogRedirect />}
-                    path="/operations-log"
-                  />
-                  <Route
-                    element={<DocumentsIndexPage />}
-                    path="/documents/:subId?/:subAction?"
-                  />
-                  <Route element={<LogsPage />} path="/logs" />
-                  <Route element={<ReportsPage />} path="/reports/:reportId?" />
-                  <Route element={<SettingsPage />} path="/settings/:tab?" />
-                  {/* A static segment ranks above the org slug of the
-                    tickets route. */}
-                  <Route element={<WaitingPage />} path="/tickets/waiting" />
-                  <Route
-                    element={<TicketsPage />}
-                    path="/tickets/:slug?/:action?/:tab?"
-                  />
-                  {/* Tickets were Agents > Tasks before ADR 0028. Old
-                    bookmarks and links use these URLs. */}
-                  <Route
-                    element={<LegacyTasksRedirect />}
-                    path="/agents/tasks/:slug?/:action?/:tab?"
-                  />
-                  <Route
-                    element={<AgentsPage />}
-                    path="/agents/:section?/:slug?/:action?/:tab?/:item?"
-                  />
-                  <Route
-                    element={<AssistantPage />}
-                    path="/assistant/:conversationId?"
-                  />
                   <Route
                     element={
-                      <AdminProtectedRoute>
-                        <AdminPage />
-                      </AdminProtectedRoute>
+                      <ProtectedRoute>
+                        <AppShell fallback={<PageBodyFallback />} />
+                      </ProtectedRoute>
                     }
-                    path="/admin/:section?/:slug?/:action?"
+                  >
+                    <Route element={<DashboardPage />} path="/dashboard" />
+                    <Route element={<ProjectsPage />} path="/projects" />
+                    <Route element={<ProjectDetailPage />} path="/projects/*" />
+                    <Route element={<ActivityPage />} path="/activity" />
+                    <Route
+                      element={<DocumentsIndexPage />}
+                      path="/documents/:subId?/:subAction?"
+                    />
+                    <Route element={<LogsPage />} path="/logs" />
+                    <Route
+                      element={<ReportsPage />}
+                      path="/reports/:reportId?"
+                    />
+                    <Route element={<SettingsPage />} path="/settings/:tab?" />
+                    {/* A static segment ranks above the org slug of the
+                    tickets route. */}
+                    <Route element={<WaitingPage />} path="/tickets/waiting" />
+                    <Route
+                      element={<TicketsPage />}
+                      path="/tickets/:slug?/:action?/:tab?"
+                    />
+                    {/* Tickets were Agents > Tasks before ADR 0028. Old
+                    bookmarks and links use these URLs. */}
+                    <Route
+                      element={<LegacyTasksRedirect />}
+                      path="/agents/tasks/:slug?/:action?/:tab?"
+                    />
+                    <Route
+                      element={<AgentsPage />}
+                      path="/agents/:section?/:slug?/:action?/:tab?/:item?"
+                    />
+                    <Route
+                      element={<AssistantPage />}
+                      path="/assistant/:conversationId?"
+                    />
+                    <Route
+                      element={
+                        <AdminProtectedRoute>
+                          <AdminPage />
+                        </AdminProtectedRoute>
+                      }
+                      path="/admin/:section?/:slug?/:action?"
+                    />
+                    <Route
+                      element={<UserProfilePage />}
+                      path="/users/:email/:tab?/:subId?/:subAction?"
+                    />
+                  </Route>
+                  <Route
+                    element={<Navigate replace to="/dashboard" />}
+                    path="/"
                   />
                   <Route
-                    element={<UserProfilePage />}
-                    path="/users/:email/:tab?/:subId?/:subAction?"
+                    element={<Navigate replace to="/dashboard" />}
+                    path="*"
                   />
-                </Route>
-                <Route
-                  element={<LegacyOperationsLogRedirect />}
-                  path="/opslog"
-                />
-                <Route
-                  element={<Navigate replace to="/dashboard" />}
-                  path="/"
-                />
-                <Route
-                  element={<Navigate replace to="/dashboard" />}
-                  path="*"
-                />
-              </Routes>
+                </Routes>
+              </OldPathRedirect>
             </BootstrapGate>
           </Suspense>
         </ErrorBoundary>
       </OrganizationProvider>
     </ThemeProvider>
   )
+}
+
+// A page that moved: its old URL opens the new one, with the same query
+// and hash. The old prefixes are in REDIRECTS of the nav registry.
+function OldPathRedirect({ children }: { children: React.ReactNode }) {
+  const { hash, pathname, search } = useLocation()
+  const to = redirectFor(pathname)
+  if (to) return <Navigate replace to={{ hash, pathname: to, search }} />
+  return <>{children}</>
 }
 
 // The content footprint of PageFallback, without the top bar. The shell

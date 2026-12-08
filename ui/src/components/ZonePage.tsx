@@ -1,0 +1,77 @@
+import type { ReactNode } from 'react'
+
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+
+import { useNavAccess } from '@/hooks/useNavAccess'
+import { usePageTitle } from '@/hooks/usePageTitle'
+import { canSee, type NavGate, pageForPath } from '@/lib/nav'
+
+import { Breadcrumb } from './Breadcrumb'
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
+
+export interface PageTab {
+  gate?: NavGate
+  id: string
+  label: string
+  path: string
+}
+
+/**
+ * The tabs of a page. Each tab is a URL; the caller renders the content
+ * of `active`. Tabs the user cannot open are not shown.
+ */
+export function PageTabs({
+  active,
+  tabs,
+}: {
+  active: string
+  tabs: PageTab[]
+}) {
+  const navigate = useNavigate()
+  const access = useNavAccess()
+  const visible = tabs.filter((t) => canSee(t.gate, access))
+  return (
+    <Tabs
+      onValueChange={(id) => {
+        const tab = visible.find((t) => t.id === id)
+        if (tab) navigate(tab.path)
+      }}
+      value={active}
+    >
+      <TabsList className="mb-6">
+        {visible.map((t) => (
+          <TabsTrigger key={t.id} value={t.id}>
+            {t.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  )
+}
+
+/**
+ * A page of a zone: breadcrumb, the page label and note from the nav
+ * registry, and the content. A user the page gate does not admit goes
+ * to the dashboard.
+ */
+export function ZonePage({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  const page = pageForPath(pathname)
+  usePageTitle(page?.label)
+  const access = useNavAccess()
+  if (page && !canSee(page.gate, access)) {
+    return <Navigate replace to="/dashboard" />
+  }
+  return (
+    <main className="pt-16">
+      <div className="mx-auto max-w-screen-2xl px-6 py-8">
+        <Breadcrumb />
+        <div className="mb-5 flex items-baseline gap-3">
+          <h1 className="text-2xl font-semibold text-primary">{page?.label}</h1>
+          <span className="text-sm text-tertiary">{page?.note}</span>
+        </div>
+        {children}
+      </div>
+    </main>
+  )
+}

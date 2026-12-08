@@ -5,6 +5,8 @@ import {
   type NavAccess,
   pageForPath,
   PAGES,
+  redirectFor,
+  REDIRECTS,
   REPORTS,
   SETTINGS_PAGES,
   ZONES,
@@ -39,7 +41,7 @@ describe('nav registry', () => {
 
   it('finds the page of a path by its longest prefix', () => {
     expect(pageForPath('/reports')?.id).toBe('reports')
-    expect(pageForPath('/reports/operations-log')?.id).toBe('activity')
+    expect(pageForPath('/activity')?.id).toBe('activity')
     expect(pageForPath('/reports/team-kpi')?.id).toBe('reports')
     expect(pageForPath('/tickets/waiting')?.id).toBe('home')
     expect(pageForPath('/tickets/acme/T-1')?.id).toBe('tickets')
@@ -47,6 +49,38 @@ describe('nav registry', () => {
     expect(pageForPath('/agents/swarms/x')?.id).toBe('swarm')
     expect(pageForPath('/projectsx')).toBeUndefined()
     expect(pageForPath('/settings/account')).toBeUndefined()
+  })
+})
+
+describe('REDIRECTS', () => {
+  it('sends every old prefix to a page path or a child of one', () => {
+    for (const [, to] of REDIRECTS) {
+      const page = pageForPath(to)
+      expect(page, to).toBeDefined()
+      expect(to.startsWith(page?.path ?? '?'), to).toBe(true)
+    }
+  })
+
+  it('keeps no old prefix that a page still claims', () => {
+    for (const [from] of REDIRECTS) {
+      const page = pageForPath(from)
+      expect(page?.match ?? [], from).not.toContain(from)
+      expect(page?.path, from).not.toBe(from)
+    }
+  })
+
+  it.each([
+    ['/operations-log', '/activity'],
+    ['/opslog', '/activity'],
+    ['/reports/operations-log', '/activity'],
+  ])('maps %s to %s', (from, to) => {
+    expect(redirectFor(from)).toBe(to)
+  })
+
+  it('keeps the rest of the path', () => {
+    expect(redirectFor('/opslog/x')).toBe('/activity/x')
+    expect(redirectFor('/reports/team-kpi')).toBeNull()
+    expect(redirectFor('/opslogs')).toBeNull()
   })
 })
 

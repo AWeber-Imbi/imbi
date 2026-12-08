@@ -23,7 +23,6 @@ import { DocumentReadershipReport } from '@/components/reports/DocumentReadershi
 import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedReport'
 import { MonthlyImprovementReport } from '@/components/reports/MonthlyImprovementReport'
 import { OpenPullRequestsReport } from '@/components/reports/OpenPullRequestsReport'
-import { OperationsLogReport } from '@/components/reports/OperationsLogReport'
 import { PackageUsageReport } from '@/components/reports/PackageUsageReport'
 import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ProblemPackagesReport } from '@/components/reports/ProblemPackagesReport'
@@ -45,14 +44,6 @@ interface Report {
 }
 
 const REPORTS: Report[] = [
-  {
-    component: OperationsLogReport,
-    description: 'Deployments, changes, and incidents',
-    icon: Activity,
-    id: 'operations-log',
-    label: 'Operations Log',
-    subtitle: 'Operational events across the org',
-  },
   {
     component: MonthlyImprovementReport,
     description: 'Month-over-month score delta',
