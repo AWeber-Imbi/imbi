@@ -127,6 +127,19 @@ CI's per-commit answer to whether a commit is drift. A range of commits counts a
 **Drift Classifier**:
 A decision model that gives a drift verdict for commits CI left without one. It can clear only documentation, CI, test or metadata changes, and a verdict from CI always overrides it.
 
+**Repository Unit**:
+One part of a repository that is released and deployed on its own, such as an application or a library. A project names its unit so that several projects can share one repository.
+_Avoid_: package, app
+
+**Change Report**:
+CI's per-commit record of which repository units a commit changes and which check runs belong to each unit. It extends the git note of the drift verdict.
+
+**Release Report**:
+The release workflow's record of which unit versions one release run made, written as a git note on the release commit.
+
+**Release Batch**:
+The unit versions that one run of a release workflow made together.
+
 **Pull Request**:
 A proposed change on a code host, synced into Imbi. Imbi uses this name for every code host's equivalent.
 _Avoid_: merge request, change request
