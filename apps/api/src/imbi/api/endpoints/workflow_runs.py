@@ -3300,7 +3300,7 @@ async def _start_swarm_run(
 
     Raises:
         HTTPException: An error of :data:`_CHILD_REFUSALS`, or of
-            :func:`swarms_api.start_run`.
+            :func:`swarms_api.check_valid` or :func:`swarms_api.start_run`.
 
     """
     slug, data = await _swarm_start(store, org_id, workflow['slug'], run, step)
@@ -3322,6 +3322,7 @@ async def _start_swarm_run(
                 manual.Forbidden.code,
                 f'{principal} cannot run swarms in the organization',
             )
+    swarms_api.check_valid(version['definition'])
     # The key lets the sweeper find a swarm run of an earlier attempt.
     origin: dict[str, typing.Any] = {
         **_child_origin(workflow, run, step['node_id']),
