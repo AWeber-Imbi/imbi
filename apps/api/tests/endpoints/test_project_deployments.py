@@ -6017,6 +6017,32 @@ class UpdateProjectLinkTestCase(unittest.IsolatedAsyncioTestCase):
         write = self.db.execute.await_args.args[0]
         self.assertIn('WHERE p.links IS NULL', write)
 
+    async def test_writes_when_link_holds_expected_value(self) -> None:
+        stored = json.dumps({'github-repository': 'https://github.com/o/a'})
+        self.db.execute.side_effect = [[{'links': stored}], [{'id': 'proj1'}]]
+        self.assertTrue(
+            await _helpers.update_project_link(
+                self.db,
+                'proj1',
+                'github-repository',
+                'https://github.com/o/new',
+                expected='https://github.com/o/a',
+            )
+        )
+
+    async def test_raises_when_link_differs_from_expected(self) -> None:
+        stored = json.dumps({'github-repository': 'https://github.com/o/b'})
+        self.db.execute.side_effect = [[{'links': stored}]]
+        with self.assertRaises(_helpers.ProjectLinksChangedError):
+            await _helpers.update_project_link(
+                self.db,
+                'proj1',
+                'github-repository',
+                'https://github.com/o/new',
+                expected='https://github.com/o/a',
+            )
+        self.db.execute.assert_awaited_once()
+
     async def test_raises_when_links_change_before_write(self) -> None:
         stored = json.dumps({'other': 'https://x'})
         self.db.execute.side_effect = [[{'links': stored}], []]

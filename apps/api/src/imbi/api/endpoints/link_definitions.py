@@ -439,7 +439,9 @@ async def _migrate_project_links(
             new_url = link_policy.normalize(url, policy)
             if new_url == url:
                 continue
-            if await update_project_link(db, project_id, slug, new_url):
+            if await update_project_link(
+                db, project_id, slug, new_url, expected=url
+            ):
                 migrated += 1
         except Exception:
             failed += 1

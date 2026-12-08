@@ -149,7 +149,9 @@ async def remediate_link_rules(
             ),
         )
     try:
-        await update_project_link(db, project_id, link_slug, fixed)
+        await update_project_link(
+            db, project_id, link_slug, fixed, expected=url
+        )
     except ProjectLinksChangedError:
         return RemediationResult(
             status='failed',

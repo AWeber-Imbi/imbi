@@ -583,6 +583,7 @@ async def update_project_link(
     project_id: str,
     key: str,
     url: str,
+    expected: str | None = None,
 ) -> bool:
     """Set a single entry in the project's external link map.
 
@@ -596,11 +597,14 @@ async def update_project_link(
 
     The write replaces the whole map, so it never writes over links it
     could not read: a failed read raises, and the write applies only
-    while ``p.links`` still holds the value read.
+    while ``p.links`` still holds the value read. A caller that derived
+    ``url`` from a link it read earlier passes that link as ``expected``,
+    so a change made before this read is not overwritten either.
 
     Raises:
-        ProjectLinksChangedError: The links changed between the read and
-            the write; nothing was written.
+        ProjectLinksChangedError: The link no longer holds ``expected``,
+            or the links changed between the read and the write; nothing
+            was written.
         ValueError: The stored links could not be decoded.
 
     """
@@ -616,6 +620,11 @@ async def update_project_link(
         raise ValueError(f'Project {project_id} has unreadable links')
     if links.get(key) == url:
         return False
+    if expected is not None and links.get(key) != expected:
+        raise ProjectLinksChangedError(
+            f'The {key} link of project {project_id} changed before it '
+            f'was updated'
+        )
     links[key] = url
     params: dict[str, typing.Any] = {
         'project_id': project_id,

@@ -88,7 +88,11 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual('fixed', result.status)
         self.update.assert_awaited_once_with(
-            self.db, 'p1', 'grafana', 'https://g.example.com/d/a'
+            self.db,
+            'p1',
+            'grafana',
+            'https://g.example.com/d/a',
+            expected='https://g.example.com/d/a?var-env=t',
         )
 
     async def test_remediate_is_noop_when_link_follows_rules(self) -> None:

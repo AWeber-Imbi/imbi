@@ -580,7 +580,7 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
         migrate_params = self.mock_db.execute.call_args_list[2].args[1]
         self.assertEqual(migrate_params['needle'], '"grafana":')
         update_link.assert_awaited_once_with(
-            self.mock_db, 'p1', 'grafana', clean
+            self.mock_db, 'p1', 'grafana', clean, expected=dirty
         )
 
     def test_patch_migrates_links_under_renamed_slug(self) -> None:
@@ -696,7 +696,11 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 200)
         update_link.assert_awaited_once_with(
-            self.mock_db, 'p2', 'grafana', 'https://g.example.com/d/a'
+            self.mock_db,
+            'p2',
+            'grafana',
+            'https://g.example.com/d/a',
+            expected='https://g.example.com/d/a?x=1',
         )
 
     def test_patch_migration_continues_past_a_failed_project(self) -> None:
