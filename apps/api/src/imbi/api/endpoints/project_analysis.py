@@ -42,6 +42,12 @@ from imbi.api.endpoints._helpers import (
     persist_link_writeback,
     persist_service_writeback,
 )
+from imbi.api.endpoints._link_rules import (
+    LINK_RULES_PLUGIN_ID,
+    LINK_RULES_PLUGIN_SLUG,
+    check_link_rules,
+    remediate_link_rules,
+)
 from imbi.api.identity import errors as identity_errors
 from imbi.api.identity import resolution as identity_resolution
 from imbi.api.identity.host_integration import call_with_identity_retry
@@ -559,7 +565,7 @@ async def _collect_results(
     project_id: str,
     auth: permissions.AuthContext,
 ) -> list[AnalysisResult]:
-    """Run blueprint compliance + every analysis plugin, sorted."""
+    """Run the built-in checks + every analysis plugin, sorted."""
     type_slugs = await lookup_project_type_slugs(db, project_id)
     compliance_items = await check_blueprint_compliance(
         db, project_id, type_slugs
@@ -576,6 +582,18 @@ async def _collect_results(
         )
         for item in compliance_items
     ]
+    results.extend(
+        AnalysisResult(
+            slug=item.slug,
+            title=item.title,
+            description=item.description,
+            status=item.status,
+            plugin_slug=LINK_RULES_PLUGIN_SLUG,
+            plugin_id=LINK_RULES_PLUGIN_ID,
+            remediation=item.remediation,
+        )
+        for item in await check_link_rules(db, org_slug, project_id)
+    )
     plugins = await resolve_all_capabilities(db, project_id, 'analysis')
     if plugins:
         # Look up the project one time for all plugins, so that a failed
@@ -652,7 +670,8 @@ class RemediateRequest(pydantic.BaseModel):
 
     ``remediation_id`` is the offer id the plugin emitted; ``plugin_id``
     routes to the emitting plugin (or ``'built-in'`` for the blueprint
-    compliance check). ``finding_slug`` is carried for audit/logging.
+    compliance check and ``'built-in-link-rules'`` for the link rule
+    check). ``finding_slug`` is carried for audit/logging.
     """
 
     plugin_id: str
@@ -689,7 +708,7 @@ async def _remediate_one(
 ) -> RemediationResult:
     """Apply a single finding's remediation, persisting any write-back.
 
-    Routes the built-in blueprint check to its host-side handler;
+    Routes the built-in checks to their host-side handlers;
     everything else calls back into the emitting analysis plugin and
     persists whatever ``ServiceWriteback`` / ``LinkWriteback`` it
     reported, mirroring the lifecycle dispatch write-back capture.
@@ -704,6 +723,10 @@ async def _remediate_one(
             type_slugs = await lookup_project_type_slugs(db, project_id)
         return await remediate_blueprint(
             db, project_id, type_slugs, remediation_id
+        )
+    if plugin_id == LINK_RULES_PLUGIN_ID:
+        return await remediate_link_rules(
+            db, org_slug, project_id, remediation_id
         )
 
     if plugins is None:

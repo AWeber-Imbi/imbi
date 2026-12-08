@@ -1029,6 +1029,55 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['delivery_mode'], 'project-type')
 
+    def _patch_link(self, url: str, *rest: list[typing.Any]) -> typing.Any:
+        """PATCH the ``grafana`` link of a project whose ``grafana``
+        link definition refuses query parameters."""
+        self.mock_db.execute.side_effect = [
+            [
+                {
+                    'project': self._project_data(),
+                    'outbound_count': 0,
+                    'inbound_count': 0,
+                }
+            ],
+            [{'ld': {'slug': 'grafana', 'allow_query_parameters': False}}],
+            *rest,
+        ]
+        with (
+            mock.patch('imbi.common.blueprints.get_model') as mock_get_model,
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+        ):
+            mock_get_model.return_value = models.Project
+            return self.client.patch(
+                f'/organizations/engineering/projects/{PROJECT_ID}',
+                json=[{'op': 'add', 'path': '/links/grafana', 'value': url}],
+            )
+
+    def test_patch_project_link_rejects_query_parameters(self) -> None:
+        response = self._patch_link(
+            'https://grafana.example.com/d/abc?var-env=testing'
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn('grafana', response.json()['detail'])
+        self.assertIn('query parameters', response.json()['detail'])
+
+    def test_patch_project_link_accepts_compliant_url(self) -> None:
+        response = self._patch_link(
+            'https://grafana.example.com/d/abc',
+            [{'slug': 'platform'}],
+            [{'pt_slug': 'api-service', 'found': True}],
+            [
+                {
+                    'project': self._project_data(),
+                    'outbound_count': 0,
+                    'inbound_count': 0,
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_patch_project_delivery_mode_rejects_unknown(self) -> None:
         response = self._patch_field('sometimes')
         self.assertEqual(response.status_code, 400, response.text)

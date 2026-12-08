@@ -215,6 +215,9 @@ class ProjectAnalysisTestCase(unittest.TestCase):
                 return_value=[],
             )
         )
+        self.mocks['check_link_rules'] = self._start(
+            mock.patch(f'{_MODULE}.check_link_rules', return_value=[])
+        )
         self.mocks['lookup_project_exists_in'] = self._start(
             mock.patch(
                 f'{_MODULE}.lookup_project_exists_in',
@@ -620,6 +623,57 @@ class ProjectAnalysisTestCase(unittest.TestCase):
         self.assertEqual(200, resp.status_code, resp.text)
         self.assertEqual('fixed', resp.json()['result']['status'])
         rb.assert_awaited_once()
+
+    def test_run_includes_link_rule_findings(self) -> None:
+        self.mocks['check_link_rules'].return_value = [
+            AnalysisResultItem(
+                slug='link-rules:grafana',
+                title='Link breaks its link definition rules: grafana',
+                description='d',
+                status='warn',
+            )
+        ]
+        with mock.patch(
+            f'{_MODULE}.resolve_all_capabilities', return_value=[]
+        ):
+            with testclient.TestClient(self.test_app) as client:
+                resp = client.post(
+                    '/organizations/acme/projects/proj-1/analysis/run'
+                )
+        self.assertEqual(200, resp.status_code, resp.text)
+        body = resp.json()
+        self.assertEqual('warn', body['overall_status'])
+        [finding] = body['results']
+        self.assertEqual('link-rules', finding['plugin_slug'])
+        self.assertEqual('built-in-link-rules', finding['plugin_id'])
+        self.mocks['check_link_rules'].assert_awaited_once_with(
+            self.mock_db, 'acme', 'proj-1'
+        )
+
+    def test_remediate_builtin_link_rules_routes_to_link_rules(self) -> None:
+        with (
+            mock.patch(
+                f'{_MODULE}.remediate_link_rules',
+                return_value=RemediationResult(
+                    status='fixed', message='rewrote'
+                ),
+            ) as rl,
+            mock.patch(f'{_MODULE}.resolve_all_capabilities', return_value=[]),
+        ):
+            with testclient.TestClient(self.test_app) as client:
+                resp = client.post(
+                    '/organizations/acme/projects/proj-1/analysis/remediate',
+                    json={
+                        'plugin_id': 'built-in-link-rules',
+                        'finding_slug': 'link-rules:grafana',
+                        'remediation_id': 'normalize-link:grafana',
+                    },
+                )
+        self.assertEqual(200, resp.status_code, resp.text)
+        self.assertEqual('fixed', resp.json()['result']['status'])
+        rl.assert_awaited_once_with(
+            self.mock_db, 'acme', 'proj-1', 'normalize-link:grafana'
+        )
 
     def test_remediate_requires_project_write_permission(self) -> None:
         self.auth_context.user = self.test_user.model_copy(

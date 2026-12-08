@@ -152,10 +152,31 @@ project offers each link definition of the organization.
 | Description | Optional |
 | Icon | The icon that the project page shows next to the link |
 | URL Template | Optional. For example `https://github.com/{organization}/{project}` |
+| Allow query parameters | On by default. Turn it off to refuse a link with a query string, such as `?var-env=testing` |
+| Allow authorization segment | Off by default. Turn it on to accept a link with a `user:password@` segment |
+| Require HTTPS | On by default. Refuses a link that does not use `https` |
 
 The project link editor shows the **URL Template** as the placeholder
 text of the URL field. Imbi does not replace the placeholders in curly
 braces. The user enters the full URL.
+
+Imbi refuses a new or changed project link that breaks the rules of its
+link definition. A link definition made before these rules existed
+restricts nothing: it allows query parameters and the authorization
+segment, and does not require HTTPS.
+
+When you save a link definition that tightens a rule, Imbi rewrites the
+stored links of that definition to follow its rules: it removes the
+query string and the authorization segment, and changes `http` to
+`https`, each only when the rules call for it. Turning the rule back
+off does not restore what was removed. The rewrite is best-effort: if
+Imbi cannot rewrite a link, the save still succeeds, and the
+[Project Doctor](../user-guide/doctor.md#link-rules-built-in) reports the
+link with a fix. Turn off **Allow query parameters** on a Grafana
+dashboard link definition, for example, so that the dashboard's own
+variable defaults apply instead of the variables in each link.
+Links that plugins write, such as the Grafana alert rule links, are not
+checked.
 
 A [scoring policy](scoring-policies.md) of the type **Link Presence**
 checks that a project has a link of one link definition.

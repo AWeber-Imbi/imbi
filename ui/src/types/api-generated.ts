@@ -20511,6 +20511,21 @@ export interface components {
             icon?: string | null;
             /** Url Template */
             url_template?: string | null;
+            /**
+             * Allow Query Parameters
+             * @default true
+             */
+            allow_query_parameters: boolean;
+            /**
+             * Allow Authorization
+             * @default false
+             */
+            allow_authorization: boolean;
+            /**
+             * Require Https
+             * @default true
+             */
+            require_https: boolean;
         };
         /**
          * LinkPresencePolicy
@@ -24843,7 +24858,8 @@ export interface components {
          *
          *     ``remediation_id`` is the offer id the plugin emitted; ``plugin_id``
          *     routes to the emitting plugin (or ``'built-in'`` for the blueprint
-         *     compliance check). ``finding_slug`` is carried for audit/logging.
+         *     compliance check and ``'built-in-link-rules'`` for the link rule
+         *     check). ``finding_slug`` is carried for audit/logging.
          */
         RemediateRequest: {
             /** Plugin Id */
@@ -29858,6 +29874,21 @@ export interface components {
              * @default null
              */
             url_template: string | null;
+            /**
+             * Allow Query Parameters
+             * @default true
+             */
+            allow_query_parameters: boolean;
+            /**
+             * Allow Authorization
+             * @default true
+             */
+            allow_authorization: boolean;
+            /**
+             * Require Https
+             * @default false
+             */
+            require_https: boolean;
             organization: components["schemas"]["Organization"];
         };
         /** LinkDefinitionResponse */
@@ -29893,6 +29924,21 @@ export interface components {
              * @default null
              */
             url_template: string | null;
+            /**
+             * Allow Query Parameters
+             * @default true
+             */
+            allow_query_parameters: boolean;
+            /**
+             * Allow Authorization
+             * @default true
+             */
+            allow_authorization: boolean;
+            /**
+             * Require Https
+             * @default false
+             */
+            require_https: boolean;
             organization: components["schemas"]["Organization"];
             /**
              * Relationships

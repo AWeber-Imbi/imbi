@@ -4,6 +4,7 @@ import { AlertCircle, Save, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { IconPicker } from '@/components/ui/icon-picker'
 import { Input } from '@/components/ui/input'
@@ -50,6 +51,17 @@ export function LinkDefinitionForm({
   const [urlTemplate, setUrlTemplate] = useState(
     linkDefinition?.url_template || '',
   )
+  // A new definition defaults to allowing query parameters and requiring
+  // https. The API reports an existing definition's rules explicitly.
+  const [allowQueryParameters, setAllowQueryParameters] = useState(
+    linkDefinition?.allow_query_parameters ?? true,
+  )
+  const [allowAuthorization, setAllowAuthorization] = useState(
+    linkDefinition?.allow_authorization ?? false,
+  )
+  const [requireHttps, setRequireHttps] = useState(
+    linkDefinition?.require_https ?? true,
+  )
   const [orgSlug, setOrgSlug] = useState(
     linkDefinition?.organization?.slug || selectedOrganization?.slug || '',
   )
@@ -73,9 +85,12 @@ export function LinkDefinitionForm({
     if (isLoading || !validate()) return
 
     onSave(orgSlug, {
+      allow_authorization: allowAuthorization,
+      allow_query_parameters: allowQueryParameters,
       description: description.trim() || null,
       icon: icon.trim() || null,
       name: name.trim(),
+      require_https: requireHttps,
       slug: slug.trim(),
       url_template: urlTemplate.trim() || null,
     })
@@ -262,6 +277,50 @@ export function LinkDefinitionForm({
                 URL template with placeholders in curly braces
               </p>
             </div>
+
+            <fieldset className="space-y-2">
+              <legend className="text-secondary mb-1.5 block text-sm">
+                URL Rules
+              </legend>
+              {[
+                {
+                  checked: allowQueryParameters,
+                  id: 'link-def-allow-query-parameters',
+                  label: 'Allow query parameters',
+                  onChange: setAllowQueryParameters,
+                },
+                {
+                  checked: allowAuthorization,
+                  id: 'link-def-allow-authorization',
+                  label: 'Allow authorization segment (user:password@)',
+                  onChange: setAllowAuthorization,
+                },
+                {
+                  checked: requireHttps,
+                  id: 'link-def-require-https',
+                  label: 'Require HTTPS',
+                  onChange: setRequireHttps,
+                },
+              ].map((rule) => (
+                <div className="flex items-center gap-2" key={rule.id}>
+                  <Checkbox
+                    checked={rule.checked}
+                    disabled={isLoading}
+                    id={rule.id}
+                    onCheckedChange={(value) => rule.onChange(value === true)}
+                  />
+                  <Label className="text-sm" htmlFor={rule.id}>
+                    {rule.label}
+                  </Label>
+                </div>
+              ))}
+              {isEditing && (
+                <p className="text-tertiary text-xs">
+                  Tightening a rule rewrites existing project links to follow
+                  it. Loosening it again does not restore them.
+                </p>
+              )}
+            </fieldset>
           </CardContent>
         </Card>
       </form>
