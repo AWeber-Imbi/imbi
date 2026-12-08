@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
-import { Breadcrumb } from '@/components/Breadcrumb'
 import { AgentUsageReport } from '@/components/reports/AgentUsageReport'
 import { DocumentReadershipReport } from '@/components/reports/DocumentReadershipReport'
 import { MonthlyImprovementReport } from '@/components/reports/MonthlyImprovementReport'
@@ -13,8 +12,8 @@ import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { SystemHealthReport } from '@/components/reports/SystemHealthReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
 import { Input } from '@/components/ui/input'
+import { ZonePage } from '@/components/ZonePage'
 import { useNavAccess } from '@/hooks/useNavAccess'
-import { usePageTitle } from '@/hooks/usePageTitle'
 import { canSee, REPORTS as LISTED, type ReportEntry } from '@/lib/nav'
 
 interface Report {
@@ -103,7 +102,6 @@ export function ReportsPage() {
       ? reportId
       : DEFAULT_REPORT
   const active = REPORTS.find((r) => r.id === activeId) ?? REPORTS[0]
-  usePageTitle(active.label)
   const text = filter.trim().toLowerCase()
   const shown = listed.filter((e) => e.label.toLowerCase().includes(text))
 
@@ -115,8 +113,8 @@ export function ReportsPage() {
   }, [reportId, activeId, navigate])
 
   return (
-    <main className="flex pt-(--app-top)">
-      <aside className="border-tertiary bg-primary sticky top-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
+    <div className="flex">
+      <aside className="border-tertiary bg-primary sticky top-(--app-top) mt-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
         <Input
           aria-label="Find a report"
           className="mb-3 h-8 text-sm"
@@ -152,16 +150,11 @@ export function ReportsPage() {
           )}
         </nav>
       </aside>
-      <div className="min-w-0 flex-1 p-8">
-        <Breadcrumb entity={active.label} />
-        <div className="mb-5 flex items-baseline gap-3">
-          <h1 className="text-primary text-2xl font-semibold">
-            {active.label}
-          </h1>
-          <span className="text-tertiary text-sm">{active.subtitle}</span>
-        </div>
-        <active.component />
+      <div className="min-w-0 flex-1">
+        <ZonePage entity={active.label} note={active.subtitle}>
+          <active.component />
+        </ZonePage>
       </div>
-    </main>
+    </div>
   )
 }
