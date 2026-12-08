@@ -473,13 +473,24 @@ describe('ProjectsView stars', () => {
     expect(names()).toEqual(['Charlie', 'Bravo', 'Alpha'])
   })
 
-  it('filters to starred projects', async () => {
+  it('hides a column from the column picker and remembers it', async () => {
     renderView()
     await waitFor(() => expect(screen.getByText('Alpha')).toBeInTheDocument())
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: /1\s*Starred/ }))
-    expect(names()).toEqual(['Charlie'])
+    expect(screen.getByRole('button', { name: 'Score' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Columns' }))
+    await user.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Score' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Score' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.projects',
+      '["score"]',
+    )
   })
 
   it('stars a project and moves it up at once', async () => {
