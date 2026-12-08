@@ -68,6 +68,7 @@ import { ReleasesTab } from '@/components/releases/ReleasesTab'
 import { useReleaseBlockMutation } from '@/components/releases/useReleaseBlockMutation'
 import { RelocatePreviewDialog } from '@/components/RelocatePreviewDialog'
 import { ScoreHistoryTab } from '@/components/ScoreHistoryTab'
+import { PinButton } from '@/components/shortcuts/PinButton'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { InlineMultiSelect } from '@/components/ui/inline-edit/InlineMultiSelect'
@@ -1217,6 +1218,7 @@ export function ProjectDetail({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <PinButton kind="project" label={project.name} />
             <Button
               disabled={isRefreshing}
               onClick={() => void handleRefresh()}
