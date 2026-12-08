@@ -6,6 +6,18 @@ import { ticketsPath } from '@/components/agents/agentsNav'
 import { ProgressNote } from '@/components/agents/ProgressNote'
 import { formatElapsed, statusLabel } from '@/components/agents/taskEvents'
 import { ErrorBanner } from '@/components/ui/error-banner'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { cn } from '@/lib/utils'
@@ -31,7 +43,7 @@ import {
 
 const DAY_MS = 86_400_000
 const head =
-  'text-overline text-tertiary bg-secondary border-border border-b px-2.5 py-2 text-left font-medium uppercase'
+  'text-overline text-tertiary bg-secondary border-border h-auto border-b px-2.5 py-2 text-left font-medium uppercase'
 
 /** Home › To do: the tickets that wait on the user, in order. */
 export function TodoTab({ orgSlug }: { orgSlug: string }) {
@@ -119,59 +131,64 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
             </span>
           </div>
           <div className="border-border bg-card overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-275 border-collapse text-[13.5px]">
-              <thead>
-                <tr>
-                  <th className={`${head} w-10 pl-4.5 text-right`}>#</th>
-                  <th className={`${head} w-32`}>Waited</th>
-                  <th className={`${head} w-28`}>Stage</th>
-                  <th className={`${head} w-[28%]`}>Ticket</th>
-                  <th className={head}>What to do</th>
-                  <th className={`${head} w-82.5 pr-4.5 text-right`}>
+            <Table className="w-full min-w-275 border-collapse text-[13.5px]">
+              <TableHeader>
+                <TableRow className="border-0 hover:bg-transparent">
+                  <TableHead className={`${head} w-10 pl-4.5 text-right`}>
+                    #
+                  </TableHead>
+                  <TableHead className={`${head} w-32`}>Waited</TableHead>
+                  <TableHead className={`${head} w-28`}>Stage</TableHead>
+                  <TableHead className={`${head} w-[28%]`}>Ticket</TableHead>
+                  <TableHead className={head}>What to do</TableHead>
+                  <TableHead className={`${head} w-82.5 pr-4.5 text-right`}>
                     Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {rows.map((t) => (
                   <Fragment key={t.short_id}>
-                    <tr className="border-border border-t align-top first:border-t-0">
-                      <td className="text-tertiary py-2.5 pr-2.5 pl-4.5 text-right tabular-nums">
+                    <TableRow className="border-border border-t border-b-0 align-top first:border-t-0">
+                      <TableCell className="text-tertiary p-0 py-2.5 pr-2.5 pl-4.5 text-right align-[inherit] tabular-nums">
                         {rest.indexOf(t) + 2}
-                      </td>
-                      <td className="px-2.5 py-2.5">
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                         <Waited t={t} />
-                      </td>
-                      <td className="px-2.5 py-2.5">
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                         <StageMark stage={t.stage} />
-                      </td>
-                      <td className="px-2.5 py-2.5">
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                         <div className="font-medium">{t.title}</div>
                         <Meta orgSlug={orgSlug} t={t} />
-                      </td>
-                      <td className="px-2.5 py-2.5">
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                         <WhatToDo me={me} orgSlug={orgSlug} t={t} />
-                      </td>
-                      <td className="py-2.5 pr-4.5 pl-2.5">
+                      </TableCell>
+                      <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
                         <TodoActions
                           me={me}
                           onRank={toggleRank(t.short_id)}
                           orgSlug={orgSlug}
                           t={t}
                         />
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                     {ranking === t.short_id && (
-                      <tr className="bg-amber-bg/40">
-                        <td className="px-4 pb-5" colSpan={6}>
+                      <TableRow className="bg-amber-bg/40 hover:bg-amber-bg/40 border-b-0">
+                        <TableCell
+                          className="p-0 px-4 pb-5 align-[inherit]"
+                          colSpan={6}
+                        >
                           {rankPanel(t)}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     )}
                   </Fragment>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         </>
       )}
@@ -182,30 +199,30 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
           note="A gating prerequisite closed without releasing these."
           title="Held"
         >
-          <tbody>
+          <TableBody>
             {held.map((t) => (
-              <tr
-                className="border-border border-t first:border-t-0"
+              <TableRow
+                className="border-border border-t border-b-0 first:border-t-0"
                 key={t.short_id}
               >
-                <td className="w-32 py-2.5 pl-4.5">
+                <TableCell className="w-32 p-0 py-2.5 pl-4.5 align-[inherit]">
                   <Waited t={t} />
-                </td>
-                <td className="px-2.5 py-2.5">
+                </TableCell>
+                <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                   <div className="font-medium">{t.title}</div>
                   <Meta orgSlug={orgSlug} t={t} />
-                </td>
-                <td className="py-2.5 pr-4.5">
+                </TableCell>
+                <TableCell className="p-0 py-2.5 pr-4.5 align-[inherit]">
                   <TodoActions
                     me={me}
                     onRank={() => {}}
                     orgSlug={orgSlug}
                     t={t}
                   />
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
+          </TableBody>
         </TableCard>
       )}
 
@@ -219,25 +236,29 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
             note="Your tickets that someone or something else has now."
             title="Handed off"
           >
-            <thead>
-              <tr>
-                <th className={`${head} w-28 pl-4.5`}>Where</th>
-                <th className={`${head} w-[30%]`}>Ticket</th>
-                <th className={head}>With</th>
-                <th className={`${head} w-24 text-right`}>Updated</th>
-                <th className={`${head} w-52 pr-4.5 text-right`}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
+            <TableHeader>
+              <TableRow className="border-0 hover:bg-transparent">
+                <TableHead className={`${head} w-28 pl-4.5`}>Where</TableHead>
+                <TableHead className={`${head} w-[30%]`}>Ticket</TableHead>
+                <TableHead className={head}>With</TableHead>
+                <TableHead className={`${head} w-24 text-right`}>
+                  Updated
+                </TableHead>
+                <TableHead className={`${head} w-52 pr-4.5 text-right`}>
+                  Actions
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {others.map(({ group, ticket: t }, i) => (
-                <tr
-                  className="border-border border-t first:border-t-0"
+                <TableRow
+                  className="border-border border-t border-b-0 first:border-t-0"
                   key={t.short_id}
                 >
-                  <td className="text-secondary py-2.5 pl-4.5">
+                  <TableCell className="text-secondary p-0 py-2.5 pl-4.5 align-[inherit]">
                     {others[i - 1]?.group === group ? '' : group}
-                  </td>
-                  <td className="px-2.5 py-2.5">
+                  </TableCell>
+                  <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                     <div className="font-medium">{t.title}</div>
                     <div className="text-tertiary text-xs">
                       <Link
@@ -249,8 +270,8 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                       {t.projects[0] &&
                         ` · ${t.projects.map((p) => p.project_slug).join(' · ')}`}
                     </div>
-                  </td>
-                  <td className="px-2.5 py-2.5 text-[13px]">
+                  </TableCell>
+                  <TableCell className="p-0 px-2.5 py-2.5 align-[inherit] text-[13px]">
                     {t.assignee_kind === 'agent' ? 'An agent' : t.assignee}{' '}
                     <span className="text-tertiary">
                       {statusLabel(t).toLowerCase()}
@@ -265,25 +286,25 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                         {t.progress_note}
                       </div>
                     )}
-                  </td>
-                  <td className="text-tertiary px-2.5 py-2.5 text-right tabular-nums">
+                  </TableCell>
+                  <TableCell className="text-tertiary p-0 px-2.5 py-2.5 text-right align-[inherit] tabular-nums">
                     {
                       formatElapsed(
                         Date.now() - Date.parse(t.updated_at),
                       ).split(' ')[0]
                     }
-                  </td>
-                  <td className="py-2.5 pr-4.5 pl-2.5">
+                  </TableCell>
+                  <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
                     <HandedOffActions
                       group={group}
                       me={me}
                       orgSlug={orgSlug}
                       t={t}
                     />
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
+            </TableBody>
           </TableCard>
         </>
       )}
@@ -366,28 +387,17 @@ function Filters({
     ),
   ]
   return (
-    <div
-      aria-label="Filter by stage"
-      className="bg-secondary inline-flex flex-wrap gap-0.5 rounded-lg p-0.75"
-      role="group"
+    <SegmentedControl
+      ariaLabel="Filter by stage"
+      onValueChange={(v) => onPick(v as 'all' | Stage)}
+      value={value}
     >
       {items.map((s) => (
-        <button
-          aria-pressed={value === s}
-          className={cn(
-            'rounded-md px-3 py-1 text-[13px]',
-            value === s
-              ? 'border border-secondary bg-primary font-medium text-primary'
-              : 'text-secondary',
-          )}
-          key={s}
-          onClick={() => onPick(s)}
-          type="button"
-        >
+        <SegmentedControlItem key={s} value={s}>
           {s === 'all' ? 'All' : STAGES[s].label} {counts[s]}
-        </button>
+        </SegmentedControlItem>
       ))}
-    </div>
+    </SegmentedControl>
   )
 }
 
@@ -448,9 +458,9 @@ function TableCard({
         <span className="text-tertiary ml-1.5 text-[13px]">{note}</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-225 border-collapse text-[13.5px]">
+        <Table className="w-full min-w-225 border-collapse text-[13.5px]">
           {children}
-        </table>
+        </Table>
       </div>
     </section>
   )

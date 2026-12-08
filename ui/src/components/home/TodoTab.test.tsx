@@ -205,7 +205,7 @@ describe('TodoTab', () => {
     expect(within(next).getByText('Review the result')).toBeInTheDocument()
     expect(within(next).getByText('urgent')).toBeInTheDocument()
     expect(screen.getByText(/4 tickets wait/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'All 3' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'All 3' })).toBeInTheDocument()
     expect(screen.getByText('40× its target')).toBeInTheDocument()
     expect(
       screen.getByText(/\. Promote 2.4.1 to staging\./),
@@ -221,16 +221,16 @@ describe('TodoTab', () => {
     expect(within(off).getByText('→ Verify · you')).toBeInTheDocument()
     expect(within(off).getByText('exploring')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Verify · you 1' }),
+      screen.getByRole('radio', { name: 'Verify · you 1' }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: /^Merge/ }),
+      screen.queryByRole('radio', { name: /^Merge/ }),
     ).not.toBeInTheDocument()
   })
 
   it('filters the Then rows by stage', async () => {
     render(<TodoTab orgSlug="acme" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Ship 1' }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Ship 1' }))
     expect(screen.getByText('Ship it')).toBeInTheDocument()
     expect(screen.queryByText('Decide on it')).not.toBeInTheDocument()
   })
