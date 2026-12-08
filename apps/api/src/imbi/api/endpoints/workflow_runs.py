@@ -837,7 +837,11 @@ async def _task_description(
 
 
 async def _step_owner(
-    db: graph.Graph, org_slug: str, run: workflows.Row, step: workflows.Row
+    db: graph.Graph,
+    org_slug: str,
+    run: workflows.Row,
+    step: workflows.Row,
+    ticket_owner: str | None = None,
 ) -> str | None:
     """Return the owner of the task of an agent step, or ``None``.
 
@@ -848,6 +852,11 @@ async def _step_owner(
     also make agent tasks: the person who started a manual run, or the
     person who caused a webhook delivery, as the gateway resolved them.
     Otherwise the activator owns them.
+
+    ``ticket_owner`` is the owner of the step's parent ticket when a
+    change to that ticket started the run (see :func:`_ticket_owner`).
+    They own the task when they can make agent tasks, so that the
+    agent's requests reach the person whose ticket it works.
 
     An operator who retried the step with a note owns its task: the
     agent acts on the note as the person who wrote it, never as another
@@ -864,12 +873,37 @@ async def _step_owner(
             if await tickets.may_create(db, org_slug, operator)
             else None
         )
+    if ticket_owner and await tickets.may_create(db, org_slug, ticket_owner):
+        return ticket_owner
     origin: dict[str, typing.Any] = run['origin'] or {}
     person: str | None = origin.get('user')
     if person and person != activator:
         if await tickets.may_create(db, org_slug, person):
             return person
     return activator
+
+
+async def _ticket_owner(
+    tasks: ticket_rows.TicketStore,
+    org_id: str,
+    run: workflows.Row,
+    parent: str | None,
+) -> str | None:
+    """Return the owner of the parent ticket ``parent`` when a change
+    to that same ticket started ``run``, else ``None``.
+
+    Only that ticket's own change counts: a run that another event
+    started cannot make a person own a task they did not ask for.
+    """
+    if parent is None or run['origin_kind'] not in ticket_trigger.KINDS:
+        return None
+    origin: dict[str, typing.Any] = run['origin'] or {}
+    if origin.get('task_id') != parent:
+        return None
+    ticket = await tasks.get(org_id, parent)
+    if ticket is None or not ticket['owner']:
+        return None
+    return str(ticket['owner'])
 
 
 async def _pinned_params(
@@ -2731,7 +2765,13 @@ async def step_agent_task(
                 status_code=409,
                 detail=f'Step {node_id!r} is not a running agent step',
             )
-        owner = await _step_owner(db, org_slug, run, step)
+        owner = await _step_owner(
+            db,
+            org_slug,
+            run,
+            step,
+            await _ticket_owner(tasks, org_id, run, parent),
+        )
         if owner is None:
             raise fastapi.HTTPException(
                 status_code=403, detail={'error': 'owner_forbidden'}

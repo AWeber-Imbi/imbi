@@ -1549,6 +1549,12 @@ subject selector and an identity connection. When there is no such person, or
 that person cannot make agent tasks, the person who activated the workflow owns
 the task. The activator always owns the task of a scheduled run.
 
+When a change or a comment on a ticket started the run, and the step's
+`parent_ticket` is that same ticket, the ticket's owner owns the task, so the
+agent's requests go to the person whose ticket it works. When that owner
+cannot make agent tasks, the rules above apply. A parent ticket that another
+event started the run for does not change the owner.
+
 The activator stays the authority for every run. If the activator cannot make
 agent tasks when the step runs, the step fails with `owner_forbidden`, whoever
 started the run.
