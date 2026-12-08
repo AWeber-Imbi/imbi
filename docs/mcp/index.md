@@ -53,6 +53,7 @@ return {'projects': len(projects), 'teams': len(teams)}
 - A parameter the tool does not define fails the call and lists the valid parameters, so a misspelled filter is not silently dropped.
 - A result over 50 KB, measured as JSON, is refused with its size: the agent filters or counts in the code instead. Changes an `exec_write` run made before the end stand.
 - A run that returns nothing says so, and a syntax error names its line and column.
+- imbi-mcp logs each `search` query, each `call_tool` with its time and outcome, and how each run ended, under `imbi.mcp.code_mode`.
 
 ### Tools mode
 
@@ -101,7 +102,7 @@ An agent in code mode finds a tool with `search`, which ranks a match in the too
 code mode, show only the tools that you can call:
 
 1. imbi-mcp gets your profile from imbi-api (`/users/me`) with your
-   credential. For a service account, it gets `/users/me/permissions`.
+   credential. For a service account, it gets `/users/me/permissions`, and later lookups for that credential go straight there.
 2. It keeps each tool whose required permissions you hold. An admin gets
    all the tools. A tool that only an admin can call is hidden from all
    other callers.

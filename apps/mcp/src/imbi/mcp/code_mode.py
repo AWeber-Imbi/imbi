@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 import typing
@@ -38,6 +39,8 @@ from imbi.common import cache
 from imbi.common import mcp as common_mcp
 from imbi.mcp import search as tool_search
 from mcp import types as mcp_types
+
+LOGGER = logging.getLogger(__name__)
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -80,7 +83,10 @@ _HOW_TO = (
     'calls one tool and returns its parsed JSON result. Run independent '
     'calls together with `asyncio.gather`, which takes the calls as '
     'positional arguments only. `asyncio` and `json` are already '
-    'imported. End with `return` and return only what you need: filter '
+    'imported. A `project_id` is the id of a project, not its slug: to '
+    'find a project by slug, list projects with '
+    "`filter='slug:eq:<slug>'` and `include_archived=True`. End with "
+    '`return` and return only what you need: filter '
     'and count in the code rather than returning whole lists. A result '
     f'over {MAX_RESULT_BYTES // 1000} KB is refused. At most '
     f'{MAX_TOOL_CALLS} tool calls per run. The code runs in a sandbox '
@@ -303,7 +309,7 @@ def _search(
                 for tool in catalog
                 if (tool.tags & wanted) or (untagged and not tool.tags)
             ]
-        results = await tool_search.search(tools, query)
+        results = await _logged_search(tools, query)
         if limit is not None:
             results = results[: max(limit, 0)]
         rendered = _rendered(results, detail)
@@ -440,9 +446,27 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
         self._get_catalog = get_catalog
 
     def _checked(
-        self, call_tool: abc.Callable[..., typing.Any]
+        self, call_tool: abc.Callable[..., typing.Any], calls: list[str]
     ) -> abc.Callable[..., abc.Awaitable[typing.Any]]:
         async def checked(tool_name: str, params: typing.Any) -> typing.Any:
+            calls.append(tool_name)
+            started = time.monotonic()
+            try:
+                result = await call(tool_name, params)
+            except Exception as error:
+                LOGGER.info(
+                    'call_tool %r failed in %d ms: %s',
+                    tool_name,
+                    _elapsed_ms(started),
+                    _first_line(error),
+                )
+                raise
+            LOGGER.info(
+                'call_tool %r ok in %d ms', tool_name, _elapsed_ms(started)
+            )
+            return result
+
+        async def call(tool_name: str, params: typing.Any) -> typing.Any:
             catalog = await self._get_catalog(dependencies.get_context())
             tool = next((t for t in catalog if t.name == tool_name), None)
             if tool is not None and (
@@ -467,15 +491,59 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
         | None = None,
     ) -> typing.Any:
         functions = dict(external_functions or {})
+        calls: list[str] = []
         if 'call_tool' in functions:
-            functions['call_tool'] = self._checked(functions['call_tool'])
-        try:
-            result = await super().run(
-                _PRELUDE + code, inputs=inputs, external_functions=functions
+            functions['call_tool'] = self._checked(
+                functions['call_tool'], calls
             )
-        except pydantic_monty.MontySyntaxError as error:
-            raise exceptions.ToolError(_syntax_error(code, error)) from error
-        return _bounded(result)
+        started = time.monotonic()
+        try:
+            result = _bounded(
+                await super().run(
+                    _PRELUDE + code,
+                    inputs=inputs,
+                    external_functions=functions,
+                )
+            )
+        except Exception as error:
+            LOGGER.info(
+                'Code failed in %d ms after %s: %s',
+                _elapsed_ms(started),
+                _tool_calls(len(calls)),
+                _first_line(error),
+            )
+            if isinstance(error, pydantic_monty.MontySyntaxError):
+                raise exceptions.ToolError(
+                    _syntax_error(code, error)
+                ) from error
+            raise
+        LOGGER.info(
+            'Code ran in %d ms with %s',
+            _elapsed_ms(started),
+            _tool_calls(len(calls)),
+        )
+        return result
+
+
+def _elapsed_ms(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
+
+
+def _tool_calls(count: int) -> str:
+    return f'{count} tool call' if count == 1 else f'{count} tool calls'
+
+
+def _first_line(error: BaseException) -> str:
+    text = f'{type(error).__name__}: {error}'.strip().splitlines()[0]
+    return text[:300]
+
+
+async def _logged_search(
+    tools: abc.Sequence[fastmcp_tools.Tool], query: str
+) -> abc.Sequence[fastmcp_tools.Tool]:
+    found = await tool_search.search(tools, query)
+    LOGGER.info('search %r found %d tools', query, len(found))
+    return found
 
 
 def _is_read_only(tool: fastmcp_tools.Tool) -> bool:

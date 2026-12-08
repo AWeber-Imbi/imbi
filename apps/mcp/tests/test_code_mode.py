@@ -10,6 +10,7 @@ from unittest import mock
 
 import fastmcp
 import httpx2
+import uvicorn
 from fastmcp import exceptions
 from fastmcp import tools as fastmcp_tools
 from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
@@ -280,6 +281,30 @@ class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, len(attempts))
         self.assertNotIn('\n', logs.records[0].getMessage())
 
+    def test_pool_closes_idle_connections_before_the_api_does(self) -> None:
+        # uvicorn closes a connection idle for timeout_keep_alive; a pool
+        # that keeps it as long sends requests on connections being closed.
+        spec = httpx2.Response(
+            200,
+            content=json.dumps(_spec()).encode(),
+            request=httpx2.Request('GET', f'{API_URL}/openapi.json'),
+        )
+        with (
+            mock.patch.object(server.httpx2, 'get', return_value=spec),
+            mock.patch.object(
+                server, '_ApiClient', wraps=server._ApiClient
+            ) as made,
+        ):
+            server.create_server(API_URL, mode='code')
+        limits: httpx2.Limits = made.call_args.kwargs['limits']
+        api_timeout = uvicorn.Config(
+            'imbi.api.app:create_app'
+        ).timeout_keep_alive
+        self.assertIsNotNone(limits.keepalive_expiry)
+        self.assertLess(limits.keepalive_expiry, api_timeout / 2)
+        self.assertEqual(100, limits.max_connections)
+        self.assertEqual(20, limits.max_keepalive_connections)
+
 
 class _TestCase(unittest.IsolatedAsyncioTestCase):
     mode: code_mode.Mode = 'code'
@@ -318,6 +343,16 @@ class CodeModeServerTestCase(_TestCase):
         self.assertTrue(read and not read.destructiveHint)
         self.assertTrue(write and not write.readOnlyHint)
         self.assertTrue(write and write.destructiveHint)
+
+    async def test_exec_tools_say_a_project_id_is_not_a_slug(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+        for name in ('exec_read', 'exec_write'):
+            with self.subTest(name=name):
+                description = tools[name].description or ''
+                self.assertIn('`project_id` is the id', description)
+                self.assertIn('slug:eq:', description)
+                self.assertIn('include_archived=True', description)
 
     async def test_descriptions_point_to_each_other(self) -> None:
         async with fastmcp.Client(self.mcp) as client:
@@ -508,6 +543,58 @@ class CodeModeServerTestCase(_TestCase):
         )
         self.assertIn('/projects/c/archive', _text(result))
 
+    async def test_logs_each_tool_call(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code(
+                'exec_read', "return await call_tool('list_projects', {})"
+            )
+        output = '\n'.join(logs.output)
+        self.assertRegex(output, r"call_tool 'list_projects' ok in \d+ ms")
+        self.assertRegex(output, r'Code ran in \d+ ms with 1 tool call')
+
+    async def test_logs_a_failed_tool_call(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code(
+                'exec_write',
+                "return await call_tool('archive_project', "
+                "{'project_id': 'forbidden'})",
+            )
+        self.assertRegex(
+            '\n'.join(logs.output),
+            r"call_tool 'archive_project' failed in \d+ ms: .*403",
+        )
+
+    async def test_tool_call_log_keeps_the_name_on_one_line(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code(
+                'exec_read', "return await call_tool('a\\nfake line', {})"
+            )
+        calls = [
+            record.getMessage()
+            for record in logs.records
+            if record.getMessage().startswith('call_tool')
+        ]
+        self.assertEqual(1, len(calls))
+        self.assertNotIn('\n', calls[0])
+
+    async def test_logs_code_that_fails(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            await self.run_code('exec_read', "return {}['missing']")
+        self.assertRegex(
+            '\n'.join(logs.output),
+            r'Code failed in \d+ ms after 0 tool calls: .*KeyError',
+        )
+
+    async def test_logs_a_search_query(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            async with fastmcp.Client(self.mcp) as client:
+                await client.call_tool(
+                    'search', {'query': 'archive a project'}
+                )
+        self.assertRegex(
+            '\n'.join(logs.output), r"search 'archive a project' found \d+"
+        )
+
     async def test_api_error_is_reported(self) -> None:
         result = await self.run_code(
             'exec_write',
@@ -635,6 +722,14 @@ class LimitsTestCase(_TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         super().setUp()
+
+    async def test_logs_a_result_too_big_as_a_failure(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            result = await self.run_code('exec_read', "return 'x' * 2000")
+        self.assertTrue(result.is_error)
+        output = '\n'.join(logs.output)
+        self.assertRegex(output, r'Code failed in \d+ ms after 0 tool calls')
+        self.assertNotIn('Code ran', output)
 
     async def test_tool_call_limit(self) -> None:
         for tool in ('exec_read', 'exec_write'):
