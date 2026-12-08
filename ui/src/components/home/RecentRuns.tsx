@@ -10,6 +10,14 @@ import {
   statusLabel,
   statusVariant,
 } from '@/components/agents/taskEvents'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 
 import { useRecentTickets } from './queries'
 import { Empty, Panel } from './ui'
@@ -37,55 +45,59 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
     input && `${input} needs input`,
     failed && `${failed} failed`,
   ].filter(Boolean)
-  const head = 'text-overline text-tertiary py-1.5 font-medium uppercase'
+  const head = 'text-overline text-tertiary h-auto px-0 py-1.5 uppercase'
+  const cell = 'px-0 py-1.5'
   return (
     <Panel note={note.length ? note.join(', ') : undefined} title="Recent runs">
       {runs.length === 0 ? (
         <Empty>No agent runs yet.</Empty>
       ) : (
-        <table className="w-full table-fixed border-collapse text-sm">
-          <thead>
-            <tr className="border-border border-b text-left">
-              <th className={`${head} w-12`}>Age</th>
-              <th className={`${head} w-20`}>Ticket</th>
-              <th className={`${head} w-48`}>Agent</th>
-              <th className={head}>Subject</th>
-              <th className={`${head} w-28`}>Outcome</th>
-              <th className={`${head} w-16 text-right`}>Cost</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table className="table-fixed">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className={`${head} w-12`}>Age</TableHead>
+              <TableHead className={`${head} w-20`}>Ticket</TableHead>
+              <TableHead className={`${head} w-48`}>Agent</TableHead>
+              <TableHead className={head}>Subject</TableHead>
+              <TableHead className={`${head} w-28`}>Outcome</TableHead>
+              <TableHead className={`${head} w-16 text-right`}>Cost</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {runs.map((t) => (
-              <tr className="border-border border-b last:border-b-0" key={t.id}>
-                <td className="text-tertiary py-1.5 tabular-nums">
+              // The link covers the row, as in AdminTable.
+              <TableRow className="relative cursor-pointer" key={t.id}>
+                <TableCell className={`${cell} text-tertiary tabular-nums`}>
+                  <Link
+                    aria-label={`Open ${t.short_id}: ${t.title}`}
+                    className="focus-visible:ring-ring absolute inset-0 rounded-sm focus-visible:ring-2 focus-visible:outline-none"
+                    to={ticketsPath(orgSlug, t.short_id)}
+                  />
                   {
                     formatElapsed(
                       dataUpdatedAt - Date.parse(t.created_at),
                     ).split(' ')[0]
                   }
-                </td>
-                <td className="py-1.5 font-mono text-xs">
-                  <Link
-                    className="hover:underline"
-                    to={ticketsPath(orgSlug, t.short_id)}
-                  >
-                    {t.short_id}
-                  </Link>
-                </td>
-                <td className="text-secondary truncate py-1.5">
+                </TableCell>
+                <TableCell className={`${cell} font-mono text-xs`}>
+                  {t.short_id}
+                </TableCell>
+                <TableCell className={`${cell} text-secondary truncate`}>
                   {assigneeOf(t, nameOf)}
-                </td>
-                <td className="truncate py-1.5">{t.title}</td>
-                <td className={`py-1.5 ${TONE[statusVariant(t)]}`}>
+                </TableCell>
+                <TableCell className={`${cell} truncate`}>{t.title}</TableCell>
+                <TableCell className={`${cell} ${TONE[statusVariant(t)]}`}>
                   {statusLabel(t)}
-                </td>
-                <td className="text-secondary py-1.5 text-right tabular-nums">
+                </TableCell>
+                <TableCell
+                  className={`${cell} text-secondary text-right tabular-nums`}
+                >
                   {formatMoney(t.cost_total)}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </Panel>
   )
