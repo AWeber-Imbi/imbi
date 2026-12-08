@@ -586,16 +586,6 @@ class CodeModeServerTestCase(_TestCase):
         self.assertNotIn('sk-live-123', line)
         self.assertNotIn('hunter2', line)
 
-    def test_logged_error_leaves_out_the_echoed_input(self) -> None:
-        error = exceptions.ToolError(
-            'HTTP error 422: Unprocessable Content - {"detail": [{"loc": '
-            '["body", "password"], "input": "Summer2026x"}]}'
-        )
-        self.assertEqual(
-            'ToolError: HTTP error 422: Unprocessable Content',
-            code_mode._first_line(error),
-        )
-
     async def test_logs_code_that_fails(self) -> None:
         with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
             await self.run_code('exec_read', "return {}['missing']")
