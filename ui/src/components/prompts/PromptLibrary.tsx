@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 
 import { createPrompt, listPrompts } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
+import { FilterSelect } from '@/components/admin/FilterSelect'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -20,6 +21,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { PageTabs } from '@/components/ZonePage'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -42,6 +44,14 @@ const MATCHES: Record<Filter, (p: Prompt) => boolean> = {
   custom: (p) => p.scope === 'override',
   decision: (p) => p.kind === 'decision',
 }
+
+const SORT = {
+  latest: (p: Prompt) => p.latest_version,
+  namespace: (p: Prompt) => p.namespace,
+  prompt: (p: Prompt) => p.ref,
+  updated: (p: Prompt) => (p.updated_at ? Date.parse(p.updated_at) : null),
+}
+type SortKey = keyof typeof SORT
 
 /**
  * Every prompt in the organization (or one namespace) as a table. A row
@@ -159,6 +169,7 @@ function PromptList({
   const setCreating = onCreatingChange ?? setOwnCreating
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
+  const [shownNamespace, setShownNamespace] = useState('')
 
   const promptsQuery = useQuery({
     queryFn: ({ signal }) => listPrompts(signal, orgSlug),
@@ -171,14 +182,27 @@ function PromptList({
       ),
     [namespace, promptsQuery.data],
   )
+  const namespaces = [...new Set(prompts.map((p) => p.namespace))].sort()
   const needle = search.trim().toLowerCase()
-  const rows = prompts
-    .filter(
-      (p) =>
-        MATCHES[filter](p) &&
-        `${p.ref} ${p.name}`.toLowerCase().includes(needle),
-    )
-    .sort((a, b) => a.ref.localeCompare(b.ref))
+  const rows = prompts.filter(
+    (p) =>
+      MATCHES[filter](p) &&
+      (!shownNamespace || p.namespace === shownNamespace) &&
+      `${p.ref} ${p.name}`.toLowerCase().includes(needle),
+  )
+  const sort = useSort<Prompt, SortKey>(rows, SORT, {
+    dir: 'asc',
+    key: 'prompt',
+  })
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
 
   const create = useMutation({
     mutationFn: (body: PromptCreate) => createPrompt(body, orgSlug),
@@ -198,20 +222,30 @@ function PromptList({
       error={promptsQuery.error}
       errorTitle="Failed to load prompts"
       headerExtras={
-        <SegmentedControl
-          ariaLabel="Filter"
-          onValueChange={(v) => setFilter(v as Filter)}
-          value={filter}
-        >
-          {FILTERS.map(([key, label]) => (
-            <SegmentedControlItem key={key} value={key}>
-              {label}
-              <span className="font-medium">
-                {prompts.filter(MATCHES[key]).length}
-              </span>
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+        <>
+          <SegmentedControl
+            ariaLabel="Filter"
+            onValueChange={(v) => setFilter(v as Filter)}
+            value={filter}
+          >
+            {FILTERS.map(([key, label]) => (
+              <SegmentedControlItem key={key} value={key}>
+                {label}
+                <span className="font-medium">
+                  {prompts.filter(MATCHES[key]).length}
+                </span>
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          {namespaces.length > 1 && (
+            <FilterSelect
+              label="Namespace"
+              onChange={setShownNamespace}
+              options={namespaces.map((n) => [n, n])}
+              value={shownNamespace}
+            />
+          )}
+        </>
       }
       onCreate={
         canCreate && !onCreatingChange ? () => setCreating(true) : undefined
@@ -223,8 +257,7 @@ function PromptList({
       <AdminTable
         columns={[
           {
-            header: 'Prompt',
-            key: 'prompt',
+            ...header('prompt', 'Prompt'),
             render: (p) => (
               <div>
                 <div className="text-primary flex items-center gap-2 font-medium">
@@ -241,8 +274,7 @@ function PromptList({
             ),
           },
           {
-            header: 'Namespace',
-            key: 'namespace',
+            ...header('namespace', 'Namespace'),
             render: (p) => (
               <span className="font-mono text-xs">{p.namespace}</span>
             ),
@@ -261,16 +293,14 @@ function PromptList({
           },
           {
             cellAlign: 'right',
-            header: 'Latest',
+            ...header('latest', 'Latest'),
             headerAlign: 'right',
-            key: 'latest',
             render: (p) => (
               <span className="font-mono text-xs">v{p.latest_version}</span>
             ),
           },
           {
-            header: 'Updated',
-            key: 'updated',
+            ...header('updated', 'Updated'),
             render: (p) =>
               p.updated_at ? <RelativeTime value={p.updated_at} /> : '—',
           },
@@ -282,12 +312,12 @@ function PromptList({
         getRowKey={(p) => p.id}
         getRowLabel={(p) => p.ref}
         loading={promptsQuery.isLoading}
-        rows={rows}
+        rows={sort.sorted}
       />
       {creating && (
         <NewPromptDialog
           defaults={namespace ? { namespace } : undefined}
-          namespaces={[...new Set(prompts.map((p) => p.namespace))]}
+          namespaces={namespaces}
           onClose={() => setCreating(false)}
           onSubmit={(body) => create.mutate(body)}
           open

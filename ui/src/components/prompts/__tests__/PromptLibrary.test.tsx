@@ -95,6 +95,21 @@ describe('PromptLibrary', () => {
     expect(screen.getByRole('button', { name: /New prompt/ })).toBeVisible()
   })
 
+  it('sorts by a column', async () => {
+    await renderLibrary()
+    await screen.findByText('mender/core')
+    const refs = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('.font-mono')?.textContent)
+    expect(refs()).toEqual(['imbi-assistant/system', 'mender/core'])
+    fireEvent.click(screen.getByRole('button', { name: 'Latest' }))
+    expect(refs()).toEqual(['imbi-assistant/system', 'mender/core'])
+    fireEvent.click(screen.getByRole('button', { name: 'Latest' }))
+    expect(refs()).toEqual(['mender/core', 'imbi-assistant/system'])
+  })
+
   it('filters by the search', async () => {
     await renderLibrary()
     await screen.findByText('mender/core')
