@@ -228,8 +228,11 @@ export function AgentDetail({ agent }: { agent: Agent }) {
       <Tabs defaultValue="overview">
         <TabsList className="mb-6">
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="prompt">System prompt</TabsTrigger>
+          <TabsTrigger value="cost">Cost over time</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
+          <TabsTrigger value="subagents">Subagents</TabsTrigger>
+          <TabsTrigger value="prompt">System prompt</TabsTrigger>
+          <TabsTrigger value="tools">Tools and MCPs</TabsTrigger>
         </TabsList>
 
         <TabsContent className="flex flex-col gap-6" value="overview">
@@ -247,13 +250,18 @@ export function AgentDetail({ agent }: { agent: Agent }) {
               ))}
             </dl>
           </div>
+        </TabsContent>
 
+        <TabsContent value="cost">
           {usage && <CostOverTime usage={usage} />}
+        </TabsContent>
 
-          <div className="grid grid-cols-2 items-start gap-6">
-            <ToolAccessCard agent={agent} />
-            <SubagentsCard agent={agent} />
-          </div>
+        <TabsContent value="subagents">
+          <SubagentsCard agent={agent} />
+        </TabsContent>
+
+        <TabsContent value="tools">
+          <ToolAccessCard agent={agent} />
         </TabsContent>
 
         <TabsContent value="prompt">

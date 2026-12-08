@@ -69,6 +69,10 @@ const auth = vi.hoisted(() => ({
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
 
+async function openTab(name: string) {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name }))
+}
+
 function renderAt(path: string) {
   window.history.pushState({}, '', path)
   return render(
@@ -255,7 +259,10 @@ describe('AgentsArea', () => {
     )
     const runs = screen.getByText('Runs (30 days)').nextElementSibling
     expect(runs).toHaveTextContent('5')
-    expect(screen.getByText('Cost over time')).toBeInTheDocument()
+    await openTab('Cost over time')
+    expect(
+      screen.getByRole('heading', { name: 'Cost over time' }),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('img', { name: 'Cost and runs per day' }),
     ).toBeInTheDocument()
@@ -449,6 +456,7 @@ describe('AgentsArea', () => {
       }),
     ])
     renderAt('/agents/manage/mender')
+    await openTab('Tools and MCPs')
     expect(await screen.findByText('2 of 5 enabled')).toBeInTheDocument()
   })
 
@@ -463,6 +471,7 @@ describe('AgentsArea', () => {
       }),
     ])
     renderAt('/agents/manage/mender')
+    await openTab('Tools and MCPs')
     expect(await screen.findByText('3 of 4 enabled')).toBeInTheDocument()
     expect(screen.getByText('Tools and MCP access')).toBeInTheDocument()
     expect(
@@ -500,6 +509,7 @@ describe('AgentsArea', () => {
       },
     ] as never)
     renderAt('/agents/manage/mender')
+    await openTab('Tools and MCPs')
     expect(
       await screen.findByText('1 plugin · 0 of 4 enabled'),
     ).toBeInTheDocument()
@@ -526,12 +536,14 @@ describe('AgentsArea', () => {
       }),
     ])
     renderAt('/agents/manage/mender')
+    await openTab('Subagents')
     expect(await screen.findByText('Herald')).toBeInTheDocument()
     expect(screen.getByText('v5 · 1 tool')).toBeInTheDocument()
   })
 
   it('shows the empty subagents text on the detail page', async () => {
     renderAt('/agents/manage/mender')
+    await openTab('Subagents')
     expect(
       await screen.findByText(
         'No subagents. This agent does all of its own work.',
