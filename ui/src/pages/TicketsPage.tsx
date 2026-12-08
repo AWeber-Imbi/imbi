@@ -1,11 +1,20 @@
 import { TasksPage } from '@/components/agents/TasksPage'
-import { usePageTitle } from '@/hooks/usePageTitle'
+import { ZonePage } from '@/components/ZonePage'
 
+/**
+ * Work › Tickets. The inbox and the open ticket fill the viewport under
+ * the title: the height is the viewport less the header (4rem), the
+ * padding (4rem) and the breadcrumb and title (about 5.5rem).
+ */
 export function TicketsPage() {
-  usePageTitle('Tickets')
   return (
-    <main className="pt-16">
-      <TasksPage />
-    </main>
+    <ZonePage>
+      <div
+        className="border-tertiary overflow-hidden rounded-lg border"
+        style={{ height: 'calc(100vh - 13.5rem)' }}
+      >
+        <TasksPage />
+      </div>
+    </ZonePage>
   )
 }

@@ -191,10 +191,9 @@ export function TasksPage() {
     )
   }
 
-  // The Group sets its own height to 100%, so a wrapper sets the height:
-  // the viewport less the header and the assistant bar.
+  // The Group sets its own height to 100%; the page sets the height.
   return (
-    <div style={{ height: 'calc(100vh - 4rem)' }}>
+    <div className="h-full">
       <Group
         defaultLayout={defaultLayout}
         onLayoutChanged={onLayoutChanged}
