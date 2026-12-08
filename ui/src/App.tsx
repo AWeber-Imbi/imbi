@@ -18,9 +18,6 @@ import { useAuth } from './hooks/useAuth'
 import { useVersionCheck } from './hooks/useVersionCheck'
 import { LegacyTasksRedirect } from './pages/LegacyTasksRedirect'
 
-const ActivityPage = lazy(() =>
-  import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })),
-)
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 )
@@ -136,7 +133,6 @@ function App() {
                     />
                     <Route element={<ProjectsPage />} path="/projects" />
                     <Route element={<ProjectDetailPage />} path="/projects/*" />
-                    <Route element={<ActivityPage />} path="/activity" />
                     <Route
                       element={<DocumentsIndexPage />}
                       path="/documents/:subId?/:subAction?"

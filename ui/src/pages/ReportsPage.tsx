@@ -16,6 +16,7 @@ import {
 import { AgentUsageReport } from '@/components/reports/AgentUsageReport'
 import { DocumentReadershipReport } from '@/components/reports/DocumentReadershipReport'
 import { MonthlyImprovementReport } from '@/components/reports/MonthlyImprovementReport'
+import { OperationsLogReport } from '@/components/reports/OperationsLogReport'
 import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
@@ -37,6 +38,14 @@ interface Report {
 // The body of each report. The sidebar lists them in the groups of the
 // nav registry.
 const REPORTS: Report[] = [
+  {
+    component: OperationsLogReport,
+    description: 'Deployments, changes, and incidents',
+    icon: Activity,
+    id: 'operations-log',
+    label: 'Operations Log',
+    subtitle: 'Operational events across the org',
+  },
   {
     component: MonthlyImprovementReport,
     description: 'Month-over-month score delta',

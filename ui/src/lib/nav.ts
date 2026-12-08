@@ -1,5 +1,4 @@
 import {
-  Activity,
   BarChart3,
   Bot,
   Boxes,
@@ -164,14 +163,6 @@ export const PAGES: NavPage[] = [
     zone: 'work',
   },
   {
-    icon: Activity,
-    id: 'activity',
-    label: 'Activity',
-    note: 'The operations log',
-    path: '/activity',
-    zone: 'work',
-  },
-  {
     gate: { anyPermission: ['logs:read'], logSources: true },
     icon: ScrollText,
     id: 'logs',
@@ -243,6 +234,7 @@ export const REPORTS: ReportEntry[] = [
   report('Quality', 'monthly-improvement', 'Monthly Improvement'),
   report('Quality', 'score-history', 'Score History'),
   report('Quality', 'team-kpi', 'Team KPI'),
+  report('Delivery', 'operations-log', 'Operations Log'),
   report('Delivery', 'pr-activity', 'PR Activity'),
   report('Usage', 'agent-usage', 'Agent Usage'),
   report('Usage', 'document-readership', 'Document Readership'),
@@ -306,9 +298,9 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 
 /** Old path prefix → new path prefix. Filled as pages move. */
 export const REDIRECTS: [string, string][] = [
-  ['/operations-log', '/activity'],
-  ['/opslog', '/activity'],
-  ['/reports/operations-log', '/activity'],
+  ['/operations-log', '/reports/operations-log'],
+  ['/opslog', '/reports/operations-log'],
+  ['/activity', '/reports/operations-log'],
   ['/reports/projects-graph', '/graph'],
   ['/admin/graph-query', '/graph/query'],
   ['/reports/package-usage', '/packages/usage'],

@@ -42,7 +42,6 @@ describe('nav registry', () => {
 
   it('finds the page of a path by its longest prefix', () => {
     expect(pageForPath('/reports')?.id).toBe('reports')
-    expect(pageForPath('/activity')?.id).toBe('activity')
     expect(pageForPath('/reports/team-kpi')?.id).toBe('reports')
     expect(pageForPath('/dashboard/todo')?.id).toBe('home')
     expect(pageForPath('/tickets/acme/T-1')?.id).toBe('tickets')
@@ -75,9 +74,9 @@ describe('REDIRECTS', () => {
   })
 
   it.each([
-    ['/operations-log', '/activity'],
-    ['/opslog', '/activity'],
-    ['/reports/operations-log', '/activity'],
+    ['/operations-log', '/reports/operations-log'],
+    ['/opslog', '/reports/operations-log'],
+    ['/activity', '/reports/operations-log'],
     ['/reports/projects-graph', '/graph'],
     ['/admin/graph-query', '/graph/query'],
     ['/reports/package-usage', '/packages/usage'],
@@ -99,7 +98,7 @@ describe('REDIRECTS', () => {
   })
 
   it('keeps the rest of the path', () => {
-    expect(redirectFor('/opslog/x')).toBe('/activity/x')
+    expect(redirectFor('/opslog/x')).toBe('/reports/operations-log/x')
     expect(redirectFor('/admin/scheduled-jobs/acme%3Ajob/edit')).toBe(
       '/schedules/acme%3Ajob/edit',
     )
