@@ -322,6 +322,24 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
         self.assertEqual(events[-1]['type'], 'rank.changed')
         self.assertEqual(events[-1]['payload']['after'], t1)
 
+    async def test_unrank_undoes_a_rank(self) -> None:
+        t1 = (await self.make())['short_id']
+        t2 = (await self.make())['short_id']
+        await self.rank(t1, None)
+        self.assertEqual(await self.backlog(), [t1, t2])
+        response = await self.client.delete(self.url(f'{t1}/rank'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['backlog_rank'])
+        self.assertEqual(await self.backlog(), [t2, t1])
+        events = await self.store.events(response.json()['id'], 0, 100)
+        self.assertEqual(events[-1]['type'], 'rank.changed')
+        self.assertIsNone(events[-1]['payload']['to'])
+        # Again: nothing to undo, no event.
+        response = await self.client.delete(self.url(f'{t1}/rank'))
+        self.assertEqual(response.status_code, 200, response.text)
+        again = await self.store.events(response.json()['id'], 0, 100)
+        self.assertEqual(len(again), len(events))
+
     async def test_rank_renumbers_when_ranks_meet(self) -> None:
         t1 = (await self.make())['short_id']
         t2 = (await self.make())['short_id']

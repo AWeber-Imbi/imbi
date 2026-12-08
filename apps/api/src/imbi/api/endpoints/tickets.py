@@ -3289,6 +3289,29 @@ async def rank_ticket(
             raise _unprocessable(f'{after!r} is not in the backlog') from e
 
 
+@tickets_router.delete('/{short_id}/rank', response_model=AgentTaskResponse)
+async def unrank_ticket(
+    org_id: OrgId,
+    short_id: str,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> dict[str, typing.Any]:
+    """Take the backlog rank of a ticket away, so it is unranked again
+    (the undo of a first rank). The other tickets keep their ranks.
+
+    Raises:
+        403: The caller is not a member of the org.
+        404: No such task.
+        409: The task is closed.
+
+    """
+    with write_errors(short_id):
+        return await store.unrank(org_id, short_id.upper(), _actor(auth))
+
+
 @tickets_router.post(
     '/{short_id}/requests/{request_id}/resolve',
     status_code=201,

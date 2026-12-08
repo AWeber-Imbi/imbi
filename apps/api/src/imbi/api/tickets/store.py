@@ -2839,6 +2839,28 @@ class TicketStore:
                 write.task = await _fetch_task(write.conn, write.task['id'])
         return write.task
 
+    async def unrank(
+        self, organization_id: str, short_id: str, actor: Actor
+    ) -> Row:
+        """Take the rank of the task away, so it is unranked again, and
+        write ``rank.changed`` with ``to`` ``None``. Nothing changes and
+        no event is written when it has no rank. The other tickets keep
+        their ranks.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            old = write.task['backlog_rank']
+            if old is not None:
+                await write.event(
+                    'rank.changed', {'from': old, 'to': None}, actor
+                )
+                await write.update({'backlog_rank': None})
+        return write.task
+
     async def label_counts(
         self, organization_id: str, prefix: str, limit: int
     ) -> list[Row]:

@@ -8488,7 +8488,17 @@ export interface paths {
          *         422: ``after`` is not a backlog ticket of the org.
          */
         post: operations["rank_ticket_api_organizations__org_slug__tickets__short_id__rank_post"];
-        delete?: never;
+        /**
+         * Unrank Ticket
+         * @description Take the backlog rank of a ticket away, so it is unranked again
+         *     (the undo of a first rank). The other tickets keep their ranks.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         *         404: No such task.
+         *         409: The task is closed.
+         */
+        delete: operations["unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -44361,6 +44371,38 @@ export interface operations {
                 "application/json": components["schemas"]["TicketRank"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
