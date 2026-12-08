@@ -78,9 +78,7 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('normalize-link:grafana', item.remediation.id)
         self.assertTrue(item.remediation.destructive)
         self.assertFalse(item.remediation.sweepable)
-        self.assertIn(
-            'https://g.example.com/d/a', item.remediation.confirm or ''
-        )
+        self.assertNotIn('example.com', item.remediation.confirm or '')
 
     async def test_check_offers_no_fix_for_unfixable_link(self) -> None:
         self.links = {'grafana': 'ftp://g.example.com/d/a'}

@@ -73,8 +73,8 @@ def _finding(
             id=f'{_NORMALIZE}:{link_slug}',
             label=f'Rewrite the {link_slug} link to follow its rules',
             confirm=(
-                f'Change the `{link_slug}` link to `{fixed}`? The parts '
-                f'removed from it cannot be restored.'
+                f'Rewrite the `{link_slug}` link so it follows its rules? '
+                f'The parts removed from it cannot be restored.'
             ),
             destructive=True,
         )
