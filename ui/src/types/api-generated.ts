@@ -8323,7 +8323,8 @@ export interface paths {
          *     lowers it, because the caller did not choose the budget). A person
          *     ticket to another person changes only the assignee. The owner and
          *     the assignee make this change; other callers need
-         *     ``ticket:manage``. To an agent, the caller also needs
+         *     ``ticket:manage``. Any member of the org can take an unassigned
+         *     person ticket for themselves. To an agent, the caller also needs
          *     ``ticket:create``, and the owner must be able to make tickets (see
          *     :func:`may_create`), as for a create: the agent works for the
          *     owner. An agent hands off its own ticket, to a person only, with

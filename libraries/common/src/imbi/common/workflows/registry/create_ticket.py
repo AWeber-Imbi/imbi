@@ -114,6 +114,11 @@ class Params(pydantic.BaseModel):
         description='An agent of the organization: the step makes an '
         'agent ticket for it. Not with assignee.',
     )
+    unassigned: bool = pydantic.Field(
+        default=False,
+        description='Make a person ticket that nobody has yet. Not with '
+        'assignee or agent_id.',
+    )
     custom_fields: dict[str, typing.Any] = pydantic.Field(
         default_factory=dict[str, typing.Any],
         description='The values of the custom fields that the Ticket '
@@ -140,6 +145,8 @@ class Params(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _one_assignee(self) -> typing.Self:
+        if self.unassigned and (self.assignee or self.agent_id):
+            raise ValueError('set unassigned without assignee or agent_id')
         if self.assignee is not None and self.agent_id is not None:
             raise ValueError('set assignee or agent_id, not both')
         return self

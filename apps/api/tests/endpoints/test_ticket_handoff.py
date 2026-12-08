@@ -345,6 +345,30 @@ class HandOffTests(HandOffTestCase):
         response = await self.to_person()
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_any_member_takes_an_unassigned_ticket(self) -> None:
+        await self.to_person(assignee=None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s'
+                ' WHERE organization_id = %s',
+                ('other@example.com', self.org),
+            )
+        self.permissions = {'ticket:read'}
+        # Not for another person, and not once it has an assignee.
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET assignee = %s'
+                ' WHERE organization_id = %s',
+                (self.member, self.org),
+            )
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 403, response.text)
+
     async def test_agent_target_needs_create(self) -> None:
         await self.to_person()
         # The caller is the assignee, not the owner, with no

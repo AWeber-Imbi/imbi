@@ -14,9 +14,11 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Textarea } from '@/components/ui/textarea'
+import { useAuth } from '@/hooks/useAuth'
 import type { Ticket, TicketHandOff } from '@/types'
 
 import { useAgentList } from './agentQueries'
+import { isUnassigned } from './taskEvents'
 import {
   errorMessage,
   useCanChangeTicket,
@@ -177,5 +179,44 @@ export function HandOffControl({
         </form>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** Any member takes an unassigned ticket for themselves. */
+export function TakeButton({
+  orgSlug,
+  task,
+}: {
+  orgSlug: string
+  task: Ticket
+}) {
+  const { user } = useAuth()
+  const take = useTicketMutation(
+    orgSlug,
+    task.short_id,
+    (body: TicketHandOff) => handOffTicket(orgSlug, task.short_id, body),
+  )
+  if (task.status === 'closed' || !isUnassigned(task) || !user?.email)
+    return null
+  const email = user.email
+  return (
+    <>
+      <Button
+        disabled={take.isPending}
+        onClick={() =>
+          take.mutate({ assignee: email, assignee_kind: 'person' })
+        }
+        size="sm"
+        title="Assign this ticket to me"
+        variant="outline"
+      >
+        Take
+      </Button>
+      {take.error && (
+        <span className="text-danger text-xs" role="alert">
+          {errorMessage(take.error)}
+        </span>
+      )}
+    </>
   )
 }

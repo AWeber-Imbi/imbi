@@ -2980,7 +2980,8 @@ async def hand_off_ticket(
     lowers it, because the caller did not choose the budget). A person
     ticket to another person changes only the assignee. The owner and
     the assignee make this change; other callers need
-    ``ticket:manage``. To an agent, the caller also needs
+    ``ticket:manage``. Any member of the org can take an unassigned
+    person ticket for themselves. To an agent, the caller also needs
     ``ticket:create``, and the owner must be able to make tickets (see
     :func:`may_create`), as for a create: the agent works for the
     owner. An agent hands off its own ticket, to a person only, with
@@ -3000,7 +3001,8 @@ async def hand_off_ticket(
 
     """
     task = await _get_task(store, org_id, short_id)
-    await _require_party_or_manage(auth, task)
+    if not _picks_up(auth, task, data):
+        await _require_party_or_manage(auth, task)
     if data.assignee_kind == 'agent' == task['assignee_kind']:
         raise _agent_ticket(short_id)
     if data.assignee_kind == 'person':
@@ -3031,6 +3033,22 @@ async def hand_off_ticket(
             f'A runner holds the chain of task {short_id!r}; hand it off '
             'when the runner lets it go',
         ) from e
+
+
+def _picks_up(
+    auth: permissions.AuthContext,
+    task: dict[str, typing.Any],
+    data: TicketHandOff,
+) -> bool:
+    """Whether the caller takes an unassigned person ticket for
+    themselves: any member of the org can."""
+    return (
+        auth.user is not None
+        and task['assignee_kind'] == 'person'
+        and task['assignee'] is None
+        and data.assignee_kind == 'person'
+        and (data.assignee or '').lower() == auth.user.email.lower()
+    )
 
 
 async def _require_party_or_manage(

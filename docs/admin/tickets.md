@@ -119,9 +119,11 @@ A person ticket can also have no assignee (**Unassigned**): send
 An unassigned ticket is not in **Assignee is Me** of anyone. It is in
 **Waiting on me** of its owner only when it is **Held** because a
 gating prerequisite closed without success. To find the tickets that you made, use **Owner is Me**
-(**Tickets I own** in the Filter menu). To take an unassigned ticket,
-hand it off to a person. Until it has an assignee, only people with
-`ticket:manage` can change its status.
+(**Tickets I own** in the Filter menu). Any member of the organization
+can take an unassigned ticket: click **Take** on the ticket page, or
+hand it off to yourself. Until it has an assignee, only people with
+`ticket:manage` can change its status. Slack `/create-ticket` and the
+workflow `create_ticket` step can also make unassigned tickets.
 
 A person ticket starts **Open**. Its assignee, or a person with
 `ticket:manage`, moves it on the ticket page or with

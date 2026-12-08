@@ -29,7 +29,8 @@ _Name = typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
 class HandOff(pydantic.BaseModel):
     """Who gets the ticket. The first match wins, in the order of the
     fields: ``roles``, ``email``, ``github_login``, ``agent_id``, then
-    the owner when ``fallback_owner`` is true."""
+    the owner when ``fallback_owner`` is true, then nobody when
+    ``fallback_unassigned`` is true."""
 
     roles: list[_Name] = pydantic.Field(
         default=[],
@@ -58,6 +59,11 @@ class HandOff(pydantic.BaseModel):
         default=True,
         description='Hand the ticket to its owner when nothing else matches.',
     )
+    fallback_unassigned: bool = pydantic.Field(
+        default=False,
+        description='Leave the ticket unassigned when nothing else '
+        'matches. Not with fallback_owner.',
+    )
     note: str | None = pydantic.Field(
         default=None,
         min_length=1,
@@ -69,6 +75,14 @@ class HandOff(pydantic.BaseModel):
         description='False records on the hand-off that the new assignee '
         'gets no hand-off message, so the workflow can send its own.',
     )
+
+    @pydantic.model_validator(mode='after')
+    def _one_fallback(self) -> typing.Self:
+        if self.fallback_owner and self.fallback_unassigned:
+            raise ValueError(
+                'set fallback_owner to false to use fallback_unassigned'
+            )
+        return self
 
 
 class Params(pydantic.BaseModel):
