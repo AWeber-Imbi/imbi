@@ -14,6 +14,7 @@ import typing
 import urllib.parse
 
 import fastapi
+import pydantic
 
 from imbi.common import graph, models
 
@@ -126,6 +127,21 @@ async def load_policies(
     return policies
 
 
+def _as_url(value: object) -> str:
+    """Render a stored link as the API parses it, or as-is if it cannot.
+
+    A request's links are ``AnyUrl`` values, which rewrite some strings
+    (``http://host`` becomes ``http://host/``), so a stored link written
+    by another path compares equal to the same link sent back.
+    """
+    if not value:
+        return ''
+    try:
+        return str(pydantic.AnyUrl(str(value)))
+    except pydantic.ValidationError:
+        return str(value)
+
+
 async def validate_links(
     db: graph.Graph,
     org_slug: str,
@@ -146,7 +162,7 @@ async def validate_links(
     changed = {
         slug: str(url)
         for slug, url in links.items()
-        if url and str(url) != str(existing.get(slug) or '')
+        if url and str(url) != _as_url(existing.get(slug))
     }
     if not changed:
         return

@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import fastapi
+import pydantic
 
 from imbi.api import link_policy
 
@@ -162,6 +163,16 @@ class ValidateLinksTestCase(unittest.IsolatedAsyncioTestCase):
         url = 'http://g.example.com/d/a?var-env=testing'
         await link_policy.validate_links(
             self.db, 'eng', {'grafana': url}, {'grafana': url}
+        )
+        self.db.execute.assert_not_awaited()
+
+    async def test_ignores_link_unchanged_after_parsing(self) -> None:
+        """A stored link that ``AnyUrl`` rewrites is still unchanged."""
+        await link_policy.validate_links(
+            self.db,
+            'eng',
+            {'grafana': pydantic.AnyUrl('http://g.example.com')},
+            {'grafana': 'http://g.example.com'},
         )
         self.db.execute.assert_not_awaited()
 
