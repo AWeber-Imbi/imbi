@@ -6,6 +6,10 @@ import type { InfiniteData } from '@tanstack/react-query'
 import { getOrgPendingDeployPullRequests } from '@/api/endpoints'
 import { PendingDeployList } from '@/components/dashboard/widgets/PendingDeployList'
 import { Button } from '@/components/ui/button'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
 import type { PendingDeployResponse } from '@/types'
@@ -80,22 +84,16 @@ export function MergedNotDeployedReport() {
     )
 
   return (
-    <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-      <div className="border-tertiary flex items-center gap-3 border-b px-4 py-3">
-        {[
-          { label: 'All', mine: false },
-          { label: 'Mine', mine: true },
-        ].map((o) => (
-          <button
-            aria-pressed={(author === MINE) === o.mine}
-            className="text-tertiary hover:text-primary aria-pressed:text-primary aria-pressed:border-action border-b-2 border-transparent pb-0.5 text-xs transition-colors"
-            key={o.label}
-            onClick={() => setParam('author', o.mine ? MINE : null)}
-            type="button"
-          >
-            {o.label}
-          </button>
-        ))}
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <SegmentedControl
+          ariaLabel="Author"
+          onValueChange={(v) => setParam('author', v === 'mine' ? MINE : null)}
+          value={author === MINE ? 'mine' : 'all'}
+        >
+          <SegmentedControlItem value="all">All</SegmentedControlItem>
+          <SegmentedControlItem value="mine">Mine</SegmentedControlItem>
+        </SegmentedControl>
         <button
           aria-pressed={showStale}
           className="text-tertiary hover:text-primary aria-pressed:text-primary ml-auto text-xs transition-colors"
@@ -111,7 +109,7 @@ export function MergedNotDeployedReport() {
           </span>
         )}
       </div>
-      <div className="p-4">
+      <div className="border-tertiary bg-primary overflow-hidden rounded-lg border p-4">
         <PendingDeployList
           emptyMessage={
             first?.github_identity_missing

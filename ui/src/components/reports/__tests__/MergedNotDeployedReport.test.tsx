@@ -67,8 +67,8 @@ describe('MergedNotDeployedReport', () => {
       { author: '@me', include_stale: false, limit: 200, offset: 0 },
       expect.anything(),
     )
-    expect(screen.getByRole('button', { name: 'Mine' })).toHaveAttribute(
-      'aria-pressed',
+    expect(screen.getByRole('radio', { name: 'Mine' })).toHaveAttribute(
+      'aria-checked',
       'true',
     )
   })
@@ -86,7 +86,7 @@ describe('MergedNotDeployedReport', () => {
     )
     expect(screen.getByText('gmr')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Mine' }))
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         'acme',
@@ -133,7 +133,7 @@ describe('MergedNotDeployedReport', () => {
     renderAt('/reports/merged-not-deployed?stale=show')
 
     await screen.findByText('Add the widget')
-    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Mine' }))
     await waitFor(() =>
       expect(spy).toHaveBeenLastCalledWith(
         'acme',

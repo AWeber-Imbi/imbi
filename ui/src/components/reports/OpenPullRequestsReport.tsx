@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 
 import { getOrgPullRequests, type ProjectListItem } from '@/api/endpoints'
+import { AdminSection } from '@/components/admin/AdminSection'
 import { DiffBar } from '@/components/pull-requests/DiffBar'
 import { Badge } from '@/components/ui/badge'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -179,21 +180,59 @@ export function OpenPullRequestsReport() {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-        <ReportToolbar
-          data={data}
-          filteredCount={filtered.length}
-          filters={filters}
-        />
-        <ReportTable
-          data={data}
-          displayNames={displayNames}
-          filtered={sort.sorted}
-          loginToEmail={loginToEmail}
-          onOpenProject={(id) => navigate(`/projects/${id}`)}
-          sort={sort}
-        />
-      </div>
+      <AdminSection
+        errorTitle="Failed to load pull requests"
+        headerActions={
+          <>
+            <span className="text-tertiary text-xs">
+              {filtered.length} of {data.enriched.length}
+            </span>
+            <button
+              aria-label="Refresh"
+              className="text-tertiary hover:text-primary rounded p-1.5 transition-colors"
+              disabled={data.isLoading}
+              onClick={data.refreshAll}
+              type="button"
+            >
+              <RefreshCw
+                className={`size-4 ${data.isLoading ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </>
+        }
+        headerExtras={
+          <>
+            <FilterSelect
+              label="Team"
+              onValueChange={filters.setTeamFilter}
+              options={data.teamOptions}
+              placeholder="All teams"
+              value={filters.teamFilter}
+            />
+            <FilterSelect
+              label="Project type"
+              onValueChange={filters.setProjectTypeFilter}
+              options={data.projectTypeOptions}
+              placeholder="All types"
+              value={filters.projectTypeFilter}
+            />
+          </>
+        }
+        onSearchChange={filters.setSearch}
+        search={filters.search}
+        searchPlaceholder="Filter by title, author, reviewer, project, or #"
+      >
+        <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
+          <ReportTable
+            data={data}
+            displayNames={displayNames}
+            filtered={sort.sorted}
+            loginToEmail={loginToEmail}
+            onOpenProject={(id) => navigate(`/projects/${id}`)}
+            sort={sort}
+          />
+        </div>
+      </AdminSection>
     </TooltipProvider>
   )
 }
@@ -620,58 +659,6 @@ function ReportTableHead({ sort }: { sort: SortState<PrSortKey> }) {
         ))}
       </tr>
     </thead>
-  )
-}
-
-function ReportToolbar({
-  data,
-  filteredCount,
-  filters,
-}: {
-  data: ReportData
-  filteredCount: number
-  filters: ReportFilters
-}) {
-  return (
-    <div className="border-tertiary flex flex-wrap items-center gap-3 border-b px-4 py-3">
-      <FilterSelect
-        label="Team"
-        onValueChange={filters.setTeamFilter}
-        options={data.teamOptions}
-        placeholder="All teams"
-        value={filters.teamFilter}
-      />
-      <FilterSelect
-        label="Project type"
-        onValueChange={filters.setProjectTypeFilter}
-        options={data.projectTypeOptions}
-        placeholder="All types"
-        value={filters.projectTypeFilter}
-      />
-      <div className="flex flex-1 items-center justify-end gap-2">
-        <input
-          className="border-input bg-background text-primary focus:ring-action h-8 w-64 rounded border px-3 text-sm focus:ring-1 focus:outline-none"
-          onChange={(e) => filters.setSearch(e.target.value)}
-          placeholder="Filter by title, author, reviewer, project, or #"
-          type="text"
-          value={filters.search}
-        />
-        <span className="text-tertiary text-xs">
-          {filteredCount} of {data.enriched.length}
-        </span>
-        <button
-          aria-label="Refresh"
-          className="text-tertiary hover:text-primary rounded p-1.5 transition-colors"
-          disabled={data.isLoading}
-          onClick={data.refreshAll}
-          type="button"
-        >
-          <RefreshCw
-            className={`size-4 ${data.isLoading ? 'animate-spin' : ''}`}
-          />
-        </button>
-      </div>
-    </div>
   )
 }
 
