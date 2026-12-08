@@ -1,6 +1,9 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
+
+import { useMutation } from '@tanstack/react-query'
+import { toast } from 'sonner'
 
 import {
   controlTicket,
@@ -8,6 +11,7 @@ import {
   handOffTicket,
   nudgeTicket,
   rankTicket,
+  requestPullRequestReviewers,
   setTicketStatus,
   updateTicket,
 } from '@/api/endpoints'
@@ -22,6 +26,7 @@ import {
 } from '@/components/agents/taskQueries'
 import { RequestCard } from '@/components/agents/TaskTabs'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -246,7 +251,6 @@ export function TodoActions({
           task={asTicket(t, me)}
         />,
       )
-      // F5: Request reviewer goes here.
       break
     case 'ship':
       if (project && step)
@@ -267,6 +271,16 @@ export function TodoActions({
         )
       break
   }
+  const openPr = t.pull_requests.find((p) => p.state === 'open' && p.number)
+  if ((t.stage === 'review' || t.stage === 'ship') && openPr?.number && project)
+    actions.push(
+      <ReviewerAction
+        key="reviewer"
+        number={openPr.number}
+        orgSlug={orgSlug}
+        projectId={project.id}
+      />,
+    )
   return (
     <div className="flex flex-wrap items-center justify-end gap-1.5">
       {actions}
@@ -405,4 +419,71 @@ function RequestLoader({
   )
   if (!request) return <p className="text-tertiary text-sm">Answered.</p>
   return <RequestCard orgSlug={orgSlug} request={request} task={task.data} />
+}
+
+/**
+ * Ask GitHub logins to review the open pull request of a row.
+ * ponytail: free-text logins; a picker needs team members' GitHub logins.
+ */
+function ReviewerAction({
+  number,
+  orgSlug,
+  projectId,
+}: {
+  number: number
+  orgSlug: string
+  projectId: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const logins = text.split(/[\s,]+/).filter(Boolean)
+  const request = useMutation({
+    mutationFn: () =>
+      requestPullRequestReviewers(orgSlug, projectId, number, logins),
+    onSuccess: () => {
+      setOpen(false)
+      setText('')
+      toast(`Review requested on #${number}`)
+    },
+  })
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="outline">
+          Request reviewer
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80">
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            request.mutate()
+          }}
+        >
+          <Input
+            aria-label="GitHub logins"
+            autoFocus
+            onChange={(e) => setText(e.target.value)}
+            placeholder="GitHub logins, comma separated"
+            value={text}
+          />
+          {request.error && (
+            <span className="text-danger text-xs" role="alert">
+              {errorMessage(request.error)}
+            </span>
+          )}
+          <Button
+            disabled={
+              request.isPending || logins.length === 0 || logins.length > 15
+            }
+            size="sm"
+            type="submit"
+          >
+            Request review
+          </Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+  )
 }

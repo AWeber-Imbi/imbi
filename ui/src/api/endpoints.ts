@@ -4477,6 +4477,18 @@ export const unrankTicket = (orgSlug: string, shortId: string) =>
 export const nudgeTicket = (orgSlug: string, shortId: string) =>
   apiClient.post<void>(`${ticketPath(orgSlug, shortId)}/nudge`)
 
+/** Ask GitHub logins to review a pull request of a project. */
+export const requestPullRequestReviewers = (
+  orgSlug: string,
+  projectId: string,
+  number: number,
+  reviewers: string[],
+) =>
+  apiClient.post<void>(
+    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/pull-requests/${number}/reviewers`,
+    { reviewers },
+  )
+
 /** Move a ticket in the backlog: right after `after`, or first. */
 export const rankTicket = (
   orgSlug: string,

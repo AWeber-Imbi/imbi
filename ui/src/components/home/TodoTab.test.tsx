@@ -17,6 +17,7 @@ vi.mock('@/api/endpoints', () => ({
   listTicketTodo: vi.fn(),
   nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
   rankTicket: vi.fn(() => Promise.resolve({})),
+  requestPullRequestReviewers: vi.fn(() => Promise.resolve()),
   setTicketProgressNote: vi.fn(() => Promise.resolve({})),
   setTicketStatus: vi.fn(() => Promise.resolve({})),
   unrankTicket: vi.fn(() => Promise.resolve({})),
@@ -74,6 +75,15 @@ const listed = (over: Partial<TicketListItem>) =>
 const TICKETS = [
   todo({
     priority: 'urgent',
+    projects: [{ id: 'p2', slug: 'api' }],
+    pull_requests: [
+      {
+        number: 7,
+        state: 'open',
+        unshipped: false,
+        url: 'https://github.com/o/api/pull/7',
+      },
+    ],
     short_id: 'T-10',
     stage: 'review',
     status: 'needs_review',
@@ -322,5 +332,29 @@ describe('TodoTab', () => {
         'fix deployed',
       ),
     )
+  })
+
+  it('requests reviewers on the open pull request of a review row', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    const next = await screen.findByRole('region', { name: 'Do next' })
+    fireEvent.click(
+      within(next).getByRole('button', { name: 'Request reviewer' }),
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: 'GitHub logins' }), {
+      target: { value: 'ann, bob' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Request review' }))
+    await waitFor(() =>
+      expect(endpoints.requestPullRequestReviewers).toHaveBeenCalledWith(
+        'acme',
+        'p2',
+        7,
+        ['ann', 'bob'],
+      ),
+    )
+    // Ship rows have a merged pull request: nothing to review.
+    expect(
+      screen.getAllByRole('button', { name: 'Request reviewer' }),
+    ).toHaveLength(1)
   })
 })
