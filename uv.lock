@@ -1762,6 +1762,7 @@ dependencies = [
     { name = "httpx" },
     { name = "httpx2" },
     { name = "imbi-swarm", extra = ["engine"] },
+    { name = "jsonschema" },
     { name = "mcp" },
     { name = "pyjwt" },
 ]
@@ -1773,6 +1774,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "imbi-swarm", extras = ["engine"], editable = "libraries/swarm" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "pyjwt", specifier = ">=2.10.1" },
 ]

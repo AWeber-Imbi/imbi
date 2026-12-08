@@ -35,6 +35,8 @@ import typing
 
 import claude_agent_sdk as sdk
 import httpx
+import jsonschema.exceptions
+import jsonschema.validators
 
 import imbi.swarm
 from imbi.harness import (
@@ -84,6 +86,19 @@ SESSION_SERVERS = {'agent': 'agent_tools', 'jira': 'jira_tools'}
 #: The name of an own tool of the engine: no ``__``, so that its CLI name
 #: cannot take the name of another server's tool.
 _OWN_TOOL = re.compile(r'(?!.*__)[A-Za-z0-9_-]{1,64}')
+
+
+def _valid_schema(schema: typing.Any) -> bool:
+    """Whether ``schema`` (the input schema of an own tool of the
+    engine) is a valid JSON schema."""
+    if not isinstance(schema, dict):
+        return False
+    checked = typing.cast('Body', schema)
+    try:
+        jsonschema.validators.validator_for(checked).check_schema(checked)
+    except jsonschema.exceptions.SchemaError:
+        return False
+    return True
 
 
 def is_swarm(claim: Body) -> bool:
@@ -718,6 +733,7 @@ class SwarmRun(task.TaskRun):
         if (
             not server
             or len(names) != len(tools)
+            or not all(_valid_schema(t.get('input_schema')) for t in tools)
             or any(self._taken(name) for name in names)
             or not cwd.is_absolute()
             or '..' in cwd.parts
@@ -776,15 +792,22 @@ class SwarmRun(task.TaskRun):
         return '\n\n---\n\n'.join(str(part) for part in parts if part)
 
     def _capture(self, spec: Body) -> sdk.SdkMcpTool[typing.Any]:
-        """An own tool of the engine: it records the call. A call with
-        no value for a required field gets an error, so the model can
-        call again."""
+        """An own tool of the engine: it records the call. A call that
+        its schema refuses gets the error, so the model can call again.
+        The engine runs the handler of the tool after the session."""
         name = str(spec['name'])
-        required: list[str] = [str(f) for f in api.items(spec, 'required')]
+        schema: Body = spec['input_schema']
+        validator = jsonschema.validators.validator_for(schema)(schema)
 
         async def capture(args: Body) -> Body:
-            if missing := [f for f in required if args.get(f) is None]:
-                text = f'Error: set {", ".join(missing)}'
+            error = typing.cast(
+                'jsonschema.exceptions.ValidationError | None',
+                jsonschema.exceptions.best_match(  # pyright: ignore[reportUnknownMemberType]
+                    validator.iter_errors(args)
+                ),
+            )
+            if error:
+                text = f'Error: invalid arguments - {error.message}'
                 return {
                     'content': [{'type': 'text', 'text': text}],
                     'is_error': True,
@@ -793,10 +816,7 @@ class SwarmRun(task.TaskRun):
             return {'content': [{'type': 'text', 'text': 'Submitted.'}]}
 
         return sdk.SdkMcpTool(
-            name,
-            str(spec.get('description') or name),
-            spec.get('input_schema') or {'type': 'object'},
-            capture,
+            name, str(spec.get('description') or name), schema, capture
         )
 
     def options(self, proxy_url: str) -> sdk.ClaudeAgentOptions:

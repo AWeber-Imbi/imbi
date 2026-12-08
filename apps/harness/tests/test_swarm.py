@@ -348,8 +348,11 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
                 {
                     'name': 'submit_agent_response',
                     'description': 'Submit',
-                    'input_schema': {'type': 'object'},
-                    'required': ['message'],
+                    'input_schema': {
+                        'type': 'object',
+                        'properties': {'message': {'type': 'string'}},
+                        'required': ['message'],
+                    },
                 }
             ],
             **fields,
@@ -431,8 +434,10 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             server = self.subject.options(proxy_url).mcp_servers
             assert isinstance(server, dict)
             submit = self.subject._capture(self.session()['tools'][0])
-            missing = await submit.handler({})
-            self.assertTrue(missing['is_error'])
+            # The model gets the schema error and can call again.
+            for wrong in ({}, {'message': 3}):
+                refused = await submit.handler(wrong)
+                self.assertTrue(refused['is_error'])
             await submit.handler({'message': 'done'})
             self.subject.result = mock.Mock(is_error=False)
 
@@ -476,6 +481,8 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             {'cwd': str(self.subject.home / '..' / 'other')},
             {'tools': [{'name': 'a b'}]},
             {'tools': [{'name': 'x__get_project'}]},
+            {'tools': [{'name': 'ok', 'input_schema': {'type': 7}}]},
+            {'tools': [{'name': 'ok', 'input_schema': 'x'}]},
         ):
             reply = await self.subject.run_session(self.session(**fields))
             self.assertEqual(reply, {'error': 'invalid_session'}, fields)
@@ -491,7 +498,9 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.subject.plugin_servers = ['mcp__agent_tools__srv']
         for name in ('plugin__get', 'srv'):
             reply = await self.subject.run_session(
-                self.session(tools=[{'name': name}])
+                self.session(
+                    tools=[{'name': name, 'input_schema': {'type': 'object'}}]
+                )
             )
             self.assertEqual(reply, {'error': 'invalid_session'}, name)
         self.subject.run_sdk.assert_not_awaited()
