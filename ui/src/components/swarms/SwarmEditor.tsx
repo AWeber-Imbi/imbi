@@ -65,6 +65,8 @@ const EMPTY: Draft = {
   files: {},
   name: '',
   owner_team: '',
+  slack_channel: '',
+  slack_notify: true,
   slug: '',
 }
 
@@ -135,6 +137,8 @@ export function SwarmEditor({
         ),
         name: s.name,
         owner_team: s.owner_team?.slug ?? '',
+        slack_channel: s.slack_channel ?? '',
+        slack_notify: s.slack_notify,
         slug: s.slug,
       }
     : EMPTY
@@ -308,6 +312,8 @@ function EditorForm({
         files: submitted.files,
         name: submitted.name,
         owner_team: submitted.owner_team,
+        slack_channel: submitted.slack_channel.trim().replace(/^#/, '') || null,
+        slack_notify: submitted.slack_notify,
       }
       return swarm
         ? saveSwarm(orgSlug, swarm.slug, body)
