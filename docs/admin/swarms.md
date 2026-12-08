@@ -225,8 +225,13 @@ agent, so the session gets the whole configuration of the agent:
   the comments on the ticket. The conversation and each tool call, with
   its policy decision, are events of the ticket.
 
-The relays and each tool decision stay in the runner. The engine and
-the model only send the session request. The session does not get the
+The model calls of a session go through the model proxy of the
+ticket, so their tokens and cost count in the totals of the ticket and
+for the `cost_limit` of the run.
+
+The relays, each tool decision, and the system prompt of the agent stay
+in the runner. The engine and the model only send the session request,
+and the runner runs one session at a time: a second request gets `409`. The session does not get the
 harness tools of a task session (`report_outcome`, `request_input`,
 `create_child_task`, and the others), because the engine decides the
 outcome of the ticket. Thus the subagents of the agent, which only

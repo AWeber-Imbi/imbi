@@ -479,12 +479,16 @@ class ClaudeTestCase(base.AsyncTestCase):
         mock_client_class.assert_not_called()
         request = broker.run_session.await_args.args[0]
         self.assertEqual(request['timeout'], 300)
-        self.assertEqual(request['server'], 'agent_tools')
+        self.assertEqual(request['role'], 'agent')
         self.assertEqual(request['tools'][0]['required'], ['message'])
         self.assertEqual(
             request['cwd'], str(self.working_directory / 'repository')
         )
-        self.assertIn('You map relationships.', request['system_prompt'])
+        # The runner adds the system prompt of the agent itself.
+        self.assertEqual(
+            request['engine_prompt'], claude.ENGINE_PROMPT.read_text()
+        )
+        self.assertNotIn('You map relationships.', json.dumps(request))
 
     async def test_runner_session_errors(self) -> None:
         broker = mock.Mock()
@@ -527,7 +531,7 @@ class ClaudeTestCase(base.AsyncTestCase):
         )
         handler.assert_awaited_once_with({'summary': 's'})
         request = broker.run_session.await_args.args[0]
-        self.assertEqual(request['server'], 'jira_tools')
+        self.assertEqual(request['role'], 'jira')
         self.assertEqual(request['tools'][0]['required'], ['summary'])
 
     @mock.patch('claude_agent_sdk.ClaudeSDKClient')

@@ -46,7 +46,6 @@ from imbi.harness import (
     privilege,
     proxy,
     relay,
-    safeguards,
     swarm_broker,
     swarm_engine,
     task,
@@ -79,8 +78,12 @@ _POSSIBLE_WRITES = frozenset({'shell', 'callable'})
 #: starts from, and the archive of a failed run.
 RESUME_ARCHIVE = 'resume.tar.gz'
 KEPT_ARCHIVE = 'kept.tar.gz'
-#: The name of the MCP server of the engine's own tools in a session.
-_SERVER = re.compile(r'[a-z][a-z0-9_]{0,63}')
+#: The MCP server of the engine's own tools, by the role of a session.
+#: The names are fixed: the engine prompts name its tools.
+SESSION_SERVERS = {'agent': 'agent_tools', 'jira': 'jira_tools'}
+#: The name of an own tool of the engine: no ``__``, so that its CLI name
+#: cannot take the name of another server's tool.
+_OWN_TOOL = re.compile(r'(?!.*__)[A-Za-z0-9_-]{1,64}')
 
 
 def is_swarm(claim: Body) -> bool:
@@ -581,7 +584,6 @@ class SwarmRun(task.TaskRun):
                 'dry_run': bool(options.get('dry_run')),
                 'claude': {
                     'runner': True,
-                    'system_prompt': self.system_prompt(),
                     'plugins': {
                         'local_plugins': [
                             {'path': str(p)} for p in self.plugins
@@ -689,34 +691,49 @@ class SwarmRun(task.TaskRun):
     async def run_session(self, request: Body) -> Body:
         """Run a Claude Code session for the engine with the whole
         configuration of the agent, as a task session (#1419): the same
-        options, policy hooks, relays, and events. The engine's own tools
-        (``request['tools']`` of the MCP server ``request['server']``)
-        only record their calls, which the reply gives back.
+        options, system prompt of the agent, policy hooks, relays, model
+        proxy (its usage counts for the task), and events. The engine's
+        own tools (``request['tools']``, on the server of
+        ``request['role']``) only record their calls, which the reply
+        gives back.
 
-        The model of the session can send this request too. That gives
-        it nothing more: the runner makes each tool decision.
+        The model of the session has the same uid as the engine, so it
+        can send this request too. Its nested session also runs with the
+        policy and the hooks of the agent in the runner, and the request
+        cannot change the system prompt of the agent: it gives the model
+        nothing more.
+
+        Raises:
+            swarm_broker.Conflict: A session runs.
+
         """
-        server = str(request.get('server'))
+        server = SESSION_SERVERS.get(str(request.get('role')), '')
         tools: list[Body] = api.items(request, 'tools')
+        names = {
+            f'mcp__{server}__{tool.get("name")}'
+            for tool in tools
+            if _OWN_TOOL.fullmatch(str(tool.get('name')))
+        }
         cwd = pathlib.Path(str(request.get('cwd')))
         if (
-            not _SERVER.fullmatch(server)
-            or server in {'imbi', relay.SERVER}
-            or not all(
-                safeguards.TOOL_NAME.fullmatch(str(tool.get('name')))
-                for tool in tools
-            )
+            not server
+            or len(names) != len(tools)
+            or any(self._taken(name) for name in names)
             or not cwd.is_absolute()
             or '..' in cwd.parts
             or not cwd.is_relative_to(self.home)
         ):
             return {'error': 'invalid_session'}
+        # A nested request from the model of the session must not wait
+        # for the session that runs its own tool call.
+        if self.session_lock.locked():
+            raise swarm_broker.Conflict('A Claude Code session runs')
         async with self.session_lock:
             self.session, self.cwd = request, cwd
-            self.own_tools = frozenset(
-                f'mcp__{server}__{tool["name"]}' for tool in tools
-            )
+            self.own_tools = frozenset(names)
             self.captured, self.result = [], None
+            if len(self.session_prompt().encode()) > task.PROMPT_BYTES:
+                return {'error': 'system_prompt_too_large'}
             try:
                 await asyncio.wait_for(
                     self.run_sdk(self.proxy_url),
@@ -732,6 +749,31 @@ class SwarmRun(task.TaskRun):
             if result.is_error:
                 return {'error': result.result or result.subtype}
             return {'calls': self.captured}
+
+    def _taken(self, name: str) -> bool:
+        """Whether the CLI tool name ``name`` is a tool of a server of
+        the runner: the harness tools, a relay, or a plugin server."""
+        servers = [
+            'mcp__imbi',
+            f'mcp__{relay.SERVER}',
+            *(server.prefix for server in self.plugin_relays),
+            *self.plugin_servers,
+        ]
+        return any(
+            name == server or name.startswith(f'{server}__')
+            for server in servers
+        )
+
+    def session_prompt(self) -> str:
+        """The system prompt of a session, in the order of a swarm
+        ticket: the engine instructions, the system prompt of the agent
+        (with the untrusted-data rule), then the workflow prompt."""
+        parts = [
+            self.session.get('engine_prompt'),
+            self.system_prompt(),
+            self.session.get('workflow_prompt'),
+        ]
+        return '\n\n---\n\n'.join(str(part) for part in parts if part)
 
     def _capture(self, spec: Body) -> sdk.SdkMcpTool[typing.Any]:
         """An own tool of the engine: it records the call. A call with
@@ -769,7 +811,7 @@ class SwarmRun(task.TaskRun):
             ).items()
             if name != 'imbi'
         }
-        server = str(self.session['server'])
+        server = SESSION_SERVERS[str(self.session['role'])]
         servers[server] = sdk.create_sdk_mcp_server(
             server,
             tools=[self._capture(t) for t in api.items(self.session, 'tools')],
@@ -779,7 +821,7 @@ class SwarmRun(task.TaskRun):
             system_prompt={
                 'type': 'preset',
                 'preset': 'claude_code',
-                'append': str(self.session.get('system_prompt') or ''),
+                'append': self.session_prompt(),
             },
             mcp_servers=servers,
             allowed_tools=[*options.allowed_tools, *sorted(self.own_tools)],

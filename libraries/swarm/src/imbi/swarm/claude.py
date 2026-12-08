@@ -33,6 +33,8 @@ PROXY_API_KEY = 'placeholder'
 #: The cap on the UTF-8 bytes of the system prompt. The SDK gives it to
 #: the CLI in one argument, and Linux limits one argument to 128 KiB.
 PROMPT_BYTES = 120 * 1024
+#: The instructions of the engine for its Claude Code sessions.
+ENGINE_PROMPT = BASE_PATH / 'claude-code' / 'CLAUDE.md'
 
 # Serializes marketplace/plugin installation across concurrently-running
 # Claude instances. They all write to the same shared cache directory, so
@@ -674,11 +676,10 @@ class Claude(mixins.WorkflowLoggerMixin):
         if self.configuration.claude.runner:
             calls = await self._runner_session(
                 prompt,
-                mcp_server_name,
+                'jira',
                 [_tool_spec(tool) for tool in tools],
                 cwd or self.context.working_directory,
                 timeout_seconds,
-                self.configuration.claude.system_prompt or '',
             )
             handlers = {tool.name: tool.handler for tool in tools}
             for call in calls:
@@ -778,6 +779,15 @@ class Claude(mixins.WorkflowLoggerMixin):
             'ANTHROPIC_API_KEY': PROXY_API_KEY,
         }
 
+    def _workflow_prompt(self) -> str:
+        """The rendered prompt of the workflow, or an empty string."""
+        prompt = self.context.workflow.configuration.prompt
+        if not prompt:
+            return ''
+        if not isinstance(prompt, pydantic.AnyUrl):
+            raise RuntimeError
+        return prompts.render(self.context, prompt, **self.prompt_kwargs)
+
     def _system_prompt(self) -> str:
         """The engine instructions, the system prompt of the Imbi agent,
         and the prompt of the workflow.
@@ -786,23 +796,12 @@ class Claude(mixins.WorkflowLoggerMixin):
             RuntimeError: The prompt is larger than one CLI argument.
 
         """
-        system_prompt = (BASE_PATH / 'claude-code' / 'CLAUDE.md').read_text()
-        if self.configuration.claude.system_prompt:
-            system_prompt += (
-                f'\n\n---\n\n{self.configuration.claude.system_prompt}'
-            )
-        if self.context.workflow.configuration.prompt:
-            system_prompt += '\n\n---\n\n'
-            if isinstance(
-                self.context.workflow.configuration.prompt, pydantic.AnyUrl
-            ):
-                system_prompt += prompts.render(
-                    self.context,
-                    self.context.workflow.configuration.prompt,
-                    **self.prompt_kwargs,
-                )
-            else:
-                raise RuntimeError
+        parts = [
+            ENGINE_PROMPT.read_text(),
+            self.configuration.claude.system_prompt,
+            self._workflow_prompt(),
+        ]
+        system_prompt = '\n\n---\n\n'.join(part for part in parts if part)
         size = len(system_prompt.encode())
         if size > PROMPT_BYTES:
             raise RuntimeError(
@@ -814,16 +813,19 @@ class Claude(mixins.WorkflowLoggerMixin):
     async def _runner_session(
         self,
         prompt: str,
-        server: str,
+        role: str,
         tools: list[dict[str, typing.Any]],
         cwd: pathlib.Path,
         timeout: int,
-        system_prompt: str = '',
+        engine_prompt: str = '',
+        workflow_prompt: str = '',
     ) -> list[dict[str, typing.Any]]:
         """Ask the runner to run a Claude Code session with the
-        configuration of the Imbi agent (ADR 0029). The runner answers
-        the calls of ``tools`` (of the MCP server ``server``) and returns
-        them.
+        configuration of the Imbi agent (ADR 0029). The runner records
+        the calls of ``tools`` and returns them. ``role`` (``agent`` or
+        ``jira``) picks the MCP server of the tools. The runner puts the
+        system prompt of the agent between ``engine_prompt`` and
+        ``workflow_prompt``.
 
         Raises:
             TimeoutError: The session took more than ``timeout`` seconds.
@@ -833,10 +835,11 @@ class Claude(mixins.WorkflowLoggerMixin):
         reply = await self.configuration.broker.run_session(
             {
                 'prompt': prompt,
-                'system_prompt': system_prompt,
+                'role': role,
+                'engine_prompt': engine_prompt,
+                'workflow_prompt': workflow_prompt,
                 'cwd': str(cwd),
                 'timeout': timeout,
-                'server': server,
                 'tools': tools,
             }
         )
@@ -863,7 +866,7 @@ class Claude(mixins.WorkflowLoggerMixin):
         field = _REQUIRED_RESPONSE_FIELD.get(agent_type)
         calls = await self._runner_session(
             prompt,
-            'agent_tools',
+            'agent',
             [
                 {
                     'name': 'submit_agent_response',
@@ -877,7 +880,8 @@ class Claude(mixins.WorkflowLoggerMixin):
             ],
             self.context.working_directory / 'repository',
             timeout,
-            self._system_prompt(),
+            ENGINE_PROMPT.read_text(),
+            self._workflow_prompt(),
         )
         for call in calls:
             self._submit_response(call['arguments'])

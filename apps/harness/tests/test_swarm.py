@@ -16,7 +16,16 @@ import claude_agent_sdk as sdk
 import httpx
 
 import imbi.swarm
-from imbi.harness import api, ipc, privilege, redact, runner, swarm, task
+from imbi.harness import (
+    api,
+    ipc,
+    privilege,
+    redact,
+    runner,
+    swarm,
+    swarm_broker,
+    task,
+)
 from imbi.swarm import models, workspace
 
 from . import test_task
@@ -310,35 +319,31 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(configuration.dry_run)
         self.assertEqual(str(configuration.workspace_dir), str(home / 'tmp'))
 
-    def test_spec_gives_the_agent_system_prompt_to_the_engine(self) -> None:
-        self.subject.ticket = {'kind': 'swarm', 'swarm_slug': 'fix-ci'}
-        self.subject.bundle = {
-            'model': {'model_id': 'claude-x'},
-            'prompt': {'system': 'You map relationships.'},
-        }
+    def test_a_session_has_the_agent_system_prompt(self) -> None:
+        self.subject.bundle = {'prompt': {'system': 'You map relationships.'}}
         self.subject.config = {'system_prompt_prefix': 'Org prefix.'}
-        home = self.tmp / 'home'
-        spec = self.subject._spec(
-            home, 'http://proxy', 'github.com', {}, None, 'p1', None
-        )
-        prompt = models.Configuration.model_validate(
-            spec['configuration']
-        ).claude.system_prompt
-        assert prompt is not None
+        # The request gives only the parts of the engine: it cannot
+        # remove the prompt of the agent or the untrusted-data rule.
+        self.subject.session = self.session(workflow_prompt='Workflow.')
+        prompt = self.subject.session_prompt()
         self.assertTrue(
-            prompt.startswith('Org prefix.\n\nYou map relationships.')
+            prompt.startswith(
+                'Engine rules.\n\n---\n\nOrg prefix.\n\nYou map relationships.'
+            )
         )
-        self.assertTrue(prompt.endswith(task.UNTRUSTED_RULE))
+        self.assertTrue(
+            prompt.endswith(f'{task.UNTRUSTED_RULE}\n\n---\n\nWorkflow.')
+        )
         # The harness rules name tools that the engine does not have.
         self.assertNotIn('report_outcome', prompt)
 
     def session(self, **fields: typing.Any) -> dict[str, typing.Any]:
         return {
             'prompt': 'Fix it',
-            'system_prompt': 'Engine rules.',
+            'role': 'agent',
+            'engine_prompt': 'Engine rules.',
             'cwd': str(self.subject.home / 'tmp' / 'w' / 'repository'),
             'timeout': 60,
-            'server': 'agent_tools',
             'tools': [
                 {
                     'name': 'submit_agent_response',
@@ -387,8 +392,13 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('agent_tools', options.mcp_servers)
         self.assertEqual(options.permission_mode, 'dontAsk')
         assert isinstance(options.system_prompt, dict)
-        self.assertEqual(options.system_prompt['append'], 'Engine rules.')
+        self.assertEqual(
+            options.system_prompt['append'], self.subject.session_prompt()
+        )
         self.assertIsNone(options.output_format)
+        # The model calls go through the metered model proxy of the task,
+        # so their cost counts for the ticket and the run.
+        self.assertEqual(options.env['ANTHROPIC_BASE_URL'], 'http://proxy')
         context = typing.cast('sdk.HookContext', {'signal': None})
 
         def hook(name: str) -> sdk.HookInput:
@@ -460,16 +470,47 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_an_invalid_session_is_refused(self) -> None:
         self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
         for fields in (
-            {'server': 'imbi_api'},
-            {'server': 'imbi'},
-            {'server': 'plugin:x:y'},
+            {'role': 'imbi_api'},
+            {'role': None},
             {'cwd': '/etc'},
             {'cwd': str(self.subject.home / '..' / 'other')},
             {'tools': [{'name': 'a b'}]},
+            {'tools': [{'name': 'x__get_project'}]},
         ):
             reply = await self.subject.run_session(self.session(**fields))
             self.assertEqual(reply, {'error': 'invalid_session'}, fields)
         self.subject.run_sdk.assert_not_awaited()
+
+    async def test_an_own_tool_cannot_take_a_relayed_tool_name(self) -> None:
+        """A forged session cannot name an own tool, which skips the
+        policy, so that it is a tool of a relay or a plugin server."""
+        self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
+        self.subject.plugin_relays = [
+            mock.Mock(prefix='mcp__agent_tools__plugin')
+        ]
+        self.subject.plugin_servers = ['mcp__agent_tools__srv']
+        for name in ('plugin__get', 'srv'):
+            reply = await self.subject.run_session(
+                self.session(tools=[{'name': name}])
+            )
+            self.assertEqual(reply, {'error': 'invalid_session'}, name)
+        self.subject.run_sdk.assert_not_awaited()
+
+    async def test_a_second_session_is_refused_at_once(self) -> None:
+        """A nested request from the model of a session gets 409 and
+        does not wait for the session that runs its tool call."""
+        started = asyncio.Event()
+
+        async def run_sdk(_proxy_url: str) -> None:
+            started.set()
+            await asyncio.sleep(10)
+
+        self.subject.run_sdk = run_sdk  # type: ignore[method-assign]
+        first = asyncio.create_task(self.subject.run_session(self.session()))
+        await started.wait()
+        with self.assertRaises(swarm_broker.Conflict):
+            await self.subject.run_session(self.session())
+        first.cancel()
 
     async def test_outcome_fails_when_the_prompt_did_not_render(self) -> None:
         self.subject.bundle = {'prompt_error': 'undefined variable'}
