@@ -376,9 +376,11 @@ async def pause(
 
 
 #: The Slack channel of a team: its ``slack_channel``, else its slug, as
-#: for the escalation of a ticket request.
+#: for the escalation of a ticket request. ``channel`` is null when the
+#: team is gone.
 _TEAM_CHANNEL_QUERY: typing.LiteralString = """
-MATCH (t:Team {{id: {id}}})-[:BELONGS_TO]->(o:Organization {{id: {org}}})
+MATCH (o:Organization {{id: {org}}})
+OPTIONAL MATCH (t:Team {{id: {id}}})-[:BELONGS_TO]->(o)
 RETURN o.slug AS org_slug,
        CASE WHEN coalesce(t.slack_channel, '') = '' THEN t.slug
             ELSE t.slack_channel END AS channel
@@ -406,6 +408,11 @@ async def notify(
         )
         if not records:
             return
+        channel = swarm['slack_channel'] or graph.parse_agtype(
+            records[0]['channel']
+        )
+        if not channel:
+            return
         totals = (await store.totals([run['id']]))[run['id']]
         client = valkey.get_client()
     except Exception:  # noqa: BLE001 - a notice only
@@ -420,8 +427,7 @@ async def notify(
         {
             'swarm_run': True,
             'org_slug': graph.parse_agtype(records[0]['org_slug']),
-            'slack_channel': swarm['slack_channel']
-            or graph.parse_agtype(records[0]['channel']),
+            'slack_channel': channel,
             'swarm_slug': swarm['slug'],
             'swarm_name': swarm['name'],
             'run_id': str(run['id']),

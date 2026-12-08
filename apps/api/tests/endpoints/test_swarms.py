@@ -1188,6 +1188,53 @@ class RunTests(SwarmTestCase):
             (True, 'bump-runs'),
         )
 
+    async def test_swarm_slack_channel_survives_a_deleted_owner_team(
+        self,
+    ) -> None:
+        client = mock.AsyncMock()
+        patcher = mock.patch.object(
+            service.valkey, 'get_client', return_value=client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        response = await self.create_swarm(slack_channel='bump-runs')
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.activate(1)
+        self.assertEqual(response.status_code, 200, response.text)
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        await self.graph.execute(
+            'MATCH (t:Team {{id: {id}}}) DETACH DELETE t RETURN 1 AS ok',
+            {'id': self.team_id},
+            ['ok'],
+        )
+        await self.client.post(f'{self.base}/bump/runs/{run["id"]}/pause')
+        entries = [
+            orjson.loads(call.args[1]['request'])
+            for call in client.xadd.await_args_list
+        ]
+        self.assertEqual(
+            [(e['state'], e['slack_channel']) for e in entries],
+            [('paused', 'bump-runs')],
+        )
+
+    async def test_slack_channel_is_normalized_before_the_length_check(
+        self,
+    ) -> None:
+        name = 'a' * 80
+        response = await self.create_swarm(slack_channel=f'#{name}a')
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self.create_swarm(slack_channel=f'#{name}')
+        self.assertEqual(response.status_code, 201, response.text)
+        swarm = (await self.client.get(f'{self.base}/bump')).json()
+        self.assertEqual(swarm['slack_channel'], name)
+
+    async def test_slack_channel_with_a_space_inside_is_refused(
+        self,
+    ) -> None:
+        response = await self.create_swarm(slack_channel=' #bump runs ')
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_swarm_with_slack_notify_off_sends_no_notice(
         self,
     ) -> None:

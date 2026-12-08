@@ -97,10 +97,19 @@ class SwarmWrite(pydantic.BaseModel):
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
         return _check_files(files)
 
-    @pydantic.field_validator('slack_channel')
+    @pydantic.field_validator('slack_channel', mode='before')
     @classmethod
-    def _channel(cls, channel: str | None) -> str | None:
-        return (channel or '').strip().lstrip('#') or None
+    def _channel(cls, channel: typing.Any) -> typing.Any:
+        """Remove the outer spaces and the leading ``#`` before the
+        length check, so ``#`` does not count as a character of the
+        name. Refuse a name with a space in it: no Slack channel has
+        one, and to remove it can name a different channel."""
+        if not isinstance(channel, str):
+            return channel
+        channel = channel.strip().lstrip('#')
+        if any(c.isspace() for c in channel):
+            raise ValueError('A Slack channel has no spaces')
+        return channel or None
 
 
 def _utf8(path: str, data: bytes) -> str:
