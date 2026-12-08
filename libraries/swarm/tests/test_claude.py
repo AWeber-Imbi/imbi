@@ -9,6 +9,7 @@ from unittest import mock
 import anthropic
 import claude_agent_sdk
 import httpx
+import jsonschema
 
 from imbi.swarm import claude, models
 from libraries.swarm.tests import base, factories
@@ -302,6 +303,33 @@ class ClaudeTestCase(base.AsyncTestCase):
         self.assertEqual(
             request['engine_prompt'], claude.ENGINE_PROMPT.read_text()
         )
+
+    async def test_validation_schema_rejects_null_verdict(self) -> None:
+        """The response tool of the validation role refuses a null or a
+        missing verdict, so the runner can tell the model to correct it."""
+        broker = mock.Mock()
+        broker.run_session = mock.AsyncMock(
+            return_value={
+                'calls': [
+                    {
+                        'name': 'submit_agent_response',
+                        'arguments': {'message': 'ok', 'validated': True},
+                    }
+                ]
+            }
+        )
+        self.config.broker = broker
+        await claude.Claude(
+            config=self.config, context=self.context
+        ).agent_query('Check it', '5m', models.ClaudeAgentType.validation)
+
+        request = broker.run_session.await_args.args[0]
+        validator = jsonschema.Draft202012Validator(
+            request['tools'][0]['input_schema']
+        )
+        self.assertTrue(validator.is_valid({'validated': False}))
+        self.assertFalse(validator.is_valid({'validated': None}))
+        self.assertFalse(validator.is_valid({}))
 
     async def test_runner_session_errors(self) -> None:
         broker = mock.Mock()

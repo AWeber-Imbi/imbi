@@ -936,13 +936,11 @@ class WorkflowConfiguration(pydantic.BaseModel):
     of the organization. The runner loads them with the plugins of the
     agent into each Claude Code session.
 
-    Example TOML:
+    Example TOML (``marketplace`` is a marketplace that the organization
+    registered; the swarm API refuses a ``[plugins.marketplaces]``
+    section):
         [plugins.enabled_plugins]
         "workflow-specific-plugin@marketplace" = true
-
-        [plugins.marketplaces.workflow-marketplace]
-        source = "github"
-        repo = "org/workflow-plugins"
     """
 
     name: str
