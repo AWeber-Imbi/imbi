@@ -335,7 +335,8 @@ _WAITING_COUNT: typing.LiteralString = (
 _TODO: typing.LiteralString = (
     'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
-    ' t.backlog_rank, r.id AS request_id, r.title AS request_title,'
+    ' t.backlog_rank, t.labels, r.id AS request_id,'
+    ' r.title AS request_title,'
     ' r.opened_at AS answer_since,'
     " CASE WHEN t.status = 'needs_review' THEN COALESCE("
     ' (SELECT max(e.at) FROM tickets.events AS e'

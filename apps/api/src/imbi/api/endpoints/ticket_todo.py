@@ -14,9 +14,13 @@ Each ticket is in one stage, the first that applies:
 - ``held``: a held ticket that the caller owns has a gating prerequisite
   that closed with an outcome that does not release it. The clock starts
   at the last such close.
-- ``go_no_go``: the ticket is ``open`` or ``queued`` and not ranked. The
-  clock starts when the ticket was created or given to the caller,
-  whichever is later.
+- ``go_no_go``: the ticket is ``open`` or ``queued``, not ranked, and
+  not parked (no ``parked`` label). The clock starts when the ticket was
+  created or given to the caller, whichever is later.
+
+Park and unpark are label changes (``PATCH …/tickets/{short_id}`` with
+``labels``): a parked ticket stays in the backlog, but it no longer asks
+for a go / no-go decision.
 
 Other tickets (ranked, in progress, running) do not wait on the caller
 and are left out. Tickets are ordered by the design rule: ``(urgent ?
@@ -42,6 +46,9 @@ from imbi.common import clickhouse, graph, models
 ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
 
 Stage = typing.Literal['answer', 'review', 'ship', 'go_no_go', 'held']
+
+#: The label of a parked ticket: it leaves Go / no-go.
+PARKED_LABEL = 'parked'
 
 #: The score of an urgent ticket, above any late one.
 _URGENT = 1e6
@@ -220,7 +227,11 @@ def _classify(
         return 'ship', min(merges)
     if row['held_since'] is not None:
         return 'held', row['held_since']
-    if row['status'] in ('open', 'queued') and row['backlog_rank'] is None:
+    if (
+        row['status'] in ('open', 'queued')
+        and row['backlog_rank'] is None
+        and PARKED_LABEL not in row['labels']
+    ):
         return 'go_no_go', row['assigned_since']
     return None
 

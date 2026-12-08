@@ -187,6 +187,22 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['stage_targets']['go_no_go'], 10)
 
+    async def test_parked_ticket_leaves_go_no_go(self) -> None:
+        await self.create_task()
+        park = await self.client.patch(
+            self.url('T-1'), json={'labels': ['infra', 'Parked']}
+        )
+        self.assertEqual(park.status_code, 200, park.text)
+        self.assertEqual((await self.todo())['tickets'], [])
+        unpark = await self.client.patch(
+            self.url('T-1'), json={'labels': ['infra']}
+        )
+        self.assertEqual(unpark.status_code, 200, unpark.text)
+        self.assertEqual(
+            [t['stage'] for t in (await self.todo())['tickets']],
+            ['go_no_go'],
+        )
+
     async def test_service_account_has_none(self) -> None:
         await self.act_as_service_account(member=True)
         self.assertEqual((await self.todo())['tickets'], [])
