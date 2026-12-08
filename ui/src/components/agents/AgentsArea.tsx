@@ -5,9 +5,11 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AgentRunners } from '@/components/admin/AgentRunners'
 import { EgressDestinationManagement } from '@/components/admin/EgressDestinationManagement'
 import { SecretsManagement } from '@/components/admin/secrets/SecretsManagement'
+import { Breadcrumb } from '@/components/Breadcrumb'
 import { SwarmSourcesPage } from '@/components/swarms/sources/SwarmSourcesPage'
 import { SwarmsManagement } from '@/components/swarms/SwarmsManagement'
 import { WorkflowsManagement } from '@/components/workflows/WorkflowsManagement'
+import { PageTabs } from '@/components/ZonePage'
 
 import { AgentsManagement } from './AgentsManagement'
 import { agentsPath, type AgentsSection, useAgentsNav } from './agentsNav'
@@ -39,6 +41,12 @@ const PAGES: Record<AgentsSection, ReactNode> = {
   swarms: <SwarmsManagement />,
   workflows: <WorkflowsManagement />,
 }
+
+// Automate › Agents: two tabs of one page, each with its own URL.
+const TABS = [
+  { id: 'dashboard', label: 'Overview', path: agentsPath('dashboard') },
+  { id: 'manage', label: 'Agents', path: agentsPath('manage') },
+]
 
 /**
  * The Agents area: the page for the section in the URL. The header menu
@@ -80,5 +88,15 @@ export function AgentsArea() {
     }
   }, [action, section, slug, search, visible, navigate])
 
-  return PAGES[current]
+  if (slug || !TABS.some((t) => t.id === current)) return PAGES[current]
+  return (
+    <>
+      <div className="px-8 pt-8">
+        <Breadcrumb />
+        <h1 className="mb-5 text-2xl font-semibold text-primary">Agents</h1>
+        <PageTabs active={current} tabs={TABS} />
+      </div>
+      {PAGES[current]}
+    </>
+  )
 }

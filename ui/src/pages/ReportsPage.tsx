@@ -24,6 +24,7 @@ import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
 import { usePageTitle } from '@/hooks/usePageTitle'
+import { REPORTS as LISTED, type ReportEntry } from '@/lib/nav'
 
 interface Report {
   // Owned by the report definition so adding a report is a single entry
@@ -37,6 +38,9 @@ interface Report {
   subtitle: string
 }
 
+// The body of each report. The sidebar lists the reports of the nav
+// registry. Open Pull Requests and Merged, Not Deployed are not listed:
+// they are Work › Deployments until that page has its own route.
 const REPORTS: Report[] = [
   {
     component: MonthlyImprovementReport,
@@ -104,7 +108,9 @@ const REPORTS: Report[] = [
     label: 'Agent Usage',
     subtitle: 'Token use and cost of the agents, by day and by agent',
   },
-].sort((a, b) => a.label.localeCompare(b.label))
+]
+
+const GROUPS: ReportEntry['group'][] = ['Quality', 'Delivery', 'Usage']
 
 const DEFAULT_REPORT = 'monthly-improvement'
 const VALID_IDS = new Set(REPORTS.map((r) => r.id))
@@ -137,31 +143,25 @@ export function ReportsPage() {
                 Reports
               </div>
             </div>
-            <div className="space-y-1 p-2">
-              {/* fallow-ignore-next-line complexity */}
-              {REPORTS.map((r) => {
-                const isActive = r.id === activeId
-                return (
-                  <Link
-                    className={`flex w-full items-start gap-3 rounded-lg px-4 py-3 text-left transition-colors ${
-                      isActive
-                        ? 'bg-warning text-warning'
-                        : 'text-secondary hover:bg-secondary hover:text-primary'
-                    }`}
-                    key={r.id}
-                    to={`/reports/${r.id}`}
-                  >
-                    <r.icon className="mt-0.5 size-3.5 shrink-0" />
-                    <div>
-                      <div className="text-[13px] font-medium">{r.label}</div>
-                      <div className="mt-0.5 text-[11px] opacity-70">
-                        {r.description}
-                      </div>
-                    </div>
-                  </Link>
-                )
-              })}
-            </div>
+            {GROUPS.map((group) => (
+              <div className="space-y-1 p-2" key={group}>
+                <div className="text-tertiary px-4 py-1 text-xs font-medium">
+                  {group}
+                </div>
+                {LISTED.filter((e) => e.group === group).map((e) => {
+                  const r = REPORTS.find((b) => b.id === e.id)
+                  return (
+                    r && (
+                      <ReportLink
+                        active={r.id === activeId}
+                        key={r.id}
+                        report={r}
+                      />
+                    )
+                  )
+                })}
+              </div>
+            ))}
           </div>
         </aside>
 
@@ -177,5 +177,30 @@ export function ReportsPage() {
         </div>
       </div>
     </main>
+  )
+}
+
+function ReportLink({
+  active,
+  report: r,
+}: {
+  active: boolean
+  report: Report
+}) {
+  return (
+    <Link
+      className={`flex w-full items-start gap-3 rounded-lg px-4 py-3 text-left transition-colors ${
+        active
+          ? 'bg-warning text-warning'
+          : 'text-secondary hover:bg-secondary hover:text-primary'
+      }`}
+      to={`/reports/${r.id}`}
+    >
+      <r.icon className="mt-0.5 size-3.5 shrink-0" />
+      <div>
+        <div className="text-[13px] font-medium">{r.label}</div>
+        <div className="mt-0.5 text-[11px] opacity-70">{r.description}</div>
+      </div>
+    </Link>
   )
 }
