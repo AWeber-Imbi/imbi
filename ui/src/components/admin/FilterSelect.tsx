@@ -30,7 +30,12 @@ export function FilterSelect({
       value={value || ANY}
     >
       <SelectTrigger aria-label={label} className="h-9 w-auto min-w-40">
-        <SelectValue />
+        <SelectValue>
+          {/* A picked value keeps its label, so the filter stays named. */}
+          {any
+            ? `${label}: ${options.find(([v]) => v === value)?.[1] ?? 'Any'}`
+            : undefined}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent>
         {any && <SelectItem value={ANY}>{label}: Any</SelectItem>}
