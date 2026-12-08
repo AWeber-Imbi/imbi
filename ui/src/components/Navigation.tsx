@@ -103,7 +103,29 @@ export function Navigation() {
 
           {/* Right Side Actions */}
           <div className="flex items-center gap-3">
-            <TopBarSearch />
+            <TopBarSearch
+              actions={[
+                {
+                  icon: FolderKanban,
+                  label: 'New project',
+                  run: () => setNewProjectOpen(true),
+                },
+                {
+                  icon: Activity,
+                  label: 'New ops log entry',
+                  run: () => setNewOpsEntryOpen(true),
+                },
+                ...(canCreateTask
+                  ? [
+                      {
+                        icon: Inbox,
+                        label: 'New ticket',
+                        run: () => setNewTaskOpen(true),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
             {/* Organization Selector */}
             {organizations.length > 1 && selectedOrganization && (
               <DropdownMenu modal={false}>
