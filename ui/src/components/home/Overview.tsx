@@ -1,5 +1,8 @@
+import { Link } from 'react-router-dom'
+
 import { formatMoney } from '@/components/agents/agentDraft'
 import { useAgentUsage } from '@/components/agents/agentQueries'
+import { ticketsPath } from '@/components/agents/agentsNav'
 import { formatCount, sumTotals } from '@/components/agents/agentUsage'
 import { StatCard } from '@/components/ui/stat-card'
 import { useRecentDeployments } from '@/hooks/useRecentDeployments'
@@ -8,7 +11,7 @@ import { BusiestAgents } from './BusiestAgents'
 import {
   buildSummary,
   daysSince,
-  type HealthChange,
+  healthChanges,
   MONTH_NAMES,
   type SummaryFigures,
   teamHealthRows,
@@ -26,12 +29,11 @@ import {
 import { RecentRuns } from './RecentRuns'
 import { ReleasesByEnvironment } from './ReleasesByEnvironment'
 import { Resources } from './Resources'
-import { StackHealth } from './StackHealth'
 
 const CATALOG = 'Catalog activity'
 
 interface Group {
-  items: { label: string; value: string }[]
+  items: { label: string; to?: string; value: string }[]
   note: string
   title: string
 }
@@ -74,7 +76,6 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
           <Resources />
         </div>
       </div>
-      {access.projects && <StackHealth orgSlug={orgSlug} />}
     </section>
   )
 }
@@ -108,50 +109,46 @@ function MetricGroup({ items, note, title }: Group) {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3">
-          {items.map((i) => (
-            <StatCard key={i.label} {...i} />
-          ))}
+          {items.map(({ label, to, value }) =>
+            to ? (
+              <Link
+                className="hover:[&>div]:border-secondary focus-visible:ring-ring rounded-lg focus-visible:ring-2 focus-visible:outline-none"
+                key={label}
+                to={to}
+              >
+                <StatCard label={label} value={value} />
+              </Link>
+            ) : (
+              <StatCard key={label} label={label} value={value} />
+            ),
+          )}
         </div>
       )}
     </section>
   )
 }
 
-/**
- * The figures of the summary and the metric groups. Each query runs only
- * when the user can read it; a figure the user cannot read stays
- * undefined, and a group with no figures is left out.
- */
-function useFigures(orgSlug: string) {
-  const access = useOverviewAccess(orgSlug)
-  const tickets = useTicketFigures(orgSlug, access.tickets)
+/** Running, waiting, runs and spend. */
+function useAgentsGroup(orgSlug: string, canReadTickets: boolean) {
+  const tickets = useTicketFigures(orgSlug, canReadTickets)
   const usage = useAgentUsage(orgSlug)
-  const metrics = useDeploymentMetrics(orgSlug, access.deploys)
-  // An empty slug keeps the query off for a user who cannot read deploys.
-  const deploys = useRecentDeployments(access.deploys ? orgSlug : '', 50)
-  const pending = usePendingDeploys(orgSlug, access.projects)
-  const health = useTeamHealth(orgSlug, access.projects)
-  const envName = useEnvironmentName(orgSlug)
-  const activity = useActivityMetrics(orgSlug, access.platform)
-
   const summary: SummaryFigures = {}
-  const agents: Group = { items: [], note: '30 days', title: 'Agents' }
-  const delivery: Group = { items: [], note: '7 days', title: 'Delivery' }
-  const catalog: Group = {
-    items: [],
-    note: '7 days · all organizations',
-    title: CATALOG,
-  }
-
+  const group: Group = { items: [], note: '30 days', title: 'Agents' }
   const running = tickets.running.data?.running
   const counts = tickets.all.data
   if (running != null && counts) {
     summary.running = running
     summary.waiting = counts.input
-    agents.note = `30 days · ${formatCount(counts.queued)} queued`
-    agents.items.push(
+    group.note = `30 days · ${formatCount(counts.queued)} queued`
+    group.items.push(
       { label: 'Running', value: formatCount(running) },
-      { label: 'Waiting on people', value: formatCount(counts.input) },
+      {
+        label: 'Waiting on people',
+        // ponytail: the Needs input filter; needs_review tickets also
+        // count here but have no state filter on the list.
+        to: `${ticketsPath()}?state=blocked`,
+        value: formatCount(counts.input),
+      },
     )
   }
   if (usage.data) {
@@ -161,20 +158,59 @@ function useFigures(orgSlug: string) {
       (n, v) => n + Number(v),
       0,
     )
-    agents.items.push(
+    group.items.push(
       { label: 'Runs', value: formatCount(runs) },
       { label: 'Spend MTD', value: formatMoney(mtd) },
     )
   }
-  const agentPrs = pending.data
-  if (agentPrs) {
-    const total = agentPrs.total ?? agentPrs.data.length
-    const oldest = agentPrs.data[0]
-    const oldestDays = oldest
-      ? daysSince(oldest.merged_at, pending.dataUpdatedAt)
-      : null
-    summary.unshipped = { oldestDays, total }
-    delivery.items.push({ label: 'Unshipped', value: formatCount(total) })
+  return { group, summary }
+}
+
+/** The organization-wide activity figures; platform admins only. */
+function useCatalogGroup(orgSlug: string, canRead: boolean): Group {
+  const { data } = useActivityMetrics(orgSlug, canRead)
+  // Deployments are the Releases figure of Delivery, from the same rows.
+  const series = data
+    ? ([
+        ['New versions', data.releases],
+        ['Events', data.events],
+        ['Ops log entries', data.ops_log],
+        ['Pull requests', data.pull_requests],
+      ] as const)
+    : []
+  return {
+    items: series.map(([label, s]) => ({ label, value: formatCount(s.total) })),
+    note: '7 days · all organizations',
+    title: CATALOG,
+  }
+}
+
+/** Unshipped agent PRs, releases and open deploys. */
+function useDeliveryGroup(
+  orgSlug: string,
+  access: { deploys: boolean; projects: boolean },
+) {
+  const metrics = useDeploymentMetrics(orgSlug, access.deploys)
+  // An empty slug keeps the query off for a user who cannot read deploys.
+  const deploys = useRecentDeployments(access.deploys ? orgSlug : '', 50)
+  const pending = usePendingDeploys(orgSlug, access.projects)
+  const envName = useEnvironmentName(orgSlug)
+  const summary: SummaryFigures = {}
+  const group: Group = { items: [], note: '7 days', title: 'Delivery' }
+  if (pending.data) {
+    const total = pending.data.total ?? pending.data.data.length
+    const oldest = pending.data.data[0]
+    summary.unshipped = {
+      oldestDays: oldest
+        ? daysSince(oldest.merged_at, pending.dataUpdatedAt)
+        : null,
+      total,
+    }
+    group.items.push({
+      label: 'Unshipped',
+      to: '/deployments/waiting-to-ship',
+      value: formatCount(total),
+    })
   }
   if (metrics.data) {
     const envs = metrics.data.environments
@@ -184,48 +220,45 @@ function useFigures(orgSlug: string) {
       top: top && { name: envName(top.slug), total: top.total },
       total,
     }
-    delivery.items.push({ label: 'Releases', value: formatCount(total) })
+    group.items.push({ label: 'Releases', value: formatCount(total) })
   }
   if (deploys.data) {
     // ponytail: counts open deploys in the newest 50 only.
     const open = deploys.data.filter((d) => d.completed_at == null).length
-    delivery.items.push({ label: 'Deploying', value: formatCount(open) })
+    group.items.push({
+      label: 'Deploying',
+      to: '/deployments',
+      value: formatCount(open),
+    })
   }
-  if (activity.data) {
-    // Deployments are the Releases figure above, from the same rows.
-    catalog.items.push(
-      {
-        label: 'New versions',
-        value: formatCount(activity.data.releases.total),
-      },
-      { label: 'Events', value: formatCount(activity.data.events.total) },
-      {
-        label: 'Ops log entries',
-        value: formatCount(activity.data.ops_log.total),
-      },
-      {
-        label: 'Pull requests',
-        value: formatCount(activity.data.pull_requests.total),
-      },
-    )
-  }
-  if (health.rollup.data && health.monthly.data && health.teams.data) {
-    let fell: HealthChange | undefined
-    let rose: HealthChange | undefined
-    for (const r of teamHealthRows(
-      health.rollup.data,
-      health.monthly.data,
-      health.teams.data,
-    )) {
-      if (r.cur == null || r.prev == null) continue
-      const points = r.cur - r.prev
-      if (points < 0 && points < (fell?.points ?? 0))
-        fell = { points, team: r.name }
-      if (points > 0 && points > (rose?.points ?? 0))
-        rose = { points, team: r.name }
-    }
-    summary.health = { fell, month: MONTH_NAMES[health.month - 1], rose }
-  }
-  const groups = [agents, delivery, catalog].filter((g) => g.items.length > 0)
+  return { group, summary }
+}
+
+/**
+ * The figures of the summary and the metric groups. Each query runs only
+ * when the user can read it; a figure the user cannot read stays
+ * undefined, and a group with no figures is left out.
+ */
+function useFigures(orgSlug: string) {
+  const access = useOverviewAccess(orgSlug)
+  const agents = useAgentsGroup(orgSlug, access.tickets)
+  const delivery = useDeliveryGroup(orgSlug, access)
+  const catalog = useCatalogGroup(orgSlug, access.platform)
+  const health = useHealthSummary(orgSlug, access.projects)
+  const summary: SummaryFigures = { ...agents.summary, ...delivery.summary }
+  if (health) summary.health = health
+  const groups = [agents.group, delivery.group, catalog].filter(
+    (g) => g.items.length > 0,
+  )
   return { access, groups, summary }
+}
+
+/** The teams whose score fell and rose most last month. */
+function useHealthSummary(orgSlug: string, canRead: boolean) {
+  const { month, monthly, rollup, teams } = useTeamHealth(orgSlug, canRead)
+  if (!rollup.data || !monthly.data || !teams.data) return undefined
+  const { fell, rose } = healthChanges(
+    teamHealthRows(rollup.data, monthly.data, teams.data),
+  )
+  return { fell, month: MONTH_NAMES[month - 1], rose }
 }

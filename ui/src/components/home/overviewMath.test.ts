@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildSummary, previousMonth } from './overviewMath'
+import { buildSummary, linePath, previousMonth } from './overviewMath'
 
 describe('buildSummary', () => {
   it('writes one sentence per figure', () => {
@@ -45,6 +45,20 @@ describe('buildSummary', () => {
         'agent PR is in production. Nothing was released this week. ' +
         'Stack health rose 1 point for QA in May.',
     )
+  })
+})
+
+describe('linePath', () => {
+  it('scales to the largest value and ends at the last point', () => {
+    expect(linePath([0, 10], 104, 22)).toEqual({
+      cx: 102,
+      cy: 2,
+      d: 'M2 20 L102 2',
+    })
+  })
+
+  it('draws a flat line for all zeros', () => {
+    expect(linePath([0, 0], 104, 22).d).toBe('M2 20 L102 20')
   })
 })
 

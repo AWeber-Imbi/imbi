@@ -87,4 +87,37 @@ describe('Home Overview', () => {
       screen.queryByRole('region', { name: 'Catalog activity' }),
     ).not.toBeInTheDocument()
   })
+
+  it('sums up team health for a project reader', async () => {
+    member(false, ['project:read'])
+    vi.mocked(endpoints.getScoreRollup).mockResolvedValue([
+      { avg_score: 80, key: 'qa', last_updated: null },
+      { avg_score: 60, key: 'ops', last_updated: null },
+    ] as unknown as Awaited<ReturnType<typeof endpoints.getScoreRollup>>)
+    vi.mocked(endpoints.getMonthlyImprovement).mockResolvedValue([
+      { current_avg_score: 80, key: 'qa', previous_avg_score: 75 },
+      { current_avg_score: 60, key: 'ops', previous_avg_score: 70 },
+    ] as unknown as Awaited<ReturnType<typeof endpoints.getMonthlyImprovement>>)
+    vi.mocked(endpoints.listTeams).mockResolvedValue([
+      { name: 'QA', slug: 'qa' },
+      { name: 'Ops', slug: 'ops' },
+    ] as unknown as Awaited<ReturnType<typeof endpoints.listTeams>>)
+    render(<Overview orgSlug="acme" />)
+    expect(await screen.findByText(/fell 10 points for Ops/)).toHaveTextContent(
+      /rose 5 for QA/,
+    )
+  })
+
+  it('links the waiting count to the tickets that need input', async () => {
+    member(false, ['ticket:read'])
+    vi.mocked(endpoints.countTickets).mockResolvedValue({
+      input: 2,
+      queued: 1,
+      running: 0,
+    } as unknown as Awaited<ReturnType<typeof endpoints.countTickets>>)
+    render(<Overview orgSlug="acme" />)
+    expect(
+      await screen.findByRole('link', { name: /Waiting on people/ }),
+    ).toHaveAttribute('href', '/tickets?state=blocked')
+  })
 })

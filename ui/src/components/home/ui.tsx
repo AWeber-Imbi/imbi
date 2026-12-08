@@ -3,6 +3,8 @@ import type { ComponentProps, ReactNode } from 'react'
 import { TableCell, TableHead } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
+import { linePath } from './overviewMath'
+
 // Home's lists moved to the shared ui; kept here for Home's imports.
 export { List, ListRow } from '@/components/ui/list'
 
@@ -84,6 +86,41 @@ export function Panel({
       </div>
       <div className="flex flex-col gap-4 px-6 pt-5 pb-6">{children}</div>
     </section>
+  )
+}
+
+/** A line sparkline; the last point is an amber dot. */
+export function Sparkline({
+  height,
+  label,
+  max,
+  values,
+  width,
+}: {
+  height: number
+  label: string
+  max?: number
+  values: number[]
+  width: number
+}) {
+  if (values.length === 0) return null
+  const { cx, cy, d } = linePath(values, width, height, max)
+  return (
+    <svg
+      aria-label={label}
+      height={height}
+      role="img"
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+    >
+      <path
+        d={d}
+        fill="none"
+        stroke="var(--ds-text-tertiary)"
+        strokeWidth={1}
+      />
+      <circle cx={cx} cy={cy} fill="#ba7517" r={2} />
+    </svg>
   )
 }
 

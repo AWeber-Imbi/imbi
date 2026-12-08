@@ -104,6 +104,44 @@ export function daysSince(at: string, now: number): number {
   return Math.max(0, Math.floor((now - Date.parse(at)) / DAY_MS))
 }
 
+/** The team whose score fell most and rose most, month over month. */
+export function healthChanges(rows: TeamHealthRow[]): {
+  fell?: HealthChange
+  rose?: HealthChange
+} {
+  let fell: HealthChange | undefined
+  let rose: HealthChange | undefined
+  for (const r of rows) {
+    if (r.cur == null || r.prev == null) continue
+    const points = r.cur - r.prev
+    if (points < (fell?.points ?? 0)) fell = { points, team: r.name }
+    if (points > (rose?.points ?? 0)) rose = { points, team: r.name }
+  }
+  return { fell, rose }
+}
+
+/**
+ * An SVG line path through `values` in a `w` × `h` box, scaled to `max`
+ * (default: the largest value), and the position of the last point.
+ */
+export function linePath(
+  values: number[],
+  w: number,
+  h: number,
+  max?: number,
+): { cx: number; cy: number; d: string } {
+  const top = max || Math.max(0, ...values) || 1
+  const n = values.length
+  const pts = values.map((v, i) => [
+    n > 1 ? 2 + (i * (w - 4)) / (n - 1) : w / 2,
+    h - 2 - (v / top) * (h - 4),
+  ])
+  const f = (x: number) => Math.round(x * 10) / 10
+  const d = 'M' + pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(' L')
+  const [cx, cy] = pts[n - 1] ?? [0, 0]
+  return { cx: f(cx), cy: f(cy), d }
+}
+
 /** The calendar month before the one of `now` (local time). */
 export function previousMonth(now: Date): { month: number; year: number } {
   const d = new Date(now.getFullYear(), now.getMonth() - 1, 1)

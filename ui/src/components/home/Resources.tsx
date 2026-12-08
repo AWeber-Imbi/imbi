@@ -4,9 +4,7 @@ import { List, ListRow, Panel } from './ui'
 
 const RESOURCES = [
   ['API docs', '/docs'],
-  ['REST API', '/api/'],
   ['MCP server', '/mcp/'],
-  ['Webhook gateway', '/gateway/'],
 ]
 
 /** Links to the APIs of this Imbi, and how to connect the MCP server. */

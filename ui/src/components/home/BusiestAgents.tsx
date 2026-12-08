@@ -1,10 +1,14 @@
 import { useAgentList, useAgentUsage } from '@/components/agents/agentQueries'
-import { agentNamer, formatCount } from '@/components/agents/agentUsage'
-import { Progress } from '@/components/ui/progress'
+import {
+  agentNamer,
+  dailyValues,
+  formatCount,
+} from '@/components/agents/agentUsage'
+import { Table, TableBody, TableRow } from '@/components/ui/table'
 
-import { Empty, Panel } from './ui'
+import { Empty, Panel, Sparkline, Td } from './ui'
 
-/** The five agents with the most runs in 30 days, as bars on one scale. */
+/** The five agents with the most runs in 30 days, on one scale. */
 export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
   const usage = useAgentUsage(orgSlug)
   const { data: agents = [], isSuccess } = useAgentList(orgSlug)
@@ -14,29 +18,40 @@ export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
     .filter((a) => a.tasks > 0)
     .sort((a, b) => b.tasks - a.tasks)
     .slice(0, 5)
-  const top = rows[0]?.tasks ?? 0
+    .map((a) => ({
+      ...a,
+      daily: dailyValues(usage.data, (r) => r.tasks, new Set([a.agent_id])),
+    }))
+  const max = Math.max(0, ...rows.flatMap((r) => r.daily))
   return (
-    <Panel note="30 days" title="Busiest agents">
+    <Panel note="30 days · one scale" title="Busiest agents">
       {rows.length === 0 ? (
         <Empty>No runs in the last 30 days.</Empty>
       ) : (
-        <ul className="m-0 flex list-none flex-col gap-[18px] p-0">
-          {rows.map((r) => (
-            <li className="flex flex-col gap-2" key={r.agent_id}>
-              <div className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="truncate">{nameOf(r.agent_id)}</span>
-                <span className="text-secondary font-mono tabular-nums">
+        <Table>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow
+                className="border-0 hover:bg-transparent"
+                key={r.agent_id}
+              >
+                <Td className="truncate py-1">{nameOf(r.agent_id)}</Td>
+                <Td className="w-12 py-1 text-right tabular-nums">
                   {formatCount(r.tasks)}
-                </span>
-              </div>
-              <Progress
-                aria-label={`${nameOf(r.agent_id)}, ${formatCount(r.tasks)} runs`}
-                className="bg-tertiary"
-                value={(r.tasks / top) * 100}
-              />
-            </li>
-          ))}
-        </ul>
+                </Td>
+                <Td className="w-30 py-1 pl-2">
+                  <Sparkline
+                    height={18}
+                    label={`${nameOf(r.agent_id)}, daily runs over 30 days`}
+                    max={max}
+                    values={r.daily}
+                    width={112}
+                  />
+                </Td>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </Panel>
   )
