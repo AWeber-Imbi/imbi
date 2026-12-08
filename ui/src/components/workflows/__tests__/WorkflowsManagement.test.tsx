@@ -177,7 +177,13 @@ describe('WorkflowsManagement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Manual run'))
     expect(row).toHaveTextContent('Draft')
     expect(row).toHaveTextContent('—')
-    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByRole('table')).toHaveTextContent('Active')
+
+    // The status chips filter the rows and count them.
+    fireEvent.click(screen.getByRole('radio', { name: /^Draft/ }))
+    expect(screen.getByText('Deploy guard')).toBeInTheDocument()
+    expect(screen.queryByText('Dependency sweep')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /^All/ }))
 
     fireEvent.change(screen.getByLabelText('Search workflows'), {
       target: { value: 'weekly' },

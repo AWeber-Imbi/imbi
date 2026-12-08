@@ -7,11 +7,16 @@ import { toast } from 'sonner'
 
 import { startWorkflowRun, starWorkflow, unstarWorkflow } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
+import { FilterSelect } from '@/components/admin/FilterSelect'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable } from '@/components/ui/admin-table'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import {
   headerWithFilter as header,
   useTableFacets,
@@ -45,22 +50,18 @@ import type {
 import { useOrgRunCounts, workflowVersionQuery } from './workflowQueries'
 import { LABEL as STATUS_LABEL, StatusBadge } from './WorkflowStatusBadge'
 
-const FACET_KEYS = [
-  'author',
-  'last',
-  'starred',
-  'status',
-  'tag',
-  'team',
-  'trigger',
-] as const
+// Status, trigger and tag filter from the toolbar; these from the headers.
+const FACET_KEYS = ['author', 'last', 'starred', 'team'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 type SortKey =
   | 'failed'
   | 'name'
   | 'runs'
+  | 'status'
   | 'tags'
-  | Exclude<FacetKey, 'starred' | 'tag'>
+  | 'trigger'
+  | Exclude<FacetKey, 'starred'>
+const STATUSES: WorkflowStatus[] = ['active', 'draft', 'paused']
 
 const OUTCOME_TONE: Record<string, string> = {
   danger: 'text-danger',
@@ -185,9 +186,15 @@ export function WorkflowList({
   const { sortButton, sorted } = useTableSort(sortValue)
   const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, workflows)
 
+  const [status, setStatus] = useState<'all' | WorkflowStatus>('all')
+  const [trigger, setTrigger] = useState('')
+  const [tag, setTag] = useState('')
   const q = search.trim().toLowerCase()
-  const rows = workflows.filter(
+  // The status counts take the search and the other filters.
+  const filtered = workflows.filter(
     (w) =>
+      (!trigger || triggers(w).includes(trigger)) &&
+      (!tag || w.tags.some((t) => t.slug === tag)) &&
       (!q ||
         [
           w.name,
@@ -202,17 +209,56 @@ export function WorkflowList({
           .includes(q)) &&
       matches(w),
   )
+  const rows = filtered.filter((w) => status === 'all' || w.status === status)
   const teamNames = Object.fromEntries(
     workflows.map((w) => [w.owner_team_slug ?? '', w.owner_team_name ?? '']),
   )
   const tagNames = Object.fromEntries(
     workflows.flatMap((w) => w.tags.map((t) => [t.slug, t.name])),
   )
+  const triggerTypes = [...new Set(workflows.flatMap(triggers))]
 
   return (
     <AdminSection
       error={error}
       errorTitle="Failed to load workflows"
+      headerExtras={
+        <>
+          <SegmentedControl
+            ariaLabel="Status"
+            onValueChange={(v) => setStatus(v as 'all' | WorkflowStatus)}
+            value={status}
+          >
+            <SegmentedControlItem value="all">
+              All<span className="font-medium">{filtered.length}</span>
+            </SegmentedControlItem>
+            {STATUSES.map((k) => (
+              <SegmentedControlItem key={k} value={k}>
+                {STATUS_LABEL[k]}
+                <span className="font-medium">
+                  {filtered.filter((w) => w.status === k).length}
+                </span>
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <FilterSelect
+            label="Trigger"
+            onChange={setTrigger}
+            options={triggerTypes
+              .map((t) => [t, labels[t] ?? t])
+              .sort((a, b) => a[1].localeCompare(b[1]))}
+            value={trigger}
+          />
+          <FilterSelect
+            label="Tag"
+            onChange={setTag}
+            options={Object.entries(tagNames).sort((a, b) =>
+              a[1].localeCompare(b[1]),
+            )}
+            value={tag}
+          />
+        </>
+      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search workflows"
@@ -272,18 +318,12 @@ export function WorkflowList({
             ),
           },
           {
-            header: header(
-              sortButton('tags', 'Tags'),
-              facet('tag', 'Tags', (s) => tagNames[s]),
-            ),
+            header: sortButton('tags', 'Tags'),
             key: 'tags',
             render: (w) => <TagChips tags={w.tags} />,
           },
           {
-            header: header(
-              sortButton('trigger', 'Trigger'),
-              facet('trigger', 'Trigger', (s) => labels[s] ?? s),
-            ),
+            header: sortButton('trigger', 'Trigger'),
             // Only a Run button stacks above the row link.
             interactive: runnable,
             key: 'trigger',
@@ -331,14 +371,7 @@ export function WorkflowList({
               ),
           },
           {
-            header: header(
-              sortButton('status', 'Status'),
-              facet(
-                'status',
-                'Status',
-                (s) => STATUS_LABEL[s as WorkflowStatus],
-              ),
-            ),
+            header: sortButton('status', 'Status'),
             key: 'status',
             render: (w) => <StatusBadge status={w.status} />,
           },
@@ -374,10 +407,7 @@ function facetValues(w: WorkflowSummary, key: FacetKey): string[] {
   if (key === 'starred') return starredFacet(w)
   if (key === 'author') return [w.created_by]
   if (key === 'last') return w.last_run_status ? [w.last_run_status] : []
-  if (key === 'status') return [w.status]
-  if (key === 'tag') return w.tags.map((t) => t.slug)
-  if (key === 'team') return w.owner_team_slug ? [w.owner_team_slug] : []
-  return triggers(w)
+  return w.owner_team_slug ? [w.owner_team_slug] : []
 }
 
 function FailedCell({
