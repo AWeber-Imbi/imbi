@@ -496,6 +496,20 @@ class HarnessHandOffTests(test_harness.RunnerTestCase):
         response = await self.as_agent(self.token, 'GET', 'T-1/events')
         self.assertIn(response.status_code, (403, 404), response.text)
 
+    async def test_repeat_after_unassign_is_refused(self) -> None:
+        response = await self.agent_hand_off()
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.as_user(
+            'POST',
+            'T-1/hand-off',
+            json={'assignee_kind': 'person', 'assignee': None},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['assignee'])
+        # The recipient changed: the repeat is not the same handoff.
+        response = await self.agent_hand_off()
+        self.assertEqual(response.status_code, 403, response.text)
+
     async def test_session_closed_by_a_cancel_is_not_handed_off(self) -> None:
         response = await self.as_user('POST', 'T-1/cancel')
         self.assertEqual(response.status_code, 200, response.text)

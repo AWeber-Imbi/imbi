@@ -580,7 +580,7 @@ function TaskInbox({
   const loaded = new Map(pageNames.map((name, i) => [name, pages[i]?.data]))
   const tasks = pages.flatMap((p) => p.data ?? [])
   const agentList = useAgentList(orgSlug)
-  const owners = useSeenAssignees(tasks, filters.assignees)
+  const owners = useSeenAssignees(tasks, filters.assignees, filters.owners)
   const agents = useMemo(
     () =>
       (agentList.data ?? [])
@@ -1182,19 +1182,24 @@ function TaskRow({
 }
 
 /**
- * The people who have the tasks seen so far, so that the Assignee list keeps
- * them when a filter hides their tasks. The API has no list of them.
+ * The people who have or own the tasks seen so far, so that the Assignee
+ * and Owner lists keep them when a filter hides their tasks. The API has
+ * no list of them.
  */
-function useSeenAssignees(tasks: TicketListItem[], assignees: string[]) {
+function useSeenAssignees(
+  tasks: TicketListItem[],
+  assignees: string[],
+  owners: string[],
+) {
   const [seen, setSeen] = useState<string[]>([])
   useEffect(() => {
     const next = new Set(seen)
-    for (const t of tasks)
-      next.add(
-        t.assignee_kind === 'person' && t.assignee ? t.assignee : t.owner,
-      )
-    for (const a of assignees) if (a !== ME) next.add(a)
+    for (const t of tasks) {
+      next.add(t.owner)
+      if (t.assignee_kind === 'person' && t.assignee) next.add(t.assignee)
+    }
+    for (const a of [...assignees, ...owners]) if (a !== ME) next.add(a)
     if (next.size > seen.length) setSeen([...next].sort())
-  }, [assignees, seen, tasks])
+  }, [assignees, owners, seen, tasks])
   return seen
 }

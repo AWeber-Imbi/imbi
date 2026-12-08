@@ -832,7 +832,7 @@ async def hand_off_agent_task_session(
             done is None
             or caller.grant is None
             or caller.grant.chain_id != (done['chain_id'] or done['id'])
-            or done['assignee'].lower()
+            or (done['assignee'] or '').lower()
             != (data.assignee or done['owner']).lower()
         ):
             raise

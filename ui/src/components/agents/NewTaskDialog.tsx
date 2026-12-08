@@ -419,14 +419,28 @@ export function NewTaskDialog({
                 </SegmentedControl>
               )}
               {person ? (
-                <PersonPicker
-                  ariaLabel="Assignee"
-                  loadError={peopleError}
-                  onChange={setAssignee}
-                  people={people}
-                  placeholder="Unassigned"
-                  value={assignee}
-                />
+                <>
+                  <PersonPicker
+                    ariaLabel="Assignee"
+                    loadError={peopleError}
+                    onChange={setAssignee}
+                    people={people}
+                    placeholder="Unassigned"
+                    value={assignee}
+                  />
+                  {assignee && (
+                    <Button
+                      aria-label="Clear assignee"
+                      className="size-8 shrink-0"
+                      onClick={() => setAssignee('')}
+                      size="icon"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  )}
+                </>
               ) : (
                 <AgentPicker
                   agents={agents}

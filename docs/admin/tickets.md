@@ -116,8 +116,9 @@ and it has no budget, sessions, or usage.
 
 A person ticket can also have no assignee (**Unassigned**): send
 `"assignee": null`, or leave the person empty in the New ticket dialog.
-An unassigned ticket is not in **Assignee is Me** or **Waiting on me**
-of anyone. To find the tickets that you made, use **Owner is Me**
+An unassigned ticket is not in **Assignee is Me** of anyone. It is in
+**Waiting on me** of its owner only when it is **Held** because a
+gating prerequisite closed without success. To find the tickets that you made, use **Owner is Me**
 (**Tickets I own** in the Filter menu). To take an unassigned ticket,
 hand it off to a person. Until it has an assignee, only people with
 `ticket:manage` can change its status.
