@@ -183,11 +183,39 @@ describe('SwarmsManagement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Agent removed'))
   })
 
+  it('filters swarms by state and sorts them by name', async () => {
+    vi.mocked(endpoints.listSwarms).mockResolvedValue([
+      SWARM,
+      {
+        ...SWARM,
+        active_version: null,
+        draft_version: 1,
+        name: 'Add a linter',
+        slug: 'linter',
+      },
+    ])
+    renderAt('/agents/swarms')
+    await screen.findByText('Python 3.12 upgrade')
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.textContent)
+    expect(names()[0]).toContain('Add a linter')
+    fireEvent.click(screen.getByRole('button', { name: 'Name' }))
+    expect(names()[0]).toContain('Python 3.12 upgrade')
+    fireEvent.click(screen.getByRole('radio', { name: /^Draft/ }))
+    expect(names()).toHaveLength(1)
+    expect(names()[0]).toContain('Add a linter')
+  })
+
   it('puts the list in the zone shell', async () => {
     renderAt('/agents/swarms')
     await screen.findByText('Python 3.12 upgrade')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Swarm')
-    expect(document.title).toBe('Imbi ⸱ Swarm')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Swarms',
+    )
+    expect(document.title).toBe('Imbi ⸱ Swarms')
   })
 
   it('confirms a push to the default branch on all projects', async () => {

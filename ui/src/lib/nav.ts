@@ -186,7 +186,7 @@ export const PAGES: NavPage[] = [
     gate: { anyPermission: ['swarm:read'] },
     icon: Boxes,
     id: 'swarm',
-    label: 'Swarm',
+    label: 'Swarms',
     match: ['/agents/swarms'],
     note: 'One change across many projects',
     path: '/agents/swarms',

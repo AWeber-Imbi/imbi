@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 
 import { Search } from 'lucide-react'
 
+import { FilterSelect } from '@/components/admin/FilterSelect'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -13,13 +14,6 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { SortButton, useSort } from '@/components/ui/sortable'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
@@ -426,43 +420,6 @@ function CauseTable({
     </section>
   )
 }
-
-function FilterSelect({
-  any = true,
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  /** Offer an empty "Any" option. */
-  any?: boolean
-  label: string
-  onChange: (value: string) => void
-  options: string[][]
-  value: string
-}) {
-  return (
-    <Select
-      onValueChange={(v) => onChange(v === ANY ? '' : v)}
-      value={value || ANY}
-    >
-      <SelectTrigger aria-label={label} className="h-9 w-auto min-w-40">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {any && <SelectItem value={ANY}>{label}: Any</SelectItem>}
-        {options.map(([v, text]) => (
-          <SelectItem key={v} value={v}>
-            {text}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
-
-// Radix Select cannot hold an empty value, so "Any" has its own.
-const ANY = '__any__'
 
 function RunDuration({ run }: { run: OrgRun }) {
   const queued = durationMs(run.created_at, run.started_at)

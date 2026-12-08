@@ -5,10 +5,16 @@ import { Link, useParams } from 'react-router-dom'
 import { GitBranch, Plus } from 'lucide-react'
 
 import { AdminSection } from '@/components/admin/AdminSection'
+import { FilterSelect } from '@/components/admin/FilterSelect'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -20,6 +26,8 @@ import { SwarmEditor } from './SwarmEditor'
 import { useSwarms } from './swarmQueries'
 import { SwarmRunDetail } from './SwarmRunDetail'
 import type { Swarm } from './types'
+
+type SwarmState = 'active' | 'draft' | 'update'
 
 /**
  * Agents > Swarms (ADR 0029). The URL picks the view: `/agents/swarms`
@@ -96,11 +104,47 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
   const agentName = (id: string) =>
     agents.data?.find((a) => a.id === id)?.name ?? null
   const [search, setSearch] = useState('')
+  const [origin, setOrigin] = useState('')
+  const [team, setTeam] = useState('')
+  const [state, setState] = useState<'all' | SwarmState>('all')
   const [running, setRunning] = useState<null | Swarm>(null)
+  const swarms = list.data ?? []
   const q = search.trim().toLowerCase()
-  const rows = (list.data ?? []).filter(
+  // The state counts take the search and the other filters.
+  const filtered = swarms.filter(
     (s) =>
-      !q || `${s.name} ${s.description} ${s.slug}`.toLowerCase().includes(q),
+      (!q ||
+        `${s.name} ${s.description} ${s.slug}`.toLowerCase().includes(q)) &&
+      (!origin || s.origin === origin) &&
+      (!team || s.owner_team?.slug === team),
+  )
+  const rows = filtered.filter(
+    (s) => state === 'all' || swarmState(s) === state,
+  )
+  // ponytail: new accessors each render re-sort each render; the list
+  // is short.
+  const sortKeys = {
+    agent: (s: Swarm) => agentName(s.agent_id),
+    name: (s: Swarm) => s.name,
+    origin: (s: Swarm) => originLabel(s.origin),
+    state: (s: Swarm) => STATES[swarmState(s)],
+    team: (s: Swarm) => s.owner_team?.name,
+  }
+  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
+  const header = (key: keyof typeof sortKeys, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
+  const origins = [...new Set(swarms.map((s) => s.origin))].sort()
+  const teams = new Map(
+    swarms.flatMap((s) =>
+      s.owner_team ? [[s.owner_team.slug, s.owner_team.name]] : [],
+    ) as [string, string][],
   )
 
   return (
@@ -119,6 +163,39 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
       <AdminSection
         error={list.error}
         errorTitle="Failed to load swarms"
+        headerExtras={
+          <>
+            <SegmentedControl
+              ariaLabel="State"
+              onValueChange={(v) => setState(v as 'all' | SwarmState)}
+              value={state}
+            >
+              <SegmentedControlItem value="all">
+                All<span className="font-medium">{filtered.length}</span>
+              </SegmentedControlItem>
+              {STATE_ORDER.map((k) => (
+                <SegmentedControlItem key={k} value={k}>
+                  {STATES[k]}
+                  <span className="font-medium">
+                    {filtered.filter((s) => swarmState(s) === k).length}
+                  </span>
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            <FilterSelect
+              label="Origin"
+              onChange={setOrigin}
+              options={origins.map((o) => [o, originLabel(o)])}
+              value={origin}
+            />
+            <FilterSelect
+              label="Owner team"
+              onChange={setTeam}
+              options={[...teams].sort((a, b) => a[1].localeCompare(b[1]))}
+              value={team}
+            />
+          </>
+        }
         onSearchChange={setSearch}
         search={search}
         searchPlaceholder="Search swarms"
@@ -134,8 +211,7 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
           }
           columns={[
             {
-              header: 'Name',
-              key: 'name',
+              ...header('name', 'Name'),
               render: (s) => (
                 <div className="flex min-w-0 flex-col">
                   <span className="text-sm font-medium">{s.name}</span>
@@ -148,8 +224,7 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
               ),
             },
             {
-              header: 'Origin',
-              key: 'origin',
+              ...header('origin', 'Origin'),
               render: (s) =>
                 s.origin === 'imbi' ? (
                   <span className="text-sm">Imbi</span>
@@ -161,15 +236,13 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
                 ),
             },
             {
-              header: 'Owner team',
-              key: 'team',
+              ...header('team', 'Owner team'),
               render: (s) => (
                 <span className="text-sm">{s.owner_team?.name ?? '—'}</span>
               ),
             },
             {
-              header: 'Agent',
-              key: 'agent',
+              ...header('agent', 'Agent'),
               render: (s) => {
                 const name = agentName(s.agent_id)
                 return name ? (
@@ -182,21 +255,20 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
               },
             },
             {
-              header: 'State',
-              key: 'state',
+              ...header('state', 'State'),
               render: (s) => <SwarmStateBadge swarm={s} />,
             },
           ]}
           emptyMessage={
             list.data?.length
-              ? 'No swarms match the search.'
+              ? 'No swarms match the filters.'
               : 'No swarms yet. A source or the editor adds them.'
           }
           getRowHref={(s) => agentsPath('swarms', s.slug)}
           getRowKey={(s) => s.slug}
           getRowLabel={(s) => s.name}
           loading={list.isLoading}
-          rows={rows}
+          rows={sort.sorted}
         />
       </AdminSection>
       {running && (
@@ -209,4 +281,26 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
       )}
     </ZonePage>
   )
+}
+
+/** The state labels. */
+const STATES: Record<SwarmState, string> = {
+  active: 'Active',
+  draft: 'Draft',
+  update: 'New version',
+}
+const STATE_ORDER: SwarmState[] = ['active', 'update', 'draft']
+
+function originLabel(origin: string) {
+  return origin === 'imbi' ? 'Imbi' : origin
+}
+
+/** The state SwarmStateBadge shows. */
+function swarmState({
+  active_version: active,
+  draft_version: draft,
+}: Swarm): SwarmState {
+  if (active === null) return 'draft'
+  if (draft !== null && draft > active) return 'update'
+  return 'active'
 }
