@@ -107,6 +107,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { ProjectRepoProvider } from '@/contexts/ProjectRepoContext'
 import { useBalancedEnvLayout } from '@/hooks/useBalancedEnvLayout'
 import { useClipboard } from '@/hooks/useClipboard'
+import { useFitsBeside } from '@/hooks/useFitsBeside'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectTypes, useTeams } from '@/hooks/useOrgResources'
 import { useProjectDriftVerdicts } from '@/hooks/useProjectDriftVerdicts'
@@ -228,6 +229,14 @@ export function ProjectDetail({
     healthRef,
     spanFull: envSpanFull,
   } = useBalancedEnvLayout()
+  const titleRowRef = useRef<HTMLDivElement>(null)
+  const nameRef = useRef<HTMLDivElement>(null)
+  const descriptionMeasureRef = useRef<HTMLSpanElement>(null)
+  const descriptionBeside = useFitsBeside(
+    titleRowRef,
+    nameRef,
+    descriptionMeasureRef,
+  )
 
   // Declared here, ahead of its comment below, so the poll can read it.
   const [activeRuns, setActiveRuns] = useState<
@@ -1196,14 +1205,32 @@ export function ProjectDetail({
     </>
   )
 
+  const description = (
+    <InlineTextarea
+      onCommit={handleCommitDescription}
+      pending={pendingPaths.has('/description')}
+      placeholder="Add a description…"
+      rows={2}
+      value={project.description ?? null}
+    />
+  )
+
   const content = (
     <div className="max-w-project-detail mx-auto px-6 py-8">
       {/* Project Header */}
       <div className="mb-6">
         <Breadcrumb entity={project.name} />
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-[1_1_480px] flex-wrap items-baseline gap-3">
-            <div className="ml-[-18px] flex items-center gap-3">
+        <div className="flex items-center gap-4">
+          {/* The description stays beside the name while it fits on one
+              line; else it goes below, full width (useFitsBeside). */}
+          <div
+            className="relative flex min-w-0 flex-1 items-baseline gap-3"
+            ref={titleRowRef}
+          >
+            <div
+              className="ml-[-18px] flex shrink-0 items-center gap-3"
+              ref={nameRef}
+            >
               <h1 className="text-h1 m-0">
                 <InlineText
                   onCommit={handleCommitName}
@@ -1232,16 +1259,18 @@ export function ProjectDetail({
                 </span>
               )}
             </div>
-            {/* The pencil sits in the gap after the name. */}
-            <div className="text-secondary -ml-3 min-w-0 flex-1 text-sm">
-              <InlineTextarea
-                onCommit={handleCommitDescription}
-                pending={pendingPaths.has('/description')}
-                placeholder="Add a description…"
-                rows={2}
-                value={project.description ?? null}
-              />
-            </div>
+            {descriptionBeside && (
+              <div className="text-secondary -ml-3 min-w-0 flex-1 text-sm">
+                {description}
+              </div>
+            )}
+            <span
+              aria-hidden
+              className="invisible absolute top-0 left-0 text-sm whitespace-nowrap"
+              ref={descriptionMeasureRef}
+            >
+              {project.description || 'Add a description…'}
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <IconTooltip label="Refresh">
@@ -1270,6 +1299,11 @@ export function ProjectDetail({
             </IconTooltip>
           </div>
         </div>
+        {!descriptionBeside && (
+          <div className="text-secondary mt-2 ml-[-18px] text-sm">
+            {description}
+          </div>
+        )}
       </div>
 
       {/* Tabs */}
