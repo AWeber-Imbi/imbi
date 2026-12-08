@@ -853,10 +853,11 @@ async def _step_owner(
     person who caused a webhook delivery, as the gateway resolved them.
     Otherwise the activator owns them.
 
-    ``ticket_owner`` is the owner of the step's parent ticket when a
-    change to that ticket started the run (see :func:`_ticket_owner`).
-    They own the task when they can make agent tasks, so that the
-    agent's requests reach the person whose ticket it works.
+    ``ticket_owner`` is the owner of the step's parent ticket when
+    their own comment on that ticket started the run (see
+    :func:`_ticket_owner`). They own the task when they can make agent
+    tasks, so that the agent's requests reach the person whose ticket
+    it works.
 
     An operator who retried the step with a note owns its task: the
     agent acts on the note as the person who wrote it, never as another
@@ -889,19 +890,27 @@ async def _ticket_owner(
     run: workflows.Row,
     parent: str | None,
 ) -> str | None:
-    """Return the owner of the parent ticket ``parent`` when a change
-    to that same ticket started ``run``, else ``None``.
+    """Return the owner of the parent ticket ``parent`` when their own
+    comment on that same ticket started ``run``, else ``None``.
 
-    Only that ticket's own change counts: a run that another event
-    started cannot make a person own a task they did not ask for.
+    Only the owner's own comment on that ticket counts: a run that
+    another person or event started cannot make a person own a task
+    they did not ask for. A state or field change records no actor, so
+    it never counts.
     """
-    if parent is None or run['origin_kind'] not in ticket_trigger.KINDS:
+    if parent is None or run['origin_kind'] != ticket_trigger.COMMENT_KIND:
         return None
     origin: dict[str, typing.Any] = run['origin'] or {}
     if origin.get('task_id') != parent:
         return None
+    payload: dict[str, typing.Any] = run['payload'] or {}
+    author = str(payload.get('author') or '')
     ticket = await tasks.get(org_id, parent)
-    if ticket is None or not ticket['owner']:
+    if (
+        ticket is None
+        or not ticket['owner']
+        or str(ticket['owner']).casefold() != author.casefold()
+    ):
         return None
     return str(ticket['owner'])
 

@@ -1923,6 +1923,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         origin_kind: str = 'human',
         origin_id: str | None = None,
         origin: dict[str, typing.Any] | None = None,
+        payload: dict[str, typing.Any] | None = None,
     ) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(
@@ -1944,12 +1945,14 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             await conn.execute(
                 'UPDATE workflow_runtime.runs SET activated_by = %s,'
                 ' origin_kind = %s, origin_id = %s,'
-                ' origin = origin || %s WHERE id = %s',
+                ' origin = origin || %s, payload = payload || %s'
+                ' WHERE id = %s',
                 (
                     activated_by or self.admin,
                     origin_kind,
                     origin_id or self.admin,
                     workflows.runs.pg_json.Jsonb(origin or {}),
+                    workflows.runs.pg_json.Jsonb(payload or {}),
                     self.run_id,
                 ),
             )
@@ -3040,9 +3043,21 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert found is not None
         self.assertNotEqual(found['status'], 'closed')
 
+    def _comment(
+        self, parent: dict[str, typing.Any], author: str
+    ) -> dict[str, typing.Any]:
+        """Return the run fields of a comment by ``author`` on
+        ``parent``."""
+        return {
+            'origin_kind': 'ticket_commented',
+            'origin_id': str(parent['id']),
+            'origin': {'task_id': parent['short_id']},
+            'payload': {'author': author},
+        }
+
     async def test_owner_of_the_parent_ticket_owns_the_task(self) -> None:
-        # A change to the parent ticket started the run: its owner owns
-        # the task, so the agent's requests reach them.
+        # The owner's own comment on the parent ticket started the run:
+        # they own the task, so the agent's requests reach them.
         parent = await self._parent(owner=self.starter)
         other = await self._parent(owner=self.starter)
         pinned = self._with_parent(parent['short_id'])
@@ -3051,20 +3066,20 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             'origin_id': str(parent['id']),
         }
         cases: dict[str, tuple[dict[str, typing.Any], str]] = {
-            'the parent ticket changed': (
+            'the owner commented on the parent ticket': (
+                # The author is compared without case.
+                self._comment(parent, self.starter.upper()),
+                self.starter,
+            ),
+            'the parent ticket changed, no actor recorded': (
                 {**fields, 'origin': {'task_id': parent['short_id']}},
-                self.starter,
+                self.admin,
             ),
-            'a comment on the parent ticket': (
+            'the owner commented on another ticket': (
                 {
-                    **fields,
-                    'origin_kind': 'ticket_commented',
-                    'origin': {'task_id': parent['short_id']},
+                    **self._comment(parent, self.starter),
+                    'origin': {'task_id': other['short_id']},
                 },
-                self.starter,
-            ),
-            'another ticket changed': (
-                {**fields, 'origin': {'task_id': other['short_id']}},
                 self.admin,
             ),
             'not a ticket change': (
@@ -3083,6 +3098,19 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 self.assertEqual(task['owner'], owner)
                 self.assertEqual(task['parent_id'], parent['id'])
 
+    async def test_comment_by_another_person_keeps_the_origin_rule(
+        self,
+    ) -> None:
+        # Another person's comment on the owner's ticket does not give
+        # the owner the task.
+        parent = await self._parent(owner=self.starter)
+        pinned = self._with_parent(parent['short_id'])
+        await self._agent_run(pinned)
+        task = await self._step_task(
+            pinned, **self._comment(parent, self.plain)
+        )
+        self.assertEqual(task['owner'], self.admin)
+
     async def test_parent_owner_without_ticket_create_falls_back(
         self,
     ) -> None:
@@ -3090,10 +3118,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         pinned = self._with_parent(parent['short_id'])
         await self._agent_run(pinned)
         task = await self._step_task(
-            pinned,
-            origin_kind='ticket_fields_changed',
-            origin_id=str(parent['id']),
-            origin={'task_id': parent['short_id']},
+            pinned, **self._comment(parent, self.plain)
         )
         self.assertEqual(task['owner'], self.admin)
 
