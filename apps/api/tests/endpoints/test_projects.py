@@ -147,6 +147,14 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self._starred_patcher.start()
         self.addCleanup(self._starred_patcher.stop)
 
+        # Same for the release periods behind ``held_environments``.
+        self._held_patcher = mock.patch(
+            'imbi.api.endpoints.projects._held_inputs',
+            new=mock.AsyncMock(return_value=({}, {})),
+        )
+        self._held_patcher.start()
+        self.addCleanup(self._held_patcher.stop)
+
         self.client = TestClient(self.test_app)
 
     def _project_data(self, **overrides: typing.Any) -> dict:

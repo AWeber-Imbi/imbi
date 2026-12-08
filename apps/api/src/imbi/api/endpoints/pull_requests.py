@@ -148,6 +148,34 @@ class PendingDeployResponse(pydantic.BaseModel):
     github_identity_missing: bool = False
 
 
+class PullRequestCounts(pydantic.BaseModel):
+    """Open PRs and unshipped merges of one project or team."""
+
+    open: int = 0
+    unshipped: int = 0
+
+
+class ProjectPullRequestCounts(PullRequestCounts):
+    project_id: str
+
+
+class TeamPullRequestCounts(PullRequestCounts):
+    team_slug: str
+
+
+class PullRequestCountsResponse(pydantic.BaseModel):
+    """PR counts of the organization, by project and by team.
+
+    Projects and teams with no open PR and no unshipped merge are left
+    out.
+    """
+
+    # The terminal environments, as on ``pending-deploy``.
+    environments: list[str]
+    projects: list[ProjectPullRequestCounts]
+    teams: list[TeamPullRequestCounts]
+
+
 # Default look-back window for the activity report when ``since`` is absent.
 DEFAULT_ACTIVITY_DAYS: int = 30
 
@@ -805,6 +833,98 @@ async def list_pending_deploy_pull_requests(
     return PendingDeployResponse(
         since=since, environments=slugs, data=data, total=total
     )
+
+
+async def _fetch_project_teams(
+    db: graph.Pool, org_slug: str
+) -> dict[str, str]:
+    """Map each project of the org that is not archived to its team
+    slug."""
+    query: typing.LiteralString = """
+    MATCH (p:Project)-[:OWNED_BY]->(t:Team)
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    WHERE coalesce(p.archived, false) = false
+    RETURN p.id AS id, t.slug AS team
+    """
+    records = await db.execute(query, {'org_slug': org_slug}, ['id', 'team'])
+    return {
+        str(graph.parse_agtype(r['id'])): str(graph.parse_agtype(r['team']))
+        for r in records
+    }
+
+
+@pull_requests_router.get('/counts', response_model=PullRequestCountsResponse)
+async def get_pull_request_counts(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('project:read'),
+        ),
+    ],
+) -> PullRequestCountsResponse:
+    """Count the open PRs and the unshipped merges of the organization,
+    by project and by team. Drafts and archived projects are left out.
+
+    An unshipped merge is a merged PR that is not yet deployed to a
+    terminal environment, by the rule of ``pending-deploy``, but with
+    no ``days`` window and with the stale projects included.
+    """
+    teams, envs = await asyncio.gather(
+        _fetch_project_teams(db, org_slug),
+        _fetch_terminal_environments(db, org_slug),
+    )
+    deployed = await _last_terminal_deploys(db, list(teams), list(envs))
+    open_rows, unshipped_rows = await asyncio.gather(
+        clickhouse.query(
+            'SELECT project_id, count() AS c FROM pull_requests FINAL'
+            ' WHERE project_id IN (SELECT project_id FROM project_ids)'
+            " AND state = 'open' AND NOT draft"
+            ' GROUP BY project_id',
+            {},
+            project_ids=list(teams),
+        )
+        if teams
+        else _no_rows(),
+        clickhouse.query(
+            'SELECT pr.project_id AS project_id, count() AS c'
+            ' FROM pull_requests AS pr FINAL'
+            ' INNER JOIN project_ids AS d ON d.project_id = pr.project_id'
+            ' WHERE pr.project_id IN (SELECT project_id FROM project_ids)'
+            ' AND pr.merged AND NOT pr.draft'
+            ' AND d.last_deployed_at <= pr.merged_at'
+            ' GROUP BY pr.project_id',
+            {},
+            project_ids=deployed,
+            columns=_DEPLOYED_COLUMNS,
+        )
+        if deployed
+        else _no_rows(),
+    )
+    projects: dict[str, ProjectPullRequestCounts] = {}
+    for field, rows in (('open', open_rows), ('unshipped', unshipped_rows)):
+        for row in rows:
+            pid = str(row['project_id'])
+            counts = projects.setdefault(
+                pid, ProjectPullRequestCounts(project_id=pid)
+            )
+            setattr(counts, field, int(row['c']))
+    by_team: dict[str, TeamPullRequestCounts] = {}
+    for counts in projects.values():
+        slug = teams[counts.project_id]
+        team = by_team.setdefault(slug, TeamPullRequestCounts(team_slug=slug))
+        team.open += counts.open
+        team.unshipped += counts.unshipped
+    return PullRequestCountsResponse(
+        environments=list(envs),
+        projects=list(projects.values()),
+        teams=list(by_team.values()),
+    )
+
+
+async def _no_rows() -> list[dict[str, typing.Any]]:
+    return []
 
 
 def _parse_since(value: str | None) -> datetime.datetime:

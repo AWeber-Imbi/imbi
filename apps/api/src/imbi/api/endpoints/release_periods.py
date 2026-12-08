@@ -252,35 +252,19 @@ async def _pending(
             blocked.setdefault(env, []).append(period)
     if not blocked:
         return []
-    # ``Release.committish`` is the 7-character form, so the queue
-    # matches on it; the gate itself compares full shas. The latest
-    # expiry per change, so a row stays when it outlasts the approval.
-    approved: dict[tuple[str, str, str], datetime.datetime] = {}
-    for a in await periods_core.approvals(db, org.org_id):
-        key = (a.project_id, a.environment, a.committish[:7])
-        approved[key] = max(a.expires_at, approved.get(key, a.expires_at))
+    approved = periods_core.approved_until(
+        await periods_core.approvals(db, org.org_id)
+    )
+    expiries = {env: org.expires_at(found) for env, found in blocked.items()}
     rows: list[PendingReleaseApproval] = []
     for data in await projects.promotion_drift(db, org_slug):
         releases = typing.cast(
             'dict[str, projects.ReleaseInfo]', data['current_releases']
         )
-        for pair in typing.cast(
-            'list[projects.DriftPair]', data['drift_pairs']
-        ):
+        for pair in projects.held_pairs(data, expiries, approved):
             target = pair.base
-            if target.slug not in blocked:
-                continue
-            head = releases.get(pair.head.slug)
+            head = releases[pair.head.slug]
             base = releases.get(target.slug)
-            if head is None or not head.committish:
-                # Nothing to approve: the preceding environment has no
-                # known release.
-                continue
-            until = approved.get(
-                (str(data['id']), target.slug, head.committish)
-            )
-            if until and until >= org.expires_at(blocked[target.slug]):
-                continue
             rows.append(
                 PendingReleaseApproval.model_validate(
                     {

@@ -11591,6 +11591,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/pull-requests/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pull Request Counts
+         * @description Count the open PRs and the unshipped merges of the organization,
+         *     by project and by team. Drafts and archived projects are left out.
+         *
+         *     An unshipped merge is a merged PR that is not yet deployed to a
+         *     terminal environment, by the rule of ``pending-deploy``, but with
+         *     no ``days`` window and with the stale projects included.
+         */
+        get: operations["get_pull_request_counts_api_organizations__org_slug__pull_requests_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/pull-requests/activity": {
         parameters: {
             query?: never;
@@ -23063,6 +23088,11 @@ export interface components {
              */
             drift_pairs: components["schemas"]["DriftPair"][];
             /**
+             * Held Environments
+             * @default []
+             */
+            held_environments: string[];
+            /**
              * Release Drifted
              * @default false
              */
@@ -23216,6 +23246,21 @@ export interface components {
             lifecycle_results: components["schemas"]["LifecycleInvocation"][];
         } & {
             [key: string]: unknown;
+        };
+        /** ProjectPullRequestCounts */
+        ProjectPullRequestCounts: {
+            /**
+             * Open
+             * @default 0
+             */
+            open: number;
+            /**
+             * Unshipped
+             * @default 0
+             */
+            unshipped: number;
+            /** Project Id */
+            project_id: string;
         };
         /**
          * ProjectRelationship
@@ -23929,6 +23974,21 @@ export interface components {
             merge_sha?: string | null;
             /** Environments */
             environments?: string[];
+        };
+        /**
+         * PullRequestCountsResponse
+         * @description PR counts of the organization, by project and by team.
+         *
+         *     Projects and teams with no open PR and no unshipped merge are left
+         *     out.
+         */
+        PullRequestCountsResponse: {
+            /** Environments */
+            environments: string[];
+            /** Projects */
+            projects: components["schemas"]["ProjectPullRequestCounts"][];
+            /** Teams */
+            teams: components["schemas"]["TeamPullRequestCounts"][];
         };
         /** PullRequestListResponse */
         PullRequestListResponse: {
@@ -28296,6 +28356,21 @@ export interface components {
             team_slug: string;
             /** Organization Slug */
             organization_slug: string;
+        };
+        /** TeamPullRequestCounts */
+        TeamPullRequestCounts: {
+            /**
+             * Open
+             * @default 0
+             */
+            open: number;
+            /**
+             * Unshipped
+             * @default 0
+             */
+            unshipped: number;
+            /** Team Slug */
+            team_slug: string;
         };
         /**
          * TeamRef
@@ -48511,6 +48586,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PendingDeployResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_pull_request_counts_api_organizations__org_slug__pull_requests_counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequestCountsResponse"];
                 };
             };
             /** @description Validation Error */
