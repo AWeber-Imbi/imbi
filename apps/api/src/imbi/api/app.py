@@ -2,10 +2,12 @@ import logging
 import math
 import re
 import time
+import typing
+from collections import abc
 
 import fastapi
 import httpx
-from fastapi import responses
+from fastapi import encoders, exceptions, responses
 from fastapi.middleware import cors
 from uvicorn.middleware import proxy_headers
 
@@ -50,6 +52,47 @@ from imbi.common.plugins.errors import (
 from imbi.common.prompts import pool as prompt_pool
 
 LOGGER = logging.getLogger(__name__)
+
+_CREDENTIAL_NAME = re.compile(
+    r'(?i)password|secret|token|api_?key|private_?key|credential'
+)
+
+
+def _without_credentials(value: object) -> object:
+    if isinstance(value, dict):
+        mapping = typing.cast('dict[object, object]', value)
+        return {
+            key: '[redacted]'
+            if isinstance(key, str) and _CREDENTIAL_NAME.search(key)
+            else _without_credentials(item)
+            for key, item in mapping.items()
+        }
+    if isinstance(value, list):
+        items = typing.cast('list[object]', value)
+        return [_without_credentials(item) for item in items]
+    return value
+
+
+def _validation_errors(
+    errors: abc.Sequence[typing.Any],
+) -> list[dict[str, typing.Any]]:
+    """Return FastAPI's 422 errors without a credential in `input`.
+
+    FastAPI echoes the offending value, or the whole body when a field is
+    missing, and a caller such as an MCP client logs the response.
+    """
+    redacted: list[dict[str, typing.Any]] = []
+    for error in errors:
+        error = dict(error)
+        if any(
+            isinstance(part, str) and _CREDENTIAL_NAME.search(part)
+            for part in error.get('loc', ())
+        ):
+            error.pop('input', None)
+        elif 'input' in error:
+            error['input'] = _without_credentials(error['input'])
+        redacted.append(error)
+    return redacted
 
 
 def create_app() -> fastapi.FastAPI:
@@ -222,6 +265,20 @@ def create_app() -> fastapi.FastAPI:
 
     # The endpoint found the organization, but a delete committed before
     # the store write took its lock (relational.lock_organization_shared).
+    @app.exception_handler(exceptions.RequestValidationError)
+    async def _request_validation_error(  # pyright: ignore[reportUnusedFunction]
+        _request: fastapi.Request,
+        exc: exceptions.RequestValidationError,
+    ) -> responses.JSONResponse:
+        return responses.JSONResponse(
+            status_code=422,
+            content={
+                'detail': encoders.jsonable_encoder(
+                    _validation_errors(exc.errors())
+                )
+            },
+        )
+
     @app.exception_handler(relational.OrganizationDeleted)
     async def _organization_deleted(  # pyright: ignore[reportUnusedFunction]
         _request: fastapi.Request,
