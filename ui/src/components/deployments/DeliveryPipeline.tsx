@@ -32,10 +32,10 @@ import {
   lastTerminalDeploy,
   type PipelineProject,
 } from '@/lib/delivery-status'
+import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { formatDay } from '@/lib/releasePeriodDates'
-import { settingsPath } from '@/lib/nav'
 
 const ALL = 'all'
 

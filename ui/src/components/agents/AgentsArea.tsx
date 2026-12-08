@@ -10,12 +10,12 @@ import { SwarmSourcesPage } from '@/components/swarms/sources/SwarmSourcesPage'
 import { SwarmsManagement } from '@/components/swarms/SwarmsManagement'
 import { WorkflowsManagement } from '@/components/workflows/WorkflowsManagement'
 import { PageTabs } from '@/components/ZonePage'
+import { settingsPath } from '@/lib/nav'
 
 import { AgentsManagement } from './AgentsManagement'
 import { agentsPath, type AgentsSection, useAgentsNav } from './agentsNav'
 import { DashboardPage } from './DashboardPage'
 import { PlatformPage } from './PlatformPage'
-import { settingsPath } from '@/lib/nav'
 
 // The page of each section. The Record type makes a missing section a
 // compile error.

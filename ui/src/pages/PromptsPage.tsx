@@ -17,7 +17,7 @@ export function PromptsPage() {
           <PromptLibrary key={orgSlug} />
         </PromptOrgContext.Provider>
       ) : (
-        <div className="py-12 text-center text-tertiary">
+        <div className="text-tertiary py-12 text-center">
           Select an organization to manage prompts.
         </div>
       )}

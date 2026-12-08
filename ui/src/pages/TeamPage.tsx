@@ -19,10 +19,10 @@ import { Sk } from '@/components/ui/skeleton'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Agent } from '@/types'
-import { settingsPath } from '@/lib/nav'
 
 const TABS = ['overview', 'projects', 'members', 'agents'] as const
 type Tab = (typeof TABS)[number]

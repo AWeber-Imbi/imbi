@@ -30,11 +30,11 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { capabilityMeta } from '@/lib/capabilities'
+import { settingsPath } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import type { PluginOption } from '@/types'
 
 import { FieldDescription } from './FieldDescription'
-import { settingsPath } from '@/lib/nav'
 
 export interface CapabilityProjectType {
   name: string

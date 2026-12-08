@@ -33,6 +33,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
+import { settingsPath } from '@/lib/nav'
 import {
   daysBetween,
   formatDay,
@@ -41,7 +42,6 @@ import {
 } from '@/lib/releasePeriodDates'
 
 import { ApproveDialog } from './ApproveDialog'
-import { settingsPath } from '@/lib/nav'
 
 const ALL = 'all'
 const rowKey = (r: PendingReleaseApproval) =>
@@ -220,7 +220,7 @@ function ApprovedTable({
   }
   return (
     <div className="border-secondary overflow-x-auto rounded-lg border">
-      <table className="w-full min-w-[860px] text-sm">
+      <table className="w-full min-w-215 text-sm">
         <thead className="bg-tertiary text-tertiary text-left text-xs">
           <tr>
             <th className="px-3 py-2">Project</th>
@@ -419,7 +419,7 @@ function PendingTable({
         </Button>
       )}
       <div className="border-secondary overflow-x-auto rounded-lg border">
-        <table className="w-full min-w-[860px] text-sm">
+        <table className="w-full min-w-215 text-sm">
           <thead className="bg-tertiary text-tertiary text-left text-xs">
             <tr>
               {canWrite && <th className="w-10 px-3 py-2" />}

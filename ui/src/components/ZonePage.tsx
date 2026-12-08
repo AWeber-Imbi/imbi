@@ -78,10 +78,10 @@ export function ZonePage({
       <div className="mx-auto max-w-screen-2xl px-6 py-8">
         <Breadcrumb entity={entity} />
         <div className="mb-5 flex items-baseline gap-3">
-          <h1 className="text-2xl font-semibold text-primary">
+          <h1 className="text-primary text-2xl font-semibold">
             {entity ?? page?.label}
           </h1>
-          <span className="text-sm text-tertiary">
+          <span className="text-tertiary text-sm">
             {entity === undefined ? page?.note : note}
           </span>
           {actions && <div className="ml-auto flex gap-2">{actions}</div>}

@@ -36,6 +36,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useAIModels, useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { settingsPath } from '@/lib/nav'
 import { queryKeys } from '@/lib/queryKeys'
 import type {
   AIModel,
@@ -58,7 +59,6 @@ import {
   type ProviderFormValues,
 } from './ai-models/ProviderDialog'
 import { type ProviderRow, ProviderTable } from './ai-models/ProviderTable'
-import { settingsPath } from '@/lib/nav'
 
 type ProviderFilter = 'all' | 'builtin' | 'custom' | 'missing-credentials'
 
