@@ -586,29 +586,6 @@ class CodeModeServerTestCase(_TestCase):
         self.assertNotIn('sk-live-123', line)
         self.assertNotIn('hunter2', line)
 
-    def test_loggable_redacts_unquoted_assignments(self) -> None:
-        for text in (
-            'projects password=Summer2026x',
-            'projects api_key: sk-live-123',
-            'projects ik_abcdef1234567890abcdef',
-        ):
-            with self.subTest(text=text):
-                loggable = code_mode._loggable(text)
-                self.assertNotIn('Summer2026x', loggable)
-                self.assertNotIn('sk-live-123', loggable)
-                self.assertNotIn('ik_abcdef1234567890abcdef', loggable)
-                self.assertTrue(loggable.startswith('projects '))
-
-    async def test_tool_call_log_redacts_a_credential_as_the_name(
-        self,
-    ) -> None:
-        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
-            await self.run_code(
-                'exec_read',
-                "return await call_tool('ik_abcdef1234567890abcdef', {})",
-            )
-        self.assertNotIn('ik_abcdef1234567890abcdef', '\n'.join(logs.output))
-
     def test_logged_error_leaves_out_the_echoed_input(self) -> None:
         error = exceptions.ToolError(
             'HTTP error 422: Unprocessable Content - {"detail": [{"loc": '

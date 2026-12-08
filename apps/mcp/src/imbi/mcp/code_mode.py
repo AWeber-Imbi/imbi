@@ -456,15 +456,13 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
             except Exception as error:
                 LOGGER.info(
                     'call_tool %r failed in %d ms: %s',
-                    _loggable(tool_name),
+                    tool_name,
                     _elapsed_ms(started),
                     _first_line(error),
                 )
                 raise
             LOGGER.info(
-                'call_tool %r ok in %d ms',
-                _loggable(tool_name),
-                _elapsed_ms(started),
+                'call_tool %r ok in %d ms', tool_name, _elapsed_ms(started)
             )
             return result
 
@@ -540,24 +538,14 @@ def _first_line(error: BaseException) -> str:
     appends: it can repeat the request body, secrets included."""
     text = f'{type(error).__name__}: {error}'.strip().splitlines()[0]
     text = re.split(r'[{\[]', text, maxsplit=1)[0].rstrip(' -')
-    return _loggable(text)[:300]
-
-
-_ASSIGNED_SECRET = re.compile(
-    r'(?i)\b(\w*(?:password|secret|token|key)\w*)\s*[=:]\s*\S+'
-)
-
-
-def _loggable(text: str) -> str:
-    """Agent-supplied text with anything credential-shaped redacted."""
-    return _ASSIGNED_SECRET.sub(r'\1=[redacted]', redact.scrub(text))
+    return redact.scrub(text)[:300]
 
 
 async def _logged_search(
     tools: abc.Sequence[fastmcp_tools.Tool], query: str
 ) -> abc.Sequence[fastmcp_tools.Tool]:
     found = await tool_search.search(tools, query)
-    LOGGER.info('search %r found %d tools', _loggable(query), len(found))
+    LOGGER.info('search %r found %d tools', redact.scrub(query), len(found))
     return found
 
 
