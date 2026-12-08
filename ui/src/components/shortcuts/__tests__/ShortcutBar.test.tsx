@@ -1,11 +1,9 @@
-import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getProjectsSlim } from '@/api/endpoints'
 import type { Shortcut, ShortcutPrefs } from '@/lib/shortcuts'
-import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 
-import { PinButton } from '../PinButton'
 import { ShortcutBar } from '../ShortcutBar'
 import { ShortcutsProvider } from '../ShortcutsContext'
 
@@ -176,48 +174,6 @@ describe('Customize shortcut bar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move Teams up' }))
     await waitFor(() =>
       expect(saved().items.map((s) => s.label)).toEqual(['Teams', 'a']),
-    )
-  })
-})
-
-describe('PinButton', () => {
-  beforeEach(() => vi.clearAllMocks())
-
-  it('pins a filtered list as a saved view', async () => {
-    renderBar('/projects?team=platform', <PinButton label="Projects" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Pin this view' }))
-    await waitFor(() =>
-      expect(saved().items).toEqual([
-        expect.objectContaining({
-          href: '/projects?team=platform',
-          kind: 'view',
-          label: 'Projects',
-        }),
-      ]),
-    )
-    expect(screen.getByRole('button', { name: 'Pinned' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-  })
-
-  it('puts an unpinned shortcut back in its place on Undo', async () => {
-    stored({
-      items: [
-        item('a'),
-        item('here', { href: '/teams', kind: 'page' }),
-        item('c'),
-      ],
-    })
-    renderBar('/teams', <PinButton label="Teams" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
-    await waitFor(() =>
-      expect(saved().items.map((s) => s.id)).toEqual(['a', 'c']),
-    )
-    const [, options] = vi.mocked(toast.success).mock.calls.at(-1)!
-    act(() => (options!.action as { onClick: () => void }).onClick())
-    await waitFor(() =>
-      expect(saved().items.map((s) => s.id)).toEqual(['a', 'here', 'c']),
     )
   })
 })

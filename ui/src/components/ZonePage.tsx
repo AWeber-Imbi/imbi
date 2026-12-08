@@ -7,7 +7,6 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { canSee, type NavGate, pageForPath } from '@/lib/nav'
 
 import { Breadcrumb } from './Breadcrumb'
-import { PinButton } from './shortcuts/PinButton'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 
 export interface PageTab {
@@ -88,10 +87,7 @@ export function ZonePage({
           <span className="text-tertiary text-sm">
             {entity === undefined ? page?.note : note}
           </span>
-          <div className="ml-auto flex gap-2">
-            <PinButton label={entity ?? page?.label} />
-            {actions}
-          </div>
+          <div className="ml-auto flex gap-2">{actions}</div>
         </div>
         {children}
       </div>
