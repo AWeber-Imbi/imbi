@@ -14,7 +14,7 @@ import {
   pauseScheduledTask,
   resumeScheduledTask,
 } from '@/api/scheduler'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import {
   SegmentedControl,
@@ -31,6 +31,7 @@ import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { ScheduledJobDetail } from './scheduled-jobs/ScheduledJobDetail'
 import { ScheduledJobForm } from './scheduled-jobs/ScheduledJobForm'
 import {
@@ -59,6 +60,16 @@ const RECENT_RUNS = 8
 
 type SortKey = 'calls' | 'enabled' | 'job' | 'last' | 'next'
 
+// The columns the user can hide; Job always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['schedule', 'Schedule'],
+  ['calls', 'Calls'],
+  ['next', 'Next run'],
+  ['last', 'Last run'],
+  ['recent', 'Recent'],
+  ['enabled', 'On'],
+]
+
 // Automate › Schedules. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
@@ -86,6 +97,7 @@ function ScheduledJobsList() {
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('schedules', ['calls'])
 
   // A platform admin also sees the system jobs, which have no organization.
   const listFilter = user?.is_admin
@@ -173,91 +185,102 @@ function ScheduledJobsList() {
       error={tasksQuery.error}
       errorTitle="Failed to load scheduled jobs"
       headerExtras={
-        <SegmentedControl
-          ariaLabel="Filter"
-          onValueChange={(v) => setFilter(v as Filter)}
-          value={filter}
-        >
-          {FILTERS.map(([key, label]) => (
-            <SegmentedControlItem key={key} value={key}>
-              {label}
-              <span className="font-medium">
-                {tasks.filter(matches[key]).length}
-              </span>
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+        <>
+          <SegmentedControl
+            ariaLabel="Filter"
+            onValueChange={(v) => setFilter(v as Filter)}
+            value={filter}
+          >
+            {FILTERS.map(([key, label]) => (
+              <SegmentedControlItem key={key} value={key}>
+                {label}
+                <span className="font-medium">
+                  {tasks.filter(matches[key]).length}
+                </span>
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <ColumnPicker
+            columns={OPTIONAL_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+        </>
       }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search jobs"
     >
       <AdminTable
-        columns={[
-          {
-            ...header('job', 'Job'),
-            render: (t) => (
-              <div>
-                <div className="text-primary flex items-center gap-2 font-medium">
-                  {t.name}
-                  {t.kind === 'system' && (
-                    <Badge variant="neutral">system</Badge>
-                  )}
+        columns={(
+          [
+            {
+              ...header('job', 'Job'),
+              render: (t) => (
+                <div>
+                  <div className="text-primary flex items-center gap-2 font-medium">
+                    {t.name}
+                    {t.kind === 'system' && (
+                      <Badge variant="neutral">system</Badge>
+                    )}
+                  </div>
+                  <div className="text-tertiary font-mono text-xs">
+                    {t.slug}
+                  </div>
                 </div>
-                <div className="text-tertiary font-mono text-xs">{t.slug}</div>
-              </div>
-            ),
-          },
-          {
-            header: 'Schedule',
-            key: 'schedule',
-            render: (t) => (
-              <div>
-                {triggerSummary(t.trigger)}
-                <div className="text-tertiary text-xs">{t.timezone}</div>
-              </div>
-            ),
-          },
-          {
-            ...header('calls', 'Calls'),
-            render: (t) => (
-              <span className="font-mono text-xs">{targetSummary(t)}</span>
-            ),
-          },
-          {
-            ...header('next', 'Next run'),
-            render: (t) =>
-              t.enabled ? (
-                formatDateTime(t.next_run_at)
-              ) : (
-                <span className="text-tertiary">Paused</span>
               ),
-          },
-          {
-            ...header('last', 'Last run'),
-            render: (t) => {
-              const state = stateOf(t)
-              return state ? <StatePill state={state} /> : '—'
             },
-          },
-          {
-            header: 'Recent',
-            key: 'recent',
-            render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
-          },
-          {
-            ...header('enabled', 'On'),
-            interactive: true,
-            render: (t) => (
-              <Switch
-                aria-label={`Enable ${t.name}`}
-                checked={t.enabled}
-                disabled={!can.get(t.id)?.edit || toggle.isPending}
-                onCheckedChange={() => toggle.mutate(t)}
-              />
-            ),
-          },
-        ]}
+            {
+              header: 'Schedule',
+              key: 'schedule',
+              render: (t) => (
+                <div>
+                  {triggerSummary(t.trigger)}
+                  <div className="text-tertiary text-xs">{t.timezone}</div>
+                </div>
+              ),
+            },
+            {
+              ...header('calls', 'Calls'),
+              render: (t) => (
+                <span className="font-mono text-xs">{targetSummary(t)}</span>
+              ),
+            },
+            {
+              ...header('next', 'Next run'),
+              render: (t) =>
+                t.enabled ? (
+                  formatDateTime(t.next_run_at)
+                ) : (
+                  <span className="text-tertiary">Paused</span>
+                ),
+            },
+            {
+              ...header('last', 'Last run'),
+              render: (t) => {
+                const state = stateOf(t)
+                return state ? <StatePill state={state} /> : '—'
+              },
+            },
+            {
+              header: 'Recent',
+              key: 'recent',
+              render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
+            },
+            {
+              ...header('enabled', 'On'),
+              interactive: true,
+              render: (t) => (
+                <Switch
+                  aria-label={`Enable ${t.name}`}
+                  checked={t.enabled}
+                  disabled={!can.get(t.id)?.edit || toggle.isPending}
+                  onCheckedChange={() => toggle.mutate(t)}
+                />
+              ),
+            },
+          ] satisfies AdminTableColumn<ScheduledTask>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage="No jobs match this filter."
         getRowHref={(t) => detailPath(jobKey(t))}
         getRowKey={(t) => t.id}

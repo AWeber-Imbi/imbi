@@ -124,6 +124,29 @@ describe('ScheduledJobsManagement list', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('starts without Calls and shows it from the column picker', async () => {
+    const api = await mockLists()
+    vi.mocked(api.listScheduledTaskRuns).mockResolvedValue([])
+    const { ScheduledJobsManagement } =
+      await import('../ScheduledJobsManagement')
+    render(<ScheduledJobsManagement />)
+    await screen.findByText('Weekly scoring webhook')
+    expect(
+      screen.queryByRole('columnheader', { name: /Calls/ }),
+    ).not.toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Calls' }),
+    )
+    expect(
+      await screen.findByText('gateway → nightly-scoring'),
+    ).toBeInTheDocument()
+    expect(localStorage.setItem).toHaveBeenCalledWith('columns.schedules', '[]')
+  })
+
   it('renders jobs with schedule, system badge, and last state', async () => {
     const api = await mockLists()
     vi.mocked(api.listScheduledTaskRuns).mockImplementation(async (slug) =>
@@ -162,7 +185,6 @@ describe('ScheduledJobsManagement list', () => {
     expect(screen.getByText('system')).toBeInTheDocument()
     expect(screen.getByText('Every 6 hours')).toBeInTheDocument()
     expect(screen.getByText('Weekdays at 02:00')).toBeInTheDocument()
-    expect(screen.getByText('gateway → nightly-scoring')).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getAllByText('Already running').length).toBeGreaterThan(0),
     )
