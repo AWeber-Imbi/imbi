@@ -413,7 +413,7 @@ async def _migrate_project_links(
     try:
         records = await db.execute(
             query,
-            {'org_slug': org_slug, 'needle': f'"{slug}":'},
+            {'org_slug': org_slug, 'needle': f'{json.dumps(slug)}:'},
             ['id', 'links'],
         )
     except Exception:
@@ -426,18 +426,19 @@ async def _migrate_project_links(
         return 0
     migrated = failed = 0
     for record in records:
-        raw = graph.parse_agtype(record['links'])
-        links = json.loads(raw) if isinstance(raw, str) else raw
-        if not isinstance(links, dict):
-            continue
-        url = typing.cast('dict[str, typing.Any]', links).get(slug)
-        if not isinstance(url, str) or not url:
-            continue
-        new_url = link_policy.normalize(url, policy)
-        if new_url == url:
-            continue
-        project_id = str(graph.parse_agtype(record['id']))
+        project_id = record.get('id')
         try:
+            project_id = str(graph.parse_agtype(record['id']))
+            raw = graph.parse_agtype(record['links'])
+            links = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(links, dict):
+                continue
+            url = typing.cast('dict[str, typing.Any]', links).get(slug)
+            if not isinstance(url, str) or not url:
+                continue
+            new_url = link_policy.normalize(url, policy)
+            if new_url == url:
+                continue
             if await update_project_link(db, project_id, slug, new_url):
                 migrated += 1
         except Exception:
@@ -524,6 +525,9 @@ async def patch_link_definition(
     current.pop('created_at', None)
     current.pop('updated_at', None)
     current.pop('organization', None)
+    # A definition stored before the URL rules lacks them; fill them in
+    # as the responses do, so a ``replace`` of a rule finds its key.
+    _default_url_rules(current)
 
     patched = json_patch.apply_patch(current, operations)
     patched.pop('organization_slug', None)

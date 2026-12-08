@@ -569,6 +569,7 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
                         'path': '/allow_authorization',
                         'value': False,
                     },
+                    {'op': 'add', 'path': '/require_https', 'value': True},
                 ],
             )
 
@@ -630,7 +631,10 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(migrate_params['needle'], '"dashboards":')
 
     def _patch_tightening(
-        self, *migration: typing.Any, update_side_effect: typing.Any = None
+        self,
+        *migration: typing.Any,
+        update_side_effect: typing.Any = None,
+        op: str = 'add',
     ) -> typing.Any:
         """PATCH ``grafana`` to refuse query parameters, with the given
         migration search result (or exception) queued."""
@@ -665,13 +669,35 @@ class LinkDefinitionEndpointsTestCase(support.SharedAppTestCase):
                 '/organizations/engineering/link-definitions/grafana',
                 json=[
                     {
-                        'op': 'add',
+                        'op': op,
                         'path': '/allow_query_parameters',
                         'value': False,
                     }
                 ],
             )
         return response, update_link
+
+    def test_patch_replaces_rule_of_definition_predating_rules(self) -> None:
+        """A ``replace`` of a rule a stored definition lacks succeeds."""
+        response, _update_link = self._patch_tightening([], op='replace')
+
+        self.assertEqual(response.status_code, 200)
+        persist_params = self.mock_db.execute.call_args_list[1].args[1]
+        self.assertIs(persist_params['allow_query_parameters'], False)
+
+    def test_patch_migration_continues_past_an_unparsable_link(self) -> None:
+        """A stored link ``urlsplit`` rejects does not stop the rest."""
+        bad = json.dumps({'grafana': 'http://[::1/x?x=1'})
+        dirty = json.dumps({'grafana': 'https://g.example.com/d/a?x=1'})
+        response, update_link = self._patch_tightening(
+            [{'id': 'p1', 'links': bad}, {'id': 'p2', 'links': dirty}],
+            update_side_effect=[True],
+        )
+
+        self.assertEqual(response.status_code, 200)
+        update_link.assert_awaited_once_with(
+            self.mock_db, 'p2', 'grafana', 'https://g.example.com/d/a'
+        )
 
     def test_patch_migration_continues_past_a_failed_project(self) -> None:
         """One project's failed rewrite neither stops nor fails the rest."""
