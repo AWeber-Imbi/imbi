@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react'
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
+import { Button } from './button'
+
 export type SortDir = 'asc' | 'desc'
 
 export interface SortState<K extends string> {
@@ -30,14 +32,15 @@ export function SortButton<K extends string>({
       ? ChevronUp
       : ChevronDown
   return (
-    <button
-      className="hover:text-primary inline-flex items-center gap-1"
+    <Button
+      className="hover:text-primary h-auto gap-1 rounded-sm p-0 font-[inherit] text-[length:inherit] text-inherit hover:bg-transparent [&_svg]:size-3"
       onClick={() => sort.toggle(column)}
       type="button"
+      variant="ghost"
     >
       {children}
       <Icon className={`size-3 shrink-0${active ? '' : ' text-tertiary/50'}`} />
-    </button>
+    </Button>
   )
 }
 

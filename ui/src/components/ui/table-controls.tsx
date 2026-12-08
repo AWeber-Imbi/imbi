@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react'
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
+import { Button } from './button'
 import { FilterPopover } from './filter-popover'
 
 type SortValue = number | string
@@ -80,8 +81,8 @@ export function useTableSort<K extends string, T>(
         ? ChevronUp
         : ChevronDown
     return (
-      <button
-        className="hover:text-primary inline-flex items-center gap-1"
+      <Button
+        className="hover:text-primary h-auto gap-1 rounded-sm p-0 font-[inherit] text-[length:inherit] text-inherit hover:bg-transparent [&_svg]:size-3"
         onClick={() =>
           setSort((s) =>
             s?.key === key
@@ -90,6 +91,7 @@ export function useTableSort<K extends string, T>(
           )
         }
         type="button"
+        variant="ghost"
       >
         {text}
         {active && (
@@ -100,7 +102,7 @@ export function useTableSort<K extends string, T>(
         <Icon
           className={`size-3.5 shrink-0 ${active ? '' : 'text-tertiary/50'}`}
         />
-      </button>
+      </Button>
     )
   }
   const sorted = (rows: T[]) =>
