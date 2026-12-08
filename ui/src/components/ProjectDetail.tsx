@@ -1203,18 +1203,6 @@ export function ProjectDetail({
               <span className="bg-secondary text-secondary rounded px-2 py-0.5">
                 {project.team.name}
               </span>
-              {(projectWithBreakdown?.score ?? project.score) != null && (
-                <button
-                  className="bg-secondary text-secondary hover:text-primary rounded px-2 py-0.5"
-                  onClick={() => handleTabChange('score-history')}
-                  type="button"
-                >
-                  Score{' '}
-                  {Math.round(
-                    (projectWithBreakdown?.score ?? project.score) as number,
-                  )}
-                </button>
-              )}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
