@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSearchParams } from 'react-router-dom'
 
@@ -72,6 +72,10 @@ interface Props {
   deleting?: boolean
   displayNames?: Map<string, string>
   document: Document
+  /** Place the reader in a page: gets the reader actions (for the page
+   * header) and the reader body. The reader then shows no title and no
+   * back button of its own. */
+  frame?: (actions: ReactNode, body: ReactNode) => ReactNode
   onAcknowledgeComment: (threadId: string, commentId: string) => void
   onBack: () => void
   onCreateThread: (
@@ -110,6 +114,7 @@ export function DocumentsPinboardReader({
   deleting = false,
   displayNames,
   document,
+  frame,
   onAcknowledgeComment,
   onBack,
   onCreateThread,
@@ -268,8 +273,127 @@ export function DocumentsPinboardReader({
   const headingSlugs = useMemo(() => headings.map((h) => h.slug), [headings])
   const activeSlug = useActiveHeading(headingSlugs)
 
+  // The reader actions: in the toolbar row, or in the page header
+  // when a `frame` places the reader in a page.
+  const actions = (
+    <div className="ml-auto flex items-center gap-1">
+      {/* Inline comments are a desktop-width affordance — the margin
+          needs room the phone doesn't have; the bottom discussion
+          still carries the conversation there. */}
+      <div className="hidden items-center gap-1 lg:flex">
+        {showComments && (
+          <SegmentedControl
+            ariaLabel="Comment filter"
+            className="mr-1"
+            onValueChange={(v) => setCommentFilter(v as CommentFilter)}
+            value={commentFilter}
+          >
+            <SegmentedControlItem value="open">
+              <CircleDot className="size-3" />
+              Open
+              <span className="text-tertiary tabular-nums">
+                {commentCounts.open}
+              </span>
+            </SegmentedControlItem>
+            <SegmentedControlItem value="resolved">
+              <CheckCircle2 className="size-3" />
+              Resolved
+              <span className="text-tertiary tabular-nums">
+                {commentCounts.resolved}
+              </span>
+            </SegmentedControlItem>
+            <SegmentedControlItem value="all">
+              <List className="size-3" />
+              All
+              <span className="text-tertiary tabular-nums">
+                {commentCounts.all}
+              </span>
+            </SegmentedControlItem>
+          </SegmentedControl>
+        )}
+        <Button
+          className="gap-1.5"
+          onClick={() => setShowComments((v) => !v)}
+          size="sm"
+          variant="ghost"
+        >
+          {showComments ? (
+            <>
+              <EyeOff className="size-3" />
+              Hide inline comments
+            </>
+          ) : (
+            <>
+              <Eye className="size-3" />
+              Show inline comments
+              {inlineThreads.length > 0 && (
+                <span className="text-tertiary tabular-nums">
+                  {inlineThreads.length}
+                </span>
+              )}
+            </>
+          )}
+        </Button>
+        <span className="bg-tertiary mx-1 h-5 w-px" />
+      </div>
+      <DocumentLikeButton
+        documentId={document.id}
+        like={like}
+        orgSlug={orgSlug}
+      />
+      <Button
+        className="gap-1.5"
+        onClick={() => setShowHistory(true)}
+        size="sm"
+        variant="ghost"
+      >
+        <History className="size-3" />
+        History
+      </Button>
+      <Button
+        className="gap-1.5"
+        onClick={onTogglePin}
+        size="sm"
+        variant="ghost"
+      >
+        {pinned ? (
+          <>
+            <PinOff className="size-3" />
+            Unpin
+          </>
+        ) : (
+          <>
+            <Pin className="size-3" />
+            Pin
+          </>
+        )}
+      </Button>
+      <Button
+        className="gap-1.5"
+        disabled={!onEdit}
+        onClick={onEdit}
+        size="sm"
+        variant="ghost"
+      >
+        <Pencil className="size-3" />
+        Edit
+      </Button>
+      <IconTooltip label="Delete document">
+        <Button
+          aria-label="Delete document"
+          disabled={!onDelete || deleting}
+          onClick={() => setConfirmDelete(true)}
+          size="sm"
+          variant="ghost"
+        >
+          <Trash2 className="size-3" />
+        </Button>
+      </IconTooltip>
+    </div>
+  )
+
   // Reader is navigable from the same tab; filter rail keeps rail semantics.
-  return (
+  const reader = (
     <div
       className="grid grid-cols-1 gap-5 lg:grid-cols-[220px_1fr]"
       data-documents-reader
@@ -287,144 +411,35 @@ export function DocumentsPinboardReader({
       />
 
       <div>
-        <div className="mb-3.5 grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button onClick={onBack} size="sm" variant="ghost">
-              <ArrowLeft className="size-3" />
-              All documents
-            </Button>
-            <div className="ml-auto flex items-center gap-1">
-              {/* Inline comments are a desktop-width affordance — the margin
-                  needs room the phone doesn't have; the bottom discussion
-                  still carries the conversation there. */}
-              <div className="hidden items-center gap-1 lg:flex">
-                {showComments && (
-                  <SegmentedControl
-                    ariaLabel="Comment filter"
-                    className="mr-1"
-                    onValueChange={(v) => setCommentFilter(v as CommentFilter)}
-                    value={commentFilter}
-                  >
-                    <SegmentedControlItem value="open">
-                      <CircleDot className="size-3" />
-                      Open
-                      <span className="text-tertiary tabular-nums">
-                        {commentCounts.open}
-                      </span>
-                    </SegmentedControlItem>
-                    <SegmentedControlItem value="resolved">
-                      <CheckCircle2 className="size-3" />
-                      Resolved
-                      <span className="text-tertiary tabular-nums">
-                        {commentCounts.resolved}
-                      </span>
-                    </SegmentedControlItem>
-                    <SegmentedControlItem value="all">
-                      <List className="size-3" />
-                      All
-                      <span className="text-tertiary tabular-nums">
-                        {commentCounts.all}
-                      </span>
-                    </SegmentedControlItem>
-                  </SegmentedControl>
-                )}
-                <Button
-                  className="gap-1.5"
-                  onClick={() => setShowComments((v) => !v)}
-                  size="sm"
-                  variant="ghost"
-                >
-                  {showComments ? (
-                    <>
-                      <EyeOff className="size-3" />
-                      Hide inline comments
-                    </>
-                  ) : (
-                    <>
-                      <Eye className="size-3" />
-                      Show inline comments
-                      {inlineThreads.length > 0 && (
-                        <span className="text-tertiary tabular-nums">
-                          {inlineThreads.length}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </Button>
-                <span className="bg-tertiary mx-1 h-5 w-px" />
-              </div>
-              <DocumentLikeButton
-                documentId={document.id}
-                like={like}
-                orgSlug={orgSlug}
-              />
-              <Button
-                className="gap-1.5"
-                onClick={() => setShowHistory(true)}
-                size="sm"
-                variant="ghost"
-              >
-                <History className="size-3" />
-                History
+        {!frame && (
+          <div className="mb-3.5 grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,860px)_260px]">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button onClick={onBack} size="sm" variant="ghost">
+                <ArrowLeft className="size-3" />
+                All documents
               </Button>
-              <Button
-                className="gap-1.5"
-                onClick={onTogglePin}
-                size="sm"
-                variant="ghost"
-              >
-                {pinned ? (
-                  <>
-                    <PinOff className="size-3" />
-                    Unpin
-                  </>
-                ) : (
-                  <>
-                    <Pin className="size-3" />
-                    Pin
-                  </>
-                )}
-              </Button>
-              <Button
-                className="gap-1.5"
-                disabled={!onEdit}
-                onClick={onEdit}
-                size="sm"
-                variant="ghost"
-              >
-                <Pencil className="size-3" />
-                Edit
-              </Button>
-              <IconTooltip label="Delete document">
-                <Button
-                  aria-label="Delete document"
-                  disabled={!onDelete || deleting}
-                  onClick={() => setConfirmDelete(true)}
-                  size="sm"
-                  variant="ghost"
-                >
-                  <Trash2 className="size-3" />
-                </Button>
-              </IconTooltip>
+              {actions}
             </div>
           </div>
-        </div>
+        )}
 
         <div
           className={cn(
             'grid grid-cols-1 items-start gap-5',
             showComments
-              ? 'lg:grid-cols-[minmax(0,1fr)_220px_300px]'
-              : 'lg:grid-cols-[minmax(0,1fr)_260px]',
+              ? 'lg:grid-cols-[minmax(0,860px)_220px_300px]'
+              : 'lg:grid-cols-[minmax(0,860px)_260px]',
           )}
         >
           <article className="border-tertiary bg-primary rounded-lg border px-5 py-6 lg:px-8 lg:py-7">
             {showAttachment && document.attached_to && (
               <DocumentAttachmentBadge attachment={document.attached_to} />
             )}
-            <h1 className="text-primary m-0 text-[22px] leading-[1.2] font-medium tracking-[-0.015em] lg:text-[26px]">
-              {title}
-            </h1>
+            {!frame && (
+              <h1 className="text-primary m-0 text-[22px] leading-[1.2] font-medium tracking-[-0.015em] lg:text-[26px]">
+                {title}
+              </h1>
+            )}
 
             <div className="border-tertiary mt-3.5 flex flex-wrap items-center gap-2.5 border-b pb-3.5">
               <div className="text-tertiary inline-flex items-center gap-2 text-[12.5px]">
@@ -601,7 +616,7 @@ export function DocumentsPinboardReader({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,860px)_260px]">
           <BottomDiscussion
             busy={commentsBusy}
             currentUserEmail={currentUserEmail}
@@ -655,6 +670,7 @@ export function DocumentsPinboardReader({
       />
     </div>
   )
+  return frame ? frame(actions, reader) : reader
 }
 
 function extractHeadings(content: string): Heading[] {

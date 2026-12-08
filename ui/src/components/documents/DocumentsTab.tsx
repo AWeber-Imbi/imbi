@@ -31,6 +31,13 @@ interface Props {
   initialAction?: string
   initialDocumentId?: string
   orgSlug: string
+  /** Place the reader in a page (e.g. a ZonePage with the reader
+   * actions in its header). */
+  readerFrame?: (
+    document: Document,
+    actions: ReactNode,
+    body: ReactNode,
+  ) => ReactNode
   /** Replace the default pinboard list view (e.g. the org-wide feed). */
   renderList?: (ctx: DocumentsListContext) => ReactNode
   scope: DocumentsScope
@@ -47,6 +54,7 @@ export function DocumentsTab({
   initialAction,
   initialDocumentId,
   orgSlug,
+  readerFrame,
   renderList,
   scope,
 }: Props) {
@@ -123,6 +131,10 @@ export function DocumentsTab({
         deleting={ctl.deletePending}
         displayNames={ctl.displayNames}
         document={document}
+        frame={
+          readerFrame &&
+          ((actions, body) => readerFrame(document, actions, body))
+        }
         onAcknowledgeComment={ctl.comments.onAcknowledge}
         onBack={() => ctl.navigateToView({ kind: 'list' })}
         onCreateThread={ctl.comments.onCreateThread}

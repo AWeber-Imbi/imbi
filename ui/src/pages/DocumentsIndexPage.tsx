@@ -27,8 +27,13 @@ import {
   type DocumentsListContext,
   DocumentsTab,
 } from '@/components/documents/DocumentsTab'
+import { DocumentTabs } from '@/components/documents/DocumentTabs'
 import { NewDocumentMenu } from '@/components/documents/NewDocumentMenu'
 import type { DocumentsScope } from '@/components/documents/useDocumentsController'
+import {
+  type DocumentTabsState,
+  useDocumentTabs,
+} from '@/components/documents/useDocumentTabs'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -74,6 +79,7 @@ export function DocumentsIndexPage() {
         <DocumentsIndexBody
           initialAction={subAction}
           initialDocumentId={subId}
+          key={orgSlug}
           orgSlug={orgSlug}
         />
       )}
@@ -131,6 +137,12 @@ function DocumentsIndexBody({
     queryKey: ['projectTypes', orgSlug],
   })
 
+  const { data: documents } = useQuery({
+    queryFn: ({ signal }) => listOrgDocuments(orgSlug, { limit: 500 }, signal),
+    queryKey: ['orgDocuments', orgSlug],
+  })
+  const tabs = useDocumentTabs(orgSlug, initialDocumentId, documents)
+
   const { displayNames } = useUserDisplayNames()
   const { user } = useAuth()
   const currentUserEmail = user?.email ?? ''
@@ -175,6 +187,7 @@ function DocumentsIndexBody({
       setSearch={setSearch}
       setTab={setTab}
       tab={tab}
+      tabs={tabs}
     />
   )
 
@@ -191,6 +204,12 @@ function DocumentsIndexBody({
       initialAction={initialAction}
       initialDocumentId={initialDocumentId}
       orgSlug={orgSlug}
+      readerFrame={(document, actions, body) => (
+        <ZonePage actions={actions} entity={documentTitle(document)}>
+          <DocumentTabs {...tabs} />
+          {body}
+        </ZonePage>
+      )}
       renderList={renderList}
       scope={scope}
     />
@@ -205,6 +224,7 @@ function DocumentsIndexList({
   setSearch,
   setTab,
   tab,
+  tabs,
 }: {
   ctx: DocumentsListContext
   onCreate: (template?: DocumentTemplate) => void
@@ -213,6 +233,7 @@ function DocumentsIndexList({
   setSearch: (value: string) => void
   setTab: (value: 'feed' | 'index') => void
   tab: 'feed' | 'index'
+  tabs: DocumentTabsState
 }) {
   const [hidden, setHidden] = useHiddenColumns('documents')
   const searched = useMemo(
@@ -226,6 +247,7 @@ function DocumentsIndexList({
         <NewDocumentMenu context="org" onCreate={onCreate} orgSlug={orgSlug} />
       }
     >
+      <DocumentTabs {...tabs} />
       {/* Feed | Index tabs */}
       <Tabs onValueChange={(v) => setTab(v as 'feed' | 'index')} value={tab}>
         <TabsList className="mb-6">
