@@ -9420,7 +9420,9 @@ export interface paths {
          *     is not a failure: the step takes its ``No Slack user`` port.
          *
          *     Each ``<@email>`` in the text becomes a mention of the person
-         *     (:func:`_with_mentions`). A step with a ``ticket`` shows the ticket
+         *     (:func:`_with_mentions`). When Slack has no active person for the
+         *     email, or refuses the lookup, the text keeps the bare email, which
+         *     notifies no one. A step with a ``ticket`` shows the ticket
          *     below the message (see :func:`workflow_tickets.with_ticket_block`).
          *     A step with a ``user`` sends a direct message
          *     (:func:`_send_step_slack_user`).
