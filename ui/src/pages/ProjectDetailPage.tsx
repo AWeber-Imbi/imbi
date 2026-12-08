@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { getProject } from '@/api/endpoints'
 import { ProjectDetail } from '@/components/ProjectDetail'
+import { PinButton } from '@/components/shortcuts/PinButton'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAssistantPageContext } from '@/hooks/useAssistantChat'
@@ -70,6 +71,11 @@ export function ProjectDetailPage() {
           <div className="py-12 text-center text-red-600">
             Failed to load project
           </div>
+        </div>
+      )}
+      {project && (
+        <div className="max-w-project-detail mx-auto flex justify-end px-6 pt-4">
+          <PinButton kind="project" label={project.name} />
         </div>
       )}
       {project && (
