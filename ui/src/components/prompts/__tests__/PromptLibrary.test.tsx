@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen } from '@/test/utils'
 
 import { prompt, version } from './fixtures'
 
