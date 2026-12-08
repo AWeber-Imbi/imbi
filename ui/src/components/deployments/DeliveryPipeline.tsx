@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -8,22 +8,19 @@ import { Lock } from 'lucide-react'
 import { getProjectsSlim } from '@/api/endpoints'
 import type { PullRequestCounts } from '@/api/pullRequestCounts'
 import { listReleasePeriods } from '@/api/releasePeriods'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { ProjectPipeline } from '@/components/ProjectsView'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
-import { ErrorBanner } from '@/components/ui/error-banner'
+import { FilterPopover } from '@/components/ui/filter-popover'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import { headerWithFilter } from '@/components/ui/table-controls'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { resolveDelivery } from '@/lib/delivery'
 import {
@@ -60,19 +57,29 @@ export function DeliveryPipeline({
   orgSlug: string
 }) {
   const [params, setParams] = useSearchParams()
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('deployments-pipeline')
   const status = params.get('status') ?? ALL
-  const team = params.get('team') ?? ALL
-  const type = params.get('type') ?? ALL
+  // Team and type are header facets; the URL keeps them (comma lists),
+  // so a filtered pipeline stays a link and a shortcut.
+  const teams = listParam(params.get('team'))
+  const types = listParam(params.get('type'))
   const setParam = (key: string, value: string) =>
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev)
-        if (value === ALL) next.delete(key)
+        if (value === ALL || value === '') next.delete(key)
         else next.set(key, value)
         return next
       },
       { replace: true },
     )
+  const toggle = (key: string, set: Set<string>, slug: string) => {
+    const next = new Set(set)
+    if (next.has(slug)) next.delete(slug)
+    else next.add(slug)
+    setParam(key, [...next].join(','))
+  }
 
   const projectsQuery = useQuery({
     enabled: !!orgSlug,
@@ -81,23 +88,21 @@ export function DeliveryPipeline({
   })
   const shipping = useMemo(
     () =>
-      ((projectsQuery.data ?? []) as PipelineProject[])
-        .filter((p) => {
-          const d = resolveDelivery(p)
-          return !p.archived && (d.deployable || d.releasable)
-        })
-        .sort((a, b) => a.name.localeCompare(b.name)),
+      ((projectsQuery.data ?? []) as PipelineProject[]).filter((p) => {
+        const d = resolveDelivery(p)
+        return !p.archived && (d.deployable || d.releasable)
+      }),
     [projectsQuery.data],
   )
-  const teams = options(shipping.map((p) => [p.team.slug, p.team.name]))
-  const types = options(
-    shipping.flatMap((p) => p.project_types.map((t) => [t.slug, t.name])),
+  const q = search.trim().toLowerCase()
+  const inTeam = (p: PipelineProject) =>
+    teams.size === 0 || teams.has(p.team.slug)
+  const inType = (p: PipelineProject) =>
+    types.size === 0 || p.project_types.some((t) => types.has(t.slug))
+  const searched = shipping.filter(
+    (p) => !q || `${p.name} ${p.slug}`.toLowerCase().includes(q),
   )
-  const scoped = shipping.filter(
-    (p) =>
-      (team === ALL || p.team.slug === team) &&
-      (type === ALL || p.project_types.some((t) => t.slug === type)),
-  )
+  const scoped = searched.filter((p) => inTeam(p) && inType(p))
   const statusesById = new Map(scoped.map((p) => [p.id, deliveryStatuses(p)]))
   const countOf = (s: DeliveryStatus) =>
     scoped.filter((p) => statusesById.get(p.id)?.includes(s)).length
@@ -107,115 +112,204 @@ export function DeliveryPipeline({
       : scoped.filter((p) =>
           statusesById.get(p.id)?.includes(status as DeliveryStatus),
         )
-  const unshipped = new Map(
-    (counts?.projects ?? []).map((c) => [c.project_id, c.unshipped]),
+  const unshipped = useMemo(
+    () =>
+      new Map((counts?.projects ?? []).map((c) => [c.project_id, c.unshipped])),
+    [counts],
   )
-  const terminals = counts?.environments ?? []
-
-  if (projectsQuery.error) {
-    return (
-      <ErrorBanner
-        error={projectsQuery.error}
-        title="Failed to load projects"
-      />
+  const terminals = useMemo(() => counts?.environments ?? [], [counts])
+  const sortKeys = useMemo(
+    () => ({
+      last: (p: PipelineProject) => {
+        const last = lastTerminalDeploy(p, terminals)
+        return last.at ? new Date(last.at) : null
+      },
+      name: (p: PipelineProject) => p.name,
+      team: (p: PipelineProject) => p.team.name,
+      type: (p: PipelineProject) =>
+        p.project_types.map((t) => t.name).join(', '),
+      unshipped: (p: PipelineProject) => unshipped.get(p.id) ?? 0,
+    }),
+    [terminals, unshipped],
+  )
+  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
+  const header = (
+    key: keyof typeof sortKeys,
+    label: string,
+    filter?: ReactNode,
+  ) => {
+    const button = (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
     )
+    return {
+      ariaSort: sort.ariaSort(key),
+      header: filter ? headerWithFilter(button, filter) : button,
+      key,
+    }
   }
+
   return (
     <div className="space-y-4">
       <HoldBanner
         held={shipping.filter((p) => p.held_environments?.length).length}
         orgSlug={orgSlug}
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <SegmentedControl
-          ariaLabel="Status"
-          onValueChange={(v) => setParam('status', v)}
-          value={status}
-        >
-          <SegmentedControlItem value={ALL}>
-            All {scoped.length}
-          </SegmentedControlItem>
-          {STATUSES.map((s) => (
-            <SegmentedControlItem key={s.id} value={s.id}>
-              {s.label} {countOf(s.id)}
+      <AdminSection
+        error={projectsQuery.error}
+        errorTitle="Failed to load projects"
+        headerActions={
+          <ColumnPicker
+            columns={OPTIONAL_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+        }
+        headerExtras={
+          <SegmentedControl
+            ariaLabel="Status"
+            onValueChange={(v) => setParam('status', v)}
+            value={status}
+          >
+            <SegmentedControlItem value={ALL}>
+              All {scoped.length}
             </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-        <div className="ml-auto flex gap-2">
-          <FilterSelect
-            label="All teams"
-            onChange={(v) => setParam('team', v)}
-            options={teams}
-            value={team}
-          />
-          <FilterSelect
-            label="All project types"
-            onChange={(v) => setParam('type', v)}
-            options={types}
-            value={type}
-          />
-        </div>
-      </div>
-      <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-        <div className="border-tertiary text-tertiary flex border-b text-xs font-medium">
-          <div className="w-60 shrink-0 px-4 py-2">Project</div>
-          <div className="min-w-0 flex-1 px-4 py-2 text-center">Pipeline</div>
-          <div className="w-28 shrink-0 px-4 py-2 text-right">
-            Unshipped merges
-          </div>
-          <div className="w-36 shrink-0 px-4 py-2 text-right">Last deploy</div>
-        </div>
-        {projectsQuery.isLoading ? (
-          <div className="space-y-2 p-4">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Sk h={72} key={i} r={8} />
+            {STATUSES.map((s) => (
+              <SegmentedControlItem key={s.id} value={s.id}>
+                {s.label} {countOf(s.id)}
+              </SegmentedControlItem>
             ))}
-          </div>
-        ) : rows.length === 0 ? (
-          <p className="text-tertiary p-8 text-center text-sm">
-            No projects match these filters.
-          </p>
-        ) : (
-          rows.map((p) => (
-            <PipelineRow
-              key={p.id}
-              project={p}
-              terminals={terminals}
-              unshipped={unshipped.get(p.id) ?? 0}
-            />
-          ))
-        )}
-      </div>
+          </SegmentedControl>
+        }
+        onSearchChange={setSearch}
+        search={search}
+        searchPlaceholder="Search projects"
+      >
+        {/* The Pipeline cell takes the free width and scrolls its cards;
+            skeleton rows match the height of a loaded pipeline row. */}
+        <div className="[&_tbody[aria-busy]_td]:h-18 [&_td:has(>[data-pipeline])]:w-full [&_td:has(>[data-pipeline])]:max-w-0">
+          <AdminTable
+            columns={(
+              [
+                {
+                  ...header('name', 'Project'),
+                  render: (p) => <ProjectCell project={p} />,
+                },
+                {
+                  ...header(
+                    'team',
+                    'Team',
+                    <FilterPopover
+                      activeFilters={teams}
+                      label="Team"
+                      onClear={() => setParam('team', '')}
+                      onToggle={(slug) => toggle('team', teams, slug)}
+                      options={facetOptions(searched.filter(inType), (p) => [
+                        [p.team.slug, p.team.name],
+                      ])}
+                    />,
+                  ),
+                  render: (p) => (
+                    <span className="text-secondary text-sm">
+                      {p.team.name}
+                    </span>
+                  ),
+                },
+                {
+                  ...header(
+                    'type',
+                    'Type',
+                    <FilterPopover
+                      activeFilters={types}
+                      label="Type"
+                      onClear={() => setParam('type', '')}
+                      onToggle={(slug) => toggle('type', types, slug)}
+                      options={facetOptions(searched.filter(inTeam), (p) =>
+                        p.project_types.map((t) => [t.slug, t.name]),
+                      )}
+                    />,
+                  ),
+                  render: (p) => (
+                    <span className="text-secondary text-sm">
+                      {p.project_types.map((t) => t.name).join(', ')}
+                    </span>
+                  ),
+                },
+                {
+                  cellAlign: 'center',
+                  header: 'Pipeline',
+                  headerAlign: 'center',
+                  // Its cards link to the deployments; they sit above the
+                  // row link.
+                  interactive: true,
+                  key: 'pipeline',
+                  render: (p) => (
+                    <div className="flex min-w-0 justify-center" data-pipeline>
+                      <ProjectPipeline project={p} />
+                    </div>
+                  ),
+                },
+                {
+                  ...header('unshipped', 'Unshipped merges'),
+                  cellAlign: 'right',
+                  headerAlign: 'right',
+                  render: (p) => (
+                    <span className="font-mono text-sm tabular-nums">
+                      {unshipped.get(p.id) ?? 0}
+                    </span>
+                  ),
+                },
+                {
+                  ...header('last', 'Last deploy'),
+                  cellAlign: 'right',
+                  headerAlign: 'right',
+                  render: (p) => (
+                    <LastDeploy project={p} terminals={terminals} />
+                  ),
+                },
+              ] satisfies AdminTableColumn<PipelineProject>[]
+            ).filter((c) => !hidden.includes(c.key))}
+            emptyMessage={
+              shipping.length === 0
+                ? 'No project ships yet.'
+                : 'No projects match these filters.'
+            }
+            getRowHref={(p) => projectPath(p)}
+            getRowKey={(p) => p.id}
+            getRowLabel={(p) => p.name}
+            loading={projectsQuery.isLoading}
+            rows={sort.sorted}
+          />
+        </div>
+      </AdminSection>
     </div>
   )
 }
 
-function FilterSelect({
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  label: string
-  onChange: (value: string) => void
-  options: { name: string; slug: string }[]
-  value: string
-}) {
-  return (
-    <Select onValueChange={onChange} value={value}>
-      <SelectTrigger aria-label={label} className="h-8 w-44 text-xs">
-        <SelectValue placeholder={label} />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={ALL}>{label}</SelectItem>
-        {options.map((o) => (
-          <SelectItem key={o.slug} value={o.slug}>
-            {o.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
+// The columns the user can hide; Project always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['team', 'Team'],
+  ['type', 'Type'],
+  ['pipeline', 'Pipeline'],
+  ['unshipped', 'Unshipped merges'],
+  ['last', 'Last deploy'],
+]
+
+/** A facet's options: each value with the rows of `list` it matches. */
+function facetOptions(
+  list: PipelineProject[],
+  pairs: (p: PipelineProject) => string[][],
+) {
+  const found = new Map<string, { count: number; label: string }>()
+  for (const p of list)
+    for (const [slug, label] of pairs(p)) {
+      const o = found.get(slug) ?? { count: 0, label }
+      found.set(slug, { ...o, count: o.count + 1 })
+    }
+  return [...found]
+    .map(([slug, o]) => ({ ...o, slug }))
+    .sort((a, b) => a.label.localeCompare(b.label))
 }
 
 /**
@@ -256,60 +350,41 @@ function HoldBanner({ held, orgSlug }: { held: number; orgSlug: string }) {
   )
 }
 
-function options(pairs: string[][]): { name: string; slug: string }[] {
-  return [...new Map(pairs.map(([slug, name]) => [slug, name])).entries()]
-    .map(([slug, name]) => ({ name, slug }))
-    .sort((a, b) => a.name.localeCompare(b.name))
-}
-
-function PipelineRow({
+function LastDeploy({
   project,
   terminals,
-  unshipped,
 }: {
   project: PipelineProject
   terminals: string[]
-  unshipped: number
 }) {
   const last = lastTerminalDeploy(project, terminals)
+  return last.inProgress ? (
+    <span className="text-warning text-sm">in progress</span>
+  ) : (
+    <span className="text-secondary text-sm">
+      <RelativeTime value={last.at} />
+    </span>
+  )
+}
+
+/** The comma list of a URL param as a set; empty when absent. */
+function listParam(value: null | string): Set<string> {
+  return new Set((value ?? '').split(',').filter((v) => v && v !== ALL))
+}
+
+function ProjectCell({ project }: { project: PipelineProject }) {
   const held = (project.held_environments ?? []).map(
     (slug) => project.environments.find((e) => e.slug === slug)?.name ?? slug,
   )
   return (
-    <div className="border-tertiary flex items-center border-b last:border-b-0">
-      <div className="w-60 shrink-0 px-4 py-3">
-        <Link
-          className="text-primary font-medium hover:underline"
-          to={projectPath(project)}
-        >
-          {project.name}
-        </Link>
-        <p className="text-tertiary text-xs">
-          {[
-            project.team.name,
-            ...project.project_types.map((t) => t.name),
-          ].join(' · ')}
+    <div className="min-w-0">
+      <span className="text-primary font-medium">{project.name}</span>
+      {held.length > 0 && (
+        <p className="text-warning mt-1 flex items-center gap-1 text-xs">
+          <Lock className="size-3" />
+          held: {held.join(', ')}
         </p>
-        {held.length > 0 && (
-          <p className="text-warning mt-1 inline-flex items-center gap-1 text-xs">
-            <Lock className="size-3" />
-            held: {held.join(', ')}
-          </p>
-        )}
-      </div>
-      <div className="flex min-w-0 flex-1 justify-center px-4 py-3">
-        <ProjectPipeline project={project} />
-      </div>
-      <div className="w-28 shrink-0 px-4 py-3 text-right font-mono text-sm tabular-nums">
-        {unshipped}
-      </div>
-      <div className="text-secondary w-36 shrink-0 px-4 py-3 text-right text-sm">
-        {last.inProgress ? (
-          <span className="text-warning">in progress</span>
-        ) : (
-          <RelativeTime value={last.at} />
-        )}
-      </div>
+      )}
     </div>
   )
 }
