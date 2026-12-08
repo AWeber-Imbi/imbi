@@ -52,11 +52,7 @@ import {
 } from './ui/dropdown-menu'
 import { UserIdentity } from './ui/user-identity'
 
-interface NavigationProps {
-  currentView?: string
-}
-
-export function Navigation({ currentView }: NavigationProps) {
+export function Navigation() {
   const { isDarkMode, toggleTheme } = useTheme()
   const { logout, user } = useAuth()
   const { organizations, selectedOrganization, setSelectedOrganization } =
@@ -132,11 +128,9 @@ export function Navigation({ currentView }: NavigationProps) {
     return items
   }, [canReadTickets, isAdmin, showLogs])
 
-  // Determine active view from route if not explicitly provided
-  const activeView =
-    currentView ||
-    navItems.find((item) => location.pathname === item.path)?.id ||
-    'dashboard'
+  // The active item is the first segment of the path: /tickets/waiting
+  // is in Tickets, /agents/runners is in Agents.
+  const activeView = location.pathname.split('/')[1] || 'dashboard'
 
   return (
     <>

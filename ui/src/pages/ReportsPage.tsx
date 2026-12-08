@@ -18,7 +18,6 @@ import {
   TrendingUp,
 } from 'lucide-react'
 
-import { Navigation } from '@/components/Navigation'
 import { AgentUsageReport } from '@/components/reports/AgentUsageReport'
 import { DocumentReadershipReport } from '@/components/reports/DocumentReadershipReport'
 import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedReport'
@@ -169,58 +168,55 @@ export function ReportsPage() {
   }, [reportId, activeId, navigate])
 
   return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation />
-      <main className="pt-16">
-        <div className="mx-auto flex max-w-screen-2xl gap-6 px-6 py-7">
-          {/* Left sidebar — report list */}
-          <aside className="w-56 shrink-0">
-            <div className="border-tertiary bg-primary rounded-lg border">
-              <div className="border-tertiary border-b px-4 py-3">
-                <div className="text-overline text-tertiary tracking-wide uppercase">
-                  Reports
-                </div>
+    <main className="pt-16">
+      <div className="mx-auto flex max-w-screen-2xl gap-6 px-6 py-7">
+        {/* Left sidebar — report list */}
+        <aside className="w-56 shrink-0">
+          <div className="border-tertiary bg-primary rounded-lg border">
+            <div className="border-tertiary border-b px-4 py-3">
+              <div className="text-overline text-tertiary tracking-wide uppercase">
+                Reports
               </div>
-              <div className="space-y-1 p-2">
-                {/* fallow-ignore-next-line complexity */}
-                {REPORTS.map((r) => {
-                  const isActive = r.id === activeId
-                  return (
-                    <Link
-                      className={`flex w-full items-start gap-3 rounded-lg px-4 py-3 text-left transition-colors ${
-                        isActive
-                          ? 'bg-warning text-warning'
-                          : 'text-secondary hover:bg-secondary hover:text-primary'
-                      }`}
-                      key={r.id}
-                      to={`/reports/${r.id}`}
-                    >
-                      <r.icon className="mt-0.5 size-3.5 shrink-0" />
-                      <div>
-                        <div className="text-[13px] font-medium">{r.label}</div>
-                        <div className="mt-0.5 text-[11px] opacity-70">
-                          {r.description}
-                        </div>
+            </div>
+            <div className="space-y-1 p-2">
+              {/* fallow-ignore-next-line complexity */}
+              {REPORTS.map((r) => {
+                const isActive = r.id === activeId
+                return (
+                  <Link
+                    className={`flex w-full items-start gap-3 rounded-lg px-4 py-3 text-left transition-colors ${
+                      isActive
+                        ? 'bg-warning text-warning'
+                        : 'text-secondary hover:bg-secondary hover:text-primary'
+                    }`}
+                    key={r.id}
+                    to={`/reports/${r.id}`}
+                  >
+                    <r.icon className="mt-0.5 size-3.5 shrink-0" />
+                    <div>
+                      <div className="text-[13px] font-medium">{r.label}</div>
+                      <div className="mt-0.5 text-[11px] opacity-70">
+                        {r.description}
                       </div>
-                    </Link>
-                  )
-                })}
-              </div>
+                    </div>
+                  </Link>
+                )
+              })}
             </div>
-          </aside>
-
-          {/* Main content */}
-          <div className="min-w-0 flex-1">
-            <div className="mb-5 flex items-baseline gap-3">
-              <h1 className="text-primary text-[18px] font-medium">
-                {active.label}
-              </h1>
-              <span className="text-tertiary text-sm">{active.subtitle}</span>
-            </div>
-            <active.component />
           </div>
+        </aside>
+
+        {/* Main content */}
+        <div className="min-w-0 flex-1">
+          <div className="mb-5 flex items-baseline gap-3">
+            <h1 className="text-primary text-[18px] font-medium">
+              {active.label}
+            </h1>
+            <span className="text-tertiary text-sm">{active.subtitle}</span>
+          </div>
+          <active.component />
         </div>
-      </main>
-    </div>
+      </div>
+    </main>
   )
 }

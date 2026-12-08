@@ -7,6 +7,7 @@ import { Toaster } from 'sonner'
 import { session } from '@/lib/storage'
 
 import { ApiUnavailable } from './components/ApiUnavailable'
+import { AppShell } from './components/AppShell'
 import { BootstrapGate } from './components/BootstrapGate'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Sk } from './components/ui/skeleton'
@@ -117,119 +118,58 @@ function App() {
                 <Route
                   element={
                     <ProtectedRoute>
-                      <DashboardPage />
+                      <AppShell fallback={<PageBodyFallback />} />
                     </ProtectedRoute>
                   }
-                  path="/dashboard"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <ProjectsPage />
-                    </ProtectedRoute>
-                  }
-                  path="/projects"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <ProjectDetailPage />
-                    </ProtectedRoute>
-                  }
-                  path="/projects/*"
-                />
-                <Route
-                  element={<LegacyOperationsLogRedirect />}
-                  path="/operations-log"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <DocumentsIndexPage />
-                    </ProtectedRoute>
-                  }
-                  path="/documents/:subId?/:subAction?"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <LogsPage />
-                    </ProtectedRoute>
-                  }
-                  path="/logs"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <ReportsPage />
-                    </ProtectedRoute>
-                  }
-                  path="/reports/:reportId?"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <SettingsPage />
-                    </ProtectedRoute>
-                  }
-                  path="/settings/:tab?"
-                />
-                {/* A static segment ranks above the org slug of the
+                >
+                  <Route element={<DashboardPage />} path="/dashboard" />
+                  <Route element={<ProjectsPage />} path="/projects" />
+                  <Route element={<ProjectDetailPage />} path="/projects/*" />
+                  <Route
+                    element={<LegacyOperationsLogRedirect />}
+                    path="/operations-log"
+                  />
+                  <Route
+                    element={<DocumentsIndexPage />}
+                    path="/documents/:subId?/:subAction?"
+                  />
+                  <Route element={<LogsPage />} path="/logs" />
+                  <Route element={<ReportsPage />} path="/reports/:reportId?" />
+                  <Route element={<SettingsPage />} path="/settings/:tab?" />
+                  {/* A static segment ranks above the org slug of the
                     tickets route. */}
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <WaitingPage />
-                    </ProtectedRoute>
-                  }
-                  path="/tickets/waiting"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <TicketsPage />
-                    </ProtectedRoute>
-                  }
-                  path="/tickets/:slug?/:action?/:tab?"
-                />
-                {/* Tickets were Agents > Tasks before ADR 0028. Old
+                  <Route element={<WaitingPage />} path="/tickets/waiting" />
+                  <Route
+                    element={<TicketsPage />}
+                    path="/tickets/:slug?/:action?/:tab?"
+                  />
+                  {/* Tickets were Agents > Tasks before ADR 0028. Old
                     bookmarks and links use these URLs. */}
-                <Route
-                  element={<LegacyTasksRedirect />}
-                  path="/agents/tasks/:slug?/:action?/:tab?"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <AgentsPage />
-                    </ProtectedRoute>
-                  }
-                  path="/agents/:section?/:slug?/:action?/:tab?/:item?"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <AssistantPage />
-                    </ProtectedRoute>
-                  }
-                  path="/assistant/:conversationId?"
-                />
-                <Route
-                  element={
-                    <AdminProtectedRoute>
-                      <AdminPage />
-                    </AdminProtectedRoute>
-                  }
-                  path="/admin/:section?/:slug?/:action?"
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <UserProfilePage />
-                    </ProtectedRoute>
-                  }
-                  path="/users/:email/:tab?/:subId?/:subAction?"
-                />
+                  <Route
+                    element={<LegacyTasksRedirect />}
+                    path="/agents/tasks/:slug?/:action?/:tab?"
+                  />
+                  <Route
+                    element={<AgentsPage />}
+                    path="/agents/:section?/:slug?/:action?/:tab?/:item?"
+                  />
+                  <Route
+                    element={<AssistantPage />}
+                    path="/assistant/:conversationId?"
+                  />
+                  <Route
+                    element={
+                      <AdminProtectedRoute>
+                        <AdminPage />
+                      </AdminProtectedRoute>
+                    }
+                    path="/admin/:section?/:slug?/:action?"
+                  />
+                  <Route
+                    element={<UserProfilePage />}
+                    path="/users/:email/:tab?/:subId?/:subAction?"
+                  />
+                </Route>
                 <Route
                   element={<LegacyOperationsLogRedirect />}
                   path="/opslog"
@@ -248,6 +188,26 @@ function App() {
         </ErrorBoundary>
       </OrganizationProvider>
     </ThemeProvider>
+  )
+}
+
+// The content footprint of PageFallback, without the top bar. The shell
+// shows it under the real bar while a page chunk loads.
+function PageBodyFallback() {
+  return (
+    <main className="mx-auto max-w-[1400px] px-6 pt-24">
+      <Sk h={28} r={6} w={220} />
+      <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Sk h={96} key={i} r={12} />
+        ))}
+      </div>
+      <div className="mt-6 space-y-3">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <Sk h={56} key={i} r={8} />
+        ))}
+      </div>
+    </main>
   )
 }
 
@@ -277,19 +237,7 @@ function PageFallback() {
           </div>
         </div>
       </div>
-      <main className="mx-auto max-w-[1400px] px-6 pt-24">
-        <Sk h={28} r={6} w={220} />
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Sk h={96} key={i} r={12} />
-          ))}
-        </div>
-        <div className="mt-6 space-y-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Sk h={56} key={i} r={8} />
-          ))}
-        </div>
-      </main>
+      <PageBodyFallback />
     </div>
   )
 }

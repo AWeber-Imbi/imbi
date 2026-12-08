@@ -25,7 +25,6 @@ import {
 } from '@/components/documents/DocumentsTab'
 import { NewDocumentMenu } from '@/components/documents/NewDocumentMenu'
 import type { DocumentsScope } from '@/components/documents/useDocumentsController'
-import { Navigation } from '@/components/Navigation'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -62,25 +61,22 @@ export function DocumentsIndexPage() {
   const orgName = selectedOrganization?.name || orgSlug
 
   return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation currentView="documents" />
-      <main className="px-6 pt-20 pb-12">
-        {/* The reader lays out its own rail / content / margin columns and
+    <main className="px-6 pt-20 pb-12">
+      {/* The reader lays out its own rail / content / margin columns and
             wants the whole viewport for them, so the content column can grow;
             every other view stays measured. */}
-        <div className="mx-auto max-w-7xl has-[[data-documents-reader]]:max-w-none">
-          {!orgSlug && <DocumentsIndexSkeleton />}
-          {orgSlug && (
-            <DocumentsIndexBody
-              initialAction={subAction}
-              initialDocumentId={subId}
-              orgName={orgName}
-              orgSlug={orgSlug}
-            />
-          )}
-        </div>
-      </main>
-    </div>
+      <div className="mx-auto max-w-7xl has-[[data-documents-reader]]:max-w-none">
+        {!orgSlug && <DocumentsIndexSkeleton />}
+        {orgSlug && (
+          <DocumentsIndexBody
+            initialAction={subAction}
+            initialDocumentId={subId}
+            orgName={orgName}
+            orgSlug={orgSlug}
+          />
+        )}
+      </div>
+    </main>
   )
 }
 
