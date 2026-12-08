@@ -3,6 +3,8 @@
 import logging as stdlib_logging
 import unittest
 
+import fastmcp
+
 from imbi.common import logging
 
 
@@ -53,6 +55,20 @@ class TestConfigureLogging(unittest.TestCase):
         # Verify imbi logger is at DEBUG level
         logger = stdlib_logging.getLogger('imbi')
         self.assertEqual(logger.level, stdlib_logging.DEBUG)
+
+    def test_fastmcp_logs_go_through_the_imbi_handler(self):
+        self.assertTrue(fastmcp.settings.log_enabled)
+        logging.configure_logging()
+
+        self.assertEqual(stdlib_logging.getLogger('fastmcp').handlers, [])
+        with self.assertLogs(level='ERROR') as captured:
+            stdlib_logging.getLogger('fastmcp.server.server').error(
+                "Error calling tool 'exec_read'"
+            )
+        self.assertEqual(
+            captured.output,
+            ["ERROR:fastmcp.server.server:Error calling tool 'exec_read'"],
+        )
 
     def test_configure_logging_with_custom_config(self):
         """Test configure_logging with custom config dict."""
