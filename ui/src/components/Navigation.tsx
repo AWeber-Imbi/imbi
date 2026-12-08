@@ -43,6 +43,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
+import { IconTooltip } from './ui/tooltip'
 import { UserIdentity } from './ui/user-identity'
 import { ZoneNav } from './ZoneNav'
 
@@ -79,37 +80,38 @@ export function Navigation() {
         <div className="flex h-16 items-center justify-between px-6">
           {/* Logo and Brand */}
           <div className="flex items-center gap-8">
-            <Button
-              asChild
-              className="hover:bg-secondary h-auto shrink-0 rounded-lg px-2 py-1.5 transition-all"
-              variant="ghost"
-            >
-              {/* The logo is the Home link; its badge counts what waits on you. */}
-              <Link
-                aria-current={pathname === '/dashboard' ? 'page' : undefined}
-                aria-label={
-                  waiting ? `Home, ${waiting} waiting on you` : 'Home'
-                }
-                title="Home"
-                to="/dashboard"
+            <IconTooltip label="Home">
+              <Button
+                asChild
+                className="hover:bg-secondary h-auto shrink-0 rounded-lg px-2 py-1.5 transition-all"
+                variant="ghost"
               >
-                <span className="relative">
-                  <img
-                    alt=""
-                    className="size-8"
-                    src={isDarkMode ? logoDark : logoLight}
-                  />
-                  {waiting ? (
-                    <span className="bg-amber-bg border-amber-border text-amber-text absolute -top-1 -right-1.5 min-w-4 rounded-full border px-1 text-center font-mono text-[10px] leading-4 tabular-nums">
-                      {waiting}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-primary" style={{ fontWeight: 800 }}>
-                  Imbi
-                </span>
-              </Link>
-            </Button>
+                {/* The logo is the Home link; its badge counts what waits on you. */}
+                <Link
+                  aria-current={pathname === '/dashboard' ? 'page' : undefined}
+                  aria-label={
+                    waiting ? `Home, ${waiting} waiting on you` : 'Home'
+                  }
+                  to="/dashboard"
+                >
+                  <span className="relative">
+                    <img
+                      alt=""
+                      className="size-8"
+                      src={isDarkMode ? logoDark : logoLight}
+                    />
+                    {waiting ? (
+                      <span className="border-amber-border bg-amber-bg text-amber-text absolute -top-1 -right-1.5 min-w-4 rounded-full border px-1 text-center font-mono text-[10px] leading-4 tabular-nums">
+                        {waiting}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-primary" style={{ fontWeight: 800 }}>
+                    Imbi
+                  </span>
+                </Link>
+              </Button>
+            </IconTooltip>
 
             <ZoneNav />
           </div>
@@ -217,47 +219,53 @@ export function Navigation() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button
-              aria-label="Assistant"
-              aria-pressed={assistantOpen}
-              className={cn(
-                'rounded-full',
-                assistantOpen
-                  ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
-                  : 'text-secondary hover:bg-secondary',
-              )}
-              onClick={() => setAssistantOpen(!assistantOpen)}
-              size="icon"
-              title="Assistant"
-              variant="ghost"
-            >
-              <Sparkles className="size-4" />
-            </Button>
+            <IconTooltip label="Assistant">
+              <Button
+                aria-label="Assistant"
+                aria-pressed={assistantOpen}
+                className={cn(
+                  'rounded-full',
+                  assistantOpen
+                    ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
+                    : 'text-secondary hover:bg-secondary',
+                )}
+                onClick={() => setAssistantOpen(!assistantOpen)}
+                size="icon"
+                variant="ghost"
+              >
+                <Sparkles className="size-4" />
+              </Button>
+            </IconTooltip>
 
             {/* Theme Toggle */}
-            <Button
-              className="text-secondary hover:bg-secondary rounded-full"
-              onClick={toggleTheme}
-              size="icon"
-              variant="ghost"
-            >
-              {isDarkMode ? (
-                <Sun className="size-4" />
-              ) : (
-                <Moon className="size-4" />
-              )}
-            </Button>
+            <IconTooltip label={isDarkMode ? 'Light mode' : 'Dark mode'}>
+              <Button
+                aria-label={isDarkMode ? 'Light mode' : 'Dark mode'}
+                className="text-secondary hover:bg-secondary rounded-full"
+                onClick={toggleTheme}
+                size="icon"
+                variant="ghost"
+              >
+                {isDarkMode ? (
+                  <Sun className="size-4" />
+                ) : (
+                  <Moon className="size-4" />
+                )}
+              </Button>
+            </IconTooltip>
 
-            <Button
-              asChild
-              className="text-secondary hover:bg-secondary rounded-full"
-              size="icon"
-              variant="ghost"
-            >
-              <Link aria-label="Settings" title="Settings" to="/settings">
-                <Settings className="size-4" />
-              </Link>
-            </Button>
+            <IconTooltip label="Settings">
+              <Button
+                asChild
+                className="text-secondary hover:bg-secondary rounded-full"
+                size="icon"
+                variant="ghost"
+              >
+                <Link aria-label="Settings" to="/settings">
+                  <Settings className="size-4" />
+                </Link>
+              </Button>
+            </IconTooltip>
 
             {/* User Profile Dropdown */}
             <DropdownMenu modal={false}>
