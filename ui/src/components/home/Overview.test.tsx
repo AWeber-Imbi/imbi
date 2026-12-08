@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
-import { render, screen } from '@/test/utils'
+import { render, screen, within } from '@/test/utils'
 import type { DashboardMetrics } from '@/types'
 
 import { Overview } from './Overview'
@@ -63,9 +63,14 @@ describe('Home Overview', () => {
     const catalog = await screen.findByRole('region', {
       name: 'Catalog activity',
     })
-    expect(catalog).toHaveTextContent('Ops log entries40')
-    expect(catalog).toHaveTextContent('New versions3')
-    expect(catalog).toHaveTextContent('Pull requests7')
+    // Short labels; the full names are the accessible names.
+    expect(catalog).toHaveTextContent('Ops log40')
+    for (const name of [
+      'Ops log entries: 40',
+      'New versions: 3',
+      'Pull requests: 7',
+    ])
+      expect(within(catalog).getByRole('group', { name })).toBeInTheDocument()
     const health = await screen.findByRole('region', {
       name: 'Project health',
     })
@@ -116,8 +121,11 @@ describe('Home Overview', () => {
       running: 0,
     } as unknown as Awaited<ReturnType<typeof endpoints.countTickets>>)
     render(<Overview orgSlug="acme" />)
-    expect(
-      await screen.findByRole('link', { name: /Waiting on people/ }),
-    ).toHaveAttribute('href', '/tickets?state=blocked')
+    const waiting = await screen.findByRole('link', {
+      name: 'Waiting on people: tickets that need input: 2',
+    })
+    expect(waiting).toHaveAttribute('href', '/tickets?state=blocked')
+    // The short label, so it does not wrap; the tooltip has the rest.
+    expect(waiting).toHaveTextContent(/^Waiting2$/)
   })
 })
