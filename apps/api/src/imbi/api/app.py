@@ -78,6 +78,14 @@ def _validation_errors(
         )
         if credential or structured or loc == ['body']:
             error.pop('input', None)
+        if error.get('type') == 'union_tag_invalid':
+            ctx = dict(error.get('ctx') or {})
+            ctx.pop('tag', None)
+            error['ctx'] = ctx
+            error['msg'] = (
+                f'Input tag found using {ctx.get("discriminator")} does not'
+                f' match any of the expected tags: {ctx.get("expected_tags")}'
+            )
         redacted.append(error)
     return redacted
 

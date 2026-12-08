@@ -1,5 +1,7 @@
 """Unit tests for logging module."""
 
+import contextlib
+import io
 import logging as stdlib_logging
 import unittest
 
@@ -58,16 +60,19 @@ class TestConfigureLogging(unittest.TestCase):
         import fastmcp
 
         self.assertTrue(fastmcp.settings.log_enabled)
-        logging.configure_logging()
+        self.addCleanup(logging.configure_logging)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            logging.configure_logging()
+        stdlib_logging.getLogger('fastmcp.server.server').error(
+            "Error calling tool 'exec_read'"
+        )
 
-        self.assertEqual(stdlib_logging.getLogger('fastmcp').handlers, [])
-        with self.assertLogs(level='ERROR') as captured:
-            stdlib_logging.getLogger('fastmcp.server.server').error(
-                "Error calling tool 'exec_read'"
-            )
-        self.assertEqual(
-            captured.output,
-            ["ERROR:fastmcp.server.server:Error calling tool 'exec_read'"],
+        (line,) = output.getvalue().splitlines()
+        self.assertRegex(
+            line,
+            r'^\d{4}-\d\d-\d\dT[\d:.]+ ERROR +fastmcp\.server\.server: '
+            r"Error calling tool 'exec_read'$",
         )
 
     def test_configure_logging_with_custom_config(self):

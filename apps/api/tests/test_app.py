@@ -233,6 +233,20 @@ class _Credentials(pydantic.BaseModel):
     settings: dict[str, object] = {}
 
 
+class _KindA(pydantic.BaseModel):
+    kind: typing.Literal['a']
+
+
+class _KindB(pydantic.BaseModel):
+    kind: typing.Literal['b']
+
+
+class _Tagged(pydantic.BaseModel):
+    action: typing.Annotated[
+        _KindA | _KindB, pydantic.Field(discriminator='kind')
+    ]
+
+
 class ValidationErrorTestCase(unittest.TestCase):
     """A 422 names the field without echoing a credential back."""
 
@@ -302,6 +316,22 @@ class ValidationErrorTestCase(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
         self.assertNotIn('sk-raw-body-value', response.text)
+
+    def test_invalid_union_tag_is_not_echoed(self) -> None:
+        application = app.create_app()
+
+        async def _create(tagged: _Tagged) -> None:
+            del tagged
+
+        application.add_api_route('/tagged', _create, methods=['POST'])
+        response = fastapi.testclient.TestClient(application).post(
+            '/tagged',
+            json={'action': {'kind': {'static_value': 'tag-secret'}}},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn('tag-secret', response.text)
+        (error,) = response.json()['detail']
+        self.assertIn("'a', 'b'", error['msg'])
 
     def test_invalid_ordinary_field_still_echoes_its_value(self) -> None:
         response = self._post({'name': 'too-long', 'api_key': 'x' * 40})
