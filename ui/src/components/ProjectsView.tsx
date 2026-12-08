@@ -53,6 +53,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
+import { Breadcrumb } from './Breadcrumb'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -545,6 +546,7 @@ export function ProjectsView() {
   return (
     <div className="mx-auto max-w-screen-2xl px-6 py-8">
       <div className="mb-6">
+        <Breadcrumb />
         <div className="mb-4 flex items-center justify-between">
           <h1 className="text-primary text-2xl font-semibold">Projects</h1>
           <Button

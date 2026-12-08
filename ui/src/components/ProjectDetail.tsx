@@ -42,6 +42,7 @@ import {
   type ProjectSchemaResponse,
   type ScoreTrend,
 } from '@/api/endpoints'
+import { Breadcrumb } from '@/components/Breadcrumb'
 import { DependenciesTab } from '@/components/dependencies/DependenciesTab'
 import { ConnectIdentityPrompt } from '@/components/deploy/ConnectIdentityPrompt'
 import {
@@ -1073,6 +1074,7 @@ export function ProjectDetail({
     <div className="max-w-project-detail mx-auto px-6 py-8">
       {/* Project Header */}
       <div className="mb-6">
+        <Breadcrumb entity={project.name} />
         <div className="flex items-start justify-between">
           <div className="min-w-0 flex-1">
             <div className="mb-1 ml-[-18px] flex items-center gap-3">
