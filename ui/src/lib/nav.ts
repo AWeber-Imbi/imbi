@@ -377,6 +377,17 @@ export function redirectFor(pathname: string): null | string {
   return null
 }
 
+/**
+ * The path of the Settings page `id`, with `rest` (encoded) after it.
+ * Throws for an unknown id, so a renamed page fails in tests, not in a
+ * dead link.
+ */
+export function settingsPath(id: string, ...rest: string[]): string {
+  const page = SETTINGS_PAGES.find((p) => p.id === id)
+  if (!page) throw new Error(`No Settings page ${id}`)
+  return [page.path, ...rest.map(encodeURIComponent)].join('/')
+}
+
 /** An organization page, gated by the permission its list route needs. */
 function org(
   group: string,

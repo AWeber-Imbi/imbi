@@ -22,6 +22,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Agent } from '@/types'
+import { settingsPath } from '@/lib/nav'
 
 const TABS = ['overview', 'projects', 'members', 'agents'] as const
 type Tab = (typeof TABS)[number]
@@ -91,9 +92,7 @@ export function TeamPage() {
           </Button>
           {canManage && (
             <Button asChild size="sm" variant="outline">
-              <Link to={`/admin/teams/${encodeURIComponent(slug)}`}>
-                Settings
-              </Link>
+              <Link to={settingsPath('teams', slug)}>Settings</Link>
             </Button>
           )}
         </>
@@ -145,12 +144,12 @@ function AgentsList({ agents, orgSlug }: { agents: Agent[]; orgSlug: string }) {
         agents.map((a) => (
           <Row key={a.slug}>
             <Link
-              className="font-medium text-primary hover:underline"
+              className="text-primary font-medium hover:underline"
               to={agentsPath('manage', a.slug)}
             >
               {a.name}
             </Link>
-            <span className="ml-auto text-xs text-tertiary">
+            <span className="text-tertiary ml-auto text-xs">
               {a.id && runs.has(a.id)
                 ? `${runs.get(a.id)} runs in 30 days`
                 : 'No runs in 30 days'}
@@ -164,7 +163,7 @@ function AgentsList({ agents, orgSlug }: { agents: Agent[]; orgSlug: string }) {
 
 function Empty({ children }: { children: React.ReactNode }) {
   return (
-    <p className="px-4 py-6 text-center text-sm text-tertiary">{children}</p>
+    <p className="text-tertiary px-4 py-6 text-center text-sm">{children}</p>
   )
 }
 
@@ -193,7 +192,7 @@ function MembersList({
             >
               {m.display_name}
             </Link>
-            <span className="ml-auto text-xs text-tertiary">{m.email}</span>
+            <span className="text-tertiary ml-auto text-xs">{m.email}</span>
           </Row>
         ))
       )}
@@ -226,7 +225,7 @@ function ProjectsTable({
       ) : (
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-xs text-tertiary">
+            <tr className="text-tertiary text-xs">
               <th className="px-4 py-2 text-left font-medium">Project</th>
               <th className="px-4 py-2 text-left font-medium">Type</th>
               <th className="px-4 py-2 text-right font-medium">Score</th>
@@ -239,25 +238,25 @@ function ProjectsTable({
               const env = terminals.find((t) => p.current_releases?.[t])
               const release = env ? p.current_releases[env] : undefined
               return (
-                <tr className="border-t border-tertiary" key={p.id}>
+                <tr className="border-tertiary border-t" key={p.id}>
                   <td className="px-4 py-2">
                     <Link
-                      className="font-medium text-primary hover:underline"
+                      className="text-primary font-medium hover:underline"
                       to={projectPath(p)}
                     >
                       {p.name}
                     </Link>
                   </td>
-                  <td className="px-4 py-2 text-secondary">
+                  <td className="text-secondary px-4 py-2">
                     {p.project_types.map((t) => t.name).join(', ')}
                   </td>
                   <td className="px-4 py-2 text-right">
                     <ScoreBadge score={p.score} />
                   </td>
-                  <td className="px-4 py-2 font-mono text-xs text-secondary">
+                  <td className="text-secondary px-4 py-2 font-mono text-xs">
                     {release ? (release.tag ?? release.committish) : '—'}
                   </td>
-                  <td className="px-4 py-2 text-right font-mono text-secondary tabular-nums">
+                  <td className="text-secondary px-4 py-2 text-right font-mono tabular-nums">
                     {unshipped.get(p.id) ?? 0}
                   </td>
                 </tr>
@@ -272,7 +271,7 @@ function ProjectsTable({
 
 function Row({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 border-t border-tertiary px-4 py-2 text-sm">
+    <div className="border-tertiary flex items-center gap-3 border-t px-4 py-2 text-sm">
       {children}
     </div>
   )
@@ -288,11 +287,11 @@ function Section({
   title: string
 }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-tertiary bg-primary">
-      <h2 className="px-4 py-3 text-sm font-medium text-primary">
+    <section className="border-tertiary bg-primary overflow-hidden rounded-lg border">
+      <h2 className="text-primary px-4 py-3 text-sm font-medium">
         {title}
         {count !== undefined && (
-          <span className="ml-2 font-normal text-tertiary">{count}</span>
+          <span className="text-tertiary ml-2 font-normal">{count}</span>
         )}
       </h2>
       {children}
@@ -310,14 +309,14 @@ function Stat({
   value: null | number | undefined
 }) {
   return (
-    <div className="rounded-lg border border-tertiary bg-primary p-4">
-      <div className="text-overline tracking-wide text-tertiary uppercase">
+    <div className="border-tertiary bg-primary rounded-lg border p-4">
+      <div className="text-overline text-tertiary tracking-wide uppercase">
         {label}
       </div>
-      <div className="mt-2 font-mono text-2xl text-primary tabular-nums">
+      <div className="text-primary mt-2 font-mono text-2xl tabular-nums">
         {value ?? '—'}
       </div>
-      {sub && <div className="mt-1 text-xs text-tertiary">{sub}</div>}
+      {sub && <div className="text-tertiary mt-1 text-xs">{sub}</div>}
     </div>
   )
 }

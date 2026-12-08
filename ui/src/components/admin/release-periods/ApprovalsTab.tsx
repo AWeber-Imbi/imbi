@@ -41,6 +41,7 @@ import {
 } from '@/lib/releasePeriodDates'
 
 import { ApproveDialog } from './ApproveDialog'
+import { settingsPath } from '@/lib/nav'
 
 const ALL = 'all'
 const rowKey = (r: PendingReleaseApproval) =>
@@ -113,7 +114,10 @@ export function ApprovalsTab({
     return (
       <Alert title="No active release periods" variant="info">
         Deploys are not held. Create a period on the{' '}
-        <Link className="underline" to="/admin/release-periods/periods">
+        <Link
+          className="underline"
+          to={settingsPath('release-periods', 'periods')}
+        >
           Release periods
         </Link>{' '}
         tab.

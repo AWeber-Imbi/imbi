@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils'
 import type { PluginOption } from '@/types'
 
 import { FieldDescription } from './FieldDescription'
+import { settingsPath } from '@/lib/nav'
 
 export interface CapabilityProjectType {
   name: string
@@ -429,7 +430,7 @@ export function CapabilityRow({
                   one under{' '}
                   <Link
                     className="text-amber-text-mid hover:underline"
-                    to="/admin/webhooks"
+                    to={settingsPath('webhooks')}
                   >
                     Admin → Webhooks
                   </Link>{' '}

@@ -15,6 +15,7 @@ import { AgentsManagement } from './AgentsManagement'
 import { agentsPath, type AgentsSection, useAgentsNav } from './agentsNav'
 import { DashboardPage } from './DashboardPage'
 import { PlatformPage } from './PlatformPage'
+import { settingsPath } from '@/lib/nav'
 
 // The page of each section. The Record type makes a missing section a
 // compile error.
@@ -72,15 +73,10 @@ export function AgentsArea() {
       // The Usage page moved to the reports. Old links open it there.
       navigate('/reports/agent-usage', { replace: true })
     } else if (section === 'ai-models') {
-      // The AI Models page moved back to Admin. Old links open it there.
+      // The AI Models page moved to Settings. Old links open it there.
       const rest = [slug, action].filter((p): p is string => !!p)
       navigate(
-        {
-          pathname: ['/admin/ai-models', ...rest.map(encodeURIComponent)].join(
-            '/',
-          ),
-          search,
-        },
+        { pathname: settingsPath('ai-models', ...rest), search },
         { replace: true },
       )
     } else if (!visible) {
@@ -93,7 +89,7 @@ export function AgentsArea() {
     <>
       <div className="px-8 pt-8">
         <Breadcrumb />
-        <h1 className="mb-5 text-2xl font-semibold text-primary">Agents</h1>
+        <h1 className="text-primary mb-5 text-2xl font-semibold">Agents</h1>
         <PageTabs active={current} tabs={TABS} />
       </div>
       {PAGES[current]}

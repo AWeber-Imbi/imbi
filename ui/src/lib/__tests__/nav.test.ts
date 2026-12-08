@@ -9,6 +9,7 @@ import {
   REDIRECTS,
   REPORTS,
   SETTINGS_PAGES,
+  settingsPath,
   ZONES,
 } from '../nav'
 
@@ -107,6 +108,15 @@ describe('REDIRECTS', () => {
     expect(redirectFor('/settings/personal/account')).toBeNull()
     expect(redirectFor('/reports/team-kpi')).toBeNull()
     expect(redirectFor('/opslogs')).toBeNull()
+  })
+})
+
+describe('settingsPath', () => {
+  it('gives the path of a Settings page and encodes the rest', () => {
+    expect(settingsPath('teams', 'a b')).toBe(
+      '/settings/organization/teams/a%20b',
+    )
+    expect(() => settingsPath('nope')).toThrow()
   })
 })
 

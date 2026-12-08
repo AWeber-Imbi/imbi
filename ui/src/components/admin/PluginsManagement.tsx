@@ -29,6 +29,7 @@ import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { capabilityMeta } from '@/lib/capabilities'
+import { settingsPath } from '@/lib/nav'
 import { queryKeys } from '@/lib/queryKeys'
 import type { PluginPackage } from '@/types'
 
@@ -197,7 +198,9 @@ export function PluginsManagement() {
                           {count > 0 ? (
                             <button
                               className="text-amber-text-mid text-sm hover:underline"
-                              onClick={() => navigate('/admin/integrations')}
+                              onClick={() =>
+                                navigate(settingsPath('integrations'))
+                              }
                               type="button"
                             >
                               {count}

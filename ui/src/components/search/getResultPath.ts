@@ -1,7 +1,8 @@
 import type { SearchResult } from '@/api/search'
+import { settingsPath } from '@/lib/nav'
 
-// Maps a node label to its /admin section. These node types are edited on
-// the admin pages, which route by slug (see Admin.tsx).
+// Maps a node label to its Settings page. These node types are edited on
+// the Settings pages, which route by slug.
 const ADMIN_SECTIONS: Record<string, string> = {
   Blueprint: 'blueprints',
   DocumentTemplate: 'document-templates',
@@ -24,5 +25,5 @@ export function getResultPath(result: SearchResult): null | string {
   if (node_label === 'Release')
     return project_id ? `/projects/${project_id}/releases/${node_id}` : null
   const section = ADMIN_SECTIONS[node_label]
-  return section && slug ? `/admin/${section}/${slug}` : null
+  return section && slug ? settingsPath(section, slug) : null
 }

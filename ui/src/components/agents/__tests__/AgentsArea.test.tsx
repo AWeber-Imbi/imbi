@@ -146,10 +146,12 @@ describe('AgentsArea', () => {
     ])
   })
 
-  it('sends an old AI Models link to Admin', async () => {
+  it('sends an old AI Models link to Settings', async () => {
     renderAt('/agents/ai-models/x/edit?provider=p1')
     await waitFor(() =>
-      expect(window.location.pathname).toBe('/admin/ai-models/x/edit'),
+      expect(window.location.pathname).toBe(
+        '/settings/organization/ai-models/x/edit',
+      ),
     )
     expect(window.location.search).toBe('?provider=p1')
   })

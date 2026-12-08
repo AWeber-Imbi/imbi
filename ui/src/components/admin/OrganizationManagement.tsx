@@ -15,6 +15,7 @@ import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { settingsPath } from '@/lib/nav'
 import type { Organization, OrganizationCreate, PatchOperation } from '@/types'
 
 import { AdminSection } from './AdminSection'
@@ -62,7 +63,9 @@ export function OrganizationManagement() {
     if (teamCount > 0) {
       return {
         allowed: false,
-        blockedBy: [{ count: teamCount, href: '/admin/teams', label: 'team' }],
+        blockedBy: [
+          { count: teamCount, href: settingsPath('teams'), label: 'team' },
+        ],
       }
     }
     return { allowed: true }

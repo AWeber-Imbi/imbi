@@ -44,22 +44,22 @@ describe('getResultPath', () => {
     expect(getResultPath(result({ node_label: 'Release' }))).toBeNull()
   })
 
-  it('routes admin node types by slug', () => {
+  it('routes settings node types by slug', () => {
     const cases: Array<[string, string]> = [
-      ['Team', 'teams'],
-      ['Environment', 'environments'],
-      ['ProjectType', 'project-types'],
-      ['DocumentTemplate', 'document-templates'],
-      ['LinkDefinition', 'link-definitions'],
-      ['Organization', 'organizations'],
-      ['Blueprint', 'blueprints'],
-      ['Role', 'roles'],
+      ['Team', 'organization/teams'],
+      ['Environment', 'organization/environments'],
+      ['ProjectType', 'organization/project-types'],
+      ['DocumentTemplate', 'organization/document-templates'],
+      ['LinkDefinition', 'organization/link-definitions'],
+      ['Organization', 'platform/organizations'],
+      ['Blueprint', 'organization/blueprints'],
+      ['Role', 'platform/roles'],
     ]
     for (const [nodeLabel, section] of cases) {
       const path = getResultPath(
         result({ node_label: nodeLabel, slug: 'the-slug' }),
       )
-      expect(path).toBe(`/admin/${section}/the-slug`)
+      expect(path).toBe(`/settings/${section}/the-slug`)
     }
   })
 

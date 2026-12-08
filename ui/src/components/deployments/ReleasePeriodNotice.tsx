@@ -10,6 +10,7 @@ import {
 import { Alert } from '@/components/ui/alert'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { formatDate } from '@/lib/formatDate'
+import { settingsPath } from '@/lib/nav'
 import { queryKeys } from '@/lib/queryKeys'
 import { formatDay } from '@/lib/releasePeriodDates'
 
@@ -68,7 +69,7 @@ export function ReleasePeriodNotice({
       {isAdmin && (
         <Link
           className="mt-1 inline-block underline"
-          to={`/admin/release-periods?project=${encodeURIComponent(projectId)}`}
+          to={`${settingsPath('release-periods')}?project=${encodeURIComponent(projectId)}`}
         >
           Open the approval queue
         </Link>

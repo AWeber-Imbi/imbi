@@ -35,6 +35,7 @@ import {
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { formatDay } from '@/lib/releasePeriodDates'
+import { settingsPath } from '@/lib/nav'
 
 const ALL = 'all'
 
@@ -244,7 +245,10 @@ function HoldBanner({ held, orgSlug }: { held: number; orgSlug: string }) {
           )
           .join(' ')}{' '}
         {held === 1 ? '1 project is' : `${held} projects are`} waiting.{' '}
-        <Link className="underline" to="/admin/release-periods/periods">
+        <Link
+          className="underline"
+          to={settingsPath('release-periods', 'periods')}
+        >
           Release periods
         </Link>
       </p>

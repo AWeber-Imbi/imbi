@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 
+import { settingsPath } from '@/lib/nav'
 import type { AdminUser } from '@/types'
 
 interface OrgMembershipsProps {
@@ -22,7 +23,7 @@ export function OrganizationMemberships({ user }: OrgMembershipsProps) {
             >
               <Link
                 className="text-primary hover:text-info"
-                to={`/admin/organizations/${m.organization_slug}`}
+                to={settingsPath('organizations', m.organization_slug)}
               >
                 {m.organization_name}
               </Link>

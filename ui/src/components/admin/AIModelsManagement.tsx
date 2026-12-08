@@ -58,10 +58,11 @@ import {
   type ProviderFormValues,
 } from './ai-models/ProviderDialog'
 import { type ProviderRow, ProviderTable } from './ai-models/ProviderTable'
+import { settingsPath } from '@/lib/nav'
 
 type ProviderFilter = 'all' | 'builtin' | 'custom' | 'missing-credentials'
 
-const LIST_PATH = '/admin/ai-models'
+const LIST_PATH = settingsPath('ai-models')
 
 // Stable empty-array references so an in-flight query does not hand the
 // row memo a fresh array on every render.
