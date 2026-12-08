@@ -334,6 +334,7 @@ describe('SwarmEditor', () => {
     renderAt('/agents/swarms/bump/edit')
     const channel = await screen.findByLabelText('Slack channel')
     expect(channel).toBeEnabled()
+    expect(screen.getByLabelText(/Name/)).toBeDisabled()
     fireEvent.change(channel, { target: { value: '#runs' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Slack settings' }))
     await waitFor(() =>
