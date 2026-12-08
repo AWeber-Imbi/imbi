@@ -1,11 +1,4 @@
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -136,6 +129,21 @@ const VALID_TABS = [
 ] as const
 
 type TabType = (typeof VALID_TABS)[number]
+
+// The tab row shows these groups; a group with more than one visible tab
+// shows its tabs in a second row. Each tab keeps its own URL.
+const TAB_GROUPS: { id: string; label: string; tabs: TabType[] }[] = [
+  { id: 'overview', label: 'Overview', tabs: ['overview'] },
+  { id: 'graph', label: 'Graph', tabs: ['relationships', 'dependencies'] },
+  { id: 'delivery', label: 'Delivery', tabs: ['deployments', 'pull-requests'] },
+  {
+    id: 'operations',
+    label: 'Operations',
+    tabs: ['configuration', 'logs', 'incidents', 'operations-log'],
+  },
+  { id: 'documents', label: 'Documents', tabs: ['documents'] },
+  { id: 'health', label: 'Health', tabs: ['score-history', 'doctor'] },
+]
 
 const VALID_TAB_SET: Set<string> = new Set(VALID_TABS)
 
@@ -1049,7 +1057,7 @@ export function ProjectDetail({
       ? [{ id: 'incidents' as const, label: 'Incidents' }]
       : []),
     ...(hasLogsPlugin ? [{ id: 'logs' as const, label: 'Logs' }] : []),
-    { id: 'operations-log', label: 'Operations Log' },
+    { id: 'operations-log', label: 'Operations log' },
     ...(hasLifecyclePlugin
       ? [
           {
@@ -1057,7 +1065,7 @@ export function ProjectDetail({
             label:
               openPrCount > 0
                 ? `Pull Requests (${openPrCount})`
-                : 'Pull Requests',
+                : 'Pull requests',
           },
         ]
       : []),
@@ -1070,10 +1078,18 @@ export function ProjectDetail({
         return `Relationships (${total})`
       })(),
     },
-    { id: 'score-history', label: 'Score History' },
-    { id: 'doctor', label: '' },
-    { id: 'settings', label: '' },
+    { id: 'score-history', label: 'Score history' },
+    { id: 'doctor', label: 'Doctor' },
   ]
+  const visible = new Map(tabs.map((t) => [t.id, t]))
+  const tabGroups = TAB_GROUPS.map((g) => ({
+    id: g.id,
+    label:
+      g.id === 'documents' ? (visible.get('documents')?.label ?? '') : g.label,
+    tabs: g.tabs.flatMap((id) => visible.get(id) ?? []),
+  })).filter((g) => g.tabs.length > 0)
+  const activeGroup =
+    tabGroups.find((g) => g.tabs.some((t) => t.id === activeTab))?.tabs ?? []
 
   // Team, Slug, Project types and Created: first in the first group.
   const coreRows = (
@@ -1175,6 +1191,53 @@ export function ProjectDetail({
                 </span>
               )}
             </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {(project.project_types ?? []).map((pt) => (
+                <span
+                  className="bg-secondary text-secondary rounded px-2 py-0.5"
+                  key={pt.slug}
+                >
+                  {pt.name}
+                </span>
+              ))}
+              <span className="bg-secondary text-secondary rounded px-2 py-0.5">
+                {project.team.name}
+              </span>
+              {(projectWithBreakdown?.score ?? project.score) != null && (
+                <button
+                  className="bg-secondary text-secondary hover:text-primary rounded px-2 py-0.5"
+                  onClick={() => handleTabChange('score-history')}
+                  type="button"
+                >
+                  Score{' '}
+                  {Math.round(
+                    (projectWithBreakdown?.score ?? project.score) as number,
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              disabled={isRefreshing}
+              onClick={() => void handleRefresh()}
+              size="sm"
+              variant="outline"
+            >
+              <RefreshCw
+                className={`mr-1.5 size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+              />
+              Refresh
+            </Button>
+            <Button
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
+              onClick={() => handleTabChange('settings')}
+              size="sm"
+              variant="outline"
+            >
+              <SettingsIcon className="mr-1.5 size-3.5" />
+              Settings
+            </Button>
           </div>
         </div>
 
@@ -1227,84 +1290,54 @@ export function ProjectDetail({
 
       {/* Tabs */}
       <Tabs onValueChange={handleTabChange} value={activeTab}>
-        <TabsList className="mb-6">
-          {tabs.map((tab) => {
-            if (tab.id === 'doctor') {
-              return (
-                <TooltipProvider delayDuration={200} key={tab.id}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <TabsTrigger
-                        aria-label="Project Doctor"
-                        className="ml-auto"
-                        value={tab.id}
-                      >
-                        <DoctorIcon className={`size-4 ${doctorIconClass}`} />
-                      </TabsTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>Project Doctor</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )
-            }
-            if (tab.id === 'settings') {
-              return (
-                <Fragment key={tab.id}>
-                  <TooltipProvider delayDuration={200}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <button
-                          aria-label="Refresh project data"
-                          className="text-muted-foreground hover:text-primary -mb-px inline-flex items-center justify-center border-b-2 border-transparent px-1 pt-1 pb-2 transition-colors disabled:opacity-50"
-                          disabled={isRefreshing}
-                          onClick={() => void handleRefresh()}
-                          type="button"
-                        >
-                          <RefreshCw
-                            className={
-                              isRefreshing ? 'size-4 animate-spin' : 'size-4'
-                            }
-                          />
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p>Refresh project data</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  <TooltipProvider delayDuration={200}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <TabsTrigger
-                          aria-label="Project Settings"
-                          value={tab.id}
-                        >
-                          <SettingsIcon className="size-4" />
-                        </TabsTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p>Project Settings</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                </Fragment>
-              )
-            }
-            return (
-              <TabsTrigger key={tab.id} value={tab.id}>
+        <TabsList className={activeGroup.length > 1 ? 'mb-3' : 'mb-6'}>
+          {tabGroups.map((group) => (
+            <TabsTrigger
+              key={group.id}
+              value={
+                group.tabs.some((t) => t.id === activeTab)
+                  ? activeTab
+                  : group.tabs[0].id
+              }
+            >
+              {group.label}
+              {group.tabs.some((t) => t.drift) ? (
+                <Rocket
+                  aria-label="Ready to ship"
+                  className="text-action ml-1.5 size-3.5"
+                />
+              ) : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {activeGroup.length > 1 && (
+          <nav aria-label="Section" className="mb-6 flex flex-wrap gap-1">
+            {activeGroup.map((tab) => (
+              <button
+                aria-current={tab.id === activeTab ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm ${
+                  tab.id === activeTab
+                    ? 'bg-amber-bg text-amber-text font-medium'
+                    : 'text-secondary hover:text-primary hover:bg-secondary'
+                }`}
+                key={tab.id}
+                onClick={() => handleTabChange(tab.id)}
+                type="button"
+              >
+                {tab.id === 'doctor' && (
+                  <DoctorIcon className={`size-3.5 ${doctorIconClass}`} />
+                )}
                 {tab.label}
                 {tab.drift ? (
                   <Rocket
                     aria-label="Ready to ship"
-                    className="text-action ml-1.5 size-3.5"
+                    className="text-action size-3.5"
                   />
                 ) : null}
-              </TabsTrigger>
-            )
-          })}
-        </TabsList>
+              </button>
+            ))}
+          </nav>
+        )}
 
         {releaseInFlight.phase === 'idle' ? null : (
           <div className="mb-6">
