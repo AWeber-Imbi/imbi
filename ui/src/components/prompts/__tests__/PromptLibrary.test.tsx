@@ -29,8 +29,14 @@ vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),
 }))
 
+interface TestUser {
+  is_admin: boolean
+  organizations?: { organization_slug: string; permissions: string[] }[]
+  permissions: string[]
+}
+
 const auth = vi.hoisted(() => ({
-  user: { is_admin: true, permissions: [] as string[] },
+  user: { is_admin: true, permissions: [] } as TestUser,
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -44,10 +50,19 @@ const assistant = prompt({
   slug: 'system',
 })
 
-async function renderLibrary(path = '/admin/prompts', namespace?: string) {
+async function renderLibrary(
+  path = '/admin/prompts',
+  namespace?: string,
+  org: null | string = null,
+) {
   window.history.pushState({}, '', path)
   const { PromptLibrary } = await import('../PromptLibrary')
-  return render(<PromptLibrary namespace={namespace} />)
+  const { PromptOrgContext } = await import('../promptOrg')
+  return render(
+    <PromptOrgContext.Provider value={org}>
+      <PromptLibrary namespace={namespace} />
+    </PromptOrgContext.Provider>,
+  )
 }
 
 describe('PromptLibrary', () => {
@@ -113,5 +128,35 @@ describe('PromptLibrary', () => {
     expect(
       screen.queryByRole('button', { name: 'New prompt' }),
     ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['acme', false],
+    ['other', true],
+  ])('checks the role in the prompt organization (%s)', async (org, shown) => {
+    const write = ['prompt:create', 'prompt:delete', 'prompt:promote']
+    auth.user = {
+      is_admin: false,
+      organizations: [
+        { organization_slug: 'acme', permissions: ['prompt:read'] },
+        { organization_slug: 'other', permissions: write },
+      ],
+      // The union of the roles, as the global permissions are.
+      permissions: ['prompt:read', ...write],
+    }
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.listPrompts).mockResolvedValue([
+      prompt({ scope: 'org' }),
+    ])
+    vi.mocked(endpoints.getPrompt).mockResolvedValue(prompt({ scope: 'org' }))
+    await renderLibrary('/prompts?prompt=mender/core', undefined, org)
+    await waitFor(() =>
+      expect(screen.getByText('mender/core@2')).toBeInTheDocument(),
+    )
+    for (const name of ['New prompt', 'Delete prompt', 'Promote']) {
+      const button = screen.queryByRole('button', { name })
+      if (shown) expect(button, name).toBeInTheDocument()
+      else expect(button, name).not.toBeInTheDocument()
+    }
   })
 })

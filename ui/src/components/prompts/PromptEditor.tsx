@@ -30,14 +30,13 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Prompt, PromptEvalSummary, PromptVersion } from '@/types'
 
 import { PromoteDialog, type PromoteValues } from './PromoteDialog'
-import { usePromptOrg } from './promptOrg'
+import { usePromptOrg, usePromptPermission } from './promptOrg'
 import { VersionWorkspace } from './VersionWorkspace'
 
 const HAIRLINE = { borderWidth: '0.5px' }
@@ -129,7 +128,7 @@ function OrgPromptBanner({
   prompt: Prompt
 }) {
   const queryClient = useQueryClient()
-  const canCustomize = useHasPermission('prompt:create')
+  const canCustomize = usePromptPermission('prompt:create')
   // The default prompt, for its newest version.
   const defaultQuery = useQuery({
     enabled: isOverride,
@@ -208,9 +207,9 @@ function PromptView({
   // read only: it changes only through an override (ADR 0035).
   const inherited = orgSlug != null && prompt.scope === 'default'
   const isOverride = prompt.scope === 'override'
-  const canUpdate = useHasPermission('prompt:update') && !inherited
-  const canPromote = useHasPermission('prompt:promote') && !inherited
-  const canDelete = useHasPermission('prompt:delete') && !inherited
+  const canUpdate = usePromptPermission('prompt:update') && !inherited
+  const canPromote = usePromptPermission('prompt:promote') && !inherited
+  const canDelete = usePromptPermission('prompt:delete') && !inherited
   const [selectedN, setSelectedN] = useState<null | number>(null)
   const [promoting, setPromoting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)

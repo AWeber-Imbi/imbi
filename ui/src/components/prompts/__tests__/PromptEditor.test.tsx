@@ -29,8 +29,15 @@ vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),
 }))
 
+// An organization route needs membership, also for an admin.
+const ACME = [{ organization_slug: 'acme', permissions: [] as string[] }]
+
 const auth = vi.hoisted(() => ({
-  user: { is_admin: true, permissions: [] as string[] },
+  user: {
+    is_admin: true,
+    organizations: [] as { organization_slug: string; permissions: string[] }[],
+    permissions: [] as string[],
+  },
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -57,7 +64,7 @@ describe('PromptEditor', () => {
   }, 60_000)
 
   beforeEach(async () => {
-    auth.user = { is_admin: true, permissions: [] }
+    auth.user = { is_admin: true, organizations: ACME, permissions: [] }
     const endpoints = await import('@/api/endpoints')
     vi.mocked(endpoints.listAIModels).mockResolvedValue([])
     vi.mocked(endpoints.getPrompt).mockResolvedValue(prompt())
@@ -141,7 +148,11 @@ describe('PromptEditor', () => {
   })
 
   it('hides promote and editing without the permissions', async () => {
-    auth.user = { is_admin: false, permissions: ['prompt:read'] }
+    auth.user = {
+      is_admin: false,
+      organizations: [],
+      permissions: ['prompt:read'],
+    }
     await renderEditor()
     await waitFor(() =>
       expect(screen.getByText('mender/core@2')).toBeInTheDocument(),

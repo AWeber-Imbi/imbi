@@ -17,7 +17,6 @@ import { createPrompt, listPrompts } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
@@ -25,7 +24,7 @@ import type { Prompt, PromptCreate } from '@/types'
 
 import { NewPromptDialog } from './NewPromptDialog'
 import { PromptEditor } from './PromptEditor'
-import { usePromptOrg } from './promptOrg'
+import { usePromptOrg, usePromptPermission } from './promptOrg'
 
 interface PromptTreeProps {
   canCreate: boolean
@@ -44,7 +43,7 @@ export function PromptLibrary({ namespace }: { namespace?: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const orgSlug = usePromptOrg()
-  const canCreate = useHasPermission('prompt:create')
+  const canCreate = usePromptPermission('prompt:create')
   const [creating, setCreating] = useState(false)
 
   const promptsQuery = useQuery({
