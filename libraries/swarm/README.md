@@ -90,6 +90,7 @@ the request, and returns the answer with no change.
 | `/jira/<path>` | Jira REST API of the Jira integration of the agent. |
 | `POST /git/push` | Body `{"repository": <path>, "branch": <name>, "commit": <sha>}`. Push `commit` of the local repository at `path` to `branch`. |
 | `POST /git/delete-branch` | Body `{"branch": <name>}`. Delete the branch (a push of an empty ref). |
+| `POST /swarm/session` | Run one Claude Code session in the runner, as a task session of the agent of the run. The body has the prompt, the engine's system prompt, the role, the timeout, and the engine's own tools. The reply has the captured calls of the own tools. The runner refuses a second session while one runs. |
 
 - The engine pushes to the branch of the pull request, or, with no pull
   request, to the default branch of the repository.
