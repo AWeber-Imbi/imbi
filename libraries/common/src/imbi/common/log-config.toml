@@ -20,6 +20,7 @@ uvicorn = { level = "INFO" }
 "imbi.mcp.access" = { level = "INFO" }
 "imbi.scheduler.access" = { level = "INFO" }
 "imbi.plugins.logzio" = { level = "INFO" }
+fastmcp = { handlers = [], propagate = true }
 httpx = { level = "WARNING" }
 
 [root]

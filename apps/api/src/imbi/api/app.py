@@ -2,10 +2,12 @@ import logging
 import math
 import re
 import time
+import typing
+from collections import abc
 
 import fastapi
 import httpx
-from fastapi import responses
+from fastapi import encoders, exceptions, responses
 from fastapi.middleware import cors
 from uvicorn.middleware import proxy_headers
 
@@ -35,6 +37,7 @@ from imbi.common import (
     lifespan,
     metrics,
     posthog,
+    redact,
     relational,
     sentry,
     valkey,
@@ -50,6 +53,41 @@ from imbi.common.plugins.errors import (
 from imbi.common.prompts import pool as prompt_pool
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _validation_errors(
+    errors: abc.Sequence[typing.Any],
+) -> list[dict[str, typing.Any]]:
+    """Return FastAPI's 422 errors with `input` only where it is safe.
+
+    FastAPI echoes the offending value, or the whole body when a field is
+    missing, and a caller such as an MCP client logs the response. A name
+    list cannot know every secret field, so only a scalar value of a field
+    without a credential-like name is echoed.
+    """
+    redacted: list[dict[str, typing.Any]] = []
+    for error in errors:
+        error = dict(error)
+        loc: list[object] = list(error.get('loc', ()))
+        credential = any(
+            isinstance(part, str) and redact.is_credential_key(part)
+            for part in loc
+        )
+        structured = isinstance(
+            error.get('input'), dict | list | bytes | bytearray
+        )
+        if credential or structured or loc == ['body']:
+            error.pop('input', None)
+        if error.get('type') == 'union_tag_invalid':
+            ctx = dict(error.get('ctx') or {})
+            ctx.pop('tag', None)
+            error['ctx'] = ctx
+            error['msg'] = (
+                f'Input tag found using {ctx.get("discriminator")} does not'
+                f' match any of the expected tags: {ctx.get("expected_tags")}'
+            )
+        redacted.append(error)
+    return redacted
 
 
 def create_app() -> fastapi.FastAPI:
@@ -218,6 +256,20 @@ def create_app() -> fastapi.FastAPI:
                 'detail': f'The upstream service answered HTTP {upstream}'
             },
             headers=headers,
+        )
+
+    @app.exception_handler(exceptions.RequestValidationError)
+    async def _request_validation_error(  # pyright: ignore[reportUnusedFunction]
+        _request: fastapi.Request,
+        exc: exceptions.RequestValidationError,
+    ) -> responses.JSONResponse:
+        return responses.JSONResponse(
+            status_code=422,
+            content={
+                'detail': encoders.jsonable_encoder(
+                    _validation_errors(exc.errors())
+                )
+            },
         )
 
     # The endpoint found the organization, but a delete committed before
