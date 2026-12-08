@@ -1150,7 +1150,9 @@ async def request_pull_request_reviewers(
 
     Raises:
         400: The plugin of the project cannot request reviewers.
-        403: The App is not installed on the repository.
+        403: The App is not installed on the repository, or a caller
+            with no user has no ``integration:act-as-service``
+            (``service_credential_forbidden``).
         404: No deployment Integration for the project.
         409: The App does not have ``Pull requests: write``
             (``github_permission_missing``).
@@ -1158,7 +1160,6 @@ async def request_pull_request_reviewers(
             example a login that is not a collaborator.
 
     """
-    del auth
     # Local import: project_deployments imports projects, which imports
     # this module.
     from imbi.api.endpoints import project_deployments
@@ -1168,7 +1169,7 @@ async def request_pull_request_reviewers(
         ctx,
         credentials,
     ) = await project_deployments.resolve_deployment_capability(
-        db, org_slug=org_slug, project_id=project_id
+        db, org_slug=org_slug, project_id=project_id, caller=auth
     )
     try:
         await plugins.call_with_timeout(

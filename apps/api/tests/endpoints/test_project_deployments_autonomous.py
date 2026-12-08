@@ -375,3 +375,39 @@ class InternalPrincipalTestCase(unittest.TestCase):
         """Defaults false, so every real authentication path leaves it so."""
         auth = permissions.AuthContext(auth_method='api_key')
         self.assertFalse(auth.internal)
+
+
+class HeadlessCallerTestCase(unittest.IsolatedAsyncioTestCase):
+    """``resolve_deployment_capability`` gates the ``caller`` that a
+    route passes, as the other deployment routes gate theirs."""
+
+    async def test_caller_without_act_as_service_is_refused(self) -> None:
+        from fastapi import HTTPException
+
+        from imbi.api.endpoints import project_deployments
+
+        caller = permissions.AuthContext(
+            service_account=models.ServiceAccount(
+                slug='reviewer-bot', display_name='Reviewer Bot'
+            ),
+            auth_method='client_credentials',
+            permissions={'project:write'},
+        )
+        with (
+            mock.patch(
+                f'{_MODULE}.resolve_capability',
+                return_value=_make_resolved(_FakeDeploymentPlugin),
+            ),
+            mock.patch(f'{_MODULE}.lookup_project_owner') as owner,
+            self.assertRaises(HTTPException) as raised,
+        ):
+            await project_deployments.resolve_deployment_capability(
+                mock.AsyncMock(),
+                org_slug='engineering',
+                project_id='p1',
+                caller=caller,
+            )
+        self.assertEqual(raised.exception.status_code, 403)
+        detail = typing.cast(dict[str, typing.Any], raised.exception.detail)
+        self.assertEqual(detail['error'], 'service_credential_forbidden')
+        owner.assert_not_called()

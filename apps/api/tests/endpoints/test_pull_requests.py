@@ -827,13 +827,15 @@ class RequestReviewersTestCase(_PullRequestsTestBase):
                 'imbi.api.endpoints.project_deployments.'
                 'resolve_deployment_capability',
                 new=mock.AsyncMock(return_value=(handler, 'ctx', {})),
-            ),
+            ) as resolve,
         ):
             response = self.client.post(
                 f'/organizations/{ORG}/projects/{PROJECT_ID}'
                 '/pull-requests/7/reviewers',
                 json={'reviewers': ['ada']},
             )
+        # The caller is gated for the Integration's credential.
+        self.assertIs(resolve.await_args.kwargs['caller'], self.auth_context)
         return response, handler
 
     def test_requests_reviewers(self) -> None:
