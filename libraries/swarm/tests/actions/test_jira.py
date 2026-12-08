@@ -108,10 +108,6 @@ class JiraActionsTestCase(base.AsyncTestCase):
 
         async def fake_session(prompt: str, **kwargs: object) -> None:
             self.assertIn('Create a ticket for Test Project in SEC.', prompt)
-            self.assertIn('Skill', kwargs['allowed_tools'])
-            self.assertIn(
-                'mcp__jira_tools__create_jira_issue', kwargs['allowed_tools']
-            )
             await self._simulate_tool_call(self.executor, action, issue)
 
         with mock.patch(

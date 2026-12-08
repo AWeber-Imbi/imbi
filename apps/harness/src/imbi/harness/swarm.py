@@ -24,14 +24,20 @@ Two kinds of ticket have the origin kind ``swarm_run``:
 
 import asyncio
 import collections
+import dataclasses
 import datetime
 import logging
 import pathlib
+import re
 import shlex
 import sys
 import typing
 
+import claude_agent_sdk as sdk
 import httpx
+import jsonschema.exceptions
+import jsonschema.validators
+import referencing
 
 import imbi.swarm
 from imbi.harness import (
@@ -42,6 +48,7 @@ from imbi.harness import (
     outbound,
     privilege,
     proxy,
+    relay,
     swarm_broker,
     swarm_engine,
     task,
@@ -67,13 +74,45 @@ PATCH_LIMIT = swarm_engine.PATCH_LIMIT
 CANCEL_GRACE = 120.0
 #: How often the events of the engine go to imbi-api.
 FLUSH_SECONDS = 5.0
-#: The conversation events of the ``claude`` actions.
-_MESSAGE_EVENTS = frozenset({'turn', 'tool.called', 'todos.updated'})
 _POSSIBLE_WRITES = frozenset({'shell', 'callable'})
 #: In the ``tmp`` directory of the task: the archive that a resume
 #: starts from, and the archive of a failed run.
 RESUME_ARCHIVE = 'resume.tar.gz'
 KEPT_ARCHIVE = 'kept.tar.gz'
+#: The MCP server of the engine's own tools, by the role of a session.
+#: The names are fixed: the engine prompts name its tools.
+SESSION_SERVERS = {'agent': 'agent_tools', 'jira': 'jira_tools'}
+#: The name of an own tool of the engine: no ``__``, so that its CLI name
+#: cannot take the name of another server's tool.
+_OWN_TOOL = re.compile(r'(?!.*__)[A-Za-z0-9_-]{1,64}')
+
+
+def _local_refs(value: typing.Any) -> bool:
+    """Whether each ``$ref`` in ``value`` is in the same document (it
+    starts with ``#``): the validation of a call must not fetch a URL."""
+    if isinstance(value, list):
+        items = typing.cast('abc.Iterable[typing.Any]', value)
+        return all(_local_refs(item) for item in items)
+    if not isinstance(value, dict):
+        return True
+    fields = typing.cast('Body', value)
+    ref = fields.get('$ref', '#')
+    if not (isinstance(ref, str) and ref.startswith('#')):
+        return False
+    return all(_local_refs(item) for item in fields.values())
+
+
+def _valid_schema(schema: typing.Any) -> bool:
+    """Whether ``schema`` (the input schema of an own tool of the
+    engine) is a valid JSON schema with local references only."""
+    if not isinstance(schema, dict) or not _local_refs(schema):
+        return False
+    checked = typing.cast('Body', schema)
+    try:
+        jsonschema.validators.validator_for(checked).check_schema(checked)
+    except jsonschema.exceptions.SchemaError:
+        return False
+    return True
 
 
 def is_swarm(claim: Body) -> bool:
@@ -271,6 +310,15 @@ class SwarmRun(task.TaskRun):
             tuple[str, str | None], asyncio.Lock
         ] = collections.defaultdict(asyncio.Lock)
         self.cancel_timer: asyncio.TimerHandle | None = None
+        self.proxy_url = ''
+        #: One Claude Code session of the engine at a time.
+        self.session_lock = asyncio.Lock()
+        #: The request of the session that runs (``POST /swarm/session``).
+        self.session: Body = {}
+        #: The CLI names of the engine's own tools in that session.
+        self.own_tools: frozenset[str] = frozenset()
+        #: The calls of the engine's own tools in that session.
+        self.captured: list[Body] = []
 
     @property
     def planner(self) -> bool:
@@ -287,6 +335,16 @@ class SwarmRun(task.TaskRun):
         """None: the harness rules name tools of the task session, and
         the engine has its own tools and instructions."""
         return ''
+
+    def tools(self) -> tuple[list[str], list[str]]:
+        """The tools of the task session with the own tools of the
+        engine in place of the harness tools (``mcp__imbi__*``): the
+        engine decides the outcome itself."""
+        allowed, denied = super().tools()
+        return [
+            *(t for t in allowed if t not in task.IMBI_TOOLS),
+            *sorted(self.own_tools),
+        ], denied
 
     async def _run_engine(self) -> tuple[str, str | None]:
         definition: Body = self.ticket.get('definition') or {}
@@ -331,7 +389,11 @@ class SwarmRun(task.TaskRun):
         if project_run.get('mode') == 'resume':
             archive = home / 'tmp' / RESUME_ARCHIVE
             await self._download(project_run, archive)
-        proxy_url = await self.start_model_proxy()
+        proxy_url = self.proxy_url = await self.start_model_proxy()
+        if not self.planner:
+            # The planner runs no Claude Code session.
+            await self.start_relay()
+            await self.start_plugin_relays()
         host = self._github_host(repository)
         scope = swarm_broker.Scope(
             organization=str(self.claim['organization_slug']),
@@ -553,14 +615,6 @@ class SwarmRun(task.TaskRun):
                 'cache_dir': str(home / 'home' / '.cache' / 'imbi-swarm'),
                 'workspace_dir': str(tmp),
                 'dry_run': bool(options.get('dry_run')),
-                'claude': {
-                    'system_prompt': self.system_prompt(),
-                    'plugins': {
-                        'local_plugins': [
-                            {'path': str(p)} for p in self.plugins
-                        ]
-                    },
-                },
             },
         }
 
@@ -618,7 +672,6 @@ class SwarmRun(task.TaskRun):
                 f'{reply.get("exit_code")}): {output[-4000:]}'
             )
             return 'failed_external', 'swarm_engine_failed'
-        await self.take_events({'events': result.get('events')})
         if self.planner:
             if 'error' in result:
                 self.recorder.notice(
@@ -644,7 +697,11 @@ class SwarmRun(task.TaskRun):
     def stop(self) -> None:
         """Stop the engine at once when imbi-api closed the task; after
         :data:`CANCEL_GRACE` on a cancel, which the engine sees at its
-        next cancel check first."""
+        next cancel check first. A close or a cancel also interrupts the
+        Claude Code session, and no other session starts. So does a
+        failure (a pinned plugin did not load)."""
+        if self.closed or self.control == 'cancel' or self.failure:
+            super().stop()
         if self.engine is None or self.engine.done() or self.loop is None:
             return
         if self.closed:
@@ -653,6 +710,220 @@ class SwarmRun(task.TaskRun):
             self.cancel_timer = self.loop.call_later(
                 CANCEL_GRACE, self.engine.cancel
             )
+
+    # --- Claude Code sessions of the engine -----------------------------
+
+    async def run_session(self, request: Body) -> Body:
+        """Run a Claude Code session for the engine with the whole
+        configuration of the agent, as a task session (#1419): the same
+        options, system prompt of the agent, policy hooks, relays, model
+        proxy (its usage counts for the task), and events. The engine's
+        own tools (``request['tools']``, on the server of
+        ``request['role']``) only record their calls, which the reply
+        gives back.
+
+        The model of the session has the same uid as the engine, so it
+        can send this request too. Its nested session also runs with the
+        policy and the hooks of the agent in the runner, and the request
+        cannot change the system prompt of the agent: it gives the model
+        nothing more.
+
+        Raises:
+            swarm_broker.Conflict: A session runs.
+
+        """
+        server = SESSION_SERVERS.get(str(request.get('role')), '')
+        tools: list[Body] = api.items(request, 'tools')
+        names = {
+            f'mcp__{server}__{tool.get("name")}'
+            for tool in tools
+            if _OWN_TOOL.fullmatch(str(tool.get('name')))
+        }
+        cwd = pathlib.Path(str(request.get('cwd')))
+        if (
+            not server
+            or len(names) != len(tools)
+            or not all(_valid_schema(t.get('input_schema')) for t in tools)
+            or any(self._taken(name) for name in names)
+            or not cwd.is_absolute()
+            or '..' in cwd.parts
+            or not cwd.is_relative_to(self.home)
+        ):
+            return {'error': 'invalid_session'}
+        # A nested request from the model of the session must not wait
+        # for the session that runs its own tool call.
+        if self.session_lock.locked():
+            raise swarm_broker.Conflict('A Claude Code session runs')
+        async with self.session_lock:
+            self.session, self.cwd = request, cwd
+            self.own_tools = frozenset(names)
+            self.captured, self.result = [], None
+            if len(self.system_prompt().encode()) > task.PROMPT_BYTES:
+                return {'error': 'system_prompt_too_large'}
+            try:
+                await asyncio.wait_for(
+                    self.run_sdk(self.proxy_url),
+                    float(request.get('timeout') or 3600),
+                )
+            except TimeoutError:
+                return {'timed_out': True}
+            finally:
+                self._end_session()
+            result = self.result
+            if self.failure or result is None:
+                return {'error': self.failure or 'stopped'}
+            if result.is_error:
+                return {'error': result.result or result.subtype}
+            return {'calls': self.captured}
+
+    def _end_session(self) -> None:
+        """Clear the state of the SDK client of the session that ended,
+        so that the next session of the engine starts clean."""
+        self.client, self.reader, self.own_tools = None, None, frozenset()
+        self.server_watch = None
+        self.background.clear()
+
+    def _taken(self, name: str) -> bool:
+        """Whether the CLI tool name ``name`` is a tool of a server of
+        the runner: the harness tools, a relay, or a plugin server."""
+        servers = [
+            'mcp__imbi',
+            f'mcp__{relay.SERVER}',
+            *(server.prefix for server in self.plugin_relays),
+            *self.plugin_servers,
+        ]
+        return any(
+            name == server or name.startswith(f'{server}__')
+            for server in servers
+        )
+
+    def system_prompt(self) -> str:
+        """The system prompt of a session, in the order of a swarm
+        ticket: the engine instructions, the system prompt of the agent
+        (with the untrusted-data rule), then the workflow prompt."""
+        parts = [
+            self.session.get('engine_prompt'),
+            super().system_prompt(),
+            self.session.get('workflow_prompt'),
+        ]
+        return '\n\n---\n\n'.join(str(part) for part in parts if part)
+
+    def _capture(self, spec: Body) -> sdk.SdkMcpTool[typing.Any]:
+        """An own tool of the engine: it records the call. A call that
+        its schema refuses gets the error, so the model can call again.
+        The engine runs the handler of the tool after the session."""
+        name = str(spec['name'])
+        schema: Body = spec['input_schema']
+        # An empty registry: a reference never fetches a document.
+        validator = jsonschema.validators.validator_for(schema)(
+            schema, registry=referencing.Registry()
+        )
+
+        async def capture(args: Body) -> Body:
+            error = typing.cast(
+                'jsonschema.exceptions.ValidationError | None',
+                jsonschema.exceptions.best_match(  # pyright: ignore[reportUnknownMemberType]
+                    validator.iter_errors(args)
+                ),
+            )
+            if error:
+                text = f'Error: invalid arguments - {error.message}'
+                return {
+                    'content': [{'type': 'text', 'text': text}],
+                    'is_error': True,
+                }
+            self.captured.append({'name': name, 'arguments': args})
+            return {'content': [{'type': 'text', 'text': 'Submitted.'}]}
+
+        return sdk.SdkMcpTool(
+            name, str(spec.get('description') or name), schema, capture
+        )
+
+    def harness_servers(self) -> dict[str, sdk.McpServerConfig]:
+        """The own tools of the engine in place of the harness tools."""
+        server = SESSION_SERVERS[str(self.session['role'])]
+        return {
+            server: sdk.create_sdk_mcp_server(
+                server,
+                tools=[
+                    self._capture(t) for t in api.items(self.session, 'tools')
+                ],
+            )
+        }
+
+    def options(self, proxy_url: str) -> sdk.ClaudeAgentOptions:
+        """The options of a task session: the engine reads the response
+        from its own tools, not from a structured output."""
+        return dataclasses.replace(
+            super().options(proxy_url), output_format=None
+        )
+
+    def instruction(self) -> str:
+        return str(self.session['prompt'])
+
+    async def _ask_for_outcome(
+        self,
+        client: sdk.ClaudeSDKClient,  # noqa: ARG002
+        result: sdk.ResultMessage,  # noqa: ARG002
+    ) -> bool:
+        """None: the engine decides the outcome."""
+        return False
+
+    async def pre_tool_use(
+        self,
+        data: sdk.HookInput,
+        tool_use_id: str | None,
+        context: sdk.HookContext,
+    ) -> sdk.HookJSONOutput:
+        """The policy of a task session. The engine's own tools of the
+        session wait while the ticket is paused, with no other policy.
+
+        A relayed tool that writes (not read only, as the relay lists
+        it) is refused in a dry run. Else imbi-api records it as an
+        external write before the relay sends it, as the broker does,
+        so that a lost runner does not repeat it.
+        """
+        name = str(typing.cast('Body', data).get('tool_name', ''))
+        if name in self.own_tools:
+            if self.control == 'pause' and (
+                reason := await self.wait_while_paused()
+            ):
+                return self._refuse(tool_use_id, reason)
+            return {}
+        write = name in self.recorder.writes
+        options: Body = self.ticket.get('options') or {}
+        if write and options.get('dry_run'):
+            return self._refuse(tool_use_id, 'dry_run_write')
+        output = await super().pre_tool_use(data, tool_use_id, context)
+        if output or not write:
+            return output
+        imbi_tool = name.startswith(f'mcp__{relay.SERVER}__')
+        try:
+            await self.record_write(
+                'imbi' if imbi_tool else 'callable', name[:1000]
+            )
+        except (api.Refused, httpx.HTTPError) as error:
+            LOGGER.warning('The write %s was not recorded: %s', name, error)
+            return self._refuse(tool_use_id, 'external_write_unrecorded')
+        return output
+
+    def _refuse(
+        self, tool_use_id: str | None, reason: str
+    ) -> sdk.HookJSONOutput:
+        """Refuse a tool call and record the decision."""
+        if tool_use_id:
+            self.recorder.decisions[tool_use_id] = {
+                'approval': False,
+                'decision': 'deny',
+                'reason': reason,
+            }
+        return {
+            'hookSpecificOutput': {
+                'hookEventName': 'PreToolUse',
+                'permissionDecision': 'deny',
+                'permissionDecisionReason': f'Refused by Imbi: {reason}',
+            }
+        }
 
     # --- The broker's owner -------------------------------------------
 
@@ -725,18 +996,8 @@ class SwarmRun(task.TaskRun):
         return self.control == 'cancel' or self.closed
 
     async def take_events(self, body: Body) -> None:
-        """Queue the conversation events of the engine (redacted again),
-        then the reporter event as ``phase.changed``. A possible external
-        write is recorded in imbi-api first."""
-        for item in api.items(body, 'events'):
-            if not isinstance(item, dict):
-                continue
-            event = typing.cast('Body', item)
-            if event.get('type') in _MESSAGE_EVENTS:
-                event['payload'] = self.redactor.payload(
-                    event.get('payload') or {}
-                )
-                self.recorder.pending.append(event)
+        """Queue the reporter event of the engine as ``phase.changed``.
+        A possible external write is recorded in imbi-api first."""
         reported: Body | None = body.get('event')
         if not reported:
             return

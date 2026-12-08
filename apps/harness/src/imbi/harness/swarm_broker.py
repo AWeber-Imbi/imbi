@@ -43,8 +43,10 @@ the scope of the task, adds the credential, and sends it:
   with the last recorded head, and pushes with that head as the lease.
   A different head or a refused push is ``409``.
 - ``/swarm/...`` is the channel of the engine process: its spec, its
-  events, the cancel check, the candidates of the planner, and the
-  result.
+  events, the cancel check, the candidates of the planner, the result,
+  and its Claude Code sessions (``POST /swarm/session``, not the
+  planner). The runner runs each session as a task session, so the
+  relays, the tool policy, and each tool decision stay in the runner.
 """
 
 import asyncio
@@ -273,6 +275,10 @@ class Owner(typing.Protocol):
     async def set_candidates(self, project_ids: list[str]) -> None: ...
 
     def set_result(self, body: Body) -> None: ...
+
+    async def run_session(self, request: Body) -> Body:
+        """Run a Claude Code session for the engine."""
+        ...
 
 
 class Git:
@@ -916,7 +922,9 @@ class Broker:
             )
         return _json(200, {'branch': branch, 'head': commit})
 
-    async def channel(self, method: str, path: str, body: bytes) -> Reply:
+    async def channel(  # noqa: PLR0911 - one return for each route
+        self, method: str, path: str, body: bytes
+    ) -> Reply:
         """The ``/swarm/`` routes of the engine process."""
         match method, path:
             case 'GET', '/spec':
@@ -933,6 +941,9 @@ class Broker:
             case 'POST', '/result':
                 self.owner.set_result(json.loads(body))
                 return _json(200, {})
+            case 'POST', '/session' if not self.scope.planner:
+                reply = await self.owner.run_session(json.loads(body))
+                return _json(200, reply)
             case _:
                 return _refused(
                     404, 'not_found', f'No route {method} /swarm{path}'

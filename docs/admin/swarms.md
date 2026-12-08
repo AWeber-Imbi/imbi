@@ -206,9 +206,58 @@ with the plugins of the agent and the organization.
 
 Claude Code in a swarm ticket gets the system prompt of the agent: the
 system prompt prefix of the organization and the rendered prompt of the
-agent. The engine puts them after its own instructions and before the
-`prompt` of the definition. When the prompt of the agent does not
+agent. The runner puts them after the instructions of the engine and
+before the `prompt` of the definition. When the prompt of the agent does not
 render, the ticket fails with `prompt_render_failed`.
+
+The runner, not the engine, runs each Claude Code session of a project
+run: the `claude` actions, the AI commit messages, and the Jira
+`create_ticket` action. It runs the session as a task session of the
+agent, so the session gets the whole configuration of the agent:
+
+- The allowed tools, the opt-in built-in tools, and the denied tools.
+  The session runs in the `dontAsk` permission mode (or `plan`, when
+  the configuration sets it), so a tool that the agent does not allow
+  does not run.
+- The Claude Code settings of the organization and the agent.
+- The Imbi tools of the agent and the plugin MCP servers that the
+  runner relays.
+- The effort, the `max_tokens`, and the prompt cache TTL of the prompt.
+- The tool policy: approvals, rate limits, the pause of the ticket, and
+  the comments on the ticket. The conversation and each tool call, with
+  its policy decision, are events of the ticket.
+
+The tools of the engine (`submit_agent_response`, and the Jira tool of
+`create_ticket`) are actions that the definition declares. The tool
+policy of the agent does not apply to them, and their events have no
+policy decision. The pause of the ticket applies to them: a call waits
+while the ticket is paused.
+
+In a dry run, the runner refuses each relayed Imbi or plugin tool that
+writes (a tool that the server does not mark as read only). In a run
+that is not a dry run, imbi-api records each call of such a tool as an
+external write before the runner sends it, so that a lost runner does
+not send the write again.
+
+The model calls of a session go through the model proxy of the
+ticket, so their tokens and cost count in the totals of the ticket and
+for the `cost_limit` of the run.
+
+The relays, each tool decision, and the system prompt of the agent stay
+in the runner. The engine and the model only send the session request,
+and the runner runs one session at a time: a second request gets `409`. The session does not get the
+harness tools of a task session (`report_outcome`, `request_input`,
+`create_child_task`, and the others), because the engine decides the
+outcome of the ticket. Thus the subagents of the agent, which only
+`create_child_task` uses, are not available. The session keeps the
+tools of the engine, for example `submit_agent_response`. The planner
+runs no Claude Code session.
+
+The engine gets no exception from the tool policy. When the policy
+denies a tool, the tool call fails. The action then fails or tries
+again by its own rules. For example, an AI commit message needs `Bash`:
+when the agent denies `Bash`, the call of `Bash` fails. Allow the tool
+for the agent, or change the definition.
 
 | Action | Route | Effect |
 |---|---|---|

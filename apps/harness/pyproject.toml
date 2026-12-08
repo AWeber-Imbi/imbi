@@ -18,8 +18,10 @@ dependencies = [
   "httpx2>=2.16.2",
   # The swarm engine (ADR 0029); the runner image runs it as agent.
   "imbi-swarm[engine]==2.76.0",
+  "jsonschema>=4.26.0",
   "mcp>=2.3.0",
   "pyjwt>=2.10.1",
+  "referencing>=0.37.0",
 ]
 
 [project.scripts]

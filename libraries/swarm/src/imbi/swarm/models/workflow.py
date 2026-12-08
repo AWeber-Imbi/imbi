@@ -932,18 +932,15 @@ class WorkflowConfiguration(pydantic.BaseModel):
     execution conditions, filtering criteria, action sequences, and
     Claude Code plugin settings.
 
-    Workflow-level plugin configuration merges with main config settings:
-    - enabled_plugins: Merged with main config (workflow can enable/disable)
-    - marketplaces: Merged with main config (workflow can add more)
-    - local_plugins: Concatenated with main config plugins
+    The start of a run pins the enabled plugins to the synced marketplaces
+    of the organization. The runner loads them with the plugins of the
+    agent into each Claude Code session.
 
-    Example TOML:
+    Example TOML (``marketplace`` is a marketplace that the organization
+    registered; the swarm API refuses a ``[plugins.marketplaces]``
+    section):
         [plugins.enabled_plugins]
         "workflow-specific-plugin@marketplace" = true
-
-        [plugins.marketplaces.workflow-marketplace]
-        source = "github"
-        repo = "org/workflow-plugins"
     """
 
     name: str

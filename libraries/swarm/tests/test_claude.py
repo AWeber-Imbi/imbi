@@ -1,32 +1,18 @@
 """Comprehensive tests for the claude module."""
 
-import asyncio
 import json
 import pathlib
 import tempfile
-import typing
 import unittest
 from unittest import mock
 
 import anthropic
 import claude_agent_sdk
 import httpx
+import jsonschema
 
-from imbi.swarm import claude, hooks, models
+from imbi.swarm import claude, models
 from libraries.swarm.tests import base, factories
-
-
-def _create_mock_result_message_usage() -> dict:
-    """Create mock usage dict with all required fields for tracker."""
-    return {
-        'cache_creation': {},
-        'cache_creation_input_tokens': 0,
-        'cache_read_input_tokens': 0,
-        'input_tokens': 100,
-        'output_tokens': 50,
-        'service_tier': 'default',
-        'server_tool_use': {},
-    }
 
 
 class ClaudePluginModelTestCase(unittest.TestCase):
@@ -148,116 +134,6 @@ class ClaudePluginModelTestCase(unittest.TestCase):
         self.assertEqual(config.enabled_plugins['other@market'], False)
         self.assertIn('company', config.marketplaces)
         self.assertEqual(len(config.local_plugins), 1)
-
-
-class MergePluginConfigsTestCase(unittest.TestCase):
-    """Test cases for _merge_plugin_configs function."""
-
-    def test_merge_empty_configs(self) -> None:
-        """Test merging two empty configs."""
-        main = models.ClaudePluginConfig()
-        workflow = models.ClaudePluginConfig()
-
-        result = claude._merge_plugin_configs(main, workflow)
-
-        self.assertEqual(result.enabled_plugins, {})
-        self.assertEqual(result.marketplaces, {})
-        self.assertEqual(result.local_plugins, [])
-
-    def test_merge_enabled_plugins_workflow_overrides(self) -> None:
-        """Test workflow enabled_plugins override main config."""
-        main = models.ClaudePluginConfig(
-            enabled_plugins={'plugin@market': True, 'other@market': True}
-        )
-        workflow = models.ClaudePluginConfig(
-            enabled_plugins={'plugin@market': False, 'new@market': True}
-        )
-
-        result = claude._merge_plugin_configs(main, workflow)
-
-        # Workflow overrides main
-        self.assertEqual(result.enabled_plugins['plugin@market'], False)
-        # Main value preserved
-        self.assertEqual(result.enabled_plugins['other@market'], True)
-        # New workflow value added
-        self.assertEqual(result.enabled_plugins['new@market'], True)
-
-    def test_merge_marketplaces(self) -> None:
-        """Test marketplaces are merged with workflow taking precedence."""
-        main_marketplace = models.ClaudeMarketplace(
-            source=models.ClaudeMarketplaceSource(
-                source=models.ClaudeMarketplaceSourceType.github,
-                repo='main-org/plugins',
-            )
-        )
-        workflow_marketplace = models.ClaudeMarketplace(
-            source=models.ClaudeMarketplaceSource(
-                source=models.ClaudeMarketplaceSourceType.github,
-                repo='workflow-org/plugins',
-            )
-        )
-        main = models.ClaudePluginConfig(
-            marketplaces={
-                'shared': main_marketplace,
-                'main-only': main_marketplace,
-            }
-        )
-        workflow = models.ClaudePluginConfig(
-            marketplaces={
-                'shared': workflow_marketplace,
-                'workflow-only': workflow_marketplace,
-            }
-        )
-
-        result = claude._merge_plugin_configs(main, workflow)
-
-        # Workflow overrides shared key
-        self.assertEqual(
-            result.marketplaces['shared'].source.repo, 'workflow-org/plugins'
-        )
-        # Main-only preserved
-        self.assertIn('main-only', result.marketplaces)
-        # Workflow-only added
-        self.assertIn('workflow-only', result.marketplaces)
-
-    def test_merge_local_plugins_concatenated(self) -> None:
-        """Test local plugins are concatenated."""
-        main = models.ClaudePluginConfig(
-            local_plugins=[
-                models.ClaudeLocalPlugin(path='/main/plugin1'),
-                models.ClaudeLocalPlugin(path='/main/plugin2'),
-            ]
-        )
-        workflow = models.ClaudePluginConfig(
-            local_plugins=[models.ClaudeLocalPlugin(path='/workflow/plugin')]
-        )
-
-        result = claude._merge_plugin_configs(main, workflow)
-
-        self.assertEqual(len(result.local_plugins), 3)
-        paths = [p.path for p in result.local_plugins]
-        self.assertIn('/main/plugin1', paths)
-        self.assertIn('/main/plugin2', paths)
-        self.assertIn('/workflow/plugin', paths)
-
-    def test_merge_local_plugins_deduplicates(self) -> None:
-        """Test duplicate local plugin paths are removed."""
-        main = models.ClaudePluginConfig(
-            local_plugins=[models.ClaudeLocalPlugin(path='/shared/plugin')]
-        )
-        workflow = models.ClaudePluginConfig(
-            local_plugins=[
-                models.ClaudeLocalPlugin(path='/shared/plugin'),
-                models.ClaudeLocalPlugin(path='/unique/plugin'),
-            ]
-        )
-
-        result = claude._merge_plugin_configs(main, workflow)
-
-        self.assertEqual(len(result.local_plugins), 2)
-        paths = [p.path for p in result.local_plugins]
-        self.assertIn('/shared/plugin', paths)
-        self.assertIn('/unique/plugin', paths)
 
 
 class AgentPlanTestCase(unittest.TestCase):
@@ -384,7 +260,6 @@ class ClaudeTestCase(base.AsyncTestCase):
         )
         self.assertEqual(claude_instance.context.workflow, self.workflow)
         self.assertTrue(claude_instance.verbose)
-        self.assertIsNone(claude_instance.session_id)
 
         # The Anthropic client goes to the model proxy (D17).
         self.assertEqual(
@@ -395,462 +270,105 @@ class ClaudeTestCase(base.AsyncTestCase):
             claude_instance.anthropic.api_key, claude.PROXY_API_KEY
         )
 
-        # Client is created lazily on first query, not during init
-        self.assertIsNone(claude_instance._client)
-        mock_client_class.assert_not_called()
-
-    @mock.patch('claude_agent_sdk.ClaudeAgentOptions')
-    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
-    @mock.patch(
-        'builtins.open',
-        new_callable=mock.mock_open,
-        read_data='Mock system prompt',
-    )
-    def test_create_client_passes_effort(
-        self,
-        mock_file: mock.MagicMock,
-        mock_client_class: mock.MagicMock,
-        mock_options: mock.MagicMock,
-    ) -> None:
-        """_create_client forwards configured effort to the SDK options."""
-        self.config.claude.effort = 'xhigh'
-        claude_instance = claude.Claude(
-            config=self.config, context=self.context
-        )
-
-        claude_instance._create_client()
-
-        kwargs = mock_options.call_args.kwargs
-        self.assertEqual(kwargs['effort'], 'xhigh')
-        # The model proxy and the pinned model (D17).
-        self.assertEqual(kwargs['model'], self.config.model.model)
-        self.assertEqual(
-            kwargs['env'],
-            {
-                'ANTHROPIC_BASE_URL': self.config.model.base_url,
-                'ANTHROPIC_API_KEY': claude.PROXY_API_KEY,
-            },
-        )
-
-    @mock.patch('claude_agent_sdk.ClaudeAgentOptions')
-    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
-    def test_create_client_appends_agent_system_prompt(
-        self,
-        mock_client_class: mock.MagicMock,
-        mock_options: mock.MagicMock,
-    ) -> None:
-        """The Imbi agent's system prompt follows the engine's own."""
-        self.config.claude.system_prompt = 'You map relationships.'
-        claude.Claude(
-            config=self.config, context=self.context
-        )._create_client()
-
-        append = mock_options.call_args.kwargs['system_prompt']['append']
-        engine = (claude.BASE_PATH / 'claude-code' / 'CLAUDE.md').read_text()
-        self.assertTrue(append.startswith(engine))
-        self.assertIn('\n\n---\n\nYou map relationships.', append)
-
-    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
-    def test_create_client_rejects_oversized_system_prompt(
-        self, mock_client_class: mock.MagicMock
-    ) -> None:
-        """A prompt over the CLI argument limit fails before the CLI runs."""
-        self.config.claude.system_prompt = 'x' * claude.PROMPT_BYTES
-        with self.assertRaisesRegex(RuntimeError, 'byte limit'):
-            claude.Claude(
-                config=self.config, context=self.context
-            )._create_client()
-        mock_client_class.assert_not_called()
-
-    async def test_ensure_plugins_installed_serialized(self) -> None:
-        """Concurrent installs are serialized by the module-level lock.
-
-        Multiple Claude instances share one cache directory, so the install
-        must not overlap or two projects clone into the same path at once.
-        """
-        plugin_config = models.ClaudePluginConfig(
-            marketplaces={
-                'm': models.ClaudeMarketplace(
-                    source=models.ClaudeMarketplaceSource(
-                        source=models.ClaudeMarketplaceSourceType.directory,
-                        path='/marketplace/m',
-                    )
-                )
+    async def test_runner_runs_the_agent_query(self) -> None:
+        """The runner runs the session and the engine gets the calls of
+        its response tool back."""
+        broker = mock.Mock()
+        broker.run_session = mock.AsyncMock(
+            return_value={
+                'calls': [
+                    {
+                        'name': 'submit_agent_response',
+                        'arguments': {'message': 'done'},
+                    }
+                ]
             }
         )
+        self.config.broker = broker
+        result = await claude.Claude(
+            config=self.config, context=self.context
+        ).agent_query('Fix it', '5m', models.ClaudeAgentType.task)
 
-        active = 0
-        max_active = 0
-
-        async def fake_install(*_args: object, **_kwargs: object) -> list[str]:
-            nonlocal active, max_active
-            active += 1
-            max_active = max(max_active, active)
-            await asyncio.sleep(0)
-            active -= 1
-            return []
-
-        instances = []
-        for _ in range(5):
-            with (
-                mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-                mock.patch(
-                    'builtins.open',
-                    new_callable=mock.mock_open,
-                    read_data='Mock system prompt',
-                ),
-            ):
-                instance = claude.Claude(
-                    config=self.config, context=self.context
-                )
-            instance._pending_plugin_config = plugin_config
-            instances.append(instance)
-
-        with mock.patch.object(
-            claude.Claude,
-            '_install_marketplaces_and_plugins',
-            side_effect=fake_install,
-        ):
-            await asyncio.gather(
-                *(i._ensure_plugins_installed() for i in instances)
-            )
-
-        self.assertEqual(max_active, 1)
-        for instance in instances:
-            self.assertTrue(instance._plugins_installed)
-
-    def test_plugin_install_lock_is_per_event_loop(self) -> None:
-        """Each event loop gets its own lock.
-
-        An asyncio.Lock binds to the loop it first contends on, so a single
-        module-level lock would raise RuntimeError when a second loop (for
-        example another IsolatedAsyncioTestCase) contends on it.
-        """
-
-        async def contend() -> asyncio.Lock:
-            lock = claude._plugin_install_lock()
-
-            async def hold() -> None:
-                async with claude._plugin_install_lock():
-                    await asyncio.sleep(0)
-
-            await asyncio.gather(hold(), hold())
-            return lock
-
-        first = asyncio.run(contend())
-        second = asyncio.run(contend())
-        self.assertIsNot(first, second)
-
-    # Note: Removed obsolete _parse_message tests that tested return values.
-    # The _parse_message method was refactored to return None and work via
-    # side effects.
-
-    def test_parse_message_assistant_message(self) -> None:
-        """Test _parse_message with AssistantMessage."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        message = mock.MagicMock(spec=claude_agent_sdk.AssistantMessage)
-        message.content = [mock.MagicMock(spec=claude_agent_sdk.TextBlock)]
-
-        with mock.patch.object(claude_instance, '_log_message') as mock_log:
-            result = claude_instance._parse_message(message)
-
-        self.assertIsNone(result)
-        mock_log.assert_called_once_with('Claude Assistant', message.content)
-
-    def test_parse_message_goes_to_the_session(self) -> None:
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-        seen: list[typing.Any] = []
-        message = mock.MagicMock(spec=claude_agent_sdk.AssistantMessage)
-        message.content = []
-        token = hooks.session.set(hooks.Session(on_message=seen.append))
-        try:
-            claude_instance._parse_message(message)
-        finally:
-            hooks.session.reset(token)
-        self.assertEqual(seen, [message])
-
-    def test_parse_message_system_message(self) -> None:
-        """Test _parse_message with SystemMessage."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        message = mock.MagicMock(spec=claude_agent_sdk.SystemMessage)
-        message.data = 'System message'
-
-        result = claude_instance._parse_message(message)
-
-        self.assertIsNone(result)
-
-    def test_parse_message_user_message(self) -> None:
-        """Test _parse_message with UserMessage."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        message = mock.MagicMock(spec=claude_agent_sdk.UserMessage)
-        message.content = [mock.MagicMock(spec=claude_agent_sdk.TextBlock)]
-
-        with mock.patch.object(claude_instance, '_log_message') as mock_log:
-            result = claude_instance._parse_message(message)
-
-        self.assertIsNone(result)
-        mock_log.assert_called_once_with('Claude User', message.content)
-
-    def test_log_message_with_text_list(self) -> None:
-        """Test _log_message method with list of text blocks."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        text_block1 = mock.MagicMock(spec=claude_agent_sdk.TextBlock)
-        text_block1.text = 'First message'
-        text_block2 = mock.MagicMock(spec=claude_agent_sdk.TextBlock)
-        text_block2.text = 'Second message'
-        tool_block = mock.MagicMock(spec=claude_agent_sdk.ToolUseBlock)
-
-        content = [text_block1, text_block2, tool_block]
-
-        with mock.patch.object(claude_instance.logger, 'debug') as mock_debug:
-            claude_instance._log_message('Test Type', content)
-
-        # Verify only text blocks were logged
-        self.assertEqual(mock_debug.call_count, 2)
-        mock_debug.assert_has_calls(
-            [
-                mock.call(
-                    '[%s] %s: %s', 'test-project', 'Test Type', 'First message'
-                ),
-                mock.call(
-                    '[%s] %s: %s',
-                    'test-project',
-                    'Test Type',
-                    'Second message',
-                ),
-            ]
+        self.assertEqual(result.message, 'done')
+        request = broker.run_session.await_args.args[0]
+        self.assertEqual(request['timeout'], 300)
+        self.assertEqual(request['role'], 'agent')
+        self.assertIn(
+            'message', request['tools'][0]['input_schema']['required']
+        )
+        self.assertEqual(
+            request['cwd'], str(self.working_directory / 'repository')
+        )
+        # The runner adds the system prompt of the agent itself.
+        self.assertEqual(
+            request['engine_prompt'], claude.ENGINE_PROMPT.read_text()
         )
 
-    def test_log_message_with_string(self) -> None:
-        """Test _log_message method with string content."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
+    async def test_validation_schema_rejects_null_verdict(self) -> None:
+        """The response tool of the validation role refuses a null or a
+        missing verdict, so the runner can tell the model to correct it."""
+        broker = mock.Mock()
+        broker.run_session = mock.AsyncMock(
+            return_value={
+                'calls': [
+                    {
+                        'name': 'submit_agent_response',
+                        'arguments': {'message': 'ok', 'validated': True},
+                    }
+                ]
+            }
+        )
+        self.config.broker = broker
+        await claude.Claude(
+            config=self.config, context=self.context
+        ).agent_query('Check it', '5m', models.ClaudeAgentType.validation)
+
+        request = broker.run_session.await_args.args[0]
+        validator = jsonschema.Draft202012Validator(
+            request['tools'][0]['input_schema']
+        )
+        self.assertTrue(validator.is_valid({'validated': False}))
+        self.assertFalse(validator.is_valid({'validated': None}))
+        self.assertFalse(validator.is_valid({}))
+
+    async def test_runner_session_errors(self) -> None:
+        broker = mock.Mock()
+        self.config.broker = broker
+        subject = claude.Claude(config=self.config, context=self.context)
+        for reply, error in (
+            ({'timed_out': True}, TimeoutError),
+            ({'error': 'denied'}, RuntimeError),
+            ({'calls': []}, RuntimeError),
         ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
+            broker.run_session = mock.AsyncMock(return_value=reply)
+            with self.assertRaises(error):
+                await subject.agent_query('Fix it')
 
-        with mock.patch.object(claude_instance.logger, 'debug') as mock_debug:
-            claude_instance._log_message('Test Type', 'Simple string message')
-
-        mock_debug.assert_called_once_with(
-            '[%s] %s: %s', 'test-project', 'Test Type', 'Simple string message'
+    async def test_runner_tool_session_runs_the_handlers_after(
+        self,
+    ) -> None:
+        """The runner records the calls of the engine's tools; their
+        handlers run in the engine after the session."""
+        broker = mock.Mock()
+        broker.run_session = mock.AsyncMock(
+            return_value={
+                'calls': [{'name': 'create', 'arguments': {'summary': 's'}}]
+            }
         )
-
-    def test_log_message_with_thinking_block(self) -> None:
-        """Test _log_message method with ThinkingBlock."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        # Create a mock ThinkingBlock
-        thinking_block = claude_agent_sdk.ThinkingBlock(
-            thinking='This is some thinking content',
-            signature='test-signature',
+        self.config.broker = broker
+        handler = mock.AsyncMock(return_value={'content': []})
+        tool = claude_agent_sdk.SdkMcpTool(
+            'create', 'Create', {'required': ['summary']}, handler
         )
-        content = [thinking_block]
-
-        with mock.patch.object(claude_instance.logger, 'debug') as mock_debug:
-            claude_instance._log_message('Test Type', content)
-
-        mock_debug.assert_called_once_with(
-            '[%s] %s: [thinking] %s',
-            'test-project',
-            'Test Type',
-            'This is some thinking content',
+        await claude.Claude(
+            config=self.config, context=self.context
+        ).custom_tool_session('Make a ticket', tools=[tool])
+        handler.assert_awaited_once_with({'summary': 's'})
+        request = broker.run_session.await_args.args[0]
+        self.assertEqual(request['role'], 'jira')
+        self.assertEqual(
+            request['tools'][0]['input_schema'], {'required': ['summary']}
         )
-
-    def test_log_message_with_long_thinking_block(self) -> None:
-        """Test _log_message method with long ThinkingBlock content."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        # Create a mock ThinkingBlock with long content
-        long_thinking = 'a' * 150  # More than 100 characters
-        thinking_block = claude_agent_sdk.ThinkingBlock(
-            thinking=long_thinking, signature='test-signature'
-        )
-        content = [thinking_block]
-
-        with mock.patch.object(claude_instance.logger, 'debug') as mock_debug:
-            claude_instance._log_message('Test Type', content)
-
-        # Should be truncated to 100 chars + '...'
-        mock_debug.assert_called_once_with(
-            '[%s] %s: [thinking] %s',
-            'test-project',
-            'Test Type',
-            'a' * 100 + '...',
-        )
-
-    def test_log_message_with_unknown_block_type(self) -> None:
-        """Test _log_message method with unknown block type."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        # Create a mock unknown block type
-        unknown_block = mock.MagicMock()
-        unknown_block.__class__.__name__ = 'UnknownBlock'
-        content = [unknown_block]
-
-        with self.assertRaises(RuntimeError) as exc_context:
-            claude_instance._log_message('Test Type', content)
-
-        self.assertIn('Unknown message type', str(exc_context.exception))
-
-    # Note: execute-related tests moved to tests/actions/test_claude.py
-    # Note: Removed obsolete session_id update tests - _parse_message now
-    # returns None
-
-    def test_parse_message_result_with_success(self) -> None:
-        """Test _parse_message handles successful ResultMessage."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        # Create a proper ResultMessage-like object
-        message = claude_agent_sdk.ResultMessage(
-            subtype='success',
-            duration_ms=100,
-            duration_api_ms=90,
-            is_error=False,
-            num_turns=1,
-            session_id='test-session',
-            total_cost_usd=0.01,
-            usage=_create_mock_result_message_usage(),
-            result='Success',
-            structured_output=None,
-        )
-
-        # Parse message should not raise
-        claude_instance._parse_message(message)
-
-        # Verify session_id was captured
-        self.assertEqual(claude_instance.session_id, 'test-session')
-
-    def test_parse_message_result_with_error(self) -> None:
-        """Test _parse_message handles error ResultMessage."""
-        with (
-            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
-            mock.patch(
-                'builtins.open',
-                new_callable=mock.mock_open,
-                read_data='Mock system prompt',
-            ),
-        ):
-            claude_instance = claude.Claude(
-                config=self.config, context=self.context
-            )
-
-        # Create a proper ResultMessage-like object with error
-        message = claude_agent_sdk.ResultMessage(
-            subtype='error',
-            duration_ms=100,
-            duration_api_ms=90,
-            is_error=True,
-            num_turns=1,
-            session_id='test-session',
-            total_cost_usd=0.01,
-            usage=_create_mock_result_message_usage(),
-            result='Error occurred',
-            structured_output=None,
-        )
-
-        # Parse message should log error but not raise
-        claude_instance._parse_message(message)
 
     def test_get_agent_prompt_returns_prompt(self) -> None:
         """Test get_agent_prompt returns the agent's prompt content."""
@@ -983,24 +501,10 @@ class ClaudeTestCase(base.AsyncTestCase):
         self.assertEqual(requests[0]['model'], self.config.model.model)
 
     def _claude(self) -> claude.Claude:
-        with mock.patch('claude_agent_sdk.ClaudeSDKClient'):
-            return claude.Claude(config=self.config, context=self.context)
+        return claude.Claude(config=self.config, context=self.context)
 
-    async def _registered_tool(
-        self, instance: claude.Claude
-    ) -> claude_agent_sdk.SdkMcpTool:
-        """Return the submit_agent_response tool that the client registers."""
-        with mock.patch.object(
-            claude_agent_sdk, 'create_sdk_mcp_server'
-        ) as create_server:
-            instance._create_client()
-        (tool,) = create_server.call_args.args[2]
-        return tool
-
-    async def test_response_tool_accepts_role_responses(self) -> None:
+    def test_response_tool_accepts_role_responses(self) -> None:
         instance = self._claude()
-        tool = await self._registered_tool(instance)
-        self.assertEqual(tool.name, 'submit_agent_response')
         for agent_type, payload in (
             (models.ClaudeAgentType.planning, {'plan': ['a'], 'analysis': ''}),
             (models.ClaudeAgentType.planning, {'skip_task': True}),
@@ -1010,16 +514,15 @@ class ClaudeTestCase(base.AsyncTestCase):
             with self.subTest(agent_type=agent_type, payload=payload):
                 instance._agent_type = agent_type
                 instance._submitted_response = None
-                result = await tool.handler(payload)
+                result = instance._submit_response(payload)
                 self.assertNotIn('is_error', result)
                 self.assertEqual(
                     instance._submitted_response,
                     models.ClaudeAgentResponse(**payload),
                 )
 
-    async def test_response_tool_rejects_invalid_responses(self) -> None:
+    def test_response_tool_rejects_invalid_responses(self) -> None:
         instance = self._claude()
-        tool = await self._registered_tool(instance)
         for agent_type, payload in (
             (None, {'wrong_field': 'x'}),
             (models.ClaudeAgentType.task, {'validated': True}),
@@ -1028,321 +531,6 @@ class ClaudeTestCase(base.AsyncTestCase):
             with self.subTest(agent_type=agent_type, payload=payload):
                 instance._agent_type = agent_type
                 instance._submitted_response = None
-                result = await tool.handler(payload)
+                result = instance._submit_response(payload)
                 self.assertTrue(result['is_error'])
                 self.assertIsNone(instance._submitted_response)
-
-    def _sdk_client(self, messages: list, raises: Exception | None = None):
-        client = mock.MagicMock()
-        client.connect = mock.AsyncMock()
-        client.query = mock.AsyncMock()
-        client.disconnect = mock.AsyncMock()
-
-        async def receive():
-            for message in messages:
-                yield message
-            if raises:
-                raise raises
-
-        client.receive_response = receive
-        return client
-
-    def _result_message(
-        self, is_error: bool
-    ) -> claude_agent_sdk.ResultMessage:
-        return claude_agent_sdk.ResultMessage(
-            subtype='error_during_execution' if is_error else 'success',
-            duration_ms=1,
-            duration_api_ms=1,
-            is_error=is_error,
-            num_turns=1,
-            session_id='s',
-            total_cost_usd=None,
-            usage=None,
-            result='boom' if is_error else 'ok',
-        )
-
-    async def test_execute_sdk_query_disconnects_on_receive_error(
-        self,
-    ) -> None:
-        instance = self._claude()
-        instance._client = self._sdk_client([], raises=ValueError('lost'))
-        with self.assertRaises(ValueError):
-            await instance._execute_sdk_query('prompt')
-        instance._client.disconnect.assert_awaited_once()
-
-    async def test_execute_sdk_query_raises_after_error_result(self) -> None:
-        instance = self._claude()
-        instance._client = self._sdk_client([self._result_message(True)])
-        instance._submitted_response = None
-
-        async def submit_then_fail(prompt: str) -> None:
-            instance._submitted_response = models.ClaudeAgentResponse(
-                message='done'
-            )
-
-        instance._client.query = submit_then_fail
-        with self.assertRaisesRegex(RuntimeError, 'boom'):
-            await instance._execute_sdk_query('prompt')
-
-    async def test_custom_tool_session_timeout_covers_plugin_install(
-        self,
-    ) -> None:
-        instance = self._claude()
-
-        async def slow_install() -> None:
-            await asyncio.sleep(10)
-
-        with (
-            mock.patch.object(
-                instance, '_ensure_plugins_installed', slow_install
-            ),
-            self.assertRaises(TimeoutError),
-        ):
-            await instance.custom_tool_session(
-                'prompt',
-                mcp_server_name='x',
-                mcp_server={},
-                allowed_tools=[],
-                timeout='1ms',
-            )
-
-
-class InstallPluginsTestCase(base.AsyncTestCase):
-    """Test cases for _install_plugins function."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.plugins_dir = pathlib.Path(self.temp_dir.name)
-        self.marketplaces_dir = self.plugins_dir / 'marketplaces'
-        self.installed_dir = self.plugins_dir / 'installed'
-
-    def tearDown(self) -> None:
-        self.temp_dir.cleanup()
-        super().tearDown()
-
-    def _create_marketplace_with_manifest(
-        self, name: str, plugins: list[dict]
-    ) -> pathlib.Path:
-        """Create a mock marketplace directory with manifest."""
-        marketplace_path = self.marketplaces_dir / name
-        manifest_dir = marketplace_path / '.claude-plugin'
-        manifest_dir.mkdir(parents=True, exist_ok=True)
-
-        manifest = {'plugins': plugins}
-        manifest_path = manifest_dir / 'marketplace.json'
-        manifest_path.write_text(json.dumps(manifest))
-
-        return marketplace_path
-
-    async def test_install_plugins_directory_source(self) -> None:
-        """Test installing plugin from directory string source."""
-        # Create marketplace with a local plugin subdirectory
-        marketplace_path = self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [{'name': 'local-plugin', 'source': './plugins/local-plugin'}],
-        )
-
-        # Create the plugin directory inside marketplace
-        plugin_source = marketplace_path / 'plugins' / 'local-plugin'
-        plugin_source.mkdir(parents=True)
-        (plugin_source / 'plugin.json').write_text('{}')
-
-        result = await claude._install_plugins(
-            {'local-plugin@test-marketplace': True}, self.plugins_dir
-        )
-
-        # Verify symlink was created under the marketplace-namespaced path
-        expected_path = (
-            self.installed_dir / 'test-marketplace' / 'local-plugin'
-        )
-        self.assertTrue(expected_path.is_symlink())
-        self.assertEqual(expected_path.resolve(), plugin_source.resolve())
-        self.assertEqual(result, [str(expected_path)])
-
-    async def test_install_plugins_reuses_plugin_without_manifest(
-        self,
-    ) -> None:
-        """A linked plugin without plugin.json is reused on a second run."""
-        marketplace_path = self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [{'name': 'local-plugin', 'source': './plugins/local-plugin'}],
-        )
-        (marketplace_path / 'plugins' / 'local-plugin').mkdir(parents=True)
-        expected = [
-            str(self.installed_dir / 'test-marketplace' / 'local-plugin')
-        ]
-        for _ in range(2):
-            result = await claude._install_plugins(
-                {'local-plugin@test-marketplace': True}, self.plugins_dir
-            )
-            self.assertEqual(result, expected)
-
-    async def test_install_marketplace_replaces_dangling_link(self) -> None:
-        """A directory marketplace link to a removed path is replaced."""
-        source = self.plugins_dir / 'source'
-        source.mkdir()
-        marketplace = models.ClaudeMarketplace(
-            source=models.ClaudeMarketplaceSource(
-                source=models.ClaudeMarketplaceSourceType.directory,
-                path=str(source),
-            )
-        )
-        link = self.marketplaces_dir / claude._marketplace_dir_name(
-            'local', marketplace
-        )
-        self.marketplaces_dir.mkdir(parents=True)
-        link.symlink_to(self.plugins_dir / 'gone')
-        await claude._install_marketplace(
-            'local', marketplace, self.plugins_dir
-        )
-        self.assertEqual(link.resolve(), source.resolve())
-
-    async def test_install_plugins_directory_source_not_found(self) -> None:
-        """Test error when directory source path doesn't exist."""
-        self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [{'name': 'missing-plugin', 'source': './nonexistent'}],
-        )
-
-        with self.assertRaises(RuntimeError) as exc:
-            await claude._install_plugins(
-                {'missing-plugin@test-marketplace': True}, self.plugins_dir
-            )
-
-        self.assertIn('does not exist', str(exc.exception))
-
-    async def test_install_plugins_github_source(self) -> None:
-        """Test installing plugin from github object source."""
-        self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [
-                {
-                    'name': 'github-plugin',
-                    'source': {'source': 'github', 'repo': 'org/plugin'},
-                }
-            ],
-        )
-
-        with mock.patch(
-            'imbi.swarm.claude.git.clone_to_directory'
-        ) as mock_clone:
-            mock_clone.return_value = 'abc123'
-
-            result = await claude._install_plugins(
-                {'github-plugin@test-marketplace': True}, self.plugins_dir
-            )
-
-        # Verify clone was called with GitHub URL into the
-        # marketplace-namespaced install directory.
-        marketplace_install_dir = self.installed_dir / 'test-marketplace'
-        mock_clone.assert_called_once_with(
-            working_directory=marketplace_install_dir,
-            clone_url='https://github.com/org/plugin.git',
-            destination=pathlib.Path('github-plugin'),
-            depth=None,
-        )
-        expected_path = marketplace_install_dir / 'github-plugin'
-        self.assertEqual(result, [str(expected_path)])
-
-    async def test_install_plugins_github_source_missing_repo(self) -> None:
-        """Test error when github source missing repo field."""
-        self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [{'name': 'bad-plugin', 'source': {'source': 'github'}}],
-        )
-
-        with self.assertRaises(RuntimeError) as exc:
-            await claude._install_plugins(
-                {'bad-plugin@test-marketplace': True}, self.plugins_dir
-            )
-
-        self.assertIn('has github source but no repo', str(exc.exception))
-
-    async def test_install_plugins_url_source(self) -> None:
-        """Test installing plugin from url object source."""
-        self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [
-                {
-                    'name': 'url-plugin',
-                    'source': {
-                        'source': 'url',
-                        'url': 'https://git.example.com/plugin.git',
-                    },
-                }
-            ],
-        )
-
-        with mock.patch(
-            'imbi.swarm.claude.git.clone_to_directory'
-        ) as mock_clone:
-            mock_clone.return_value = 'abc123'
-
-            result = await claude._install_plugins(
-                {'url-plugin@test-marketplace': True}, self.plugins_dir
-            )
-
-        marketplace_install_dir = self.installed_dir / 'test-marketplace'
-        mock_clone.assert_called_once_with(
-            working_directory=marketplace_install_dir,
-            clone_url='https://git.example.com/plugin.git',
-            destination=pathlib.Path('url-plugin'),
-            depth=None,
-        )
-        expected_path = marketplace_install_dir / 'url-plugin'
-        self.assertEqual(result, [str(expected_path)])
-
-    async def test_install_plugins_unsupported_source_type(self) -> None:
-        """Test error for unsupported source type."""
-        self._create_marketplace_with_manifest(
-            'test-marketplace',
-            [{'name': 'bad-plugin', 'source': {'source': 'unknown'}}],
-        )
-
-        with self.assertRaises(RuntimeError) as exc:
-            await claude._install_plugins(
-                {'bad-plugin@test-marketplace': True}, self.plugins_dir
-            )
-
-        self.assertIn('Unsupported plugin source type', str(exc.exception))
-
-    async def test_install_plugins_same_name_different_marketplaces(
-        self,
-    ) -> None:
-        """Same-named plugins from different marketplaces do not collide."""
-        # Two marketplaces both expose a plugin named 'shared-plugin' but
-        # pointing at different local directories.
-        marketplace_a = self._create_marketplace_with_manifest(
-            'marketplace-a',
-            [{'name': 'shared-plugin', 'source': './plugins/shared-plugin'}],
-        )
-        marketplace_b = self._create_marketplace_with_manifest(
-            'marketplace-b',
-            [{'name': 'shared-plugin', 'source': './plugins/shared-plugin'}],
-        )
-        source_a = marketplace_a / 'plugins' / 'shared-plugin'
-        source_a.mkdir(parents=True)
-        (source_a / 'plugin.json').write_text('{"variant": "a"}')
-        source_b = marketplace_b / 'plugins' / 'shared-plugin'
-        source_b.mkdir(parents=True)
-        (source_b / 'plugin.json').write_text('{"variant": "b"}')
-
-        result = await claude._install_plugins(
-            {
-                'shared-plugin@marketplace-a': True,
-                'shared-plugin@marketplace-b': True,
-            },
-            self.plugins_dir,
-        )
-
-        path_a = self.installed_dir / 'marketplace-a' / 'shared-plugin'
-        path_b = self.installed_dir / 'marketplace-b' / 'shared-plugin'
-        self.assertEqual(result, [str(path_a), str(path_b)])
-        self.assertEqual(path_a.resolve(), source_a.resolve())
-        self.assertEqual(path_b.resolve(), source_b.resolve())
-
-
-if __name__ == '__main__':
-    unittest.main()
