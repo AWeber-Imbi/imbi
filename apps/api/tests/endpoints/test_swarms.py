@@ -837,6 +837,9 @@ class RunTests(SwarmTestCase):
         assert ticket is not None
         self.assertEqual(ticket['origin']['task_kind'], 'swarm')
         self.assertEqual(ticket['origin']['accountable'], self.email)
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(ticket['parent_id'], planner['id'])
         self.assertEqual(
             ticket['output_schema']['properties']['result']['enum'],
             ['succeeded', 'skipped', 'failed', 'conflict'],
@@ -859,6 +862,24 @@ class RunTests(SwarmTestCase):
         run = await self.run_row(run['id'])
         self.assertEqual(run['state'], 'finished')
         self.assertEqual(run['counts'], {'succeeded': 1, 'skipped': 1})
+
+    async def test_a_planner_cancel_leaves_its_project_runs(self) -> None:
+        # A project run is a child of its planner only for display: the
+        # run controls it, so a cancel of the planner does not reach it.
+        await self.active_swarm()
+        run = (await self.start()).json()
+        await self.selected('T-2')
+        active = next(
+            p
+            for p in await self.project_runs(run['id'])
+            if p['state'] == 'active'
+        )
+        response = await self.client.post(self.url('T-2/cancel'))
+        self.assertEqual(response.status_code, 200, response.text)
+        ticket = await self.store.get(self.org, active['short_id'])
+        assert ticket is not None
+        self.assertEqual(str(ticket['parent_id']), response.json()['id'])
+        self.assertNotEqual(ticket['control'], 'cancel')
 
     async def test_one_open_project_run_per_project(self) -> None:
         await self.active_swarm()

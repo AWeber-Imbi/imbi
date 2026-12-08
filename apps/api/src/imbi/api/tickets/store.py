@@ -513,7 +513,8 @@ STALLED_SECONDS = 60
 
 #: What the agent of ticket ``t`` does now, for its activity icon (see
 #: :data:`AgentActivity`). ``NULL`` for a person ticket and for a ticket
-#: that is not active.
+#: that is not active. A swarm project run is a child of its planner,
+#: but the planner does not wait for it, so it is not a subagent.
 _AGENT_ACTIVITY = sql.SQL(
     "CASE WHEN t.assignee_kind <> 'agent' OR t.status = 'closed' THEN NULL"
     " WHEN EXISTS (SELECT 1 {open} AND r.kind = 'approval')"
@@ -522,13 +523,18 @@ _AGENT_ACTIVITY = sql.SQL(
     " WHEN t.status <> 'running' THEN NULL"
     ' WHEN EXISTS (SELECT 1 FROM tickets.tickets AS c'
     ' WHERE c.organization_id = t.organization_id'
-    " AND c.parent_id = t.id AND c.status <> 'closed') THEN 'subagent'"
+    " AND c.parent_id = t.id AND c.status <> 'closed'"
+    " AND c.origin_kind <> {swarm}) THEN 'subagent'"
     ' WHEN NOT EXISTS (SELECT 1 FROM tickets.sessions AS s'
     ' WHERE s.ticket_id = t.id AND s.closed_at IS NULL'
     ' AND COALESCE(s.heartbeat_at, s.opened_at)'
     ' > NOW() - make_interval(secs => {stalled}))'
     " THEN 'stalled' ELSE 'working' END AS agent_activity"
-).format(open=_OPEN_REQUESTS, stalled=sql.Literal(STALLED_SECONDS))
+).format(
+    open=_OPEN_REQUESTS,
+    stalled=sql.Literal(STALLED_SECONDS),
+    swarm=sql.Literal(SWARM_RUN_ORIGIN),
+)
 
 #: For a ``running`` ticket ``t``, the time its open session opened;
 #: else ``NULL``.
@@ -2352,7 +2358,8 @@ class TicketStore:
         are open agent tickets without a cancel, parents first.
 
         The descendants that another workflow run owns, and theirs, are
-        left out when ``task`` is the ticket of a workflow step. With
+        left out when ``task`` is the ticket of a workflow step. A swarm
+        project run is left out: the run controls it, not its planner. With
         ``skip_reopened``, so are the reopened or handed-off
         descendants, and theirs. When
         ``task`` has a new ``period_started_at``, the result is empty.
@@ -2371,6 +2378,7 @@ class TicketStore:
                 ' AND t.parent_id = down.id'
                 " AND (%s::text IS NULL OR t.origin->>'workflow_run_id'"
                 " IS NULL OR t.origin->>'workflow_run_id' = %s)"
+                ' AND t.origin_kind <> %s'
                 ' AND NOT (%s AND t.period_started_at IS NOT NULL))'
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
@@ -2382,6 +2390,7 @@ class TicketStore:
                     task['period_started_at'],
                     run_id,
                     run_id,
+                    SWARM_RUN_ORIGIN,
                     skip_reopened,
                 ),
             )
@@ -5047,7 +5056,8 @@ async def _check_concurrency(
     siblings of the task and their descendants still count, so one
     chain cannot use more than ``max_concurrent`` places. The walk stops
     at the task of a workflow agent step: its parent (``parent_ticket``)
-    does not wait for it, so an open session of that parent counts.
+    does not wait for it, so an open session of that parent counts. It
+    also stops at a swarm project run: its planner does not wait for it.
 
     The advisory lock makes concurrent opens for one agent count one at
     a time, so two opens cannot both take the last place.
@@ -5073,12 +5083,13 @@ async def _check_concurrency(
         ' UNION SELECT p.parent_id FROM tickets.tickets AS p'
         ' JOIN lineage AS l ON p.id = l.id'
         ' WHERE p.parent_id IS NOT NULL'
-        " AND p.origin->>'workflow_run_id' IS NULL)"
+        " AND p.origin->>'workflow_run_id' IS NULL"
+        ' AND p.origin_kind <> %s)'
         ' SELECT count(DISTINCT s.ticket_id) FROM tickets.sessions AS s'
         ' JOIN tickets.tickets AS t ON t.id = s.ticket_id'
         ' WHERE t.agent_id = %s AND s.closed_at IS NULL'
         ' AND s.ticket_id NOT IN (SELECT id FROM lineage)',
-        (task_id, agent_id),
+        (task_id, SWARM_RUN_ORIGIN, agent_id),
     )
     row = await cursor.fetchone()
     if row and row[0] >= max_concurrent:
