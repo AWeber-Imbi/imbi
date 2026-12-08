@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -47,15 +54,23 @@ import { useAdoptInFlightPromote } from '@/components/deploy/useAdoptInFlightPro
 import { DeploymentsTab } from '@/components/deployments/DeploymentsTab'
 import { ProjectDocumentsTab } from '@/components/documents/ProjectDocumentsTab'
 import { OperationsLog } from '@/components/OperationsLog'
+import { CardBar, CardBarLink } from '@/components/project/CardBar'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
-import { HealthCard, scoreContributions } from '@/components/project/HealthCard'
+import {
+  HealthCard,
+  HealthCardSkeleton,
+  scoreContributions,
+} from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
 import { ProjectActivityLog } from '@/components/ProjectActivityLog'
 import { ProjectAttributesSection } from '@/components/ProjectAttributesSection'
 import { ProjectDoctorTab } from '@/components/ProjectDoctorTab'
-import { ProjectEnvironmentsCard } from '@/components/ProjectEnvironmentsCard'
+import {
+  EnvironmentCount,
+  ProjectEnvironmentsCard,
+} from '@/components/ProjectEnvironmentsCard'
 import { ProjectRelationshipsTab } from '@/components/ProjectRelationshipsTab'
 import { ProjectSettingsTab } from '@/components/ProjectSettingsTab'
 import {
@@ -69,12 +84,12 @@ import { useReleaseBlockMutation } from '@/components/releases/useReleaseBlockMu
 import { RelocatePreviewDialog } from '@/components/RelocatePreviewDialog'
 import { ScoreHistoryTab } from '@/components/ScoreHistoryTab'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { InlineMultiSelect } from '@/components/ui/inline-edit/InlineMultiSelect'
 import { InlineSelect } from '@/components/ui/inline-edit/InlineSelect'
 import { InlineText } from '@/components/ui/inline-edit/InlineText'
 import { InlineTextarea } from '@/components/ui/inline-edit/InlineTextarea'
-import { Sk, SkText, Swap } from '@/components/ui/skeleton'
+import { Sk, Swap } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   IconTooltip,
@@ -343,7 +358,7 @@ export function ProjectDetail({
     staleTime: 5 * 60 * 1000,
   })
 
-  const { data: projectWithBreakdown } = useQuery({
+  const { data: projectWithBreakdown, isLoading: breakdownLoading } = useQuery({
     enabled:
       !!orgSlug &&
       !!project.id &&
@@ -363,6 +378,9 @@ export function ProjectDetail({
     queryKey: ['scoringPolicies'],
     staleTime: 5 * 60 * 1000,
   })
+  const policiesHref = canReadPolicies
+    ? '/settings/organization/scoring-policies'
+    : undefined
   const policyBySlug = useMemo(
     () => new Map((scoringPolicies ?? []).map((p) => [p.slug, p])),
     [scoringPolicies],
@@ -962,7 +980,7 @@ export function ProjectDetail({
     [projectTypes],
   )
 
-  const label = 'text-tertiary'
+  const label = 'text-secondary'
   const value = 'text-primary'
   const divider = 'border-tertiary'
 
@@ -1023,7 +1041,7 @@ export function ProjectDetail({
   )
 
   const renderNameValue = useCallback(
-    (v: string) => <span className={`text-[1.75rem] ${value}`}>{v}</span>,
+    (v: string) => <span className={value}>{v}</span>,
     [value],
   )
   const renderSlugValue = useCallback(
@@ -1106,7 +1124,7 @@ export function ProjectDetail({
   const coreRows = (
     <>
       <div
-        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+        className={`flex items-center justify-between border-b py-2.5 ${divider}`}
       >
         <span className={`text-sm ${label}`}>Team</span>
         <InlineSelect
@@ -1118,7 +1136,7 @@ export function ProjectDetail({
       </div>
 
       <div
-        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+        className={`flex items-center justify-between border-b py-2.5 ${divider}`}
       >
         <span className={`text-sm ${label}`}>Slug</span>
         <InlineText
@@ -1130,9 +1148,9 @@ export function ProjectDetail({
       </div>
 
       <div
-        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+        className={`flex items-center justify-between border-b py-2.5 ${divider}`}
       >
-        <span className={`text-sm ${label}`}>Project Types</span>
+        <span className={`text-sm ${label}`}>Project types</span>
         <InlineMultiSelect
           onCommit={handleCommitProjectTypeSlugs}
           options={projectTypeOptions}
@@ -1143,7 +1161,7 @@ export function ProjectDetail({
 
       {project.created_at && (
         <div
-          className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+          className={`flex items-center justify-between border-b py-2.5 ${divider}`}
         >
           <span className={`text-sm ${label}`}>Created</span>
           <TooltipProvider delayDuration={200}>
@@ -1172,16 +1190,17 @@ export function ProjectDetail({
       {/* Project Header */}
       <div className="mb-6">
         <Breadcrumb entity={project.name} />
-        <div className="flex items-start justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="mb-1 ml-[-18px] flex items-center gap-3">
-              <InlineText
-                className="text-[1.75rem]"
-                onCommit={handleCommitName}
-                pending={pendingPaths.has('/name')}
-                renderValue={renderNameValue}
-                value={project.name}
-              />
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-[1_1_480px] flex-wrap items-baseline gap-3">
+            <div className="ml-[-18px] flex items-center gap-3">
+              <h1 className="text-h1 m-0">
+                <InlineText
+                  onCommit={handleCommitName}
+                  pending={pendingPaths.has('/name')}
+                  renderValue={renderNameValue}
+                  value={project.name}
+                />
+              </h1>
               <IconTooltip label="Copy project ID">
                 <Button
                   aria-label="Copy project ID"
@@ -1202,52 +1221,57 @@ export function ProjectDetail({
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {(project.project_types ?? []).map((pt) => (
-                <span
-                  className="bg-secondary text-secondary rounded px-2 py-0.5"
-                  key={pt.slug}
-                >
-                  {pt.name}
-                </span>
-              ))}
-              <span className="bg-secondary text-secondary rounded px-2 py-0.5">
-                {project.team.name}
-              </span>
+            {/* The pencil sits in the gap after the name. */}
+            <div className="text-secondary -ml-3 min-w-0 flex-1 text-sm">
+              <InlineTextarea
+                onCommit={handleCommitDescription}
+                pending={pendingPaths.has('/description')}
+                placeholder="Add a description…"
+                rows={2}
+                value={project.description ?? null}
+              />
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button
-              disabled={isRefreshing}
-              onClick={() => void handleRefresh()}
-              size="sm"
-              variant="outline"
-            >
-              <RefreshCw
-                className={`mr-1.5 size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-              />
-              Refresh
-            </Button>
-            <Button
-              aria-current={activeTab === 'settings' ? 'page' : undefined}
-              onClick={() => handleTabChange('settings')}
-              size="sm"
-              variant="outline"
-            >
-              <SettingsIcon className="mr-1.5 size-3.5" />
-              Settings
-            </Button>
+            <IconTooltip label="Refresh">
+              <Button
+                aria-label="Refresh"
+                disabled={isRefreshing}
+                onClick={() => void handleRefresh()}
+                size="icon"
+                variant="outline"
+              >
+                <RefreshCw
+                  className={`size-4 ${isRefreshing ? 'animate-spin' : ''}`}
+                />
+              </Button>
+            </IconTooltip>
+            <IconTooltip label="Project settings">
+              <Button
+                aria-current={activeTab === 'settings' ? 'page' : undefined}
+                aria-label="Project settings"
+                onClick={() => handleTabChange('settings')}
+                size="icon"
+                variant="outline"
+              >
+                <SettingsIcon className="size-4" />
+              </Button>
+            </IconTooltip>
           </div>
         </div>
 
-        <div className="text-secondary mt-3 ml-[-18px]">
-          <InlineTextarea
-            onCommit={handleCommitDescription}
-            pending={pendingPaths.has('/description')}
-            placeholder="Add a description…"
-            rows={2}
-            value={project.description ?? null}
-          />
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+          {(project.project_types ?? []).map((pt) => (
+            <span
+              className="bg-secondary text-secondary rounded px-2 py-0.5"
+              key={pt.slug}
+            >
+              {pt.name}
+            </span>
+          ))}
+          <span className="bg-secondary text-secondary rounded px-2 py-0.5">
+            {project.team.name}
+          </span>
         </div>
 
         {/* External Links — reveal once link definitions land so labels and
@@ -1362,22 +1386,20 @@ export function ProjectDetail({
         ) : null}
 
         <TabsContent className="space-y-6" value="overview">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
             {/* Left column: Details */}
             <div className="space-y-6">
               <Card ref={detailsRef}>
-                <CardHeader>
-                  <CardTitle>Project details</CardTitle>
-                </CardHeader>
-                <CardContent>
+                <CardBar title="Project details" />
+                <CardContent className="pt-2 pb-5">
                   <div className="space-y-0">
                     <Swap
                       ready={!projectSchemaPending}
                       skeleton={
-                        <>
-                          {coreRows}
-                          <AttributesSkeleton />
-                        </>
+                        <AttributesSkeleton
+                          groups={selectedOrganization?.field_groups}
+                          leading={coreRows}
+                        />
                       }
                     >
                       <ProjectAttributesSection
@@ -1418,33 +1440,47 @@ export function ProjectDetail({
             {/* Right column: Health score + Activity. */}
             <div className="flex flex-col gap-6">
               <div ref={healthRef}>
-                <HealthCard
-                  contributions={scoreBreakdown?.attribute_contributions ?? []}
-                  onShowField={showScoredField}
-                  policies={policyBySlug}
-                  score={projectWithBreakdown?.score ?? project.score}
-                  trend={
-                    <Swap
-                      ready={!scoreTrendPending}
-                      skeleton={<Sk className="mt-1" h={12} w={90} />}
-                    >
-                      <ScoreTrendPill
-                        liveScore={projectWithBreakdown?.score ?? project.score}
-                        scoreTrend={scoreTrend}
-                        sessionBaseScore={sessionBaseScore}
-                      />
-                    </Swap>
-                  }
-                />
+                <Swap
+                  ready={!breakdownLoading}
+                  skeleton={<HealthCardSkeleton policiesHref={policiesHref} />}
+                >
+                  <HealthCard
+                    contributions={
+                      scoreBreakdown?.attribute_contributions ?? []
+                    }
+                    onShowField={showScoredField}
+                    policies={policyBySlug}
+                    policiesHref={policiesHref}
+                    score={projectWithBreakdown?.score ?? project.score}
+                    trend={
+                      <Swap
+                        ready={!scoreTrendPending}
+                        skeleton={<Sk className="mt-1" h={12} w={90} />}
+                      >
+                        <ScoreTrendPill
+                          liveScore={
+                            projectWithBreakdown?.score ?? project.score
+                          }
+                          scoreTrend={scoreTrend}
+                          sessionBaseScore={sessionBaseScore}
+                        />
+                      </Swap>
+                    }
+                  />
+                </Swap>
               </div>
 
               <Card
                 className="flex min-h-0 flex-col"
                 style={{ maxHeight: `${activityMaxHeightPx}px` }}
               >
-                <CardHeader ref={activityHeaderRef}>
-                  <CardTitle>Recent activity</CardTitle>
-                </CardHeader>
+                <div ref={activityHeaderRef}>
+                  <CardBar title="Recent activity">
+                    <CardBarLink to={`${projectBase}/operations-log`}>
+                      All activity
+                    </CardBarLink>
+                  </CardBar>
+                </div>
                 <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
                   <div ref={activityInnerRef}>
                     <ProjectActivityLog
@@ -1654,17 +1690,41 @@ export function ProjectDetail({
   return <ProjectRepoProvider repoUrl={repoUrl}>{content}</ProjectRepoProvider>
 }
 
-function AttributesSkeleton() {
+/** Project details while the schema loads: the same groups and grid. */
+function AttributesSkeleton({
+  groups,
+  leading,
+}: {
+  groups?: { label: string; slug: string }[]
+  leading: ReactNode
+}) {
+  const rows = [60, 80, 70].map((w, i) => (
+    <div
+      className="border-tertiary flex items-center justify-between border-b py-2.5"
+      key={i}
+    >
+      <Sk h={13} w={90} />
+      <Sk className="max-w-40" h={13} w={`${w}%`} />
+    </div>
+  ))
+  if (!groups?.length) {
+    return (
+      <>
+        {leading}
+        {rows}
+      </>
+    )
+  }
   return (
-    <div className="space-y-0">
-      {[60, 80, 70].map((w, i) => (
-        <div
-          className="border-tertiary flex items-center justify-between border-b py-1.5"
-          key={i}
-        >
-          <Sk h={13} w={90} />
-          <Sk className="max-w-40" h={13} w={`${w}%`} />
-        </div>
+    <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+      {groups.map((g, i) => (
+        <section key={g.slug}>
+          <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">
+            {g.label}
+          </h3>
+          {i === 0 && leading}
+          {rows}
+        </section>
       ))}
     </div>
   )
@@ -1684,27 +1744,31 @@ function deployDeadline(latest: LatestDeployment | null | undefined) {
 function EnvironmentsSkeleton({ count }: { count: number }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Environments</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-0">
-          {Array.from({ length: count }).map((_, i) => (
-            <div
-              className="border-tertiary border-b py-4 last:border-0"
-              key={i}
-            >
-              <div className="mb-3 flex items-center justify-between">
-                <Sk h={16} r={4} w={120} />
-                <Sk h={13} w={72} />
-              </div>
-              <div className="flex gap-6">
-                <SkText className="w-28" widths={['50%', '80%']} />
-                <SkText className="w-28" widths={['50%', '70%']} />
-              </div>
-            </div>
-          ))}
-        </div>
+      <CardBar
+        className="py-3"
+        title={
+          <>
+            Environments
+            <EnvironmentCount count={count} />
+          </>
+        }
+      >
+        <Sk h={32} r={6} w={150} />
+      </CardBar>
+      <CardContent className="pt-1 pb-2">
+        {Array.from({ length: count }).map((_, i) => (
+          <div
+            className="border-tertiary flex items-center gap-x-4 border-b py-3 last:border-0"
+            key={i}
+          >
+            <Sk h={16} r={4} w={16} />
+            <Sk h={28} r={6} w={96} />
+            <Sk h={13} w={72} />
+            <Sk h={13} w={56} />
+            <Sk h={13} w={90} />
+            <Sk className="ml-auto" h={13} w={220} />
+          </div>
+        ))}
       </CardContent>
     </Card>
   )

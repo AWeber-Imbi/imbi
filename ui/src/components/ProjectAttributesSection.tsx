@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/hover-card'
 import { isFieldEditable } from '@/components/ui/inline-edit/field-policy'
 import { InlineField } from '@/components/ui/inline-edit/InlineField'
+import { IconTooltip } from '@/components/ui/tooltip'
 import {
   formatFieldKey,
   formatFieldValue,
@@ -71,7 +72,7 @@ interface ProjectAttributesSectionProps {
   scores?: Map<string, ScoredContribution>
 }
 
-const LABEL_CLASS = 'text-tertiary'
+const LABEL_CLASS = 'text-secondary'
 const MUTED_CLASS = 'text-tertiary'
 const DIVIDER_CLASS = 'border-tertiary'
 
@@ -122,19 +123,20 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
 
   return (
     <div
-      className={`scroll-mt-24 border-b py-1.5 ${DIVIDER_CLASS} last:border-0`}
+      className={`scroll-mt-24 border-b py-2.5 ${DIVIDER_CLASS} last:border-0`}
       id={`field-${field.key}`}
     >
       <div className="flex items-center justify-between">
         <span className="flex items-center gap-1.5">
           {labelNode}
           {score && (
-            <span
-              className={`font-mono text-[11px] tabular-nums ${score.gain > 0 ? 'text-danger' : 'text-tertiary'}`}
-              title="Points this field gives to the score, of the most it can give"
-            >
-              {fmtPts(score.earned)}/{fmtPts(score.earned + score.gain)} pts
-            </span>
+            <IconTooltip label="Points this field gives to the score, of the most it can give">
+              <span
+                className={`font-mono text-xs tabular-nums ${score.gain > 0 ? 'text-danger' : 'text-tertiary'}`}
+              >
+                {fmtPts(score.earned)}/{fmtPts(score.earned + score.gain)} pts
+              </span>
+            </IconTooltip>
           )}
         </span>
         {editable ? (
@@ -212,18 +214,19 @@ export function BlueprintFields({
       </>
     )
   }
+  // Groups flow in two columns, in order: row by row, left then right.
   return (
-    <>
+    <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
       {groupFields(attributeFields, groups).map(([label, fields], i) => (
-        <section className={i > 0 ? 'mt-4' : ''} key={label}>
-          <h3 className="text-tertiary mb-1 text-[11px] font-semibold tracking-wider uppercase">
+        <section key={label}>
+          <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">
             {label}
           </h3>
           {i === 0 && leading}
           {fields.map(row)}
         </section>
       ))}
-    </>
+    </div>
   )
 }
 

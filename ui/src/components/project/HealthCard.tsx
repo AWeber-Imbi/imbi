@@ -4,9 +4,13 @@ import { ArrowDown } from 'lucide-react'
 
 import type { AttributeContribution } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
+import { ScoreBadge } from '@/components/ui/score-badge'
+import { Sk } from '@/components/ui/skeleton'
 import { formatFieldKey } from '@/lib/project-field-formatting'
 import type { ScoringPolicy } from '@/types'
+
+import { CardBar, CardBarLink } from './CardBar'
 
 /** A score contribution with the points it earns and could earn. */
 export interface ScoredContribution {
@@ -26,6 +30,8 @@ interface HealthCardProps {
   onShowField: (c: AttributeContribution) => void
   /** Policies by slug, for the "Update to X" text when no hint is set. */
   policies: Map<string, ScoringPolicy>
+  /** Where "View policies" goes; no link when not given. */
+  policiesHref?: string
   score: null | number | undefined
   /** The 30-day trend sentence. */
   trend: ReactNode
@@ -44,6 +50,7 @@ export function HealthCard({
   contributions,
   onShowField,
   policies,
+  policiesHref,
   score,
   trend,
 }: HealthCardProps) {
@@ -55,22 +62,31 @@ export function HealthCard({
   const totalWeight = contributions.reduce((sum, c) => sum + c.weight, 0)
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Health &amp; compliance</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-5">
+      <CardBar title="Health">
+        {policiesHref && (
+          <CardBarLink to={policiesHref}>View policies</CardBarLink>
+        )}
+      </CardBar>
+      <CardContent className="flex flex-col gap-5 pt-5">
         <div className="flex items-center gap-4">
-          <ScoreRing score={score} />
-          <div className="min-w-0">
+          <ScoreBadge score={score} size="md" />
+          <div className="flex min-w-0 flex-col gap-0.5">
             {toImprove.length > 0 ? (
-              <p className="text-primary text-[15px] font-medium">
+              <p className="text-primary text-sm font-medium">
                 <span className="text-danger">{fmtPts(available)} pts</span>{' '}
                 available from {toImprove.length}{' '}
                 {toImprove.length === 1 ? 'fix' : 'fixes'}
               </p>
             ) : (
-              <p className="text-primary text-[15px] font-medium">
+              <p className="text-primary text-sm font-medium">
                 Every policy is at its best score
+              </p>
+            )}
+            {contributions.length > 0 && (
+              <p className="text-tertiary text-xs">
+                {scored.filter((s) => s.atMax).length} of {contributions.length}{' '}
+                scored {contributions.length === 1 ? 'policy' : 'policies'} at
+                maximum
               </p>
             )}
             <div className="text-secondary text-sm">{trend}</div>
@@ -93,12 +109,38 @@ export function HealthCard({
         )}
         {contributions.length > 0 && (
           <p className="border-tertiary text-tertiary border-t pt-3 text-xs">
-            {contributions.length} scored{' '}
-            {contributions.length === 1 ? 'policy' : 'policies'},{' '}
-            {scored.filter((s) => s.atMax).length} at maximum. Points = policy
-            weight ÷ {totalWeight} total weight.
+            Points = policy weight ÷ {totalWeight} total weight.
           </p>
         )}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** The Health card while the score breakdown loads: same header and size. */
+export function HealthCardSkeleton({
+  policiesHref,
+}: {
+  policiesHref?: string
+}) {
+  return (
+    <Card>
+      <CardBar title="Health">
+        {policiesHref && (
+          <CardBarLink to={policiesHref}>View policies</CardBarLink>
+        )}
+      </CardBar>
+      <CardContent className="flex flex-col gap-5 pt-5">
+        <div className="flex items-center gap-4">
+          <Sk circle h={48} w={48} />
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Sk h={14} w={200} />
+            <Sk h={12} w={160} />
+          </div>
+        </div>
+        <div className="border-tertiary border-t pt-3">
+          <Sk h={12} w="70%" />
+        </div>
       </CardContent>
     </Card>
   )
@@ -210,57 +252,6 @@ function ImproveCard({
           Show field <ArrowDown />
         </Button>
       )}
-    </div>
-  )
-}
-
-function ScoreRing({ score }: { score: null | number | undefined }) {
-  const value = score == null ? null : Math.round(score)
-  const r = 26
-  const circumference = 2 * Math.PI * r
-  const tone =
-    value == null
-      ? 'text-tertiary'
-      : value >= 80
-        ? 'text-success'
-        : value >= 70
-          ? 'text-warning'
-          : 'text-danger'
-  return (
-    <div className={`relative size-16 shrink-0 ${tone}`}>
-      <svg
-        aria-hidden="true"
-        className="size-16 -rotate-90"
-        viewBox="0 0 64 64"
-      >
-        <circle
-          className="text-danger opacity-30"
-          cx="32"
-          cy="32"
-          fill="none"
-          r={r}
-          stroke="currentColor"
-          strokeWidth="6"
-        />
-        {value != null && (
-          <circle
-            cx="32"
-            cy="32"
-            fill="none"
-            r={r}
-            stroke="currentColor"
-            strokeDasharray={`${(value / 100) * circumference} ${circumference}`}
-            strokeWidth="6"
-          />
-        )}
-      </svg>
-      <span
-        aria-label={value == null ? 'No score' : `Score ${value}`}
-        className="absolute inset-0 flex items-center justify-center text-xl font-semibold"
-        role="img"
-      >
-        {value ?? '—'}
-      </span>
     </div>
   )
 }

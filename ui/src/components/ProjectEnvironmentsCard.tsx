@@ -20,9 +20,10 @@ import {
   type ProjectSchemaResponse,
   type ProjectSchemaSectionProperty,
 } from '@/api/endpoints'
+import { CardBar } from '@/components/project/CardBar'
 import { AttributeValue } from '@/components/ui/attribute-value'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   DropdownMenu,
@@ -201,17 +202,19 @@ export function ProjectEnvironmentsCard({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
+      <CardBar
+        className="py-3"
+        title={
+          <>
+            Environments
+            <EnvironmentCount count={environments.length} />
+          </>
+        }
+      >
         <div className="flex items-center gap-2">
-          <CardTitle>Environments</CardTitle>
-          <span className="bg-secondary text-secondary rounded px-1.5 py-0.5 text-xs tabular-nums">
-            {environments.length}
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
           {environments.length > 0 && (
-            <button
-              className="text-secondary hover:text-primary inline-flex items-center gap-1.5 text-xs transition-colors"
+            <Button
+              className="text-secondary"
               onClick={() =>
                 setExpanded(
                   allExpanded
@@ -219,11 +222,13 @@ export function ProjectEnvironmentsCard({
                     : new Set(environments.map((e) => e.slug)),
                 )
               }
+              size="sm"
               type="button"
+              variant="ghost"
             >
-              <ChevronsUpDown className="size-3.5" />
+              <ChevronsUpDown />
               {allExpanded ? 'Collapse all' : 'Expand all'}
-            </button>
+            </Button>
           )}
           {!adding && unassignedEnvs.length > 0 && (
             <Button
@@ -237,8 +242,8 @@ export function ProjectEnvironmentsCard({
             </Button>
           )}
         </div>
-      </CardHeader>
-      <CardContent>
+      </CardBar>
+      <CardContent className="pt-1 pb-2">
         {adding && (
           <AddEnvironmentForm
             attrDefs={formAttrDefs}
@@ -292,19 +297,26 @@ export function ProjectEnvironmentsCard({
                       className={`size-4 transition-transform ${isOpen ? 'rotate-90' : ''}`}
                     />
                   </button>
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-8 gap-y-2">
-                    <EnvironmentBadge
-                      label_color={env.label_color}
-                      name={env.name}
-                      slug={env.slug}
-                    />
-                    {deployment?.status ? (
-                      <ReleaseStatus status={deployment.status} />
-                    ) : null}
-                    <Version
-                      committish={deployment?.committish}
-                      tag={deployment?.tag}
-                    />
+                  {/* Fixed widths keep the columns lined up row to row. */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+                    <span className="w-[104px] shrink-0">
+                      <EnvironmentBadge
+                        label_color={env.label_color}
+                        name={env.name}
+                        slug={env.slug}
+                      />
+                    </span>
+                    <span className="w-[100px] shrink-0">
+                      {deployment?.status ? (
+                        <ReleaseStatus status={deployment.status} />
+                      ) : null}
+                    </span>
+                    <span className="w-[84px] shrink-0">
+                      <Version
+                        committish={deployment?.committish}
+                        tag={deployment?.tag}
+                      />
+                    </span>
                     {deployment?.updated ? (
                       <span className="text-secondary text-sm">
                         {deployment.updated}
@@ -586,6 +598,15 @@ function AttrDraftInput({
 }
 
 const NUMERIC_TYPES = new Set(['integer', 'number'])
+
+/** The environment count next to the Environments card title. */
+export function EnvironmentCount({ count }: { count: number }) {
+  return (
+    <span className="bg-tertiary text-secondary rounded px-2 py-0.5 text-xs font-medium tabular-nums">
+      {count}
+    </span>
+  )
+}
 
 // Full slug -> DEPLOYED_IN edge-props map for the project PATCH. Everything on
 // the environment object that isn't an Environment node field is a flattened
