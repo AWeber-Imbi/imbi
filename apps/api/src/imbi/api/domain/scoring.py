@@ -62,6 +62,7 @@ class PolicyCreate(pydantic.BaseModel):
     name: str
     slug: str
     description: str | None = None
+    hint: str | None = None
     category: typing.Literal[
         'attribute',
         'presence',
@@ -98,6 +99,7 @@ class PolicyUpdate(pydantic.BaseModel):
 
     name: str | None = None
     description: str | None = None
+    hint: str | None = None
     attribute_name: str | None = None
     link_slug: str | None = None
     result_slug: str | None = None

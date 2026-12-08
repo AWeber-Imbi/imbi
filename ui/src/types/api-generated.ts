@@ -14726,6 +14726,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -16155,6 +16157,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -16402,6 +16406,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -17834,6 +17840,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -18388,6 +18396,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -18996,6 +19006,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -20546,6 +20558,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -22362,6 +22376,13 @@ export interface components {
             value?: unknown | null;
             /** Mapped Score */
             mapped_score: number;
+            /**
+             * Max Score
+             * @default 100
+             */
+            max_score: number;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /** Weighted Contribution */
@@ -22383,6 +22404,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /**
              * Category
              * @default attribute
@@ -22569,6 +22592,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**

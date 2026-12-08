@@ -55,6 +55,7 @@ _NODE_PROPERTY_KEYS: frozenset[str] = frozenset(
         'name',
         'slug',
         'description',
+        'hint',
         'category',
         'weight',
         'enabled',

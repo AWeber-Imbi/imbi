@@ -30,6 +30,7 @@ class _PolicyBase(pydantic.BaseModel):
     name: str
     slug: str
     description: str | None = None
+    hint: str | None = None
     weight: int = pydantic.Field(ge=0, le=100)
     enabled: bool = True
     priority: int = 0
@@ -787,6 +788,8 @@ class PolicyContribution(pydantic.BaseModel):
     matched_neighbours: list[MatchedNeighbour] = []
     value: typing.Any | None = None
     mapped_score: float
+    max_score: float = 100.0
+    hint: str | None = None
     weight: int
     weighted_contribution: float
 
