@@ -534,7 +534,10 @@ def _tool_calls(count: int) -> str:
 
 
 def _first_line(error: BaseException) -> str:
+    """The first line of an error, without the payload an API error
+    appends: it can repeat the request body, secrets included."""
     text = f'{type(error).__name__}: {error}'.strip().splitlines()[0]
+    text = re.split(r'[{\[]', text, maxsplit=1)[0].rstrip(' -')
     return redact.scrub(text)[:300]
 
 
