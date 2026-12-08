@@ -21,6 +21,7 @@ from imbi.api.workflows import runs as runs_module
 from imbi.api.workflows import ticket_trigger, tickets
 from imbi.common.workflows.registry import (
     ticket_fields_changed,
+    ticket_labels_changed,
     ticket_state_changed,
 )
 
@@ -85,6 +86,26 @@ class FakeTasks:
                 for field, old, new in changes
                 or [('stage', 'triage', 'implementing')]
             ],
+            'created_at': created_at,
+        }
+        self.pending_fields.setdefault(task['id'], []).append(row)
+        return row
+
+    def labels(
+        self,
+        task: dict[str, typing.Any],
+        added: list[str] | None = None,
+        removed: list[str] | None = None,
+        created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
+    ) -> dict[str, typing.Any]:
+        """Add a ``fields_outbox`` row for ``task`` that only changed
+        labels and return it."""
+        row = {
+            'id': uuid.uuid4(),
+            'ticket_id': task['id'],
+            'status': 'open',
+            'changes': [],
+            'labels': {'added': added or [], 'removed': removed or []},
             'created_at': created_at,
         }
         self.pending_fields.setdefault(task['id'], []).append(row)
@@ -231,6 +252,30 @@ class FieldsParamsTestCase(unittest.TestCase):
         ticket_fields_changed.Output.model_validate(
             ticket_fields_changed.STEP.sample_output
         )
+
+
+class LabelsParamsTestCase(unittest.TestCase):
+    def test_labels_are_normalized(self) -> None:
+        params = ticket_labels_changed.Params.model_validate(
+            {'added': ['Ticket Flow', 'ticket_flow'], 'removed': [' API ']}
+        )
+        self.assertEqual(params.added, ['ticket-flow'])
+        self.assertEqual(params.removed, ['api'])
+
+    def test_label_without_a_letter_is_refused(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            ticket_labels_changed.Params.model_validate({'added': ['--']})
+
+    def test_sample_output_is_valid(self) -> None:
+        ticket_labels_changed.Output.model_validate(
+            ticket_labels_changed.STEP.sample_output
+        )
+
+    def test_step_is_a_trigger_with_one_port(self) -> None:
+        step = ticket_labels_changed.STEP
+        self.assertTrue(step.trigger)
+        self.assertEqual(step.category, 'trigger')
+        self.assertEqual(step.required_permissions({}), {'ticket:read'})
 
 
 class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
@@ -1206,6 +1251,157 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         [run] = await self._fields(made_by_a_run(2))
         self.assertEqual(run['origin']['depth'], 3)
         self.assertEqual(run['origin']['lineage'], 'first')
+
+    async def _labels(
+        self, task: dict[str, typing.Any], **row: typing.Any
+    ) -> list[dict[str, typing.Any]]:
+        """Add a label change row, call the trigger, and return the
+        runs."""
+        self.tasks.labels(task, **row)
+        await self.trigger(task)
+        return await self._runs()
+
+    async def test_label_add_starts_one_run(self) -> None:
+        await self._activate(ticket_trigger.LABELS_KIND, added=['ticket-flow'])
+        task = _task(
+            organization_id=self.org,
+            agent_id=None,
+            assignee_kind='person',
+            assignee='owner@example.com',
+            labels=['api', 'ticket-flow'],
+        )
+        [run] = await self._labels(
+            task, added=['api', 'ticket-flow'], removed=['old']
+        )
+        self.assertEqual(run['origin_kind'], 'ticket_labels_changed')
+        self.assertEqual(
+            run['origin'],
+            {
+                'kind': 'ticket_labels_changed',
+                'task_id': 'T-7',
+                'depth': 1,
+                'lineage': str(task['id']),
+            },
+        )
+        payload = run['payload']
+        self.assertEqual(
+            {
+                k: payload[k]
+                for k in (
+                    'task_id',
+                    'added',
+                    'removed',
+                    'status',
+                    'origin_kind',
+                    'owner',
+                    'assignee_kind',
+                    'assignee',
+                    'description',
+                    'title',
+                    'labels',
+                )
+            },
+            {
+                'task_id': 'T-7',
+                'added': ['api', 'ticket-flow'],
+                'removed': ['old'],
+                'status': 'open',
+                'origin_kind': 'human',
+                'owner': 'owner@example.com',
+                'assignee_kind': 'person',
+                'assignee': 'owner@example.com',
+                'description': 'The build fails on main.',
+                'title': 'Fix the build',
+                'labels': ['api', 'ticket-flow'],
+            },
+        )
+        ticket_labels_changed.Output.model_validate(payload)
+        self.assertEqual(await self.tasks.field_changes(task['id']), [])
+
+    async def test_label_remove_starts_a_run(self) -> None:
+        await self._activate(ticket_trigger.LABELS_KIND, removed=['blocked'])
+        task = _task(organization_id=self.org)
+        # An add of the label is not a remove.
+        self.assertEqual(await self._labels(task, added=['blocked']), [])
+        [run] = await self._labels(task, removed=['blocked'])
+        self.assertEqual(run['payload']['removed'], ['blocked'])
+
+    async def test_empty_label_params_match_any_change(self) -> None:
+        await self._activate(ticket_trigger.LABELS_KIND)
+        task = _task(organization_id=self.org)
+        await self._labels(task, added=['x'])
+        found = await self._labels(task, removed=['y'])
+        self.assertEqual(len(found), 2)
+
+    async def test_label_filter_that_does_not_match_starts_nothing(
+        self,
+    ) -> None:
+        await self._activate(
+            ticket_trigger.LABELS_KIND, added=['ticket-flow'], removed=['x']
+        )
+        task = _task(organization_id=self.org)
+        self.assertEqual(
+            await self._labels(task, added=['other'], removed=['ticket-flow']),
+            [],
+        )
+        # The row is done: the binding does not match it.
+        self.assertEqual(await self.tasks.field_changes(task['id']), [])
+
+    async def test_label_params_match_by_their_stored_form(self) -> None:
+        """A binding stored before its params were normalized still
+        matches the stored label."""
+        await self._activate(ticket_trigger.LABELS_KIND, added=['Ticket Flow'])
+        task = _task(organization_id=self.org)
+        self.assertEqual(
+            len(await self._labels(task, added=['ticket-flow'])), 1
+        )
+
+    async def test_field_change_starts_no_labels_run(self) -> None:
+        """A row of custom fields alone does not match a labels
+        trigger, and a label row does not match a fields trigger."""
+        await self.definitions.activate(
+            self.org,
+            self.slug,
+            1,
+            'ops@example.com',
+            [
+                workflows.Trigger('labels', ticket_trigger.LABELS_KIND, {}),
+                workflows.Trigger('fields', ticket_trigger.FIELDS_KIND, {}),
+            ],
+        )
+        task = _task(organization_id=self.org)
+        [run] = await self._fields(task, ('stage', None, 'triage'))
+        self.assertEqual(run['trigger_node_id'], 'fields')
+        found = await self._labels(task, added=['a'])
+        self.assertEqual(
+            [r['trigger_node_id'] for r in found], ['fields', 'labels']
+        )
+
+    async def test_workflow_that_adds_its_own_label_stops(self) -> None:
+        """A workflow that adds the label that starts it again on the
+        same ticket stops at the lineage cap."""
+        await self._activate(ticket_trigger.LABELS_KIND, added=['flow'])
+        task = _task(organization_id=self.org)
+        with mock.patch.object(ticket_trigger, 'MAX_LINEAGE_RUNS', 3):
+            for _ in range(6):
+                await self._labels(task, added=['flow'])
+        found = await self._runs()
+        self.assertEqual(len(found), 3)
+        self.assertEqual(
+            {r['origin']['lineage'] for r in found}, {str(task['id'])}
+        )
+        # Every row is cleared, also past the cap.
+        self.assertEqual(len(self.tasks.fields_done), 6)
+
+    async def test_lineage_cap_counts_labels_runs(self) -> None:
+        await self._activate(ticket_trigger.LABELS_KIND)
+        task = _task(organization_id=self.org)
+        await self._labels(task, added=['a'])
+        async with self.pool.connection() as conn:
+            count = await runs_module.lineage_runs(
+                conn, self.org, str(task['id'])
+            )
+        self.assertEqual(count, 1)
 
     async def test_lineage_cap_counts_fields_runs(self) -> None:
         """Fields runs count in the lineage of state change runs."""

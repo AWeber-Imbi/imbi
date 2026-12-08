@@ -43,6 +43,18 @@ CREATE INDEX trigger_bindings_ticket_fields_changed_idx
   WHERE type = 'ticket_fields_changed' AND enabled AND NOT removed
 """
 
+# The same for `ticket_labels_changed`: each write that changes labels
+# checks whether its org has a binding of that trigger.
+[[steps]]
+name = "trigger-bindings-ticket-labels-changed-index"
+after_tables = true
+when = "SELECT to_regclass('workflows.trigger_bindings_ticket_labels_changed_idx') IS NULL"
+sql = """
+CREATE INDEX trigger_bindings_ticket_labels_changed_idx
+  ON workflows.trigger_bindings (organization_id)
+  WHERE type = 'ticket_labels_changed' AND enabled AND NOT removed
+"""
+
 # The same for `deployment_recorded`: each finished deployment that
 # imbi-api announces checks whether its org has a binding of that
 # trigger (imbi.api.workflows.deployment_trigger).
