@@ -4,7 +4,7 @@ import { formatMoney } from '@/components/agents/agentDraft'
 import { useAgentUsage } from '@/components/agents/agentQueries'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { formatCount, sumTotals } from '@/components/agents/agentUsage'
-import { IconTooltip } from '@/components/ui/tooltip'
+import { StatCard } from '@/components/ui/stat-card'
 import { useRecentDeployments } from '@/hooks/useRecentDeployments'
 
 import { BusiestAgents } from './BusiestAgents'
@@ -30,8 +30,10 @@ import { RecentRuns } from './RecentRuns'
 import { ReleasesByEnvironment } from './ReleasesByEnvironment'
 import { Resources } from './Resources'
 
+const CATALOG = 'Catalog activity'
+
 interface Group {
-  items: { hint?: string; label: string; to?: string; value: string }[]
+  items: { label: string; to?: string; value: string }[]
   note: string
   title: string
 }
@@ -46,7 +48,7 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
       {groups.length > 0 && (
         <section
           aria-label="Metrics"
-          className="flex flex-col gap-6 min-[1080px]:flex-row"
+          className="grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-6"
         >
           {groups.map((g) => (
             <MetricGroup key={g.title} {...g} />
@@ -78,63 +80,50 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
   )
 }
 
-/** One figure: the label over the value; a link when it has a list. */
-function Figure({ hint, label, to, value }: Group['items'][number]) {
-  const name = (
-    <span className="text-overline text-tertiary block truncate uppercase">
-      {label}
-    </span>
-  )
-  const body = (
-    <>
-      {hint ? <IconTooltip label={hint}>{name}</IconTooltip> : name}
-      <span className="mt-2 block font-mono text-[22px] leading-none tabular-nums">
-        {value}
-      </span>
-    </>
-  )
-  const cell = 'min-w-0 basis-1/2 px-3 py-4 sm:flex-auto sm:basis-auto'
-  return to ? (
-    <Link
-      aria-label={`${hint ?? label}: ${value}`}
-      className={`${cell} hover:bg-secondary focus-visible:ring-ring first:rounded-l-lg last:rounded-r-lg focus-visible:ring-2 focus-visible:outline-none`}
-      to={to}
-    >
-      {body}
-    </Link>
-  ) : (
-    <div
-      aria-label={`${hint ?? label}: ${value}`}
-      className={cell}
-      role="group"
-    >
-      {body}
-    </div>
-  )
-}
-
 /**
- * A titled group of figures: one card with the figures side by side,
- * split by thin rules; two by two on a phone. Each group and each figure
- * starts at the width of its content, so no label is cut, and the groups
- * share the space left in proportion to their figure counts.
+ * A titled group of figures: a 2-column grid of stat cards, or, for
+ * Catalog activity, one card with a row per figure.
  */
 function MetricGroup({ items, note, title }: Group) {
   return (
-    <section
-      aria-label={title}
-      className="flex min-w-0 flex-col gap-2.5"
-      style={{ flexGrow: items.length }}
-    >
+    <section aria-label={title} className="flex flex-col gap-2.5">
       <div className="flex items-baseline gap-2">
         <h2 className="m-0 text-sm font-semibold">{title}</h2>
         <span className="text-tertiary text-xs">{note}</span>
       </div>
-      <div className="border-tertiary bg-primary flex flex-1 flex-wrap rounded-lg border sm:flex-nowrap sm:divide-x">
-        {items.map((i) => (
-          <Figure key={i.label} {...i} />
-        ))}
-      </div>
+      {title === CATALOG ? (
+        <div className="border-tertiary bg-primary flex flex-1 flex-col justify-around divide-y rounded-lg border px-[18px] py-1.5">
+          {items.map((i) => (
+            <div
+              className="flex items-baseline justify-between py-2.5"
+              key={i.label}
+            >
+              <span className="text-overline text-tertiary uppercase">
+                {i.label}
+              </span>
+              <span className="font-mono text-[22px] tabular-nums">
+                {i.value}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          {items.map(({ label, to, value }) =>
+            to ? (
+              <Link
+                className="hover:[&>div]:border-secondary focus-visible:ring-ring rounded-lg focus-visible:ring-2 focus-visible:outline-none"
+                key={label}
+                to={to}
+              >
+                <StatCard label={label} value={value} />
+              </Link>
+            ) : (
+              <StatCard key={label} label={label} value={value} />
+            ),
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -154,8 +143,7 @@ function useAgentsGroup(orgSlug: string, canReadTickets: boolean) {
     group.items.push(
       { label: 'Running', value: formatCount(running) },
       {
-        hint: 'Waiting on people: tickets that need input',
-        label: 'Waiting',
+        label: 'Waiting on people',
         // ponytail: the Needs input filter; needs_review tickets also
         // count here but have no state filter on the list.
         to: `${ticketsPath()}?state=blocked`,
@@ -172,7 +160,7 @@ function useAgentsGroup(orgSlug: string, canReadTickets: boolean) {
     )
     group.items.push(
       { label: 'Runs', value: formatCount(runs) },
-      { hint: 'Spend, month to date', label: 'Spend', value: formatMoney(mtd) },
+      { label: 'Spend MTD', value: formatMoney(mtd) },
     )
   }
   return { group, summary }
@@ -184,20 +172,16 @@ function useCatalogGroup(orgSlug: string, canRead: boolean): Group {
   // Deployments are the Releases figure of Delivery, from the same rows.
   const series = data
     ? ([
-        ['Versions', 'New versions', data.releases],
-        ['Events', undefined, data.events],
-        ['Ops log', 'Ops log entries', data.ops_log],
-        ['PRs', 'Pull requests', data.pull_requests],
+        ['New versions', data.releases],
+        ['Events', data.events],
+        ['Ops log entries', data.ops_log],
+        ['Pull requests', data.pull_requests],
       ] as const)
     : []
   return {
-    items: series.map(([label, hint, s]) => ({
-      hint,
-      label,
-      value: formatCount(s.total),
-    })),
+    items: series.map(([label, s]) => ({ label, value: formatCount(s.total) })),
     note: '7 days · all organizations',
-    title: 'Catalog activity',
+    title: CATALOG,
   }
 }
 
