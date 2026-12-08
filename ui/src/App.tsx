@@ -58,8 +58,14 @@ const AdminPage = lazy(() =>
 const LogsPage = lazy(() =>
   import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
 )
+const PromptsPage = lazy(() =>
+  import('./pages/PromptsPage').then((m) => ({ default: m.PromptsPage })),
+)
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+)
+const SchedulesPage = lazy(() =>
+  import('./pages/SchedulesPage').then((m) => ({ default: m.SchedulesPage })),
 )
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
@@ -149,9 +155,14 @@ function App() {
                     <Route element={<GraphPage />} path="/graph/:tab?" />
                     <Route element={<LogsPage />} path="/logs" />
                     <Route element={<PackagesPage />} path="/packages/:tab?" />
+                    <Route element={<PromptsPage />} path="/prompts" />
                     <Route
                       element={<ReportsPage />}
                       path="/reports/:reportId?"
+                    />
+                    <Route
+                      element={<SchedulesPage />}
+                      path="/schedules/:slug?/:action?"
                     />
                     <Route element={<SettingsPage />} path="/settings/:tab?" />
                     {/* A static segment ranks above the org slug of the

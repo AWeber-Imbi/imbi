@@ -77,12 +77,18 @@ describe('REDIRECTS', () => {
     ['/admin/graph-query', '/graph/query'],
     ['/reports/package-usage', '/packages/usage'],
     ['/reports/problem-packages', '/packages/problem-packages'],
+    ['/admin/prompts', '/prompts'],
+    ['/admin/scheduled-jobs', '/schedules'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)
   })
 
   it('keeps the rest of the path', () => {
     expect(redirectFor('/opslog/x')).toBe('/activity/x')
+    expect(redirectFor('/admin/scheduled-jobs/acme%3Ajob/edit')).toBe(
+      '/schedules/acme%3Ajob/edit',
+    )
+    expect(redirectFor('/admin/default-prompts')).toBeNull()
     expect(redirectFor('/reports/team-kpi')).toBeNull()
     expect(redirectFor('/opslogs')).toBeNull()
   })

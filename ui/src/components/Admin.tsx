@@ -6,7 +6,6 @@ import {
   Blocks,
   Bot,
   Building2,
-  CalendarClock,
   ChevronLeft,
   ChevronRight,
   FileCode2,
@@ -56,7 +55,6 @@ import { PluginsManagement } from './admin/PluginsManagement'
 import { ProjectTypeManagement } from './admin/ProjectTypeManagement'
 import { ReleasePeriodManagement } from './admin/ReleasePeriodManagement'
 import { RoleManagement } from './admin/RoleManagement'
-import { ScheduledJobsManagement } from './admin/ScheduledJobsManagement'
 import { ScoringPolicyManagement } from './admin/ScoringPolicyManagement'
 import { ServiceAccountManagement } from './admin/ServiceAccountManagement'
 import { ServicePromptTab } from './admin/ServicePromptTab'
@@ -273,16 +271,6 @@ const SECTIONS: SectionDef[] = [
     scope: 'system',
   },
   {
-    component: PromptLibrary,
-    description:
-      'The prompts of the organization: its own, its customized copies, and the defaults',
-    group: 'AI',
-    icon: FileCode2,
-    id: 'prompts',
-    label: 'Prompts',
-    scope: 'org',
-  },
-  {
     component: AssistantManagement,
     description: 'The AI assistant prompt and model of the organization',
     group: 'AI',
@@ -326,15 +314,6 @@ const SECTIONS: SectionDef[] = [
     icon: Wrench,
     id: 'maintenance',
     label: 'Maintenance',
-    scope: 'system',
-  },
-  {
-    component: ScheduledJobsManagement,
-    description: 'Jobs that imbi-scheduler fires on a schedule',
-    group: 'System',
-    icon: CalendarClock,
-    id: 'scheduled-jobs',
-    label: 'Scheduled Jobs',
     scope: 'system',
   },
 ]

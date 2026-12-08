@@ -203,23 +203,21 @@ export const PAGES: NavPage[] = [
     zone: 'automate',
   },
   {
-    gate: ADMIN,
+    gate: { anyPermission: ['prompt:read'] },
     icon: MessageSquareText,
     id: 'prompts',
     label: 'Prompts',
-    match: ['/admin/prompts'],
     note: 'The prompts of the organization',
-    path: '/admin/prompts',
+    path: '/prompts',
     zone: 'automate',
   },
   {
-    gate: ADMIN,
+    gate: { anyPermission: ['scheduled_task:read'] },
     icon: CalendarClock,
     id: 'schedules',
     label: 'Schedules',
-    match: ['/admin/scheduled-jobs'],
     note: 'Jobs that fire on a schedule',
-    path: '/admin/scheduled-jobs',
+    path: '/schedules',
     zone: 'automate',
   },
   {
@@ -341,6 +339,8 @@ export const REDIRECTS: [string, string][] = [
   ['/admin/graph-query', '/graph/query'],
   ['/reports/package-usage', '/packages/usage'],
   ['/reports/problem-packages', '/packages/problem-packages'],
+  ['/admin/prompts', '/prompts'],
+  ['/admin/scheduled-jobs', '/schedules'],
 ]
 
 /** Whether a user with `access` sees an entry with `gate`. */

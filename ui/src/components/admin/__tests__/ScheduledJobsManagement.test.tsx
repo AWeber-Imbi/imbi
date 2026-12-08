@@ -188,7 +188,7 @@ describe('ScheduledJobsManagement detail', () => {
           <Routes>
             <Route
               element={<ScheduledJobsManagement />}
-              path="/admin/:section/:slug/:action?"
+              path="/schedules/:slug/:action?"
             />
           </Routes>,
         ),
@@ -210,7 +210,7 @@ describe('ScheduledJobsManagement detail', () => {
   ])('opens its own job: %#', async (job, shown, hidden) => {
     const api = await import('@/api/scheduler')
     const { jobKey } = await import('../scheduled-jobs/scheduledJobs')
-    await mountAt(`/admin/scheduled-jobs/${encodeURIComponent(jobKey(job))}`)
+    await mountAt(`/schedules/${encodeURIComponent(jobKey(job))}`)
 
     await waitFor(() => expect(screen.getByText(shown)).toBeInTheDocument())
     expect(screen.queryByText(hidden)).not.toBeInTheDocument()
@@ -223,7 +223,7 @@ describe('ScheduledJobsManagement detail', () => {
 
   it('uses the selected org for an old link without one', async () => {
     const api = await import('@/api/scheduler')
-    await mountAt('/admin/scheduled-jobs/shared')
+    await mountAt('/schedules/shared')
 
     await waitFor(() =>
       expect(screen.getByText('Acme shared')).toBeInTheDocument(),

@@ -56,10 +56,10 @@ const FILTERS: [Filter, string][] = [
 
 const RECENT_RUNS = 8
 
-// The admin "Scheduled jobs" section. The scheduler calls these tasks; the
+// Automate › Schedules. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
-  const { slug: key, viewMode } = useAdminNav()
+  const { slug: key, viewMode } = useAdminNav('/schedules')
   const { isLoading, selectedOrganization } = useOrganization()
   if (viewMode === 'create') return <ScheduledJobForm job={null} />
   if (!key || viewMode === 'list') return <ScheduledJobsList />
@@ -77,7 +77,7 @@ export function ScheduledJobsManagement() {
 }
 
 function ScheduledJobsList() {
-  const { detailPath, goToCreate } = useAdminNav()
+  const { detailPath, goToCreate } = useAdminNav('/schedules')
   const { user } = useAuth()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const queryClient = useQueryClient()
