@@ -857,6 +857,36 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         await self.pool.close()
         await self.graph.close()
 
+    async def test_field_groups_round_trip(self) -> None:
+        """PATCH stores the field groups in order and GET returns them;
+        a duplicate slug is rejected."""
+        groups = [
+            {'slug': 'ownership', 'label': 'Ownership'},
+            {'slug': 'runtime', 'label': 'Runtime'},
+        ]
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[{'op': 'add', 'path': '/field_groups', 'value': groups}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['field_groups'], groups)
+
+        response = await self.client.get(f'/organizations/{self.org}')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['field_groups'], groups)
+
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[
+                {
+                    'op': 'add',
+                    'path': '/field_groups/-',
+                    'value': {'slug': 'runtime', 'label': 'Again'},
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+
     async def test_org_admin_patch_keeps_stored_slack_team_id(self) -> None:
         """An org admin's patch keeps the stored team id, in both the plain
         and the rename update, and returns it. An install admin changes

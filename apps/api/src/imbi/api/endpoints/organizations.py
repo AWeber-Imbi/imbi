@@ -621,6 +621,7 @@ async def list_organizations(
     )
     for record in records:
         org_data = graph.parse_agtype(record['o'])
+        org_data.setdefault('field_groups', [])
         team_count = graph.parse_agtype(record['team_count'])
         member_count = graph.parse_agtype(record['member_count'])
         project_count = graph.parse_agtype(record['project_count'])
@@ -688,6 +689,7 @@ async def get_organization(
         )
     org_data: dict[str, typing.Any] = graph.parse_agtype(records[0]['o'])
     slug = org_data['slug']
+    org_data.setdefault('field_groups', [])
     org_data['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=slug),
         {
@@ -797,6 +799,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.field_groups = {field_groups},'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -815,6 +818,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.field_groups = {field_groups},'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -832,6 +836,7 @@ async def _persist_organization(
         'description': props.get('description'),
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
+        'field_groups': props['field_groups'],
         'swarm': props['swarm'],
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],

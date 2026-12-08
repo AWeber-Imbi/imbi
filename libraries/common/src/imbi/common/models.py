@@ -53,6 +53,7 @@ __all__ = [
     'Embedding',
     'Environment',
     'Event',
+    'FieldGroup',
     'GraphModel',
     'IdentityConnection',
     'Integration',
@@ -614,6 +615,18 @@ class SwarmSettings(pydantic.BaseModel):
         return value
 
 
+class FieldGroup(pydantic.BaseModel):
+    """A named group of project fields, as shown on the project page.
+
+    Blueprint properties name a group with ``x-ui.group``.
+    """
+
+    slug: str = pydantic.Field(
+        min_length=1, max_length=63, pattern=r'^[a-z0-9][a-z0-9-]*$'
+    )
+    label: str = pydantic.Field(min_length=1, max_length=64)
+
+
 class Organization(Node):
     # The slug goes into URLs, claims, and agent prompts.
     slug: str = pydantic.Field(
@@ -633,6 +646,24 @@ class Organization(Node):
     timezone: str = 'UTC'
     #: The swarm settings (ADR 0029).
     swarm: SwarmSettings = pydantic.Field(default_factory=SwarmSettings)
+    #: The project field groups, in display order.
+    field_groups: list[FieldGroup] = []
+
+    @pydantic.field_validator('field_groups', mode='before')
+    @classmethod
+    def _parse_field_groups(cls, value: object) -> object:
+        # AGE can return a nested list as a JSON string.
+        if isinstance(value, str):
+            return json.loads(value)
+        return value
+
+    @pydantic.field_validator('field_groups')
+    @classmethod
+    def _unique_field_groups(cls, value: list[FieldGroup]) -> list[FieldGroup]:
+        slugs = [group.slug for group in value]
+        if len(slugs) != len(set(slugs)):
+            raise ValueError('Field group slugs must be unique')
+        return value
 
     @pydantic.field_validator('timezone')
     @classmethod
