@@ -73,8 +73,6 @@ PATCH_LIMIT = swarm_engine.PATCH_LIMIT
 CANCEL_GRACE = 120.0
 #: How often the events of the engine go to imbi-api.
 FLUSH_SECONDS = 5.0
-#: The conversation events of the ``claude`` actions.
-_MESSAGE_EVENTS = frozenset({'turn', 'tool.called', 'todos.updated'})
 _POSSIBLE_WRITES = frozenset({'shell', 'callable'})
 #: In the ``tmp`` directory of the task: the archive that a resume
 #: starts from, and the archive of a failed run.
@@ -597,14 +595,6 @@ class SwarmRun(task.TaskRun):
                 'cache_dir': str(home / 'home' / '.cache' / 'imbi-swarm'),
                 'workspace_dir': str(tmp),
                 'dry_run': bool(options.get('dry_run')),
-                'claude': {
-                    'runner': True,
-                    'plugins': {
-                        'local_plugins': [
-                            {'path': str(p)} for p in self.plugins
-                        ]
-                    },
-                },
             },
         }
 
@@ -662,7 +652,6 @@ class SwarmRun(task.TaskRun):
                 f'{reply.get("exit_code")}): {output[-4000:]}'
             )
             return 'failed_external', 'swarm_engine_failed'
-        await self.take_events({'events': result.get('events')})
         if self.planner:
             if 'error' in result:
                 self.recorder.notice(
@@ -942,18 +931,8 @@ class SwarmRun(task.TaskRun):
         return self.control == 'cancel' or self.closed
 
     async def take_events(self, body: Body) -> None:
-        """Queue the conversation events of the engine (redacted again),
-        then the reporter event as ``phase.changed``. A possible external
-        write is recorded in imbi-api first."""
-        for item in api.items(body, 'events'):
-            if not isinstance(item, dict):
-                continue
-            event = typing.cast('Body', item)
-            if event.get('type') in _MESSAGE_EVENTS:
-                event['payload'] = self.redactor.payload(
-                    event.get('payload') or {}
-                )
-                self.recorder.pending.append(event)
+        """Queue the reporter event of the engine as ``phase.changed``.
+        A possible external write is recorded in imbi-api first."""
         reported: Body | None = body.get('event')
         if not reported:
             return

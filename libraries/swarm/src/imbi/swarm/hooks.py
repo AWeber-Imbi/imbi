@@ -17,8 +17,6 @@ Reporter = collections.abc.Callable[
     [models.ProjectEvent], collections.abc.Awaitable[None]
 ]
 CancelCheck = collections.abc.Callable[[], collections.abc.Awaitable[bool]]
-#: Gets each message of the Claude sessions of a project run.
-MessageHook = collections.abc.Callable[[typing.Any], None]
 
 
 @dataclasses.dataclass
@@ -27,7 +25,6 @@ class Session:
 
     reporter: Reporter | None = None
     cancel_check: CancelCheck | None = None
-    on_message: MessageHook | None = None
     writes: int = 0
 
 

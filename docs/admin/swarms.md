@@ -204,8 +204,8 @@ with the plugins of the agent and the organization.
 
 Claude Code in a swarm ticket gets the system prompt of the agent: the
 system prompt prefix of the organization and the rendered prompt of the
-agent. The engine puts them after its own instructions and before the
-`prompt` of the definition. When the prompt of the agent does not
+agent. The runner puts them after the instructions of the engine and
+before the `prompt` of the definition. When the prompt of the agent does not
 render, the ticket fails with `prompt_render_failed`.
 
 The runner, not the engine, runs each Claude Code session of a project

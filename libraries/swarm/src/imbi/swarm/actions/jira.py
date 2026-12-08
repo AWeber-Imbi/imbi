@@ -128,7 +128,6 @@ class JiraActions(mixins.WorkflowLoggerMixin):
         claude_client = claude.Claude(
             self.configuration, self.context, self.verbose
         )
-        allowed_tools = ['Read', 'Skill', 'mcp__jira_tools__create_jira_issue']
         timeout = action.timeout or '5m'
 
         for cycle in range(1, action.max_cycles + 1):
@@ -158,11 +157,7 @@ class JiraActions(mixins.WorkflowLoggerMixin):
 
             try:
                 await claude_client.custom_tool_session(
-                    prompt,
-                    mcp_server_name='jira_tools',
-                    tools=[create_tool],
-                    allowed_tools=allowed_tools,
-                    timeout=timeout,
+                    prompt, tools=[create_tool], timeout=timeout
                 )
             except TimeoutError as exc:
                 # The ticket exists: keep its key, do not fail the action.
