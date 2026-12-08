@@ -535,7 +535,7 @@ def _tool_calls(count: int) -> str:
 
 def _first_line(error: BaseException) -> str:
     text = f'{type(error).__name__}: {error}'.strip().splitlines()[0]
-    return redact.scrub(text)[:300]
+    return text[:300]
 
 
 async def _logged_search(

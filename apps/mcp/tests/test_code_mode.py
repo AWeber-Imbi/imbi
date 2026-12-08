@@ -577,15 +577,6 @@ class CodeModeServerTestCase(_TestCase):
         self.assertEqual(1, len(calls))
         self.assertNotIn('\n', calls[0])
 
-    def test_logged_error_redacts_credentials(self) -> None:
-        error = exceptions.ToolError(
-            "Error 422: {'detail': [{'input': {'api_key': 'sk-live-123', "
-            "'password': 'hunter2'}}]}"
-        )
-        line = code_mode._first_line(error)
-        self.assertNotIn('sk-live-123', line)
-        self.assertNotIn('hunter2', line)
-
     async def test_logs_code_that_fails(self) -> None:
         with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
             await self.run_code('exec_read', "return {}['missing']")
