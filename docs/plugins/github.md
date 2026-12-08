@@ -132,9 +132,16 @@ the permissions of the features that you use:
 | Actions: Write | Dispatch the release workflow (`artifact_workflow`) |
 | Deployments: Read | Deployment status and history |
 | Deployments: Write | Create a deployment |
-| Pull requests: Read | Pull request sync |
+| Pull requests: Read and write | Pull request sync (read), and request reviewers from Imbi (write) |
 
 Install the App on each repository that Imbi must read.
+
+Imbi requests reviewers on a pull request with the App, so the request
+comes from Imbi and not from the user. An App with only **Pull
+requests: Read** still syncs pull requests, but a reviewer request
+fails with `409 github_permission_missing`. To fix it, change the
+permission in the App settings, then accept the new permission on each
+installation.
 
 ### Token
 

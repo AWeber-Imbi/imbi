@@ -1728,6 +1728,24 @@ class DeploymentCapability(CapabilityHandler):
         """
         raise NotImplementedError
 
+    async def request_reviewers(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        number: int,
+        reviewers: list[str],
+    ) -> None:
+        """Ask ``reviewers`` (logins on the remote) to review the pull
+        request ``number`` of the project's repository.
+
+        Optional. Capabilities without pull requests raise
+        :class:`NotImplementedError`; a credential without the write
+        permission raises
+        :class:`~imbi.common.plugins.errors.PluginPermissionMissing`.
+        """
+        del ctx, credentials, number, reviewers
+        raise NotImplementedError
+
     async def list_workflows(
         self,
         ctx: PluginContext,

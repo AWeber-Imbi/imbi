@@ -808,3 +808,48 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.graph, self.org_a
         )
         self.assertEqual(envs, {'production': 'production'})
+
+
+class RequestReviewersTestCase(_PullRequestsTestBase):
+    """POST /organizations/{org}/projects/{pid}/pull-requests/{n}/reviewers"""
+
+    permissions_granted: typing.ClassVar[set[str]] = {'project:write'}
+
+    def _post(self, side_effect: BaseException | None) -> typing.Any:
+        self.mock_db.execute.return_value = [{'id': PROJECT_ID}]
+        handler = mock.Mock()
+        handler.request_reviewers = mock.AsyncMock(side_effect=side_effect)
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.api.endpoints.project_deployments.'
+                'resolve_deployment_capability',
+                new=mock.AsyncMock(return_value=(handler, 'ctx', {})),
+            ),
+        ):
+            response = self.client.post(
+                f'/organizations/{ORG}/projects/{PROJECT_ID}'
+                '/pull-requests/7/reviewers',
+                json={'reviewers': ['ada']},
+            )
+        return response, handler
+
+    def test_requests_reviewers(self) -> None:
+        response, handler = self._post(None)
+        self.assertEqual(response.status_code, 204, response.text)
+        handler.request_reviewers.assert_awaited_once_with(
+            'ctx', {}, 7, ['ada']
+        )
+
+    def test_missing_permission_is_409(self) -> None:
+        from imbi.common.plugins import errors
+
+        response, _ = self._post(
+            errors.PluginPermissionMissing('Pull requests: write')
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        detail = response.json()['detail']
+        self.assertEqual(detail['error'], 'github_permission_missing')
+        self.assertEqual(detail['permission'], 'Pull requests: write')

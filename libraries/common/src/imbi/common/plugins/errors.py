@@ -84,6 +84,19 @@ class PluginIdentityAccessDenied(PluginInstallationMissing):
     error_code = 'identity_access_denied'
 
 
+class PluginPermissionMissing(Exception):
+    """The credential of the Integration does not have a permission
+    that a write needs (for example a GitHub App without ``Pull
+    requests: write``). An admin must grant it; a retry does not help.
+
+    ``permission`` names it as the remote does.
+    """
+
+    def __init__(self, permission: str) -> None:
+        self.permission: str = permission
+        super().__init__(f'The integration needs {permission}')
+
+
 class PluginAuthenticationFailed(Exception):
     """Raised when a plugin's API call is rejected by the upstream IdP
     or service for an authentication-related reason (HTTP 401, an AWS

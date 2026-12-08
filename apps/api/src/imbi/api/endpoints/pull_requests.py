@@ -16,17 +16,21 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import http
 import json
 import logging
 import typing
 
 import fastapi
+import httpx
 import pydantic
 
+from imbi.api import plugins
 from imbi.api.auth import permissions
 from imbi.api.identity import repository as identity_repository
 from imbi.common import clickhouse, environments, graph
 from imbi.common import deployments as deployment_nodes
+from imbi.common.plugins import errors as plugin_errors
 
 LOGGER = logging.getLogger(__name__)
 
@@ -1119,3 +1123,80 @@ async def pull_request_activity(
         )
     rows.sort(key=lambda r: (r.merged, r.created, r.login), reverse=True)
     return PRActivityResponse(since=since_dt, members=len(rows), rows=rows)
+
+
+class ReviewersRequest(pydantic.BaseModel):
+    #: GitHub logins; GitHub allows 15 at most.
+    reviewers: list[
+        typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
+    ] = pydantic.Field(min_length=1, max_length=15)
+
+
+@pull_requests_project_router.post('/{number}/reviewers', status_code=204)
+async def request_pull_request_reviewers(
+    org_slug: str,
+    project_id: str,
+    number: int,
+    data: ReviewersRequest,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('project:write')),
+    ],
+) -> fastapi.Response:
+    """Ask people to review the pull request ``number`` of the project,
+    with the credential of the project's deployment Integration (the
+    GitHub App), so the request comes from Imbi.
+
+    Raises:
+        400: The plugin of the project cannot request reviewers.
+        403: The App is not installed on the repository.
+        404: No deployment Integration for the project.
+        409: The App does not have ``Pull requests: write``
+            (``github_permission_missing``).
+        422: GitHub refused a reviewer (``reviewer_invalid``), for
+            example a login that is not a collaborator.
+
+    """
+    del auth
+    # Local import: project_deployments imports projects, which imports
+    # this module.
+    from imbi.api.endpoints import project_deployments
+
+    (
+        handler,
+        ctx,
+        credentials,
+    ) = await project_deployments.resolve_deployment_capability(
+        db, org_slug=org_slug, project_id=project_id
+    )
+    try:
+        await plugins.call_with_timeout(
+            handler.request_reviewers(ctx, credentials, number, data.reviewers)
+        )
+    except NotImplementedError as e:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail='The plugin of this project cannot request reviewers',
+        ) from e
+    except plugin_errors.PluginPermissionMissing as e:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'github_permission_missing',
+                'permission': e.permission,
+                'message': 'Ask an admin to grant '
+                f'{e.permission} to the GitHub App',
+            },
+        ) from e
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != http.HTTPStatus.UNPROCESSABLE_ENTITY:
+            raise
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={
+                'error': 'reviewer_invalid',
+                'message': 'GitHub refused a reviewer',
+            },
+        ) from e
+    return fastapi.Response(status_code=204)

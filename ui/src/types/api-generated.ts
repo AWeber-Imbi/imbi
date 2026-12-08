@@ -6178,6 +6178,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/{number}/reviewers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Pull Request Reviewers
+         * @description Ask people to review the pull request ``number`` of the project,
+         *     with the credential of the project's deployment Integration (the
+         *     GitHub App), so the request comes from Imbi.
+         *
+         *     Raises:
+         *         400: The plugin of the project cannot request reviewers.
+         *         403: The App is not installed on the repository.
+         *         404: No deployment Integration for the project.
+         *         409: The App does not have ``Pull requests: write``
+         *             (``github_permission_missing``).
+         *         422: GitHub refused a reviewer (``reviewer_invalid``), for
+         *             example a login that is not a collaborator.
+         */
+        post: operations["request_pull_request_reviewers_api_organizations__org_slug__projects__project_id__pull_requests__number__reviewers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/integrations/": {
         parameters: {
             query?: never;
@@ -7774,8 +7805,8 @@ export interface paths {
          *     them, each in one To do stage (``answer``, ``review``, ``verify``,
          *     ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
          *     started, the open tickets that depend on it, its pull requests, and
-         *     the releases of its project. ``targets`` are the stage targets of the organization,
-         *     in hours. A caller that is not a person has none.
+         *     the releases of its project. ``targets`` are the stage targets of
+         *     the organization, in hours. A caller that is not a person has none.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
@@ -25401,6 +25432,11 @@ export interface components {
              */
             cycle_committed: boolean;
         };
+        /** ReviewersRequest */
+        ReviewersRequest: {
+            /** Reviewers */
+            reviewers: string[];
+        };
         /**
          * Role
          * @description Role for grouping permissions.
@@ -40417,6 +40453,41 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PullRequestListResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    request_pull_request_reviewers_api_organizations__org_slug__projects__project_id__pull_requests__number__reviewers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
