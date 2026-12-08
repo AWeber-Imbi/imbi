@@ -85,5 +85,5 @@ export function AgentsArea() {
 function AreaMain({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   usePageTitle(pageForPath(pathname)?.label ?? 'Agents')
-  return <main className="pt-16">{children}</main>
+  return <main className="pt-(--app-top)">{children}</main>
 }

@@ -120,7 +120,7 @@ export function SettingsArea() {
 
   return (
     <div className="flex">
-      <aside className="border-tertiary bg-primary sticky top-16 h-[calc(100vh-4rem)] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
+      <aside className="border-tertiary bg-primary sticky top-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
         <Input
           aria-label="Find a setting"
           className="mb-3 h-8 text-sm"

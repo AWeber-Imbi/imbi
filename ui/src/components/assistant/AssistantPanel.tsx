@@ -81,7 +81,7 @@ export function AssistantPanel() {
   return (
     <aside
       aria-label="Assistant"
-      className="border-tertiary bg-primary fixed top-16 right-0 bottom-0 z-40 flex flex-col border-l"
+      className="border-tertiary bg-primary fixed top-(--app-top) right-0 bottom-0 z-40 flex flex-col border-l"
       onKeyDown={(e) => {
         // Menus portal out of the panel, but their keys still bubble
         // here; Escape in one closes the menu only.
@@ -161,7 +161,7 @@ export function AssistantPanel() {
           <X className="size-4" />
         </Button>
       </header>
-      <AssistantThread className="px-4 py-4" />
+      <AssistantThread className="p-4" />
       <div className="border-tertiary border-t p-3">
         <AssistantComposer autoFocus={focusComposer} />
       </div>

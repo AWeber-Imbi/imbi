@@ -3,7 +3,8 @@ import { ZonePage } from '@/components/ZonePage'
 
 /**
  * Work › Tickets. The inbox and the open ticket fill the viewport under
- * the title: the height is the viewport less the header (4rem), the
+ * the title: the height is the viewport less the top chrome
+ * (--app-top), the
  * padding (4rem) and the breadcrumb and title (about 5.5rem).
  */
 export function TicketsPage() {
@@ -11,7 +12,7 @@ export function TicketsPage() {
     <ZonePage>
       <div
         className="border-tertiary overflow-hidden rounded-lg border"
-        style={{ height: 'calc(100vh - 13.5rem)' }}
+        style={{ height: 'calc(100vh - var(--app-top) - 9.5rem)' }}
       >
         <TasksPage />
       </div>

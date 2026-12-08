@@ -63,6 +63,15 @@ function Bar({ shortcuts }: { shortcuts: Shortcuts }) {
   const [menuFor, setMenuFor] = useState<null | string>(null)
   const [renaming, setRenaming] = useState<null | Shortcut>(null)
 
+  // The page content starts under the bar while it shows.
+  useLayoutEffect(() => {
+    const root = document.documentElement.style
+    root.setProperty('--app-top', 'calc(4rem + 2.5rem)')
+    return () => {
+      root.removeProperty('--app-top')
+    }
+  }, [])
+
   useLayoutEffect(() => {
     const row = rowRef.current
     if (!row) return
@@ -84,7 +93,7 @@ function Bar({ shortcuts }: { shortcuts: Shortcuts }) {
   return (
     <nav
       aria-label="Shortcuts"
-      className="border-tertiary bg-primary sticky top-16 z-40 mt-16 -mb-16 flex h-10 items-center border-b pr-4 pl-3.5"
+      className="border-tertiary bg-primary fixed inset-x-0 top-16 z-40 flex h-10 items-center border-b pr-4 pl-3.5"
     >
       <div
         className="relative flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden"

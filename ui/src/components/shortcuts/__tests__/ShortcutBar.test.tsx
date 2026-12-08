@@ -79,6 +79,9 @@ describe('ShortcutBar', () => {
     expect(
       screen.getByRole('button', { name: 'Set up shortcut bar' }),
     ).toBeInTheDocument()
+    expect(document.documentElement.style.getPropertyValue('--app-top')).toBe(
+      '',
+    )
   })
 
   it('falls back to the empty default for a bad stored value', () => {
@@ -100,6 +103,10 @@ describe('ShortcutBar', () => {
     expect(
       within(bar).getByRole('button', { name: 'Customize shortcut bar' }),
     ).toBeInTheDocument()
+    // Pages start under the bar while it shows.
+    expect(document.documentElement.style.getPropertyValue('--app-top')).toBe(
+      'calc(4rem + 2.5rem)',
+    )
   })
 
   it('shows icons only, named for screen readers', () => {
