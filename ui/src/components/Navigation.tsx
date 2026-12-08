@@ -6,6 +6,7 @@ import {
   Activity,
   Building2,
   ChevronDown,
+  Compass,
   FolderKanban,
   Inbox,
   LogOut,
@@ -35,6 +36,7 @@ import { AssistantPanel } from './assistant/AssistantPanel'
 import { NewOpsLogDialog } from './NewOpsLogDialog'
 import { NewProjectDialog } from './NewProjectDialog'
 import { TopBarSearch } from './search/TopBarSearch'
+import { FirstLook } from './tour/FirstLook'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
@@ -57,6 +59,8 @@ export function Navigation() {
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [newOpsEntryOpen, setNewOpsEntryOpen] = useState(false)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
+  // Each increment starts the First Look tour again.
+  const [replay, setReplay] = useState(0)
   const assistantOpen = useAssistantStore((s) => s.isExpanded)
   const setAssistantOpen = useAssistantStore((s) => s.setExpanded)
 
@@ -92,6 +96,7 @@ export function Navigation() {
                   aria-label={
                     waiting ? `Home, ${waiting} waiting on you` : 'Home'
                   }
+                  data-tour="home"
                   to="/dashboard"
                 >
                   <span className="relative">
@@ -261,7 +266,7 @@ export function Navigation() {
                 size="icon"
                 variant="ghost"
               >
-                <Link aria-label="Settings" to="/settings">
+                <Link aria-label="Settings" data-tour="settings" to="/settings">
                   <Settings className="size-4" />
                 </Link>
               </Button>
@@ -309,6 +314,17 @@ export function Navigation() {
                   <Settings className="mr-2 size-4" />
                   <span>Settings</span>
                 </DropdownMenuItem>
+                {selectedOrganization && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      navigate('/dashboard')
+                      setReplay((n) => n + 1)
+                    }}
+                  >
+                    <Compass className="mr-2 size-4" />
+                    <span>Replay the tour</span>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={logout}>
                   <LogOut className="mr-2 size-4" />
@@ -320,6 +336,14 @@ export function Navigation() {
         </div>
       </nav>
       <AssistantPanel />
+      {selectedOrganization && (
+        <FirstLook
+          // A new organization has its own tour state.
+          key={selectedOrganization.slug}
+          orgSlug={selectedOrganization.slug}
+          replay={replay}
+        />
+      )}
       <NewProjectDialog
         isOpen={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}

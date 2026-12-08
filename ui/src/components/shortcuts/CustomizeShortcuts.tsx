@@ -70,7 +70,18 @@ export function CustomizeShortcuts() {
   if (!shortcuts) return null
   return (
     <Dialog onOpenChange={shortcuts.customize} open={shortcuts.customizing}>
-      <DialogContent className="max-h-[90vh] max-w-[940px] gap-0 overflow-y-auto p-0">
+      <DialogContent
+        className="max-h-[90vh] max-w-[940px] gap-0 overflow-y-auto p-0"
+        data-tour="customize-dialog"
+        // The First Look tour explains this dialog from a card outside it.
+        onInteractOutside={(e) => {
+          if (
+            e.target instanceof Element &&
+            e.target.closest('[data-tour-card]')
+          )
+            e.preventDefault()
+        }}
+      >
         <DialogHeader className="border-tertiary border-b px-6 py-5">
           <DialogTitle>Customize shortcut bar</DialogTitle>
           <DialogDescription>
@@ -210,7 +221,10 @@ function AddShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
 
 function Controls({ shortcuts }: { shortcuts: Shortcuts }) {
   return (
-    <div className="border-tertiary bg-tertiary flex flex-wrap items-center gap-6 border-b px-6 py-3.5">
+    <div
+      className="border-tertiary bg-tertiary flex flex-wrap items-center gap-6 border-b px-6 py-3.5"
+      data-tour="customize-controls"
+    >
       <div className="flex items-center gap-2.5">
         <Switch
           checked={shortcuts.prefs.visible}

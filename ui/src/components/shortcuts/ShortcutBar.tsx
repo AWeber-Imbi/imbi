@@ -191,6 +191,7 @@ function CustomizeButton({
       <Button
         aria-label={label}
         className="text-secondary size-[30px]"
+        data-tour="customize"
         onClick={onClick}
         size="icon"
         variant="ghost"

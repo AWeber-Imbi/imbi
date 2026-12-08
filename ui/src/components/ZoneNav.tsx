@@ -55,7 +55,7 @@ export function ZoneNav() {
   const activeZone = pageForPath(pathname)?.zone
   return (
     <>
-      <div className="hidden items-center gap-1 md:flex">
+      <div className="hidden items-center gap-1 md:flex" data-tour="zones">
         {/* The logo is the Home link on wide screens. */}
         {zones
           .filter(({ zone }) => zone.id !== 'home')
@@ -67,6 +67,7 @@ export function ZoneNav() {
                 <Button
                   asChild
                   className={className}
+                  data-tour={`zone-${zone.id}`}
                   key={zone.id}
                   variant="ghost"
                 >
@@ -85,6 +86,7 @@ export function ZoneNav() {
                   <Button
                     aria-current={active ? 'true' : undefined}
                     className={className}
+                    data-tour={`zone-${zone.id}`}
                     variant="ghost"
                   >
                     <span>{zone.label}</span>
