@@ -7,9 +7,10 @@ import { toast } from 'sonner'
 
 import { startWorkflowRun, starWorkflow, unstarWorkflow } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { TagChips } from '@/components/tags/TagChip'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
@@ -55,6 +56,18 @@ const FACET_KEYS = [
 ] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 type SortKey = 'failed' | 'name' | 'runs' | 'tags' | Exclude<FacetKey, 'tag'>
+
+// The columns the user can hide; Name always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['team', 'Owner team'],
+  ['author', 'Author'],
+  ['tags', 'Tags'],
+  ['trigger', 'Trigger'],
+  ['last', 'Last run'],
+  ['runs', 'Runs 30d'],
+  ['failed', 'Failed 7d'],
+  ['status', 'Status'],
+]
 
 const OUTCOME_TONE: Record<string, string> = {
   danger: 'text-danger',
@@ -146,6 +159,7 @@ export function WorkflowList({
     w.status === 'active' &&
     w.active_version !== null &&
     w.active_trigger_types.includes('manual')
+  const [hidden, setHidden] = useHiddenColumns('workflows')
   const [search, setSearch] = useState('')
   const labels = useMemo(
     () => Object.fromEntries(stepTypes.map((t) => [t.type, t.label])),
@@ -207,133 +221,142 @@ export function WorkflowList({
     <AdminSection
       error={error}
       errorTitle="Failed to load workflows"
+      headerExtras={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search workflows"
     >
       <AdminTable
-        columns={[
-          {
-            header: sortButton('name', 'Name'),
-            key: 'name',
-            render: (w) => (
-              <div className="flex min-w-0 flex-col">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-medium">{w.name}</span>
-                  <ListStar
-                    idKey="slug"
-                    queryKey={queryKeys.workflows(orgSlug ?? '')}
-                    row={w}
-                    star={(slug) => starWorkflow(orgSlug!, slug)}
-                    unstar={(slug) => unstarWorkflow(orgSlug!, slug)}
-                  />
+        columns={(
+          [
+            {
+              header: sortButton('name', 'Name'),
+              key: 'name',
+              render: (w) => (
+                <div className="flex min-w-0 flex-col">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-medium">{w.name}</span>
+                    <ListStar
+                      idKey="slug"
+                      queryKey={queryKeys.workflows(orgSlug ?? '')}
+                      row={w}
+                      star={(slug) => starWorkflow(orgSlug!, slug)}
+                      unstar={(slug) => unstarWorkflow(orgSlug!, slug)}
+                    />
+                  </div>
+                  {w.description && (
+                    <span className="text-tertiary max-w-90 truncate text-xs">
+                      {w.description}
+                    </span>
+                  )}
                 </div>
-                {w.description && (
-                  <span className="text-tertiary max-w-90 truncate text-xs">
-                    {w.description}
-                  </span>
-                )}
-              </div>
-            ),
-          },
-          {
-            header: header(
-              sortButton('team', 'Owner team'),
-              facet('team', 'Owner team', (s) => teamNames[s]),
-            ),
-            key: 'team',
-            render: (w) => (
-              <span className="text-sm">{w.owner_team_name ?? '—'}</span>
-            ),
-          },
-          {
-            header: header(
-              sortButton('author', 'Author'),
-              facet('author', 'Author', nameOf),
-            ),
-            // The profile link stacks above the row link.
-            interactive: true,
-            key: 'author',
-            render: (w) => (
-              <UserIdentity
-                displayNames={displayNames}
-                email={w.created_by}
-                size="small"
-              />
-            ),
-          },
-          {
-            header: header(
-              sortButton('tags', 'Tags'),
-              facet('tag', 'Tags', (s) => tagNames[s]),
-            ),
-            key: 'tags',
-            render: (w) => <TagChips tags={w.tags} />,
-          },
-          {
-            header: header(
-              sortButton('trigger', 'Trigger'),
-              facet('trigger', 'Trigger', (s) => labels[s] ?? s),
-            ),
-            // Only a Run button stacks above the row link.
-            interactive: runnable,
-            key: 'trigger',
-            render: (w) => (
-              <TriggerCell
-                labels={labels}
-                onRun={runnable(w) ? () => void onRun(w) : undefined}
-                pending={fetching || start.isPending}
-                types={triggers(w)}
-              />
-            ),
-          },
-          {
-            header: header(
-              sortButton('last', 'Last run'),
-              facet(
-                'last',
-                'Last run',
-                (s) => STATUS[s as RunStatus]?.label ?? s,
               ),
-            ),
-            key: 'last',
-            render: (w) => <LastRun workflow={w} />,
-          },
-          {
-            cellAlign: 'right',
-            header: sortButton('runs', 'Runs 30d'),
-            headerAlign: 'right',
-            key: 'runs',
-            render: (w) => (
-              <span className="font-mono text-sm">{w.runs_30d ?? '—'}</span>
-            ),
-          },
-          {
-            header: sortButton('failed', 'Failed 7d'),
-            interactive: true,
-            key: 'failed',
-            render: (w) =>
-              failures ? (
-                <FailedCell failures={failures[w.slug]} slug={w.slug} />
-              ) : recent.error ? (
-                <span className="text-danger text-sm">Unavailable</span>
-              ) : (
-                <span className="text-tertiary text-sm">—</span>
+            },
+            {
+              header: header(
+                sortButton('team', 'Owner team'),
+                facet('team', 'Owner team', (s) => teamNames[s]),
               ),
-          },
-          {
-            header: header(
-              sortButton('status', 'Status'),
-              facet(
-                'status',
-                'Status',
-                (s) => STATUS_LABEL[s as WorkflowStatus],
+              key: 'team',
+              render: (w) => (
+                <span className="text-sm">{w.owner_team_name ?? '—'}</span>
               ),
-            ),
-            key: 'status',
-            render: (w) => <StatusBadge status={w.status} />,
-          },
-        ]}
+            },
+            {
+              header: header(
+                sortButton('author', 'Author'),
+                facet('author', 'Author', nameOf),
+              ),
+              // The profile link stacks above the row link.
+              interactive: true,
+              key: 'author',
+              render: (w) => (
+                <UserIdentity
+                  displayNames={displayNames}
+                  email={w.created_by}
+                  size="small"
+                />
+              ),
+            },
+            {
+              header: header(
+                sortButton('tags', 'Tags'),
+                facet('tag', 'Tags', (s) => tagNames[s]),
+              ),
+              key: 'tags',
+              render: (w) => <TagChips tags={w.tags} />,
+            },
+            {
+              header: header(
+                sortButton('trigger', 'Trigger'),
+                facet('trigger', 'Trigger', (s) => labels[s] ?? s),
+              ),
+              // Only a Run button stacks above the row link.
+              interactive: runnable,
+              key: 'trigger',
+              render: (w) => (
+                <TriggerCell
+                  labels={labels}
+                  onRun={runnable(w) ? () => void onRun(w) : undefined}
+                  pending={fetching || start.isPending}
+                  types={triggers(w)}
+                />
+              ),
+            },
+            {
+              header: header(
+                sortButton('last', 'Last run'),
+                facet(
+                  'last',
+                  'Last run',
+                  (s) => STATUS[s as RunStatus]?.label ?? s,
+                ),
+              ),
+              key: 'last',
+              render: (w) => <LastRun workflow={w} />,
+            },
+            {
+              cellAlign: 'right',
+              header: sortButton('runs', 'Runs 30d'),
+              headerAlign: 'right',
+              key: 'runs',
+              render: (w) => (
+                <span className="font-mono text-sm">{w.runs_30d ?? '—'}</span>
+              ),
+            },
+            {
+              header: sortButton('failed', 'Failed 7d'),
+              interactive: true,
+              key: 'failed',
+              render: (w) =>
+                failures ? (
+                  <FailedCell failures={failures[w.slug]} slug={w.slug} />
+                ) : recent.error ? (
+                  <span className="text-danger text-sm">Unavailable</span>
+                ) : (
+                  <span className="text-tertiary text-sm">—</span>
+                ),
+            },
+            {
+              header: header(
+                sortButton('status', 'Status'),
+                facet(
+                  'status',
+                  'Status',
+                  (s) => STATUS_LABEL[s as WorkflowStatus],
+                ),
+              ),
+              key: 'status',
+              render: (w) => <StatusBadge status={w.status} />,
+            },
+          ] satisfies AdminTableColumn<WorkflowSummary>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
           workflows.length === 0
             ? 'No workflows yet.'

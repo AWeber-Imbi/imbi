@@ -1104,6 +1104,31 @@ describe('WorkflowsManagement', () => {
     expect(tabs[0]).toBe('Runs')
   })
 
+  it('hides a column from the column picker and remembers it', async () => {
+    renderAt('/agents/workflows?view=definitions')
+    await screen.findByText('Deploy guard')
+    expect(
+      screen.getByRole('columnheader', { name: /Author/ }),
+    ).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Author' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('columnheader', { name: /Author/ }),
+      ).not.toBeInTheDocument(),
+    )
+    // The choice is stored, so a new visit keeps it.
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.workflows',
+      '["author"]',
+    )
+  })
+
   it('hides New workflow without workflow:create', async () => {
     auth.user = {
       is_admin: false,
