@@ -2810,7 +2810,9 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             [p['project_id'] for p in task['projects']], [self.project]
         )
 
-    async def _parent(self, org: str | None = None) -> dict[str, typing.Any]:
+    async def _parent(
+        self, org: str | None = None, owner: str | None = None
+    ) -> dict[str, typing.Any]:
         """Make a ticket that is not a task of a run."""
         task, _ = await self.tasks.create(
             tickets.NewTask(
@@ -2825,7 +2827,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 origin_id=self.admin,
                 origin={'kind': 'human', 'user': self.admin},
                 idempotency_key=None,
-                owner=self.admin,
+                owner=owner or self.admin,
                 budget=None,
             ),
             tickets.Actor('human', self.admin, 'web'),
@@ -2898,6 +2900,63 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         found = await self.tasks.get(self.org, parent['short_id'])
         assert found is not None
         self.assertNotEqual(found['status'], 'closed')
+
+    async def test_owner_of_the_parent_ticket_owns_the_task(self) -> None:
+        # A change to the parent ticket started the run: its owner owns
+        # the task, so the agent's requests reach them.
+        parent = await self._parent(owner=self.starter)
+        other = await self._parent(owner=self.starter)
+        pinned = self._with_parent(parent['short_id'])
+        fields = {
+            'origin_kind': 'ticket_fields_changed',
+            'origin_id': str(parent['id']),
+        }
+        cases: dict[str, tuple[dict[str, typing.Any], str]] = {
+            'the parent ticket changed': (
+                {**fields, 'origin': {'task_id': parent['short_id']}},
+                self.starter,
+            ),
+            'a comment on the parent ticket': (
+                {
+                    **fields,
+                    'origin_kind': 'ticket_commented',
+                    'origin': {'task_id': parent['short_id']},
+                },
+                self.starter,
+            ),
+            'another ticket changed': (
+                {**fields, 'origin': {'task_id': other['short_id']}},
+                self.admin,
+            ),
+            'not a ticket change': (
+                {
+                    'origin_kind': 'schedule',
+                    'origin_id': 'nightly',
+                    'origin': {'task_id': parent['short_id']},
+                },
+                self.admin,
+            ),
+        }
+        for name, (step, owner) in cases.items():
+            with self.subTest(name):
+                await self._agent_run(pinned)
+                task = await self._step_task(pinned, **step)
+                self.assertEqual(task['owner'], owner)
+                self.assertEqual(task['parent_id'], parent['id'])
+
+    async def test_parent_owner_without_ticket_create_falls_back(
+        self,
+    ) -> None:
+        parent = await self._parent(owner=self.plain)
+        pinned = self._with_parent(parent['short_id'])
+        await self._agent_run(pinned)
+        task = await self._step_task(
+            pinned,
+            origin_kind='ticket_fields_changed',
+            origin_id=str(parent['id']),
+            origin={'task_id': parent['short_id']},
+        )
+        self.assertEqual(task['owner'], self.admin)
 
     async def test_referenced_parent_ticket_comes_from_the_step_input(
         self,
