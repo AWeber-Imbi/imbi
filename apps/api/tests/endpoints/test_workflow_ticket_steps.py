@@ -798,6 +798,43 @@ class UpdateTicketTestCase(TicketStepTestCase):
         after = await self.get(short_id)
         self.assertEqual(after['custom_fields'], {'stage': 'review'})
 
+    async def test_stage_refused_without_a_stage(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
+        )
+        short_id = task['short_id']
+        before = await self.events(short_id)
+        response = await self.update(
+            {'ticket': short_id, 'stage_from': ['planned'], 'comment': 'Hi'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['stage_refused'])
+        self.assertEqual(await self.events(short_id), before)
+        response = await self.update(
+            {'ticket': short_id, 'stage_from': ['building'], 'comment': 'Hi'}
+        )
+        self.assertFalse(response.json()['stage_refused'])
+        self.assertTrue(response.json()['changed'])
+
+    async def test_stage_refused_skips_checking_the_changes(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
+        )
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'stage': 'done',
+                'stage_from': ['planned'],
+                'due_date': 'soon',
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['stage_refused'])
+
     async def test_custom_field_needs_a_blueprint(self) -> None:
         label = f'stage-{uuid.uuid4().hex[:8]}'
         await self.stage_blueprint(label)
