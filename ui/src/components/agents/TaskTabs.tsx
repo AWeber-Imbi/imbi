@@ -23,6 +23,8 @@ import { resolveTicketRequest } from '@/api/endpoints'
 import { StageCardShell } from '@/components/deployments/StageCardShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ItemGroup } from '@/components/ui/item'
+import { ListRow } from '@/components/ui/list'
 import {
   Questionnaire,
   QuestionnaireChoice,
@@ -35,6 +37,7 @@ import {
 } from '@/components/ui/questionnaire'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Textarea } from '@/components/ui/textarea'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { apiErrorDetail } from '@/lib/apiError'
@@ -77,14 +80,14 @@ const VERDICT: Record<
 export function ChecksTab({ events }: { events: TicketEvent[] }) {
   const checks = checksFrom(events)
   if (checks.length === 0) {
-    return <p className="text-tertiary p-6 text-sm">No checks reported yet.</p>
+    return <p className="p-6 text-sm text-tertiary">No checks reported yet.</p>
   }
   return (
     <div>
-      <p className="border-tertiary text-tertiary border-b px-6 py-3 text-xs">
+      <p className="border-b border-tertiary px-6 py-3 text-xs text-tertiary">
         Signals the agent and its subagents report against this ticket
       </p>
-      <ul>
+      <ItemGroup role="list">
         {checks.map((e) => {
           // Only the payload fields that ADR 0020 names. Who ran the
           // check (its provenance) comes later, from the harness plan.
@@ -98,11 +101,11 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
             p.source != null && `source ${label(p.source)}`,
           ].filter(Boolean)
           return (
-            <li
-              className="border-tertiary flex items-center gap-3 border-b px-6 py-3"
+            <ListRow
+              className="flex items-center gap-3 border-b border-tertiary px-6 py-3"
               key={e.event_id}
             >
-              <Activity className="text-tertiary size-4 shrink-0" />
+              <Activity className="size-4 shrink-0 text-tertiary" />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{label(p.name)}</span>
@@ -111,18 +114,18 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
                   </Badge>
                 </div>
                 {detail.length > 0 && (
-                  <div className="text-tertiary text-xs">
+                  <div className="text-xs text-tertiary">
                     {detail.join(' · ')}
                   </div>
                 )}
               </div>
-              <span className="text-secondary ml-auto font-mono text-xs whitespace-nowrap tabular-nums">
+              <span className="ml-auto font-mono text-xs whitespace-nowrap text-secondary tabular-nums">
                 {p.value == null ? '—' : label(p.value)}
               </span>
-            </li>
+            </ListRow>
           )
         })}
-      </ul>
+      </ItemGroup>
     </div>
   )
 }
@@ -170,7 +173,7 @@ export function Composer({
   return (
     <div className="px-6 pt-2 pb-4">
       <form
-        className="border-secondary bg-secondary focus-within:border-input pointer-events-auto mx-auto flex w-full max-w-3xl flex-col rounded-[20px] border shadow-lg transition-colors"
+        className="pointer-events-auto mx-auto flex w-full max-w-3xl flex-col rounded-[20px] border border-secondary bg-secondary shadow-lg transition-colors focus-within:border-input"
         onSubmit={(event) => {
           event.preventDefault()
           send(false)
@@ -191,33 +194,35 @@ export function Composer({
         />
         <div className="flex items-center gap-2 px-3 pb-3">
           {reply.error && (
-            <span className="text-danger min-w-0 truncate text-xs" role="alert">
+            <span className="min-w-0 truncate text-xs text-danger" role="alert">
               {errorMessage(reply.error)}
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <Button
-              className="h-8 rounded-full px-3"
-              disabled={!ready}
-              onClick={() => send(true)}
-              size="sm"
-              title="Reply and pause the ticket"
-              type="button"
-              variant="outline"
-            >
-              <Pause className="size-3.5" />
-              Reply and hold
-            </Button>
-            <Button
-              aria-label="Send reply"
-              className="rounded-full"
-              disabled={!ready}
-              size="icon-sm"
-              title="Reply (Enter). Shift+Enter for a new line."
-              type="submit"
-            >
-              <ArrowUp className="size-4" />
-            </Button>
+            <IconTooltip label="Reply and pause the ticket">
+              <Button
+                className="h-8 rounded-full px-3"
+                disabled={!ready}
+                onClick={() => send(true)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Pause className="size-3.5" />
+                Reply and hold
+              </Button>
+            </IconTooltip>
+            <IconTooltip label="Reply (Enter). Shift+Enter for a new line.">
+              <Button
+                aria-label="Send reply"
+                className="rounded-full"
+                disabled={!ready}
+                size="icon-sm"
+                type="submit"
+              >
+                <ArrowUp className="size-4" />
+              </Button>
+            </IconTooltip>
           </div>
         </div>
       </form>
@@ -237,7 +242,7 @@ export function InputRequiredTab({
 }) {
   if (requests.length === 0) {
     return (
-      <p className="text-tertiary p-6 text-sm">
+      <p className="p-6 text-sm text-tertiary">
         This ticket has not asked for input.
       </p>
     )
@@ -334,7 +339,7 @@ export function RequestCard({
       >
         {answer ? (
           <div className="px-4 py-3">
-            <p className="text-tertiary mb-1.5 text-xs tracking-wider uppercase">
+            <p className="mb-1.5 text-xs tracking-wider text-tertiary uppercase">
               Answer
             </p>
             <p className="text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
@@ -351,24 +356,24 @@ export function RequestCard({
   const body = (
     <div className="flex flex-col gap-4 px-4 py-4">
       <section>
-        <p className="text-tertiary mb-1.5 text-xs tracking-wider uppercase">
+        <p className="mb-1.5 text-xs tracking-wider text-tertiary uppercase">
           {r.kind === 'approval' ? 'Approval requested' : 'Question'}
         </p>
         <h3 className="text-sm leading-relaxed font-medium text-pretty wrap-break-word">
           {r.title}
         </h3>
         {r.why && (
-          <p className="text-secondary mt-1 text-sm leading-relaxed whitespace-pre-wrap">
+          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-secondary">
             {r.why}
           </p>
         )}
       </section>
       {r.artifacts.length > 0 && (
         <section>
-          <p className="text-tertiary mb-2 text-xs tracking-wider uppercase">
+          <p className="mb-2 text-xs tracking-wider text-tertiary uppercase">
             Artifacts
           </p>
-          <div className="border-tertiary divide-tertiary divide-y overflow-hidden rounded-md border">
+          <div className="divide-y divide-tertiary overflow-hidden rounded-md border border-tertiary">
             {r.artifacts.map((a, i) => (
               <div className="truncate px-3 py-2 font-mono text-xs" key={i}>
                 {label(a)}
@@ -379,13 +384,13 @@ export function RequestCard({
       )}
       {feedback && (
         <QuestionnaireItem name="answer" required>
-          <QuestionnaireTitle className="text-tertiary text-xs font-normal tracking-wider uppercase">
+          <QuestionnaireTitle className="text-xs font-normal tracking-wider text-tertiary uppercase">
             {r.options.length > 0 ? 'Pick an answer' : 'Your answer'}
           </QuestionnaireTitle>
-          <QuestionnaireChoices className="border-tertiary gap-0 overflow-hidden rounded-md border">
+          <QuestionnaireChoices className="gap-0 overflow-hidden rounded-md border border-tertiary">
             {r.options.map((o, i) => (
               <QuestionnaireChoice
-                className="border-tertiary data-checked:border-tertiary rounded-none border-0 border-b"
+                className="rounded-none border-0 border-b border-tertiary data-checked:border-tertiary"
                 key={i}
                 value={label(o)}
               >
@@ -411,9 +416,9 @@ export function RequestCard({
   )
   const footer =
     actionable || resolve.error ? (
-      <div className="border-tertiary flex items-center justify-end gap-2 border-t px-4 py-3">
+      <div className="flex items-center justify-end gap-2 border-t border-tertiary px-4 py-3">
         {resolve.error && (
-          <p className="text-danger mr-auto text-xs" role="alert">
+          <p className="mr-auto text-xs text-danger" role="alert">
             {errorMessage(resolve.error)}
           </p>
         )}

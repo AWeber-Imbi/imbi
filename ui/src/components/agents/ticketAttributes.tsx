@@ -36,6 +36,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useTeams } from '@/hooks/useOrgResources'
@@ -86,17 +87,18 @@ export function DueDate({ due }: { due: null | string | undefined }) {
   const state = dueState(due)
   if (!due || !state) return null
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1',
-        state === 'overdue' && 'text-danger',
-        state === 'soon' && 'text-warning',
-      )}
-      title={state === 'overdue' ? `Overdue: ${due}` : `Due ${due}`}
-    >
-      <CalendarClock aria-hidden className="size-3" />
-      {formatDue(due)}
-    </span>
+    <IconTooltip label={state === 'overdue' ? `Overdue: ${due}` : `Due ${due}`}>
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center gap-1',
+          state === 'overdue' && 'text-danger',
+          state === 'soon' && 'text-warning',
+        )}
+      >
+        <CalendarClock aria-hidden className="size-3" />
+        {formatDue(due)}
+      </span>
+    </IconTooltip>
   )
 }
 
@@ -208,13 +210,13 @@ export function LabelInput({
       >
         {value.map((label) => (
           <span
-            className="bg-secondary inline-flex h-6 items-center gap-1 rounded-sm pr-1 pl-2 font-mono text-[12.5px]"
+            className="inline-flex h-6 items-center gap-1 rounded-sm bg-secondary pr-1 pl-2 font-mono text-[12.5px]"
             key={label}
           >
             {label}
             <button
               aria-label={`Remove label ${label}`}
-              className="text-tertiary hover:text-primary flex size-4.5 items-center justify-center rounded"
+              className="flex size-4.5 items-center justify-center rounded text-tertiary hover:text-primary"
               disabled={disabled}
               onClick={() => onChange(value.filter((l) => l !== label))}
               type="button"
@@ -250,17 +252,17 @@ export function LabelInput({
         />
       </div>
       {limitError && (
-        <p className="text-danger mt-1 text-xs" role="alert">
+        <p className="mt-1 text-xs text-danger" role="alert">
           {limitError}
         </p>
       )}
       {showMenu && (
-        <div className="border-secondary bg-primary absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-md border shadow-md">
+        <div className="absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-md border border-secondary bg-primary shadow-md">
           {draft.trim() && normalized !== draft && (
-            <div className="border-tertiary text-tertiary flex items-center gap-1.5 border-b px-3 py-2 text-[12.5px]">
+            <div className="flex items-center gap-1.5 border-b border-tertiary px-3 py-2 text-[12.5px] text-tertiary">
               Normalized
-              <span className="text-secondary font-mono">{draft}</span>→
-              <span className="text-primary font-mono">
+              <span className="font-mono text-secondary">{draft}</span>→
+              <span className="font-mono text-primary">
                 {normalized || '(empty)'}
               </span>
             </div>
@@ -283,23 +285,23 @@ export function LabelInput({
                 onMouseEnter={() => setPicked(o.name)}
                 role="option"
               >
-                <span className="bg-secondary inline-flex h-5.5 items-center rounded-sm px-2 font-mono text-[12.5px]">
+                <span className="inline-flex h-5.5 items-center rounded-sm bg-secondary px-2 font-mono text-[12.5px]">
                   {o.name}
                 </span>
-                <span className="text-tertiary text-[12.5px]">
+                <span className="text-[12.5px] text-tertiary">
                   {o.count
                     ? `${o.count} ${o.count === 1 ? 'ticket' : 'tickets'}`
                     : 'New label'}
                 </span>
                 {o === exact && (
-                  <span className="text-tertiary ml-auto text-xs">
+                  <span className="ml-auto text-xs text-tertiary">
                     Existing match
                   </span>
                 )}
               </div>
             ))}
           </div>
-          <div className="border-tertiary text-tertiary border-t px-3 py-2 text-xs leading-snug">
+          <div className="border-t border-tertiary px-3 py-2 text-xs leading-snug text-tertiary">
             Lowercase. Spaces and underscores become hyphens; leading and
             trailing punctuation is dropped. An existing label always wins over
             a new one.
@@ -319,13 +321,14 @@ export function LabelLink({
   orgSlug: string
 }) {
   return (
-    <Link
-      className="bg-secondary text-secondary hover:bg-tertiary hover:text-primary inline-flex h-6 items-center rounded-sm px-2 font-mono text-[12.5px]"
-      title={`Tickets labeled ${label}`}
-      to={`${ticketsPath(orgSlug)}?${new URLSearchParams({ label })}`}
-    >
-      {label}
-    </Link>
+    <IconTooltip label={`Tickets labeled ${label}`}>
+      <Link
+        className="inline-flex h-6 items-center rounded-sm bg-secondary px-2 font-mono text-[12.5px] text-secondary hover:bg-tertiary hover:text-primary"
+        to={`${ticketsPath(orgSlug)}?${new URLSearchParams({ label })}`}
+      >
+        {label}
+      </Link>
+    </IconTooltip>
   )
 }
 
@@ -377,7 +380,7 @@ export function PersonPicker({
           aria-haspopup="listbox"
           aria-label={ariaLabel}
           className={cn(
-            'border-input bg-primary flex h-9 w-full min-w-0 items-center gap-2 rounded-md border px-2.5 text-left text-sm',
+            'flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-primary px-2.5 text-left text-sm',
             disabled && 'cursor-not-allowed opacity-50',
             className,
           )}
@@ -392,21 +395,21 @@ export function PersonPicker({
                 linkToProfile={false}
                 size="small"
               />
-              <span className="text-tertiary min-w-0 flex-1 truncate text-[13px]">
+              <span className="min-w-0 flex-1 truncate text-[13px] text-tertiary">
                 {picked?.display_name ? value : ''}
               </span>
             </>
           ) : (
             <>
-              <Search aria-hidden className="text-tertiary size-3.5" />
-              <span className="text-tertiary flex-1 truncate">
+              <Search aria-hidden className="size-3.5 text-tertiary" />
+              <span className="flex-1 truncate text-tertiary">
                 {placeholder}
               </span>
             </>
           )}
           <ChevronsUpDown
             aria-hidden
-            className="text-tertiary size-3.5 shrink-0"
+            className="size-3.5 shrink-0 text-tertiary"
           />
         </button>
       </PopoverTrigger>
@@ -439,7 +442,7 @@ export function PersonPicker({
                     {p.display_name || p.email}
                   </span>
                   {p.display_name && (
-                    <span className="text-tertiary ml-auto truncate text-xs">
+                    <span className="ml-auto truncate text-xs text-tertiary">
                       {p.email}
                     </span>
                   )}
@@ -541,14 +544,14 @@ export function RolesEditor({
             </Button>
           </div>
           {errors[i] && (
-            <p className="text-danger text-xs" role="alert">
+            <p className="text-xs text-danger" role="alert">
               {errors[i]}
             </p>
           )}
         </div>
       ))}
       <Button
-        className="text-secondary h-8 self-start px-2 text-[13px]"
+        className="h-8 self-start px-2 text-[13px] text-secondary"
         disabled={disabled || rows.length >= MAX_ROLES}
         onClick={() => onChange([...rows, { email: '', name: '' }])}
         size="sm"
@@ -620,13 +623,15 @@ export function TypeIcon({ type }: { type: TicketType }) {
   if (!t) return null
   const Icon = t.icon
   return (
-    <span className="flex shrink-0" title={t.label}>
-      <Icon
-        aria-hidden
-        className={cn('size-3', type === 'bug' && 'text-danger')}
-      />
-      <span className="sr-only">{t.label}</span>
-    </span>
+    <IconTooltip label={t.label}>
+      <span className="flex shrink-0">
+        <Icon
+          aria-hidden
+          className={cn('size-3', type === 'bug' && 'text-danger')}
+        />
+        <span className="sr-only">{t.label}</span>
+      </span>
+    </IconTooltip>
   )
 }
 

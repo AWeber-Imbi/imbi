@@ -169,7 +169,7 @@ export function TasksPage() {
 
   if (!orgSlug || !canRead) {
     return (
-      <div className="text-tertiary p-8 text-center">
+      <div className="p-8 text-center text-tertiary">
         {orgSlug
           ? 'You do not have permission to read tickets.'
           : 'Select an organization to see tickets.'}
@@ -185,7 +185,7 @@ export function TasksPage() {
 
   if (taskOrg && !urlOrg) {
     return (
-      <div className="text-tertiary p-8 text-center">
+      <div className="p-8 text-center text-tertiary">
         You are not a member of the organization {taskOrg}.
       </div>
     )
@@ -200,7 +200,7 @@ export function TasksPage() {
         orientation="horizontal"
       >
         <Panel
-          className="border-tertiary bg-primary flex min-h-0 flex-col"
+          className="flex min-h-0 flex-col border-tertiary bg-primary"
           defaultSize="32%"
           id="list"
           maxSize="55%"
@@ -212,7 +212,7 @@ export function TasksPage() {
             selected={taskOrg === orgSlug ? shortId : undefined}
           />
         </Panel>
-        <Separator className="hover:after:bg-amber-border focus-visible:after:bg-amber-border relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors" />
+        <Separator className="relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors hover:after:bg-amber-border focus-visible:after:bg-amber-border" />
         <Panel className="flex min-h-0 flex-col" id="detail" minSize="35%">
           {taskOrg && shortId ? (
             <TaskDetail
@@ -222,7 +222,7 @@ export function TasksPage() {
               tab={tab}
             />
           ) : (
-            <div className="text-tertiary flex flex-1 flex-col items-center justify-center gap-2 text-sm">
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-tertiary">
               <Inbox className="size-8" />
               Select a ticket.
             </div>
@@ -326,14 +326,14 @@ function GroupHeader({
   return (
     <h3
       aria-hidden={pinned || undefined}
-      className="border-tertiary bg-secondary text-overline text-tertiary border-b"
+      className="border-b border-tertiary bg-secondary text-overline text-tertiary"
     >
-      <button
+      <Button
         aria-expanded={open}
-        className="hover:text-secondary flex w-full items-center justify-between px-4 py-1.5 uppercase transition-colors"
+        className="h-auto w-full justify-between rounded-none px-4 py-1.5 text-[length:inherit] text-tertiary uppercase hover:bg-transparent hover:text-secondary [&_svg]:size-3"
         onClick={onToggle}
         tabIndex={pinned ? -1 : undefined}
-        type="button"
+        variant="ghost"
       >
         <span className="flex items-center gap-1.5">
           <ChevronRight
@@ -344,7 +344,7 @@ function GroupHeader({
           {group.label}
         </span>
         <span className="font-mono tabular-nums">{count}</span>
-      </button>
+      </Button>
     </h3>
   )
 }
@@ -372,6 +372,17 @@ function inboxRows(
       })),
     ]
   })
+}
+
+/** An IconTooltip when there is a label; the bare child when not. */
+function MaybeTooltip({
+  children,
+  label,
+}: {
+  children: React.ReactElement
+  label?: string
+}) {
+  return label ? <IconTooltip label={label}>{children}</IconTooltip> : children
 }
 
 function pageOf(row: { group: InboxGroupId; index: number }) {
@@ -969,7 +980,7 @@ function TaskInbox({
 
 function TaskSlot() {
   return (
-    <div className="border-tertiary flex h-18 items-start gap-3 border-b px-4 py-3">
+    <div className="flex h-18 items-start gap-3 border-b border-tertiary px-4 py-3">
       <Sk h={20} r={4} w={20} />
       <div className="flex flex-1 flex-col gap-2.5 pt-1">
         <Sk line w="70%" />
@@ -1078,48 +1089,44 @@ function TaskRow({
         over === 'below' &&
           'shadow-[inset_0_-2px_0_var(--border-color-amber-border)]',
       )}
-      title={drag ? 'Drag to change the backlog order' : undefined}
       to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
       {...dnd}
     >
-      <span
-        className="mt-px flex shrink-0"
-        title={task.assignee ?? agent?.name}
-      >
-        {task.assignee ? (
-          <PersonMark email={task.assignee} />
-        ) : agent ? (
-          <AgentMark agent={agent} />
-        ) : (
-          <span
-            aria-hidden
-            className="bg-tertiary text-secondary flex size-5 items-center justify-center rounded"
-          >
-            <Bot className="size-3" />
-          </span>
-        )}
-        {task.assignee ? (
-          <span className="sr-only">Assigned to {task.assignee}</span>
-        ) : (
-          agent && !agentMatch && <span className="sr-only">{agent.name}</span>
-        )}
-      </span>
+      <MaybeTooltip label={task.assignee ?? agent?.name}>
+        <span className="mt-px flex shrink-0">
+          {task.assignee ? (
+            <PersonMark email={task.assignee} />
+          ) : agent ? (
+            <AgentMark agent={agent} />
+          ) : (
+            <span
+              aria-hidden
+              className="flex size-5 items-center justify-center rounded bg-tertiary text-secondary"
+            >
+              <Bot className="size-3" />
+            </span>
+          )}
+          {task.assignee ? (
+            <span className="sr-only">Assigned to {task.assignee}</span>
+          ) : (
+            agent &&
+            !agentMatch && <span className="sr-only">{agent.name}</span>
+          )}
+        </span>
+      </MaybeTooltip>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-baseline gap-2">
-          <span
-            className="min-w-0 flex-1 truncate text-sm font-medium"
-            title={task.title}
-          >
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">
             <Marked parts={marked('title')} text={task.title} />
           </span>
           <RelativeTime
-            className="text-tertiary shrink-0 font-mono text-xs"
+            className="shrink-0 font-mono text-xs text-tertiary"
             tooltip={false}
             value={since}
             variant="narrow"
           />
         </span>
-        <span className="text-tertiary flex items-center gap-2 text-xs">
+        <span className="flex items-center gap-2 text-xs text-tertiary">
           <span className="shrink-0 font-mono">
             <Marked parts={marked('short_id')} text={task.short_id} />
           </span>
@@ -1133,11 +1140,11 @@ function TaskRow({
           <PriorityBadge priority={task.priority} />
           <DueDate due={task.due_date} />
           {agentMatch && (
-            <span className="text-secondary max-w-1/2 shrink-0 truncate">
+            <span className="max-w-1/2 shrink-0 truncate text-secondary">
               <Marked parts={agentMatch} text="" />
             </span>
           )}
-          <span className="text-secondary min-w-0 flex-1 truncate font-mono">
+          <span className="min-w-0 flex-1 truncate font-mono text-secondary">
             {projects.map((p, i) => (
               <Fragment key={p.project_id}>
                 {i > 0 && ', '}
@@ -1153,10 +1160,12 @@ function TaskRow({
               </span>
             )}
           </span>
-          <span className="flex shrink-0" title={trigger.label}>
-            <TriggerIcon aria-hidden className="size-3" />
-            <span className="sr-only">{trigger.label}</span>
-          </span>
+          <IconTooltip label={trigger.label}>
+            <span className="flex shrink-0">
+              <TriggerIcon aria-hidden className="size-3" />
+              <span className="sr-only">{trigger.label}</span>
+            </span>
+          </IconTooltip>
           <PersonMark email={task.owner} title={task.owner} />
           <span className="sr-only">Owned by {task.owner}</span>
         </span>
