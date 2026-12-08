@@ -411,7 +411,7 @@ export function SlackFields({
           checked={value.slack_notify}
           onCheckedChange={(slack_notify) => onChange({ slack_notify })}
         />
-        <span className="text-sm text-primary">
+        <span className="text-primary text-sm">
           Post to Slack when a run finishes or pauses
         </span>
       </label>
@@ -444,14 +444,14 @@ function ReadOnlyPlugins({
       {plugins.length ? (
         plugins.map((p) => (
           <span
-            className="font-mono text-xs text-secondary"
+            className="text-secondary font-mono text-xs"
             key={`${p.plugin}@${p.marketplace}`}
           >
             {p.plugin}@{p.marketplace}
           </span>
         ))
       ) : (
-        <span className="text-sm text-tertiary">None</span>
+        <span className="text-tertiary text-sm">None</span>
       )}
     </Part>
   )

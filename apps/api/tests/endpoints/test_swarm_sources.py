@@ -333,12 +333,9 @@ class SyncTests(SourceTestCase):
             url, json={'slack_notify': False, 'slack_channel': ' #runs '}
         )
         self.assertEqual(response.status_code, 200, response.text)
+        swarm = response.json()
         self.assertEqual(
-            (
-                response.json()['slack_notify'],
-                response.json()['slack_channel'],
-            ),
-            (False, 'runs'),
+            (swarm['slack_notify'], swarm['slack_channel']), (False, 'runs')
         )
 
         self.repo.commit(

@@ -139,8 +139,7 @@ export function SwarmEditor({
         ),
         name: s.name,
         owner_team: s.owner_team?.slug ?? '',
-        slack_channel: s.slack_channel ?? '',
-        slack_notify: s.slack_notify,
+        ...slackOf(s),
         slug: s.slug,
       }
     : EMPTY
@@ -587,6 +586,11 @@ function EditorForm({
   )
 }
 
+/** The Slack settings of a swarm, as the editor holds them. */
+function slackOf(s: Swarm) {
+  return { slack_channel: s.slack_channel ?? '', slack_notify: s.slack_notify }
+}
+
 /**
  * The Slack notice settings of a sourced swarm. They save on their own
  * route, as the rest of the swarm is read-only.
@@ -599,25 +603,18 @@ function SourcedSlackSettings({
   swarm: Swarm
 }) {
   const queryClient = useQueryClient()
-  const stored = (s: Swarm) => ({
-    slack_channel: s.slack_channel ?? '',
-    slack_notify: s.slack_notify,
-  })
-  const [value, setValue] = useState(() => stored(swarm))
+  const [value, setValue] = useState(() => slackOf(swarm))
   const save = useMutation({
     mutationFn: () => setSwarmSlack(orgSlug, swarm.slug, value),
     onError: (error) =>
       toast.error(`Failed to save: ${extractApiErrorDetail(error)}`),
     onSuccess: (result) => {
-      setValue(stored(result))
+      setValue(slackOf(result))
       queryClient.setQueryData(queryKeys.swarms(orgSlug, result.slug), result)
       toast.success('Slack settings saved')
     },
   })
-  const saved = stored(swarm)
-  const dirty =
-    value.slack_notify !== saved.slack_notify ||
-    value.slack_channel !== saved.slack_channel
+  const dirty = useDirtyState(slackOf(swarm), value)
   return (
     <div className="grid max-w-2xl grid-cols-2 gap-4">
       <SlackFields
