@@ -2358,7 +2358,8 @@ class TicketStore:
         are open agent tickets without a cancel, parents first.
 
         The descendants that another workflow run owns, and theirs, are
-        left out when ``task`` is the ticket of a workflow step. With
+        left out when ``task`` is the ticket of a workflow step. A swarm
+        project run is left out: the run controls it, not its planner. With
         ``skip_reopened``, so are the reopened or handed-off
         descendants, and theirs. When
         ``task`` has a new ``period_started_at``, the result is empty.
@@ -2377,6 +2378,7 @@ class TicketStore:
                 ' AND t.parent_id = down.id'
                 " AND (%s::text IS NULL OR t.origin->>'workflow_run_id'"
                 " IS NULL OR t.origin->>'workflow_run_id' = %s)"
+                ' AND t.origin_kind <> %s'
                 ' AND NOT (%s AND t.period_started_at IS NOT NULL))'
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
@@ -2388,6 +2390,7 @@ class TicketStore:
                     task['period_started_at'],
                     run_id,
                     run_id,
+                    SWARM_RUN_ORIGIN,
                     skip_reopened,
                 ),
             )

@@ -10,6 +10,7 @@ did not do; the store lifespan calls it for each open run, and for each
 run that has an active project run with a closed ticket.
 """
 
+import dataclasses
 import decimal
 import logging
 import typing
@@ -154,42 +155,42 @@ async def make_ticket(
     description = (
         f'Swarm {swarm["name"]!r} version {run["version"]}, run {run["id"]}.'
     )
-    row, _ = await tasks.create(
-        tickets.NewTask(
-            organization_id=run['organization_id'],
-            agent_id=assignee.agent_id,
-            agent_version=assignee.agent_version,
-            prompt_version=None,
-            service_account_id=assignee.service_account_id,
-            title=title,
-            description=description,
-            origin_kind=ticket_store.SWARM_RUN_ORIGIN,
-            origin_id=str(run['id']),
-            origin=record,
-            idempotency_key=key,
-            owner=run['started_by'],
-            budget=assignee.budget,
-            projects=projects or (),
-            output_schema=PROJECT_RUN_OUTPUT
-            if kind == PROJECT_RUN_KIND
-            else None,
-            team_id=swarm['owner_team_id'],
-            parent=run['planner_ticket_short_id']
-            if kind == PROJECT_RUN_KIND
-            else None,
-        ),
-        ACTOR,
-        {
-            'title': title,
-            'description': description,
-            'origin': record,
-            'budget': None
-            if assignee.budget is None
-            else str(assignee.budget),
-            'agent_version': assignee.agent_version,
-            'prompt_version': None,
-        },
+    task = tickets.NewTask(
+        organization_id=run['organization_id'],
+        agent_id=assignee.agent_id,
+        agent_version=assignee.agent_version,
+        prompt_version=None,
+        service_account_id=assignee.service_account_id,
+        title=title,
+        description=description,
+        origin_kind=ticket_store.SWARM_RUN_ORIGIN,
+        origin_id=str(run['id']),
+        origin=record,
+        idempotency_key=key,
+        owner=run['started_by'],
+        budget=assignee.budget,
+        projects=projects or (),
+        output_schema=PROJECT_RUN_OUTPUT if kind == PROJECT_RUN_KIND else None,
+        team_id=swarm['owner_team_id'],
+        parent=run['planner_ticket_short_id']
+        if kind == PROJECT_RUN_KIND
+        else None,
     )
+    fields: Row = {
+        'title': title,
+        'description': description,
+        'origin': record,
+        'budget': None if assignee.budget is None else str(assignee.budget),
+        'agent_version': assignee.agent_version,
+        'prompt_version': None,
+    }
+    try:
+        row, _ = await tasks.create(task, ACTOR, fields)
+    except tickets.ParentNotFound:
+        # A person deleted the closed planner after the caller read the
+        # run. The link is for display only: make the ticket without it.
+        task = dataclasses.replace(task, parent=None)
+        row, _ = await tasks.create(task, ACTOR, fields)
     return row
 
 
