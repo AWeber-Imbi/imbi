@@ -27,4 +27,23 @@ describe('blueprint schema round trip', () => {
       counts: { items: { type: 'integer' }, type: 'array' },
     })
   })
+
+  it('keeps x-ui keys that the editor has no control for', () => {
+    const schema = {
+      properties: {
+        coverage: {
+          type: 'number',
+          'x-ui': {
+            'color-range': { '0': 'red' },
+            editable: false,
+            group: 'code-and-tests',
+            order: 3,
+            required: true,
+          },
+        },
+      },
+      type: 'object',
+    }
+    expect(buildJsonSchema(schemaToProperties(schema))).toEqual(schema)
+  })
 })

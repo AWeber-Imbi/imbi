@@ -1843,6 +1843,9 @@ export interface SchemaProperty {
   pattern?: string
   required: boolean
   type: 'array' | 'boolean' | 'integer' | 'number' | 'object' | 'string'
+  // `x-ui` keys that the editor has no control for (for example `group`,
+  // `order`, `required`). Kept so that a save does not remove them.
+  xUiExtra?: Record<string, unknown>
 }
 
 export type SemverBump = 'major' | 'minor' | 'patch'

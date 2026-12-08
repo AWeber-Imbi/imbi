@@ -133,7 +133,7 @@ export function buildJsonSchema(
       ['color-age', prop.colorAge],
       ['icon-age', prop.iconAge],
     ]
-    const xUiObj: Record<string, unknown> = {}
+    const xUiObj: Record<string, unknown> = { ...prop.xUiExtra }
     if (prop.editable === false) xUiObj['editable'] = false
     for (const [key, map] of uiEntries) {
       if (map && Object.keys(map).length > 0) xUiObj[key] = map
@@ -204,6 +204,7 @@ export function schemaToProperties(
       pattern: propSchema.pattern as string | undefined,
       required: required.includes(name),
       type: (propSchema.type as SchemaProperty['type']) || 'string',
+      xUiExtra: xUiExtra(xUi),
     })
   }
 
@@ -217,4 +218,25 @@ export function toSlug(value: string): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
+}
+
+// The `x-ui` keys that SchemaProperty has a field for.
+const KNOWN_X_UI_KEYS = new Set([
+  'color-age',
+  'color-map',
+  'color-range',
+  'editable',
+  'icon-age',
+  'icon-map',
+  'icon-range',
+])
+
+function xUiExtra(
+  xUi: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!xUi) return undefined
+  const extra = Object.fromEntries(
+    Object.entries(xUi).filter(([key]) => !KNOWN_X_UI_KEYS.has(key)),
+  )
+  return Object.keys(extra).length > 0 ? extra : undefined
 }
