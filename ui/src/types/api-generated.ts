@@ -6634,6 +6634,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/operations-log/deployment-metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deployment Metrics
+         * @description Count the deploys of the organization per day and environment
+         *     over the last ``days`` calendar days in the requester's ``tz``.
+         *     Environments are sorted by total, most first.
+         */
+        get: operations["get_deployment_metrics_api_organizations__org_slug__operations_log_deployment_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/operations-log/{entry_id}": {
         parameters: {
             query?: never;
@@ -18336,6 +18358,21 @@ export interface components {
             }[];
         };
         /**
+         * DeploymentMetrics
+         * @description Per-day deploy counts of one organization, by environment.
+         */
+        DeploymentMetrics: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Days */
+            days: string[];
+            /** Environments */
+            environments: components["schemas"]["EnvironmentDeploySeries"][];
+        };
+        /**
          * DeploymentResyncEnqueueResponse
          * @description Result of enqueueing a deployment resync.
          */
@@ -19316,6 +19353,18 @@ export interface components {
             count: number;
         };
         /**
+         * EnvironmentDeploySeries
+         * @description Deploys to one environment, per day (oldest day first).
+         */
+        EnvironmentDeploySeries: {
+            /** Slug */
+            slug: string;
+            /** Total */
+            total: number;
+            /** Daily */
+            daily: number[];
+        };
+        /**
          * EnvironmentEdgeUpdate
          * @description Edge-property updates for a project's ``DEPLOYED_IN`` edge.
          *
@@ -19514,6 +19563,18 @@ export interface components {
              * @description What the write changes: a branch, a URL, or a route.
              */
             target: string;
+        };
+        /**
+         * FieldGroup
+         * @description A named group of project fields, as shown on the project page.
+         *
+         *     Blueprint properties name a group with ``x-ui.group``.
+         */
+        FieldGroup: {
+            /** Slug */
+            slug: string;
+            /** Label */
+            label: string;
         };
         /**
          * FilterableAttribute
@@ -21907,6 +21968,11 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings-Input"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
         };
         /** Organization */
         "Organization-Output": {
@@ -21946,6 +22012,11 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings-Output"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
         };
         /** OrganizationMember */
         OrganizationMember: {
@@ -30248,6 +30319,11 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
         };
         /** OrganizationResponse */
         OrganizationBlueprintResponse: {
@@ -30299,6 +30375,11 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
             /**
              * Relationships
              * @default null
@@ -30675,6 +30756,11 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
         };
         /**
          * SwarmSettings
@@ -40826,6 +40912,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperationLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_deployment_metrics_api_organizations__org_slug__operations_log_deployment_metrics_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                /** @description IANA time zone of the requester; dates use the date in this zone. */
+                tz?: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentMetrics"];
                 };
             };
             /** @description Validation Error */

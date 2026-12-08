@@ -106,6 +106,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/logs/schema',
         'GET /organizations/{org_slug}/logs/sources',
         'GET /organizations/{org_slug}/operations-log/',
+        'GET /organizations/{org_slug}/operations-log/deployment-metrics',
         'GET /organizations/{org_slug}/operations-log/{entry_id}',
         'GET /organizations/{org_slug}/project-types/',
         'GET /organizations/{org_slug}/project-types/{slug}',
