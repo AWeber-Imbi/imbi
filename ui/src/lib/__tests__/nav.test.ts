@@ -47,6 +47,7 @@ describe('nav registry', () => {
     expect(pageForPath('/tickets/acme/T-1')?.id).toBe('tickets')
     expect(pageForPath('/projects/abc/overview')?.id).toBe('projects')
     expect(pageForPath('/agents/swarms/x')?.id).toBe('swarm')
+    expect(pageForPath('/teams/pse/members')?.id).toBe('teams')
     expect(pageForPath('/projectsx')).toBeUndefined()
     expect(pageForPath('/settings/account')).toBeUndefined()
   })

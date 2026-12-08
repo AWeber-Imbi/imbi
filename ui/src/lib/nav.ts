@@ -14,6 +14,7 @@ import {
   Package,
   Rocket,
   ScrollText,
+  Users,
   Workflow,
 } from 'lucide-react'
 
@@ -111,6 +112,15 @@ export const PAGES: NavPage[] = [
     label: 'Projects',
     note: 'Every service, library and app',
     path: '/projects',
+    zone: 'catalog',
+  },
+  {
+    gate: { anyPermission: ['team:read'] },
+    icon: Users,
+    id: 'teams',
+    label: 'Teams',
+    note: 'Who owns what, and how it is doing',
+    path: '/teams',
     zone: 'catalog',
   },
   {

@@ -72,6 +72,12 @@ const SchedulesPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 )
+const TeamPage = lazy(() =>
+  import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })),
+)
+const TeamsPage = lazy(() =>
+  import('./pages/TeamsPage').then((m) => ({ default: m.TeamsPage })),
+)
 const UserProfilePage = lazy(() =>
   import('./pages/UserProfile/UserProfilePage').then((m) => ({
     default: m.UserProfilePage,
@@ -175,6 +181,8 @@ function App() {
                       element={<AssistantPage />}
                       path="/assistant/:conversationId?"
                     />
+                    <Route element={<TeamsPage />} path="/teams" />
+                    <Route element={<TeamPage />} path="/teams/:slug/:tab?" />
                     <Route
                       element={<UserProfilePage />}
                       path="/users/:email/:tab?/:subId?/:subAction?"

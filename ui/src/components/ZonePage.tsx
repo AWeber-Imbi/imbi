@@ -51,13 +51,24 @@ export function PageTabs({
 
 /**
  * A page of a zone: breadcrumb, the page label and note from the nav
- * registry, and the content. A user the page gate does not admit goes
- * to the dashboard.
+ * registry, and the content. A page of one entity (a team) gives its
+ * name and note instead. A user the page gate does not admit goes to
+ * the dashboard.
  */
-export function ZonePage({ children }: { children: ReactNode }) {
+export function ZonePage({
+  actions,
+  children,
+  entity,
+  note,
+}: {
+  actions?: ReactNode
+  children: ReactNode
+  entity?: string
+  note?: string
+}) {
   const { pathname } = useLocation()
   const page = pageForPath(pathname)
-  usePageTitle(page?.label)
+  usePageTitle(entity ?? page?.label)
   const access = useNavAccess()
   if (page && !canSee(page.gate, access)) {
     return <Navigate replace to="/dashboard" />
@@ -65,10 +76,15 @@ export function ZonePage({ children }: { children: ReactNode }) {
   return (
     <main className="pt-16">
       <div className="mx-auto max-w-screen-2xl px-6 py-8">
-        <Breadcrumb />
+        <Breadcrumb entity={entity} />
         <div className="mb-5 flex items-baseline gap-3">
-          <h1 className="text-2xl font-semibold text-primary">{page?.label}</h1>
-          <span className="text-sm text-tertiary">{page?.note}</span>
+          <h1 className="text-2xl font-semibold text-primary">
+            {entity ?? page?.label}
+          </h1>
+          <span className="text-sm text-tertiary">
+            {entity === undefined ? page?.note : note}
+          </span>
+          {actions && <div className="ml-auto flex gap-2">{actions}</div>}
         </div>
         {children}
       </div>
