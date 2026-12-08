@@ -208,6 +208,38 @@ agent. The engine puts them after its own instructions and before the
 `prompt` of the definition. When the prompt of the agent does not
 render, the ticket fails with `prompt_render_failed`.
 
+The runner, not the engine, runs each Claude Code session of a project
+run: the `claude` actions, the AI commit messages, and the Jira
+`create_ticket` action. It runs the session as a task session of the
+agent, so the session gets the whole configuration of the agent:
+
+- The allowed tools, the opt-in built-in tools, and the denied tools.
+  The session runs in the `dontAsk` permission mode (or `plan`, when
+  the configuration sets it), so a tool that the agent does not allow
+  does not run.
+- The Claude Code settings of the organization and the agent.
+- The Imbi tools of the agent and the plugin MCP servers that the
+  runner relays.
+- The effort, the `max_tokens`, and the prompt cache TTL of the prompt.
+- The tool policy: approvals, rate limits, the pause of the ticket, and
+  the comments on the ticket. The conversation and each tool call, with
+  its policy decision, are events of the ticket.
+
+The relays and each tool decision stay in the runner. The engine and
+the model only send the session request. The session does not get the
+harness tools of a task session (`report_outcome`, `request_input`,
+`create_child_task`, and the others), because the engine decides the
+outcome of the ticket. Thus the subagents of the agent, which only
+`create_child_task` uses, are not available. The session keeps the
+tools of the engine, for example `submit_agent_response`. The planner
+runs no Claude Code session.
+
+The engine gets no exception from the tool policy. A definition that
+needs a tool that the agent does not allow fails at that tool. For
+example, an AI commit message needs `Bash`: when the agent denies
+`Bash`, the commit step fails. Allow the tool for the agent, or change
+the definition.
+
 | Action | Route | Effect |
 |---|---|---|
 | Pause | `POST .../runs/{id}/pause` | No new project run starts. Queued tickets wait |
