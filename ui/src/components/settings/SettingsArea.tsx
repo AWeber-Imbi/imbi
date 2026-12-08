@@ -175,7 +175,7 @@ export function SettingsArea() {
   )
 }
 
-/** One scope of the sidebar: its groups in registry order. */
+/** One scope of the sidebar: its groups in registry order, pages A-Z. */
 function Scope({
   current,
   pages,
@@ -199,6 +199,7 @@ function Scope({
           )}
           {pages
             .filter((p) => (p.group ?? '') === group)
+            .sort((a, b) => a.label.localeCompare(b.label))
             .map((p) => (
               <Link
                 aria-current={p === current ? 'page' : undefined}
