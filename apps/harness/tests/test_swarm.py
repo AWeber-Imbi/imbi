@@ -309,6 +309,34 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(configuration.dry_run)
         self.assertEqual(str(configuration.workspace_dir), str(home / 'tmp'))
 
+    def test_spec_gives_the_agent_system_prompt_to_the_engine(self) -> None:
+        self.subject.ticket = {'kind': 'swarm', 'swarm_slug': 'fix-ci'}
+        self.subject.bundle = {
+            'model': {'model_id': 'claude-x'},
+            'prompt': {'system': 'You map relationships.'},
+        }
+        self.subject.config = {'system_prompt_prefix': 'Org prefix.'}
+        home = self.tmp / 'home'
+        spec = self.subject._spec(
+            home, 'http://proxy', 'github.com', {}, None, 'p1', None
+        )
+        prompt = models.Configuration.model_validate(
+            spec['configuration']
+        ).claude.system_prompt
+        assert prompt is not None
+        self.assertTrue(
+            prompt.startswith('Org prefix.\n\nYou map relationships.')
+        )
+        self.assertTrue(prompt.endswith(task.UNTRUSTED_RULE))
+        # The harness rules name tools that the engine does not have.
+        self.assertNotIn('report_outcome', prompt)
+
+    async def test_outcome_fails_when_the_prompt_did_not_render(self) -> None:
+        self.subject.bundle = {'prompt_error': 'undefined variable'}
+        with self.assertRaises(task.Failed) as raised:
+            await self.subject._outcome()
+        self.assertEqual(raised.exception.reason, 'prompt_render_failed')
+
     def test_github_host_of_the_repository_or_the_binding(self) -> None:
         self.subject.bundle = {'github_host': 'acme.ghe.com'}
         # The planner has no repository: the host of the binding.

@@ -759,6 +759,10 @@ class Claude(mixins.WorkflowLoggerMixin):
         )
 
         system_prompt = (BASE_PATH / 'claude-code' / 'CLAUDE.md').read_text()
+        if self.configuration.claude.system_prompt:
+            system_prompt += (
+                f'\n\n---\n\n{self.configuration.claude.system_prompt}'
+            )
         if self.context.workflow.configuration.prompt:
             system_prompt += '\n\n---\n\n'
             if isinstance(
