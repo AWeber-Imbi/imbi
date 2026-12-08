@@ -22,6 +22,8 @@ The agent and the owner team must be in the organization of the swarm.
 Only an admin or a member of the owner team can change, activate, or
 delete a swarm. A sourced swarm is read-only: it cannot be changed or
 deleted in Imbi while its source exists (see [Sources](#sources)).
+Only its Slack notice settings can change (see
+[Resume and followup re-run](#resume-and-followup-re-run)).
 
 ## Versions
 
@@ -323,7 +325,10 @@ To set the notices, open the swarm editor (**Agents > Swarms**, then
 
 The API fields are `slack_notify` and `slack_channel`. The same people
 that can change the swarm can change them. A sourced swarm is
-read-only, so its notices go to the channel of the owner team.
+read-only, but you can change these two settings: its editor shows them
+with a **Save Slack settings** button. The route
+`PUT /organizations/{org_slug}/swarms/{slug}/slack` changes only these
+two fields, for every swarm. A sync of the source keeps them.
 
 The start refuses a model that the runner cannot call
 (`unsupported_driver`).
