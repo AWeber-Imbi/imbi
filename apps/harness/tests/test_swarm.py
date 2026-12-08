@@ -453,7 +453,7 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         context = typing.cast('sdk.HookContext', {'signal': None})
-        own = 'mcp__jira_tools__create_issue'
+        own = 'mcp__agent_tools__submit_agent_response'
         self.subject.own_tools = frozenset({own})
         self.subject.control = 'pause'
         wait = mock.AsyncMock(return_value=None)
@@ -632,6 +632,7 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
         for fields in (
             {'role': 'imbi_api'},
+            {'role': 'jira'},
             {'role': None},
             {'cwd': '/etc'},
             {'cwd': str(self.subject.home / '..' / 'other')},

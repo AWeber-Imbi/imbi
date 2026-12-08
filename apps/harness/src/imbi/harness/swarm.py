@@ -81,7 +81,7 @@ RESUME_ARCHIVE = 'resume.tar.gz'
 KEPT_ARCHIVE = 'kept.tar.gz'
 #: The MCP server of the engine's own tools, by the role of a session.
 #: The names are fixed: the engine prompts name its tools.
-SESSION_SERVERS = {'agent': 'agent_tools', 'jira': 'jira_tools'}
+SESSION_SERVERS = {'agent': 'agent_tools'}
 #: The name of an own tool of the engine: no ``__``, so that its CLI name
 #: cannot take the name of another server's tool.
 _OWN_TOOL = re.compile(r'(?!.*__)[A-Za-z0-9_-]{1,64}')
