@@ -291,7 +291,6 @@ class ClaudeTestCase(base.AsyncTestCase):
         self.assertEqual(result.message, 'done')
         request = broker.run_session.await_args.args[0]
         self.assertEqual(request['timeout'], 300)
-        self.assertEqual(request['role'], 'agent')
         self.assertIn(
             'message', request['tools'][0]['input_schema']['required']
         )

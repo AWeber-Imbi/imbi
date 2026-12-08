@@ -79,9 +79,9 @@ _POSSIBLE_WRITES = frozenset({'shell', 'callable'})
 #: starts from, and the archive of a failed run.
 RESUME_ARCHIVE = 'resume.tar.gz'
 KEPT_ARCHIVE = 'kept.tar.gz'
-#: The MCP server of the engine's own tools, by the role of a session.
-#: The names are fixed: the engine prompts name its tools.
-SESSION_SERVERS = {'agent': 'agent_tools'}
+#: The MCP server of the engine's own tools. The name is fixed: the
+#: engine prompts name its tools.
+SESSION_SERVER = 'agent_tools'
 #: The name of an own tool of the engine: no ``__``, so that its CLI name
 #: cannot take the name of another server's tool.
 _OWN_TOOL = re.compile(r'(?!.*__)[A-Za-z0-9_-]{1,64}')
@@ -718,9 +718,8 @@ class SwarmRun(task.TaskRun):
         configuration of the agent, as a task session (#1419): the same
         options, system prompt of the agent, policy hooks, relays, model
         proxy (its usage counts for the task), and events. The engine's
-        own tools (``request['tools']``, on the server of
-        ``request['role']``) only record their calls, which the reply
-        gives back.
+        own tools (``request['tools']``, on ``SESSION_SERVER``) only
+        record their calls, which the reply gives back.
 
         The model of the session has the same uid as the engine, so it
         can send this request too. Its nested session also runs with the
@@ -732,17 +731,15 @@ class SwarmRun(task.TaskRun):
             swarm_broker.Conflict: A session runs.
 
         """
-        server = SESSION_SERVERS.get(str(request.get('role')), '')
         tools: list[Body] = api.items(request, 'tools')
         names = {
-            f'mcp__{server}__{tool.get("name")}'
+            f'mcp__{SESSION_SERVER}__{tool.get("name")}'
             for tool in tools
             if _OWN_TOOL.fullmatch(str(tool.get('name')))
         }
         cwd = pathlib.Path(str(request.get('cwd')))
         if (
-            not server
-            or len(names) != len(tools)
+            len(names) != len(tools)
             or not all(_valid_schema(t.get('input_schema')) for t in tools)
             or any(self._taken(name) for name in names)
             or not cwd.is_absolute()
@@ -841,10 +838,9 @@ class SwarmRun(task.TaskRun):
 
     def harness_servers(self) -> dict[str, sdk.McpServerConfig]:
         """The own tools of the engine in place of the harness tools."""
-        server = SESSION_SERVERS[str(self.session['role'])]
         return {
-            server: sdk.create_sdk_mcp_server(
-                server,
+            SESSION_SERVER: sdk.create_sdk_mcp_server(
+                SESSION_SERVER,
                 tools=[
                     self._capture(t) for t in api.items(self.session, 'tools')
                 ],

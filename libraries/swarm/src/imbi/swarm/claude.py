@@ -125,7 +125,6 @@ class Claude(mixins.WorkflowLoggerMixin):
             }
         calls = await self._runner_session(
             prompt,
-            'agent',
             [
                 {
                     'name': 'submit_agent_response',
@@ -203,7 +202,6 @@ class Claude(mixins.WorkflowLoggerMixin):
     async def _runner_session(
         self,
         prompt: str,
-        role: str,
         tools: list[dict[str, typing.Any]],
         cwd: pathlib.Path,
         timeout: int,
@@ -212,9 +210,8 @@ class Claude(mixins.WorkflowLoggerMixin):
     ) -> list[dict[str, typing.Any]]:
         """Ask the runner to run a Claude Code session with the
         configuration of the Imbi agent (ADR 0029). The runner records
-        the calls of ``tools`` and returns them. ``role`` (``agent``)
-        picks the MCP server of the tools. The runner puts the
-        system prompt of the agent between ``engine_prompt`` and
+        the calls of ``tools`` and returns them. The runner puts the system
+        prompt of the agent between ``engine_prompt`` and
         ``workflow_prompt``.
 
         Raises:
@@ -225,7 +222,6 @@ class Claude(mixins.WorkflowLoggerMixin):
         reply = await self.configuration.broker.run_session(
             {
                 'prompt': prompt,
-                'role': role,
                 'engine_prompt': engine_prompt,
                 'workflow_prompt': workflow_prompt,
                 'cwd': str(cwd),

@@ -353,11 +353,6 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             status, _, _ = await subject.reply(method, target, {}, b'')
             self.assertEqual(status, 403, target)
-        status, _, body = await subject.reply(
-            'POST', '/jira/rest/api/3/issue', {}, b'{}'
-        )
-        self.assertEqual(status, 404)
-        self.assertEqual(json.loads(body)['error'], 'not_found')
         self.assertEqual(self.sent, [])
 
     async def test_planner_gets_no_write_and_no_push(self) -> None:

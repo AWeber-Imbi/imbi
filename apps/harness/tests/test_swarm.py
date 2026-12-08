@@ -328,7 +328,6 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
     def session(self, **fields: typing.Any) -> dict[str, typing.Any]:
         return {
             'prompt': 'Fix it',
-            'role': 'agent',
             'engine_prompt': 'Engine rules.',
             'cwd': str(self.subject.home / 'tmp' / 'w' / 'repository'),
             'timeout': 60,
@@ -631,9 +630,6 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_an_invalid_session_is_refused(self) -> None:
         self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
         for fields in (
-            {'role': 'imbi_api'},
-            {'role': 'jira'},
-            {'role': None},
             {'cwd': '/etc'},
             {'cwd': str(self.subject.home / '..' / 'other')},
             {'tools': [{'name': 'a b'}]},
