@@ -2,6 +2,9 @@ import type { ReactElement } from 'react'
 
 import { Link } from 'react-router-dom'
 
+import { useQuery } from '@tanstack/react-query'
+
+import { getPullRequestCounts } from '@/api/pullRequestCounts'
 import { formatMoney } from '@/components/agents/agentDraft'
 import { useAgentUsage } from '@/components/agents/agentQueries'
 import { ticketsPath } from '@/components/agents/agentsNav'
@@ -107,7 +110,7 @@ function MetricGroup({ items, note, title }: Group) {
             <Hint hint={i.hint} key={i.label}>
               <div
                 aria-label={i.hint && `${i.hint}: ${i.value}`}
-                className="flex items-baseline justify-between border-t py-2.5 first:border-t-0 max-[1079px]:min-w-0 max-[1079px]:flex-col max-[1079px]:items-start max-[1079px]:gap-2 max-[1079px]:border-t-0 sm:max-[1079px]:flex-1 sm:max-[1079px]:border-l sm:max-[1079px]:px-3 sm:max-[1079px]:first:border-l-0 sm:max-[1079px]:first:pl-0"
+                className="flex items-baseline justify-between border-t py-2.5 first:border-t-0 max-[1079px]:min-w-0 max-[1079px]:flex-col max-[1079px]:items-start max-[1079px]:gap-2 max-[1079px]:border-t-0 sm:max-[1079px]:flex-1 sm:max-[1079px]:border-l sm:max-[1079px]:px-3 first:sm:max-[1079px]:border-l-0 first:sm:max-[1079px]:pl-0"
                 role={i.hint && 'group'}
               >
                 <span className="text-overline text-tertiary uppercase">
@@ -216,6 +219,7 @@ function useDeliveryGroup(
   // An empty slug keeps the query off for a user who cannot read deploys.
   const deploys = useRecentDeployments(access.deploys ? orgSlug : '', 50)
   const pending = usePendingDeploys(orgSlug, access.projects)
+  const openPrs = useOpenPrCount(orgSlug, access.projects)
   const envName = useEnvironmentName(orgSlug)
   const summary: SummaryFigures = {}
   const group: Group = { items: [], note: '7 days', title: 'Delivery' }
@@ -232,6 +236,14 @@ function useDeliveryGroup(
       label: 'Unshipped',
       to: '/deployments/waiting-to-ship',
       value: formatCount(total),
+    })
+  }
+  if (openPrs != null) {
+    group.items.push({
+      label: 'Open PRs',
+      // The filter of the Open PRs chip on Projects.
+      to: '/projects?has_open_prs=1',
+      value: formatCount(openPrs),
     })
   }
   if (metrics.data) {
@@ -283,4 +295,17 @@ function useHealthSummary(orgSlug: string, canRead: boolean) {
     teamHealthRows(rollup.data, monthly.data, teams.data),
   )
   return { fell, month: MONTH_NAMES[month - 1], rose }
+}
+
+/**
+ * Open PRs of the organization, drafts and archived projects left out:
+ * the count of the Open PRs chip on Projects and the Deployments tab.
+ */
+function useOpenPrCount(orgSlug: string, canRead: boolean) {
+  const { data } = useQuery({
+    enabled: canRead,
+    queryFn: ({ signal }) => getPullRequestCounts(orgSlug, signal),
+    queryKey: ['pullRequestCounts', orgSlug],
+  })
+  return data?.projects.reduce((n, p) => n + p.open, 0)
 }

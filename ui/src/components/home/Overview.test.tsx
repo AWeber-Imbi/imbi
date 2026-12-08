@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
+import { getPullRequestCounts } from '@/api/pullRequestCounts'
 import { render, screen, within } from '@/test/utils'
 import type { DashboardMetrics } from '@/types'
 
@@ -17,6 +18,11 @@ vi.mock('@/api/endpoints', async (original) => {
     ]),
   )
 })
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/pullRequestCounts', () => ({
+  getPullRequestCounts: vi.fn(() => new Promise(() => {})),
+}))
 
 const auth = vi.hoisted(() => ({
   user: null as null | Record<string, unknown>,
@@ -126,5 +132,19 @@ describe('Home Overview', () => {
     })
     expect(waiting).toHaveAttribute('href', '/tickets?state=blocked')
     expect(waiting).toHaveTextContent(/^Waiting2$/)
+  })
+
+  it('counts the open PRs and links them to the filtered Projects', async () => {
+    member(false, ['project:read'])
+    vi.mocked(getPullRequestCounts).mockResolvedValue({
+      environments: [],
+      projects: [{ open: 2 }, { open: 3 }],
+      teams: [],
+    } as unknown as Awaited<ReturnType<typeof getPullRequestCounts>>)
+    render(<Overview orgSlug="acme" />)
+    const delivery = await screen.findByRole('region', { name: 'Delivery' })
+    const link = await within(delivery).findByRole('link', { name: /Open PRs/ })
+    expect(link).toHaveTextContent('Open PRs5')
+    expect(link).toHaveAttribute('href', '/projects?has_open_prs=1')
   })
 })
