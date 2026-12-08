@@ -5,12 +5,12 @@ import type { Shortcut, ShortcutKind } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
 const TONE: Record<ShortcutKind, string> = {
-  page: 'bg-amber-bg text-amber-text',
-  project: 'bg-info text-info',
-  view: 'bg-success text-success',
+  page: 'text-amber-text',
+  project: 'text-info',
+  view: 'text-success',
 }
 
-/** The colored type tile of a shortcut; a page shows its zone icon. */
+/** The colored type icon of a shortcut; a page shows its zone icon. */
 export function ShortcutTile({
   className,
   shortcut,
@@ -28,12 +28,12 @@ export function ShortcutTile({
     <span
       aria-hidden
       className={cn(
-        'flex size-5 shrink-0 items-center justify-center rounded-[5px]',
+        'flex size-5 shrink-0 items-center justify-center',
         TONE[shortcut.kind],
         className,
       )}
     >
-      <Icon className="size-3.5" />
+      <Icon className="size-4" />
     </span>
   )
 }
