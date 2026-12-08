@@ -2407,24 +2407,29 @@ class TaskRun:
         prompt: Body = self.bundle.get('prompt') or {}
         return model.get('model_id') or prompt.get('model_id') or self.model
 
+    def harness_servers(self) -> dict[str, sdk.McpServerConfig]:
+        """The MCP servers of the harness tools of the session."""
+        return {
+            'imbi': sdk.create_sdk_mcp_server(
+                'imbi',
+                tools=[
+                    self.run_with_secret_tool(),
+                    self.request_input_tool(),
+                    self.child_task_tool(),
+                    self.child_tasks_tool(),
+                    self.attach_project_tool(),
+                    self.detach_project_tool(),
+                    self.add_link_tool(),
+                    self.report_outcome_tool(),
+                    self.hand_off_tool(),
+                ],
+            )
+        }
+
     def options(self, proxy_url: str) -> sdk.ClaudeAgentOptions:
         allowed, denied = self.tools()
         prompt: Body = self.bundle.get('prompt') or {}
         params: Body = prompt.get('params') or {}
-        server = sdk.create_sdk_mcp_server(
-            'imbi',
-            tools=[
-                self.run_with_secret_tool(),
-                self.request_input_tool(),
-                self.child_task_tool(),
-                self.child_tasks_tool(),
-                self.attach_project_tool(),
-                self.detach_project_tool(),
-                self.add_link_tool(),
-                self.report_outcome_tool(),
-                self.hand_off_tool(),
-            ],
-        )
         return sdk.ClaudeAgentOptions(
             cli_path=CLI_WRAPPER,
             # No cwd: agent-cli changes to HARNESS_CWD as agent. A chdir
@@ -2479,7 +2484,7 @@ class TaskRun:
                 ],
             },
             mcp_servers={
-                'imbi': server,
+                **self.harness_servers(),
                 **(
                     {
                         relay.SERVER: sdk.create_sdk_mcp_server(

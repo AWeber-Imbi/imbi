@@ -321,10 +321,14 @@ class SwarmRun(task.TaskRun):
         return ''
 
     def tools(self) -> tuple[list[str], list[str]]:
-        """The tools of the task session less the harness tools
-        (``mcp__imbi__*``): the engine decides the outcome itself."""
+        """The tools of the task session with the own tools of the
+        engine in place of the harness tools (``mcp__imbi__*``): the
+        engine decides the outcome itself."""
         allowed, denied = super().tools()
-        return [t for t in allowed if t not in task.IMBI_TOOLS], denied
+        return [
+            *(t for t in allowed if t not in task.IMBI_TOOLS),
+            *sorted(self.own_tools),
+        ], denied
 
     async def _run_engine(self) -> tuple[str, str | None]:
         definition: Body = self.ticket.get('definition') or {}
@@ -737,7 +741,7 @@ class SwarmRun(task.TaskRun):
             self.session, self.cwd = request, cwd
             self.own_tools = frozenset(names)
             self.captured, self.result = [], None
-            if len(self.session_prompt().encode()) > task.PROMPT_BYTES:
+            if len(self.system_prompt().encode()) > task.PROMPT_BYTES:
                 return {'error': 'system_prompt_too_large'}
             try:
                 await asyncio.wait_for(
@@ -769,13 +773,13 @@ class SwarmRun(task.TaskRun):
             for server in servers
         )
 
-    def session_prompt(self) -> str:
+    def system_prompt(self) -> str:
         """The system prompt of a session, in the order of a swarm
         ticket: the engine instructions, the system prompt of the agent
         (with the untrusted-data rule), then the workflow prompt."""
         parts = [
             self.session.get('engine_prompt'),
-            self.system_prompt(),
+            super().system_prompt(),
             self.session.get('workflow_prompt'),
         ]
         return '\n\n---\n\n'.join(str(part) for part in parts if part)
@@ -808,33 +812,23 @@ class SwarmRun(task.TaskRun):
             name, str(spec.get('description') or name), schema, capture
         )
 
-    def options(self, proxy_url: str) -> sdk.ClaudeAgentOptions:
-        """The options of a task session for the session that runs: the
-        system prompt of the engine, no harness tools, and the engine's
-        own tools."""
-        options = super().options(proxy_url)
-        servers = {
-            name: config
-            for name, config in typing.cast(
-                'dict[str, sdk.McpServerConfig]', options.mcp_servers
-            ).items()
-            if name != 'imbi'
-        }
+    def harness_servers(self) -> dict[str, sdk.McpServerConfig]:
+        """The own tools of the engine in place of the harness tools."""
         server = SESSION_SERVERS[str(self.session['role'])]
-        servers[server] = sdk.create_sdk_mcp_server(
-            server,
-            tools=[self._capture(t) for t in api.items(self.session, 'tools')],
-        )
+        return {
+            server: sdk.create_sdk_mcp_server(
+                server,
+                tools=[
+                    self._capture(t) for t in api.items(self.session, 'tools')
+                ],
+            )
+        }
+
+    def options(self, proxy_url: str) -> sdk.ClaudeAgentOptions:
+        """The options of a task session: the engine reads the response
+        from its own tools, not from a structured output."""
         return dataclasses.replace(
-            options,
-            system_prompt={
-                'type': 'preset',
-                'preset': 'claude_code',
-                'append': self.session_prompt(),
-            },
-            mcp_servers=servers,
-            allowed_tools=[*options.allowed_tools, *sorted(self.own_tools)],
-            output_format=None,
+            super().options(proxy_url), output_format=None
         )
 
     def instruction(self) -> str:

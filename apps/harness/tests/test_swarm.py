@@ -311,7 +311,7 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         # The request gives only the parts of the engine: it cannot
         # remove the prompt of the agent or the untrusted-data rule.
         self.subject.session = self.session(workflow_prompt='Workflow.')
-        prompt = self.subject.session_prompt()
+        prompt = self.subject.system_prompt()
         self.assertTrue(
             prompt.startswith(
                 'Engine rules.\n\n---\n\nOrg prefix.\n\nYou map relationships.'
@@ -379,7 +379,7 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(options.permission_mode, 'dontAsk')
         assert isinstance(options.system_prompt, dict)
         self.assertEqual(
-            options.system_prompt['append'], self.subject.session_prompt()
+            options.system_prompt['append'], self.subject.system_prompt()
         )
         self.assertIsNone(options.output_format)
         # The model calls go through the metered model proxy of the task,
