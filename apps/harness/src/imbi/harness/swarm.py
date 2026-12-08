@@ -37,6 +37,7 @@ import claude_agent_sdk as sdk
 import httpx
 import jsonschema.exceptions
 import jsonschema.validators
+import referencing
 
 import imbi.swarm
 from imbi.harness import (
@@ -86,10 +87,25 @@ SESSION_SERVERS = {'agent': 'agent_tools', 'jira': 'jira_tools'}
 _OWN_TOOL = re.compile(r'(?!.*__)[A-Za-z0-9_-]{1,64}')
 
 
+def _local_refs(value: typing.Any) -> bool:
+    """Whether each ``$ref`` in ``value`` is in the same document (it
+    starts with ``#``): the validation of a call must not fetch a URL."""
+    if isinstance(value, list):
+        items = typing.cast('abc.Iterable[typing.Any]', value)
+        return all(_local_refs(item) for item in items)
+    if not isinstance(value, dict):
+        return True
+    fields = typing.cast('Body', value)
+    ref = fields.get('$ref', '#')
+    if not (isinstance(ref, str) and ref.startswith('#')):
+        return False
+    return all(_local_refs(item) for item in fields.values())
+
+
 def _valid_schema(schema: typing.Any) -> bool:
     """Whether ``schema`` (the input schema of an own tool of the
-    engine) is a valid JSON schema."""
-    if not isinstance(schema, dict):
+    engine) is a valid JSON schema with local references only."""
+    if not isinstance(schema, dict) or not _local_refs(schema):
         return False
     checked = typing.cast('Body', schema)
     try:
@@ -682,8 +698,9 @@ class SwarmRun(task.TaskRun):
         """Stop the engine at once when imbi-api closed the task; after
         :data:`CANCEL_GRACE` on a cancel, which the engine sees at its
         next cancel check first. A close or a cancel also interrupts the
-        Claude Code session, and no other session starts."""
-        if self.closed or self.control == 'cancel':
+        Claude Code session, and no other session starts. So does a
+        failure (a pinned plugin did not load)."""
+        if self.closed or self.control == 'cancel' or self.failure:
             super().stop()
         if self.engine is None or self.engine.done() or self.loop is None:
             return
@@ -751,13 +768,20 @@ class SwarmRun(task.TaskRun):
             except TimeoutError:
                 return {'timed_out': True}
             finally:
-                self.client, self.own_tools = None, frozenset()
+                self._end_session()
             result = self.result
-            if result is None:
-                return {'error': 'stopped'}
+            if self.failure or result is None:
+                return {'error': self.failure or 'stopped'}
             if result.is_error:
                 return {'error': result.result or result.subtype}
             return {'calls': self.captured}
+
+    def _end_session(self) -> None:
+        """Clear the state of the SDK client of the session that ended,
+        so that the next session of the engine starts clean."""
+        self.client, self.reader, self.own_tools = None, None, frozenset()
+        self.server_watch = None
+        self.background.clear()
 
     def _taken(self, name: str) -> bool:
         """Whether the CLI tool name ``name`` is a tool of a server of
@@ -790,7 +814,10 @@ class SwarmRun(task.TaskRun):
         The engine runs the handler of the tool after the session."""
         name = str(spec['name'])
         schema: Body = spec['input_schema']
-        validator = jsonschema.validators.validator_for(schema)(schema)
+        # An empty registry: a reference never fetches a document.
+        validator = jsonschema.validators.validator_for(schema)(
+            schema, registry=referencing.Registry()
+        )
 
         async def capture(args: Body) -> Body:
             error = typing.cast(
@@ -848,11 +875,55 @@ class SwarmRun(task.TaskRun):
         tool_use_id: str | None,
         context: sdk.HookContext,
     ) -> sdk.HookJSONOutput:
-        """The policy of a task session; the engine's own tools of the
-        session always run."""
-        if typing.cast('Body', data).get('tool_name') in self.own_tools:
+        """The policy of a task session. The engine's own tools of the
+        session wait while the ticket is paused, with no other policy.
+
+        A relayed tool that writes (not read only, as the relay lists
+        it) is refused in a dry run. Else imbi-api records it as an
+        external write before the relay sends it, as the broker does,
+        so that a lost runner does not repeat it.
+        """
+        name = str(typing.cast('Body', data).get('tool_name', ''))
+        if name in self.own_tools:
+            if self.control == 'pause' and (
+                reason := await self.wait_while_paused()
+            ):
+                return self._refuse(tool_use_id, reason)
             return {}
-        return await super().pre_tool_use(data, tool_use_id, context)
+        write = name in self.recorder.writes
+        options: Body = self.ticket.get('options') or {}
+        if write and options.get('dry_run'):
+            return self._refuse(tool_use_id, 'dry_run_write')
+        output = await super().pre_tool_use(data, tool_use_id, context)
+        if output or not write:
+            return output
+        imbi_tool = name.startswith(f'mcp__{relay.SERVER}__')
+        try:
+            await self.record_write(
+                'imbi' if imbi_tool else 'callable', name[:1000]
+            )
+        except (api.Refused, httpx.HTTPError) as error:
+            LOGGER.warning('The write %s was not recorded: %s', name, error)
+            return self._refuse(tool_use_id, 'external_write_unrecorded')
+        return output
+
+    def _refuse(
+        self, tool_use_id: str | None, reason: str
+    ) -> sdk.HookJSONOutput:
+        """Refuse a tool call and record the decision."""
+        if tool_use_id:
+            self.recorder.decisions[tool_use_id] = {
+                'approval': False,
+                'decision': 'deny',
+                'reason': reason,
+            }
+        return {
+            'hookSpecificOutput': {
+                'hookEventName': 'PreToolUse',
+                'permissionDecision': 'deny',
+                'permissionDecisionReason': f'Refused by Imbi: {reason}',
+            }
+        }
 
     # --- The broker's owner -------------------------------------------
 

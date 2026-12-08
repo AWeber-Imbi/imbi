@@ -1765,6 +1765,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "pyjwt" },
+    { name = "referencing" },
 ]
 
 [package.metadata]
@@ -1777,6 +1778,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "pyjwt", specifier = ">=2.10.1" },
+    { name = "referencing", specifier = ">=0.37.0" },
 ]
 
 [[package]]

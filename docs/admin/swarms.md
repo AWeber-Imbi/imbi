@@ -225,6 +225,18 @@ agent, so the session gets the whole configuration of the agent:
   the comments on the ticket. The conversation and each tool call, with
   its policy decision, are events of the ticket.
 
+The tools of the engine (`submit_agent_response`, and the Jira tool of
+`create_ticket`) are actions that the definition declares. The tool
+policy of the agent does not apply to them, and their events have no
+policy decision. The pause of the ticket applies to them: a call waits
+while the ticket is paused.
+
+In a dry run, the runner refuses each relayed Imbi or plugin tool that
+writes (a tool that the server does not mark as read only). In a run
+that is not a dry run, imbi-api records each call of such a tool as an
+external write before the runner sends it, so that a lost runner does
+not send the write again.
+
 The model calls of a session go through the model proxy of the
 ticket, so their tokens and cost count in the totals of the ticket and
 for the `cost_limit` of the run.
@@ -239,11 +251,11 @@ outcome of the ticket. Thus the subagents of the agent, which only
 tools of the engine, for example `submit_agent_response`. The planner
 runs no Claude Code session.
 
-The engine gets no exception from the tool policy. A definition that
-needs a tool that the agent does not allow fails at that tool. For
-example, an AI commit message needs `Bash`: when the agent denies
-`Bash`, the commit step fails. Allow the tool for the agent, or change
-the definition.
+The engine gets no exception from the tool policy. When the policy
+denies a tool, the tool call fails. The action then fails or tries
+again by its own rules. For example, an AI commit message needs `Bash`:
+when the agent denies `Bash`, the call of `Bash` fails. Allow the tool
+for the agent, or change the definition.
 
 | Action | Route | Effect |
 |---|---|---|

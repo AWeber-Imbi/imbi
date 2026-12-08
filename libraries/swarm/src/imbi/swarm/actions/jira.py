@@ -25,10 +25,12 @@ _TOOL_SCHEMA: dict[str, typing.Any] = {
     'properties': {
         'summary': {
             'type': 'string',
+            'minLength': 1,
             'description': 'Concise issue title (plain text, no markdown).',
         },
         'description': {
             'type': 'string',
+            'minLength': 1,
             'description': (
                 'Issue body as plain text or markdown. Use blank lines to '
                 'separate paragraphs. The client wraps this into ADF.'

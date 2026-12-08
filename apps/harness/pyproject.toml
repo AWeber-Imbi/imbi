@@ -21,6 +21,7 @@ dependencies = [
   "jsonschema>=4.26.0",
   "mcp>=2.3.0",
   "pyjwt>=2.10.1",
+  "referencing>=0.37.0",
 ]
 
 [project.scripts]

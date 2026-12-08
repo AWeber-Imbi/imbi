@@ -10,10 +10,12 @@ import pathlib
 import tempfile
 import typing
 import unittest
+import urllib.request
 from unittest import mock
 
 import claude_agent_sdk as sdk
 import httpx
+import referencing.exceptions
 
 import imbi.swarm
 from imbi.harness import (
@@ -439,6 +441,177 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(self.subject.own_tools, frozenset())
+
+    @staticmethod
+    def hook(name: str) -> sdk.HookInput:
+        return typing.cast(
+            'sdk.HookInput',
+            {'hook_event_name': 'PreToolUse', 'tool_name': name},
+        )
+
+    async def test_an_own_tool_waits_while_the_ticket_is_paused(
+        self,
+    ) -> None:
+        context = typing.cast('sdk.HookContext', {'signal': None})
+        own = 'mcp__jira_tools__create_issue'
+        self.subject.own_tools = frozenset({own})
+        self.subject.control = 'pause'
+        wait = mock.AsyncMock(return_value=None)
+        self.subject.wait_while_paused = wait  # type: ignore[method-assign]
+        self.assertEqual(
+            await self.subject.pre_tool_use(self.hook(own), 'u1', context), {}
+        )
+        wait.assert_awaited_once()
+        # A cancel during the pause refuses the call.
+        wait.return_value = 'task_stopped'
+        refused = await self.subject.pre_tool_use(
+            self.hook(own), 'u2', context
+        )
+        self.assertIn(
+            'task_stopped',
+            refused.get('hookSpecificOutput', {}).get(
+                'permissionDecisionReason', ''
+            ),
+        )
+
+    async def test_a_dry_run_refuses_a_relayed_write(self) -> None:
+        context = typing.cast('sdk.HookContext', {'signal': None})
+        write = 'mcp__imbi_api__update_project'
+        self.subject.recorder.writes = {write}
+        self.subject.ticket = {'options': {'dry_run': True}}
+        policy = mock.AsyncMock(return_value={})
+        with mock.patch.object(task.TaskRun, 'pre_tool_use', policy):
+            refused = await self.subject.pre_tool_use(
+                self.hook(write), 'u1', context
+            )
+            read = await self.subject.pre_tool_use(
+                self.hook('mcp__imbi_api__get_project'), 'u2', context
+            )
+        self.assertEqual(
+            refused.get('hookSpecificOutput', {}).get(
+                'permissionDecisionReason'
+            ),
+            'Refused by Imbi: dry_run_write',
+        )
+        self.assertEqual(
+            self.subject.recorder.decisions['u1']['reason'], 'dry_run_write'
+        )
+        self.assertEqual(read, {})
+        self.assertEqual(self.log, [])
+
+    async def test_a_relayed_write_is_recorded_before_it_is_sent(
+        self,
+    ) -> None:
+        context = typing.cast('sdk.HookContext', {'signal': None})
+        imbi_write = 'mcp__imbi_api__update_project'
+        plugin_write = 'mcp__plugin_acme_srv__create'
+        self.subject.recorder.writes = {imbi_write, plugin_write}
+        self.subject.ticket = {'options': {'dry_run': False}}
+        policy = mock.AsyncMock(return_value={})
+        with mock.patch.object(task.TaskRun, 'pre_tool_use', policy):
+            for name in (imbi_write, plugin_write, 'mcp__imbi_api__get'):
+                self.assertEqual(
+                    await self.subject.pre_tool_use(
+                        self.hook(name), 'u1', context
+                    ),
+                    {},
+                )
+            # A write that the policy refuses is not recorded.
+            policy.return_value = {'hookSpecificOutput': {}}
+            await self.subject.pre_tool_use(
+                self.hook(imbi_write), 'u2', context
+            )
+            # A write that imbi-api did not record is not sent.
+            policy.return_value = {}
+            self.subject.api.swarm_external_write.side_effect = (
+                httpx.ConnectError('down')
+            )
+            refused = await self.subject.pre_tool_use(
+                self.hook(imbi_write), 'u3', context
+            )
+        self.assertEqual(
+            self.log,
+            [
+                f'write imbi {imbi_write}',
+                f'write callable {plugin_write}',
+            ],
+        )
+        self.assertEqual(
+            refused.get('hookSpecificOutput', {}).get(
+                'permissionDecisionReason'
+            ),
+            'Refused by Imbi: external_write_unrecorded',
+        )
+
+    async def test_a_remote_ref_is_refused_and_never_fetched(self) -> None:
+        remote = {
+            'type': 'object',
+            'properties': {'a': {'$ref': 'https://example.invalid/s.json'}},
+        }
+        self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
+        with mock.patch.object(
+            urllib.request, 'urlopen', side_effect=AssertionError('fetched')
+        ) as urlopen:
+            reply = await self.subject.run_session(
+                self.session(tools=[{'name': 'ok', 'input_schema': remote}])
+            )
+            self.assertEqual(reply, {'error': 'invalid_session'})
+            self.subject.run_sdk.assert_not_awaited()
+            # The validator of an own tool never fetches a reference.
+            tool = self.subject._capture(
+                {'name': 'ok', 'input_schema': remote}
+            )
+            with self.assertRaises(referencing.exceptions.Unresolvable):
+                await tool.handler({'a': 1})
+            # A reference in the same document is valid.
+            local = {
+                'type': 'object',
+                '$defs': {'s': {'type': 'string'}},
+                'properties': {'a': {'$ref': '#/$defs/s'}},
+            }
+            self.assertTrue(swarm._valid_schema(local))
+            tool = self.subject._capture({'name': 'ok', 'input_schema': local})
+            refused = await tool.handler({'a': 1})
+            self.assertTrue(refused['is_error'])
+        urlopen.assert_not_called()
+
+    async def test_a_failure_stops_the_session(self) -> None:
+        self.subject.loop = asyncio.get_running_loop()
+        client = mock.AsyncMock()
+
+        async def run_sdk(_proxy_url: str) -> None:
+            self.subject.client = client
+            # A pinned plugin did not load (TaskRun._check_plugins).
+            self.subject.failure = 'plugin_not_loaded'
+            self.subject.stop()
+            assert self.subject.stopping is not None
+            await self.subject.stopping
+            self.subject.result = mock.Mock(is_error=False)
+
+        self.subject.run_sdk = run_sdk  # type: ignore[method-assign]
+        reply = await self.subject.run_session(self.session())
+        self.assertEqual(reply, {'error': 'plugin_not_loaded'})
+        client.interrupt.assert_awaited_once()
+
+    async def test_two_sessions_start_clean(self) -> None:
+        seen: list[tuple[object, set[str]]] = []
+
+        async def run_sdk(_proxy_url: str) -> None:
+            seen.append(
+                (self.subject.server_watch, set(self.subject.background))
+            )
+            # The SDK client of this session leaves its state.
+            self.subject.server_watch = mock.Mock()
+            self.subject.background.add('bg-1')
+            self.subject.reader = mock.Mock()
+            self.subject.result = mock.Mock(is_error=False)
+
+        self.subject.run_sdk = run_sdk  # type: ignore[method-assign]
+        for _ in range(2):
+            reply = await self.subject.run_session(self.session())
+            self.assertEqual(reply, {'calls': []})
+        self.assertEqual(seen, [(None, set()), (None, set())])
+        self.assertIsNone(self.subject.reader)
 
     async def test_a_session_times_out_or_stops(self) -> None:
         async def slow(_proxy_url: str) -> None:
