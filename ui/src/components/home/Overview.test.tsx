@@ -70,18 +70,17 @@ describe('Home Overview', () => {
       name: 'Catalog activity',
     })
     // Short labels; the full names are the accessible names.
-    expect(catalog).toHaveTextContent('Ops log40')
-    for (const name of [
-      'Ops log entries: 40',
-      'New versions: 3',
-      'Pull requests: 7',
-    ])
+    expect(
+      await within(catalog).findByRole('group', {
+        name: 'Ops log entries: 40',
+      }),
+    ).toHaveTextContent('Ops log40')
+    for (const name of ['New versions: 3', 'PRs opened: 7'])
       expect(within(catalog).getByRole('group', { name })).toBeInTheDocument()
-    const health = await screen.findByRole('region', {
-      name: 'Project health',
-    })
     // (90 + 80 + 40) / 3, rounded; the unscored project is left out.
-    expect(health).toHaveTextContent('3 projects · average 70')
+    expect(
+      await screen.findByText('3 projects · average 70'),
+    ).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Resources' })).toHaveTextContent(
       'claude mcp add imbi',
     )
@@ -113,6 +112,13 @@ describe('Home Overview', () => {
       { name: 'QA', slug: 'qa' },
       { name: 'Ops', slug: 'ops' },
     ] as unknown as Awaited<ReturnType<typeof endpoints.listTeams>>)
+    // The summary waits for every figure the user can read.
+    vi.mocked(endpoints.getOrgPendingDeployPullRequests).mockResolvedValue({
+      data: [],
+      total: 0,
+    } as unknown as Awaited<
+      ReturnType<typeof endpoints.getOrgPendingDeployPullRequests>
+    >)
     render(<Overview orgSlug="acme" />)
     expect(await screen.findByText(/fell 10 points for Ops/)).toHaveTextContent(
       /rose 5 for QA/,
@@ -146,5 +152,38 @@ describe('Home Overview', () => {
     const link = await within(delivery).findByRole('link', { name: /Open PRs/ })
     expect(link).toHaveTextContent('Open PRs5')
     expect(link).toHaveAttribute('href', '/projects?has_open_prs=1')
+  })
+
+  it('shows a skeleton for each widget while its data loads', () => {
+    member(true, [])
+    render(<Overview orgSlug="acme" />)
+    // The endpoints never answer, so every widget the user can read is
+    // a skeleton; Resources has no data to wait for.
+    for (const name of [
+      'Summary',
+      'Recent runs',
+      'Project health',
+      'Releases by environment',
+      'Busiest agents',
+    ])
+      expect(screen.getByLabelText(name)).toHaveAttribute('aria-busy', 'true')
+    for (const name of ['Running', 'Unshipped', 'Open PRs', 'Releases'])
+      expect(
+        within(screen.getByRole('region', { name: 'Metrics' }))
+          .getByText(name)
+          .closest('[aria-busy]'),
+      ).not.toBeNull()
+    expect(screen.getByLabelText('Resources')).not.toHaveAttribute('aria-busy')
+  })
+
+  it('shows no skeleton for a widget the user cannot read', () => {
+    member(false, ['project:read'])
+    render(<Overview orgSlug="acme" />)
+    expect(screen.getByLabelText('Project health')).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    for (const name of ['Recent runs', 'Busiest agents', 'Agents'])
+      expect(screen.queryByLabelText(name)).not.toBeInTheDocument()
   })
 })

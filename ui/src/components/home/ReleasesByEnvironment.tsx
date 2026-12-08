@@ -1,12 +1,20 @@
 import { Table, TableBody, TableRow } from '@/components/ui/table'
 
 import { useDeploymentMetrics, useEnvironmentName } from './queries'
-import { DayBars, Empty, Panel, Td } from './ui'
+import { DayBars, Empty, Panel, PanelSkeleton, Td } from './ui'
 
 /** `Deployed` rows per day and environment, 7 days, most first. */
 export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
-  const { data } = useDeploymentMetrics(orgSlug, true)
+  const { data, isPending } = useDeploymentMetrics(orgSlug, true)
   const nameOf = useEnvironmentName(orgSlug)
+  if (isPending)
+    return (
+      <PanelSkeleton
+        cols={['50%', 24, 112]}
+        rows={2}
+        title="Releases by environment"
+      />
+    )
   if (!data) return null
   const max = Math.max(0, ...data.environments.flatMap((e) => e.daily))
   return (

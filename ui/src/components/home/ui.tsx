@@ -1,6 +1,13 @@
 import type { ComponentProps, ReactNode } from 'react'
 
-import { TableCell, TableHead } from '@/components/ui/table'
+import { Sk } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+} from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
 import { linePath } from './overviewMath'
@@ -60,11 +67,14 @@ export function Empty({ children }: { children: ReactNode }) {
  * note, then the content. It grows to fill its column.
  */
 export function Panel({
+  busy,
   children,
   className,
   note,
   title,
 }: {
+  /** True while the content is a skeleton. */
+  busy?: boolean
   children: ReactNode
   className?: string
   note?: ReactNode
@@ -72,6 +82,7 @@ export function Panel({
 }) {
   return (
     <section
+      aria-busy={busy || undefined}
       aria-label={title}
       className={cn(
         'flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-card text-card-foreground shadow-sm',
@@ -86,6 +97,71 @@ export function Panel({
       </div>
       <div className="flex flex-col gap-4 px-6 pt-5 pb-6">{children}</div>
     </section>
+  )
+}
+
+/**
+ * A panel while its data loads: the real title, a skeleton note, and
+ * `rows` dense rows of skeleton cells, one per entry of `cols` (its
+ * width), shaped like the rows of the loaded panel.
+ */
+export function PanelSkeleton({
+  before,
+  className,
+  cols,
+  rows,
+  title,
+}: {
+  before?: ReactNode
+  className?: string
+  cols: (number | string)[]
+  rows: number
+  title: string
+}) {
+  return (
+    <Panel
+      busy
+      className={className}
+      note={
+        <Sk
+          line
+          style={{ display: 'inline-block', verticalAlign: 'middle' }}
+          w={96}
+        />
+      }
+      title={title}
+    >
+      {before}
+      <Table>
+        <TableBody>
+          {Array.from({ length: rows }, (_, r) => (
+            <TableRow className="border-0 hover:bg-transparent" key={r}>
+              {cols.map((w, c) => (
+                <Td className="py-1" key={c}>
+                  <SkLine w={w} />
+                </Td>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Panel>
+  )
+}
+
+/**
+ * A skeleton text line of a text-sm line's height, for panel rows. The
+ * `sk` class sets display: block, so inline-block goes in `style`.
+ */
+export function SkLine({ w }: { w: number | string }) {
+  return (
+    <div className="text-sm">
+      <Sk
+        line
+        style={{ display: 'inline-block', verticalAlign: 'middle' }}
+        w={w}
+      />
+    </div>
   )
 }
 

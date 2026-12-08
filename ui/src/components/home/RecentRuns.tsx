@@ -11,15 +11,17 @@ import {
   statusVariant,
 } from '@/components/agents/taskEvents'
 import { Badge } from '@/components/ui/badge'
+import { Sk } from '@/components/ui/skeleton'
 import { Table, TableBody, TableHeader, TableRow } from '@/components/ui/table'
 
 import { useRecentTickets } from './queries'
-import { Empty, Panel, Td, Th } from './ui'
+import { Empty, Panel, SkLine, Td, Th } from './ui'
 
 /** The newest agent tickets. */
 export function RecentRuns({ orgSlug }: { orgSlug: string }) {
-  const { data, dataUpdatedAt } = useRecentTickets(orgSlug, true)
+  const { data, dataUpdatedAt, isPending } = useRecentTickets(orgSlug, true)
   const { data: agents = [], isSuccess } = useAgentList(orgSlug)
+  if (isPending) return <RecentRunsSkeleton />
   if (!data) return null
   const nameOf = agentNamer(agents, isSuccess)
   // ponytail: the list has no agent-only filter; take the agent rows of
@@ -42,16 +44,7 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
         <Empty>No agent runs yet.</Empty>
       ) : (
         <Table className="table-fixed">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <Th className="w-12">Age</Th>
-              <Th className="w-20">Ticket</Th>
-              <Th className="w-48">Agent</Th>
-              <Th>Subject</Th>
-              <Th className="w-28">Outcome</Th>
-              <Th className="w-16 text-right">Cost</Th>
-            </TableRow>
-          </TableHeader>
+          <RunsHeader />
           <TableBody>
             {runs.map((t) => (
               // The link covers the row, as in AdminTable.
@@ -85,5 +78,71 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
         </Table>
       )}
     </Panel>
+  )
+}
+
+/** Recent runs while the tickets load: the table with 8 skeleton rows. */
+function RecentRunsSkeleton() {
+  return (
+    <Panel
+      busy
+      note={
+        <Sk
+          line
+          style={{ display: 'inline-block', verticalAlign: 'middle' }}
+          w={96}
+        />
+      }
+      title="Recent runs"
+    >
+      <Table className="table-fixed">
+        <RunsHeader />
+        <TableBody>
+          {Array.from({ length: 8 }, (_, i) => (
+            <TableRow key={i}>
+              {['70%', '80%', '75%', '85%'].map((w, c) => (
+                <Td key={c}>
+                  <SkLine w={w} />
+                </Td>
+              ))}
+              <Td>
+                {/* A Badge, for its height, under a skeleton. */}
+                <Badge
+                  aria-hidden
+                  className="relative overflow-hidden text-transparent"
+                  variant="neutral"
+                >
+                  Nothing to do
+                  <Sk
+                    h="100%"
+                    r={4}
+                    style={{ inset: 0, position: 'absolute' }}
+                  />
+                </Badge>
+              </Td>
+              <Td>
+                <SkLine w="100%" />
+              </Td>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Panel>
+  )
+}
+
+/** The column headers of the runs table. */
+function RunsHeader() {
+  return (
+    <TableHeader>
+      <TableRow className="hover:bg-transparent">
+        <Th className="w-12">Age</Th>
+        <Th className="w-20">Ticket</Th>
+        <Th className="w-48">Agent</Th>
+        <Th>Subject</Th>
+        <Th className="w-28">Outcome</Th>
+        <Th className="w-16 text-right">Cost</Th>
+      </TableRow>
+    </TableHeader>
   )
 }

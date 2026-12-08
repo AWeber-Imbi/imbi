@@ -1,7 +1,8 @@
+import { Sk } from '@/components/ui/skeleton'
 import { Table, TableBody, TableRow } from '@/components/ui/table'
 
 import { useProjectScores } from './queries'
-import { Panel, Td } from './ui'
+import { Panel, PanelSkeleton, Td } from './ui'
 
 const BANDS = [
   {
@@ -22,7 +23,17 @@ const BANDS = [
 
 /** The average project score, and how many projects are in each band. */
 export function ProjectHealth({ orgSlug }: { orgSlug: string }) {
-  const { data } = useProjectScores(orgSlug, true)
+  const { data, isPending } = useProjectScores(orgSlug, true)
+  if (isPending)
+    return (
+      <PanelSkeleton
+        before={<Sk h={8} r={4} />}
+        className="flex-none"
+        cols={['60%', 32, 32]}
+        rows={BANDS.length}
+        title="Project health"
+      />
+    )
   if (!data) return null
   const scores = data
     .map((p) => p.score)
@@ -42,7 +53,7 @@ export function ProjectHealth({ orgSlug }: { orgSlug: string }) {
     >
       <div
         aria-hidden
-        className="flex h-2 gap-[3px] overflow-hidden rounded-[4px]"
+        className="flex h-2 gap-0.75 overflow-hidden rounded-[4px]"
       >
         {BANDS.map((b, i) => (
           <div

@@ -6,12 +6,16 @@ import {
 } from '@/components/agents/agentUsage'
 import { Table, TableBody, TableRow } from '@/components/ui/table'
 
-import { Empty, Panel, Sparkline, Td } from './ui'
+import { Empty, Panel, PanelSkeleton, Sparkline, Td } from './ui'
 
 /** The five agents with the most runs in 30 days, on one scale. */
 export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
   const usage = useAgentUsage(orgSlug)
   const { data: agents = [], isSuccess } = useAgentList(orgSlug)
+  if (usage.isPending)
+    return (
+      <PanelSkeleton cols={['60%', 32, 112]} rows={5} title="Busiest agents" />
+    )
   if (!usage.data) return null
   const nameOf = agentNamer(agents, isSuccess)
   const rows = usage.data.agents
