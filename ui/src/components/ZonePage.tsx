@@ -75,7 +75,7 @@ export function ZonePage({
   }
   return (
     <main className="pt-16">
-      <div className="mx-auto max-w-screen-2xl px-6 py-8">
+      <div className="p-8">
         <Breadcrumb entity={entity} />
         <div className="mb-5 flex items-baseline gap-3">
           <h1 className="text-primary text-2xl font-semibold">

@@ -7,6 +7,7 @@ import { GitBranch } from 'lucide-react'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { Breadcrumb } from '@/components/Breadcrumb'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -98,8 +99,11 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
 
   return (
     <div className="flex flex-col gap-6 p-8">
-      <div className="flex items-center justify-between">
-        <h1 className="text-h1">Swarms</h1>
+      <div className="flex items-end justify-between">
+        <div>
+          <Breadcrumb />
+          <h1 className="text-h1">Swarms</h1>
+        </div>
         {canWrite && (
           <Button asChild>
             <Link to={agentsPath('swarms', 'new')}>New swarm</Link>

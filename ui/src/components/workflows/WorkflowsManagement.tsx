@@ -3,6 +3,7 @@ import { type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { agentsPath } from '@/components/agents/agentsNav'
+import { Breadcrumb } from '@/components/Breadcrumb'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -97,7 +98,10 @@ export function WorkflowsManagement() {
     <div className="flex flex-col gap-6 p-8">
       <StaleSideEffects orgSlug={orgSlug} />
       <div className="flex flex-col gap-3">
-        <h1 className="text-h1">Workflows</h1>
+        <div>
+          <Breadcrumb />
+          <h1 className="text-h1">Workflows</h1>
+        </div>
         <nav
           aria-label="Workflow views"
           className="border-tertiary flex gap-6 border-b"
