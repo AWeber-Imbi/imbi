@@ -12,8 +12,6 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
-  Package,
-  ShieldAlert,
   TrendingUp,
 } from 'lucide-react'
 
@@ -22,9 +20,7 @@ import { DocumentReadershipReport } from '@/components/reports/DocumentReadershi
 import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedReport'
 import { MonthlyImprovementReport } from '@/components/reports/MonthlyImprovementReport'
 import { OpenPullRequestsReport } from '@/components/reports/OpenPullRequestsReport'
-import { PackageUsageReport } from '@/components/reports/PackageUsageReport'
 import { PRActivityReport } from '@/components/reports/PRActivityReport'
-import { ProblemPackagesReport } from '@/components/reports/ProblemPackagesReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -75,24 +71,6 @@ const REPORTS: Report[] = [
     label: 'PR Activity',
     subtitle:
       'PRs created, open, closed, and merged per team member, since a chosen date',
-  },
-  {
-    component: PackageUsageReport,
-    description: 'Where one package is running',
-    icon: Package,
-    id: 'package-usage',
-    label: 'Package Usage',
-    subtitle:
-      'Every project and environment running a package, grouped by version',
-  },
-  {
-    component: ProblemPackagesReport,
-    description: 'Deprecated, forbidden, and vulnerable packages',
-    icon: ShieldAlert,
-    id: 'problem-packages',
-    label: 'Problem Packages',
-    subtitle:
-      'Projects running a marked package version or one with a known advisory',
   },
   {
     component: ScoreHistoryReport,

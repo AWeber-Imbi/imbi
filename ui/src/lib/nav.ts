@@ -117,9 +117,8 @@ export const PAGES: NavPage[] = [
     icon: Package,
     id: 'packages',
     label: 'Packages',
-    match: ['/reports/package-usage', '/reports/problem-packages'],
     note: 'Usage, status and advisories',
-    path: '/reports/package-usage',
+    path: '/packages',
     zone: 'catalog',
   },
   {
@@ -340,6 +339,8 @@ export const REDIRECTS: [string, string][] = [
   ['/reports/operations-log', '/activity'],
   ['/reports/projects-graph', '/graph'],
   ['/admin/graph-query', '/graph/query'],
+  ['/reports/package-usage', '/packages/usage'],
+  ['/reports/problem-packages', '/packages/problem-packages'],
 ]
 
 /** Whether a user with `access` sees an entry with `gate`. */

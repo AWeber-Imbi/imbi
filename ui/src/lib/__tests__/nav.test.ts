@@ -75,6 +75,8 @@ describe('REDIRECTS', () => {
     ['/reports/operations-log', '/activity'],
     ['/reports/projects-graph', '/graph'],
     ['/admin/graph-query', '/graph/query'],
+    ['/reports/package-usage', '/packages/usage'],
+    ['/reports/problem-packages', '/packages/problem-packages'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)
   })
