@@ -90,7 +90,7 @@ export function AssistantPage() {
   }
 
   return (
-    <main className="flex h-screen pt-16">
+    <main className="flex h-screen pt-(--app-top)">
       <aside className="border-tertiary bg-primary flex w-80 shrink-0 flex-col gap-3 border-r p-4">
         <Button
           asChild
@@ -127,7 +127,7 @@ export function AssistantPage() {
               {items.map((c) => (
                 <Link
                   className={cn(
-                    'text-primary hover:bg-secondary block truncate rounded-md px-2 py-2 text-sm',
+                    'block truncate rounded-md px-2 py-2 text-sm text-primary hover:bg-secondary',
                     c.id === currentId && 'bg-secondary font-medium',
                   )}
                   key={c.id}
@@ -155,7 +155,7 @@ export function AssistantPage() {
             Failed to load this conversation.
           </p>
         ) : (
-          <AssistantThread className="px-6 py-6 [&>div]:mx-auto [&>div]:max-w-3xl" />
+          <AssistantThread className="p-6 [&>div]:mx-auto [&>div]:max-w-3xl" />
         )}
         {/* After a failed load the store still holds the previous
               conversation; do not let a message go there unseen. */}

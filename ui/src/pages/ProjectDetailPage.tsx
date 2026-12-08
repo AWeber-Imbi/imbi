@@ -56,7 +56,7 @@ export function ProjectDetailPage() {
   }, [canonical, hash, navigate, needsRedirect, search])
 
   return (
-    <main className="pt-16">
+    <main className="pt-(--app-top)">
       {!orgSlug && (
         <div className="mx-auto max-w-7xl px-6 py-8">
           <div className="py-12 text-center text-amber-600">

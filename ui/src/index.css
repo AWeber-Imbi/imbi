@@ -235,6 +235,9 @@
 /* --- Design system tokens (light) --- */
 :root {
   --dock-h: 0px;
+  /* The fixed top chrome: the top bar, plus the shortcut bar when it
+     shows (ShortcutBar sets it). Pages pad and size by it. */
+  --app-top: 4rem;
   --ds-radius-md: 8px;
   --ds-radius-lg: 12px;
 

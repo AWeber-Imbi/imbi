@@ -140,7 +140,7 @@ export function ReportsPage() {
   }, [reportId, activeId, navigate])
 
   return (
-    <main className="pt-16">
+    <main className="pt-(--app-top)">
       <div className="mx-auto flex max-w-screen-2xl gap-6 px-6 py-7">
         {/* Left sidebar — report list */}
         <aside className="w-56 shrink-0">

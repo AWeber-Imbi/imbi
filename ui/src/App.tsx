@@ -209,7 +209,7 @@ function OldPathRedirect({ children }: { children: React.ReactNode }) {
 // shows it under the real bar while a page chunk loads.
 function PageBodyFallback() {
   return (
-    <main className="mx-auto max-w-[1400px] px-6 pt-24">
+    <main className="mx-auto max-w-[1400px] px-6 pt-[calc(var(--app-top)+2rem)]">
       <Sk h={28} r={6} w={220} />
       <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
