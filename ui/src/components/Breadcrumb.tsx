@@ -14,8 +14,9 @@ import { useVisibleZones } from './ZoneNav'
 
 /**
  * Zone › Page › entity, above the title of a page in a zone. The zone
- * button lists the other pages of the zone. Pages of a zone with no menu
- * (Home, Reports) show nothing.
+ * button lists the other pages of the zone. A zone with no menu (Home,
+ * Reports) shows only "Page › entity" for an entity (a report), else
+ * nothing.
  */
 export function Breadcrumb({ entity }: { entity?: string }) {
   const { pathname } = useLocation()
@@ -23,7 +24,20 @@ export function Breadcrumb({ entity }: { entity?: string }) {
   const zone = ZONES.find((z) => z.id === page?.zone)
   const siblings =
     useVisibleZones().find((v) => v.zone.id === zone?.id)?.pages ?? []
-  if (!page || !zone?.menu) return null
+  if (!page) return null
+  if (!zone?.menu)
+    return entity ? (
+      <nav
+        aria-label="Breadcrumb"
+        className="text-secondary mb-2 flex flex-wrap items-center gap-0.5 text-sm"
+      >
+        <Link className="text-info hover:text-primary" to={page.path}>
+          {page.label}
+        </Link>
+        <span className="px-1">›</span>
+        <span className="text-primary truncate">{entity}</span>
+      </nav>
+    ) : null
   return (
     <nav
       aria-label="Breadcrumb"
