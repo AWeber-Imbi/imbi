@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link, useNavigate } from 'react-router-dom'
 
@@ -9,6 +9,7 @@ import { listAgentMarketplaces } from '@/api/endpoints'
 import { TagChips } from '@/components/tags/TagChip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { MarkdownPreview } from '@/components/ui/markdown-editor/MarkdownPreview'
 import {
   Table,
@@ -39,8 +40,10 @@ import {
   useAgentToolCatalog,
   useAgentUsage,
   usePromptResolution,
+  useToggleAgentEnabled,
 } from './agentQueries'
 import { agentsPath, ticketsPath } from './agentsNav'
+import { AgentStatusBadge } from './AgentStatusBadge'
 import { catalogTools, serverOf } from './agentTools'
 import {
   capStatus,
@@ -86,6 +89,10 @@ export function AgentDetail({ agent }: { agent: Agent }) {
   const canCreate = useHasPermission('agent:create', agent.organization.slug)
   const canWrite = useHasPermission('agent:write', agent.organization.slug)
   const Icon = useIcon(agent.icon, Bot)
+  const toggleEnabled = useToggleAgentEnabled(agent.organization.slug)
+  const [confirmDisable, setConfirmDisable] = useState(false)
+  const setEnabled = (enabled: boolean) =>
+    toggleEnabled.mutate({ enabled, slug: agent.slug })
   const prompt = usePromptResolution(agent.prompt_ref, agent.organization.slug)
   const version = prompt.data ?? null
   const settings: Partial<AgentSettings> = agent.settings ?? {}
@@ -186,9 +193,7 @@ export function AgentDetail({ agent }: { agent: Agent }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3">
             <h2 className="text-h2">{agent.name}</h2>
-            <Badge variant={agent.enabled ? 'success' : 'neutral'}>
-              {agent.enabled ? 'Enabled' : 'Disabled'}
-            </Badge>
+            <AgentStatusBadge enabled={agent.enabled} />
             <span className="text-tertiary font-mono text-sm tabular-nums">
               v{agent.version}
             </span>
@@ -216,6 +221,18 @@ export function AgentDetail({ agent }: { agent: Agent }) {
           )}
           {canWrite && (
             <Button
+              disabled={toggleEnabled.isPending}
+              onClick={() =>
+                agent.enabled ? setConfirmDisable(true) : setEnabled(true)
+              }
+              size="sm"
+              variant="outline"
+            >
+              {agent.enabled ? 'Disable' : 'Enable'}
+            </Button>
+          )}
+          {canWrite && (
+            <Button
               onClick={() => navigate(agentsPath('manage', agent.slug, 'edit'))}
               size="sm"
             >
@@ -224,6 +241,18 @@ export function AgentDetail({ agent }: { agent: Agent }) {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        confirmLabel="Disable"
+        description="A disabled agent takes no new tasks, and its queued tasks wait until it is enabled again."
+        onCancel={() => setConfirmDisable(false)}
+        onConfirm={() => {
+          setConfirmDisable(false)
+          setEnabled(false)
+        }}
+        open={confirmDisable}
+        title={`Disable ${agent.name}?`}
+      />
 
       <Tabs defaultValue="overview">
         <TabsList className="mb-6">

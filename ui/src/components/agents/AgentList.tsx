@@ -1,26 +1,21 @@
 import { useState } from 'react'
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Bot } from 'lucide-react'
-import { toast } from 'sonner'
 
-import { patchAgent, starAgent, unstarAgent } from '@/api/endpoints'
+import { starAgent, unstarAgent } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { ListStar } from '@/components/ui/ListStar'
-import { Switch } from '@/components/ui/switch'
 import {
   headerWithFilter as header,
   useTableFacets,
   useTableSort,
 } from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
-import { extractApiErrorDetail } from '@/lib/apiError'
 import { useIcon } from '@/lib/icons'
 import { queryKeys } from '@/lib/queryKeys'
 import { starredFacet, starredFirst, starredLabel } from '@/lib/stars'
@@ -29,6 +24,7 @@ import type { Agent } from '@/types'
 import { formatMoney } from './agentDraft'
 import { useAgentUsage } from './agentQueries'
 import { agentsPath } from './agentsNav'
+import { AgentStatusBadge } from './AgentStatusBadge'
 import { formatCount } from './agentUsage'
 
 interface AgentListProps {
@@ -62,10 +58,8 @@ const OPTIONAL_COLUMNS: [string, string][] = [
 ]
 
 export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
-  const canWrite = useHasPermission('agent:write', orgSlug)
   const [search, setSearch] = useState('')
   const [hidden, setHidden] = useHiddenColumns('agents')
-  const toggleEnabled = useToggleEnabled(orgSlug)
   const { data: usage } = useAgentUsage(orgSlug)
   const { displayNames } = useUserDisplayNames()
   const serviceAccounts = useServiceAccountAgents()
@@ -204,30 +198,8 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
                   s === 'enabled' ? 'Enabled' : 'Disabled',
                 ),
               ),
-              interactive: true,
               key: 'status',
-              render: (a) => (
-                <div
-                  className="flex items-center gap-2"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {canWrite && (
-                    <Switch
-                      aria-label={`${a.enabled ? 'Disable' : 'Enable'} ${a.name}`}
-                      checked={a.enabled}
-                      disabled={toggleEnabled.isPending}
-                      onCheckedChange={(enabled) =>
-                        toggleEnabled.mutate({ enabled, slug: a.slug })
-                      }
-                    />
-                  )}
-                  <span
-                    className={`text-xs whitespace-nowrap ${a.enabled ? 'text-secondary' : 'text-tertiary'}`}
-                  >
-                    {a.enabled ? 'Enabled' : 'Disabled'}
-                  </span>
-                </div>
-              ),
+              render: (a) => <AgentStatusBadge enabled={a.enabled} />,
             },
           ] satisfies AdminTableColumn<Agent>[]
         ).filter((c) => !hidden.includes(c.key))}
@@ -280,31 +252,4 @@ function facetValues(agent: Agent, key: FacetKey): string[] {
   if (key === 'team') return agent.team ? [agent.team.slug] : []
   if (key === 'tag') return agent.tags.map((t) => t.slug)
   return [agent.enabled ? 'enabled' : 'disabled']
-}
-
-/** PATCH `enabled` with an optimistic list update; roll back on error. */
-function useToggleEnabled(orgSlug: string) {
-  const queryClient = useQueryClient()
-  const key = queryKeys.agents(orgSlug)
-  return useMutation({
-    mutationFn: ({ enabled, slug }: { enabled: boolean; slug: string }) =>
-      patchAgent(orgSlug, slug, [
-        { op: 'replace', path: '/enabled', value: enabled },
-      ]),
-    onError: (error, _vars, previous) => {
-      if (previous) queryClient.setQueryData(key, previous)
-      toast.error(
-        `Failed to change the agent status: ${extractApiErrorDetail(error)}`,
-      )
-    },
-    onMutate: async ({ enabled, slug }) => {
-      await queryClient.cancelQueries({ queryKey: key })
-      const previous = queryClient.getQueryData<Agent[]>(key)
-      queryClient.setQueryData<Agent[]>(key, (rows) =>
-        rows?.map((a) => (a.slug === slug ? { ...a, enabled } : a)),
-      )
-      return previous
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
-  })
 }

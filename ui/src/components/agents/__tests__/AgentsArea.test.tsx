@@ -184,17 +184,38 @@ describe('AgentsArea', () => {
     expect(labels).not.toContain('Swarms')
   })
 
-  it('toggles enabled from the list without opening the agent', async () => {
-    vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
+  it('shows the status as a badge in the list, with no toggle', async () => {
     renderAt('/agents/manage')
-    const toggle = await screen.findByRole('switch', { name: 'Enable Herald' })
-    fireEvent.click(toggle)
+    const herald = (await screen.findByText('Herald')).closest('tr')!
+    expect(within(herald).getByText('Disabled')).toBeInTheDocument()
+    const mender = screen.getByText('Mender').closest('tr')!
+    expect(within(mender).getByText('Enabled')).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  })
+
+  it('enables a disabled agent from its page', async () => {
+    vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
+    renderAt('/agents/manage/herald')
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable' }))
     await waitFor(() =>
       expect(endpoints.patchAgent).toHaveBeenCalledWith('acme', 'herald', [
         { op: 'replace', path: '/enabled', value: true },
       ]),
     )
-    expect(window.location.pathname).toBe('/agents/manage')
+  })
+
+  it('disables an agent from its page after a confirm', async () => {
+    vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
+    renderAt('/agents/manage/mender')
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
+    expect(endpoints.patchAgent).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable' }))
+    await waitFor(() =>
+      expect(endpoints.patchAgent).toHaveBeenCalledWith('acme', 'mender', [
+        { op: 'replace', path: '/enabled', value: false },
+      ]),
+    )
   })
 
   it('hides write controls without agent permissions', async () => {
