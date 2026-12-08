@@ -123,6 +123,14 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('failed', result.status)
         self.update.assert_not_awaited()
 
+    async def test_remediate_fails_when_links_change(self) -> None:
+        self.links = {'grafana': 'https://g.example.com/d/a?var-env=t'}
+        self.update.side_effect = _link_rules.ProjectLinksChangedError()
+        result = await _link_rules.remediate_link_rules(
+            self.db, 'eng', 'p1', 'normalize-link:grafana'
+        )
+        self.assertEqual('failed', result.status)
+
     async def test_remediate_rejects_unknown_id(self) -> None:
         result = await _link_rules.remediate_link_rules(
             self.db, 'eng', 'p1', 'set-default:grafana'

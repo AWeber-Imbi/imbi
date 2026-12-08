@@ -5982,20 +5982,27 @@ class PersistLinkWritebackTestCase(unittest.IsolatedAsyncioTestCase):
 class UpdateProjectLinkTestCase(unittest.IsolatedAsyncioTestCase):
     """Unit coverage for ``_helpers.update_project_link``."""
 
-    async def test_writes_new_value(self) -> None:
-        db = mock.AsyncMock()
-        with mock.patch.object(
-            _helpers,
-            'lookup_project_links',
-            mock.AsyncMock(return_value={'other': 'https://x'}),
-        ):
-            changed = await _helpers.update_project_link(
-                db, 'proj1', 'github-repository', 'https://github.com/o/new'
-            )
-        self.assertTrue(changed)
-        db.execute.assert_awaited_once()
-        params = db.execute.await_args.args[1]
+    def setUp(self) -> None:
+        patcher = mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.db = mock.AsyncMock()
+
+    async def _update(self) -> bool:
+        return await _helpers.update_project_link(
+            self.db, 'proj1', 'github-repository', 'https://github.com/o/new'
+        )
+
+    async def test_writes_new_value_if_links_are_unchanged(self) -> None:
+        stored = json.dumps({'other': 'https://x'})
+        self.db.execute.side_effect = [[{'links': stored}], [{'id': 'proj1'}]]
+        self.assertTrue(await self._update())
+        write, params = self.db.execute.await_args.args[:2]
+        self.assertIn('WHERE p.links = {stored}', write)
         self.assertEqual(params['project_id'], 'proj1')
+        self.assertEqual(params['stored'], stored)
         self.assertEqual(
             json.loads(params['links']),
             {
@@ -6004,20 +6011,40 @@ class UpdateProjectLinkTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_writes_first_link(self) -> None:
+        self.db.execute.side_effect = [[{'links': None}], [{'id': 'proj1'}]]
+        self.assertTrue(await self._update())
+        write = self.db.execute.await_args.args[0]
+        self.assertIn('WHERE p.links IS NULL', write)
+
+    async def test_raises_when_links_change_before_write(self) -> None:
+        stored = json.dumps({'other': 'https://x'})
+        self.db.execute.side_effect = [[{'links': stored}], []]
+        with self.assertRaises(_helpers.ProjectLinksChangedError):
+            await self._update()
+
+    async def test_raises_without_writing_when_read_fails(self) -> None:
+        self.db.execute.side_effect = RuntimeError('graph down')
+        with self.assertRaises(RuntimeError):
+            await self._update()
+        self.db.execute.assert_awaited_once()
+
+    async def test_raises_without_writing_unreadable_links(self) -> None:
+        self.db.execute.side_effect = [[{'links': 'not json'}]]
+        with self.assertRaises(ValueError):
+            await self._update()
+        self.db.execute.assert_awaited_once()
+
     async def test_noop_when_unchanged(self) -> None:
-        db = mock.AsyncMock()
-        with mock.patch.object(
-            _helpers,
-            'lookup_project_links',
-            mock.AsyncMock(
-                return_value={'github-repository': 'https://github.com/o/new'}
-            ),
-        ):
-            changed = await _helpers.update_project_link(
-                db, 'proj1', 'github-repository', 'https://github.com/o/new'
-            )
-        self.assertFalse(changed)
-        db.execute.assert_not_called()
+        stored = json.dumps({'github-repository': 'https://github.com/o/new'})
+        self.db.execute.side_effect = [[{'links': stored}]]
+        self.assertFalse(await self._update())
+        self.db.execute.assert_awaited_once()
+
+    async def test_noop_when_project_is_missing(self) -> None:
+        self.db.execute.side_effect = [[]]
+        self.assertFalse(await self._update())
+        self.db.execute.assert_awaited_once()
 
 
 class ReleaseHistoryCiFallbackTestCase(ProjectDeploymentsTestCase):

@@ -528,6 +528,30 @@ async def lookup_project_name_description(
     )
 
 
+class ProjectLinksChangedError(Exception):
+    """A project's links changed between reading and rewriting them."""
+
+
+def _decode_links(raw: object) -> dict[str, str] | None:
+    """Decode a stored ``p.links`` value; ``None`` when it is unreadable.
+
+    ``links`` is persisted as a JSON-encoded string on the AGE node (not
+    a property map), so ``parse_agtype`` returns ``str`` here -- decode
+    it once more to recover the dict. Empty entries are dropped.
+    """
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except TypeError, ValueError:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    items = typing.cast('dict[object, object]', raw)
+    return {str(k): str(v) for k, v in items.items() if v}
+
+
 async def lookup_project_links(
     db: graph.Graph,
     project_id: str,
@@ -551,19 +575,7 @@ async def lookup_project_links(
         return {}
     if not records:
         return {}
-    raw = graph.parse_agtype(records[0].get('links'))
-    # ``links`` is persisted as a JSON-encoded string on the AGE node
-    # (not a property map), so ``parse_agtype`` returns ``str`` here —
-    # decode it once more to recover the dict.
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except TypeError, ValueError:
-            return {}
-    if not isinstance(raw, dict):
-        return {}
-    items = typing.cast('dict[object, object]', raw)
-    return {str(k): str(v) for k, v in items.items() if v}
+    return _decode_links(graph.parse_agtype(records[0].get('links'))) or {}
 
 
 async def update_project_link(
@@ -574,26 +586,59 @@ async def update_project_link(
 ) -> bool:
     """Set a single entry in the project's external link map.
 
-    Reads the current links (via :func:`lookup_project_links`), sets
-    ``links[key] = url``, and writes the map back as the JSON-encoded
-    string ``p.links`` is stored as on the AGE node. Returns ``True`` when
-    a write happened and ``False`` when the link already had ``url`` (a
+    Reads the current links, sets ``links[key] = url``, and writes the
+    map back as the JSON-encoded string ``p.links`` is stored as on the
+    AGE node. Returns ``True`` when a write happened and ``False`` when
+    the link already had ``url`` or the project does not exist (a
     no-op). Used to self-heal a stale ``github-repository`` link after a
-    deployment plugin reports the remote repository was renamed.
+    deployment plugin reports the remote repository was renamed, and to
+    bring links in line with their link definition's URL rules.
+
+    The write replaces the whole map, so it never writes over links it
+    could not read: a failed read raises, and the write applies only
+    while ``p.links`` still holds the value read.
+
+    Raises:
+        ProjectLinksChangedError: The links changed between the read and
+            the write; nothing was written.
+        ValueError: The stored links could not be decoded.
+
     """
-    links = await lookup_project_links(db, project_id)
+    read: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}}) RETURN p.links AS links'
+    )
+    records = await db.execute(read, {'project_id': project_id}, ['links'])
+    if not records:
+        return False
+    stored = graph.parse_agtype(records[0].get('links'))
+    links = _decode_links(stored)
+    if links is None:
+        raise ValueError(f'Project {project_id} has unreadable links')
     if links.get(key) == url:
         return False
     links[key] = url
-    query: typing.LiteralString = (
-        'MATCH (p:Project {{id: {project_id}}}) '
-        'SET p.links = {links} RETURN p.id AS id'
-    )
-    await db.execute(
-        query,
-        {'project_id': project_id, 'links': json.dumps(links)},
-        ['id'],
-    )
+    params: dict[str, typing.Any] = {
+        'project_id': project_id,
+        'links': json.dumps(links),
+    }
+    write: typing.LiteralString
+    if stored is None:
+        write = (
+            'MATCH (p:Project {{id: {project_id}}}) WHERE p.links IS NULL '
+            'SET p.links = {links} RETURN p.id AS id'
+        )
+    else:
+        params['stored'] = stored
+        write = (
+            'MATCH (p:Project {{id: {project_id}}}) '
+            'WHERE p.links = {stored} '
+            'SET p.links = {links} RETURN p.id AS id'
+        )
+    if not await db.execute(write, params, ['id']):
+        raise ProjectLinksChangedError(
+            f'The links of project {project_id} changed while updating '
+            f'the {key} link'
+        )
     return True
 
 

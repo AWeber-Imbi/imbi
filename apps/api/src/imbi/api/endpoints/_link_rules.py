@@ -17,6 +17,7 @@ import logging
 
 from imbi.api import link_policy
 from imbi.api.endpoints._helpers import (
+    ProjectLinksChangedError,
     lookup_project_links,
     update_project_link,
 )
@@ -147,7 +148,16 @@ async def remediate_link_rules(
                 f'Edit the project link to fix it.'
             ),
         )
-    await update_project_link(db, project_id, link_slug, fixed)
+    try:
+        await update_project_link(db, project_id, link_slug, fixed)
+    except ProjectLinksChangedError:
+        return RemediationResult(
+            status='failed',
+            message=(
+                f'The project links changed while fixing the '
+                f'`{link_slug}` link. Run the check again.'
+            ),
+        )
     LOGGER.info(
         'Rewrote the %s link of %s to follow its rules', link_slug, project_id
     )
