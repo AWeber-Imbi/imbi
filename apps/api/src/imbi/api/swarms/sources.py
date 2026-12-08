@@ -586,8 +586,14 @@ def capabilities(definition: Row) -> list[str]:
     """What a definition lets a run do that a reviewer must see: the
     Python callables and shell commands that it runs, the repository
     settings that it changes, the plugins that it loads, and a push to
-    the default branch. ``mcp_servers`` is refused by the validation."""
-    config = workflow.WorkflowConfiguration.model_validate(definition)
+    the default branch. ``mcp_servers`` is refused by the validation.
+    Empty for a stored definition that the models of today refuse (for
+    example, a base version with a ``jira`` action), so that the diff
+    of a sync still shows."""
+    try:
+        config = workflow.WorkflowConfiguration.model_validate(definition)
+    except pydantic.ValidationError:
+        return []
     found: set[str] = set()
     for action in config.actions:
         if isinstance(action, workflow.WorkflowCallableAction):
