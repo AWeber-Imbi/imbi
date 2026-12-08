@@ -2074,6 +2074,7 @@ async def list_agent_tasks(
     status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
     agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
@@ -2089,9 +2090,11 @@ async def list_agent_tasks(
     """List the tasks in an organization, newest first.
 
     ``q`` matches the title, the short id, the agent name, or the
-    project slug, and ``highlights`` says where. ``agent_id`` and
-    ``owner`` repeat to match any of their values, and ``mine`` adds
-    the caller to the owners. The ``Link`` header has the URL of the
+    project slug, and ``highlights`` says where. ``agent_id``,
+    ``owner`` and ``assignee`` repeat to match any of their values.
+    ``assignee`` matches the person who has the ticket: its assignee
+    when that is a person, else its owner. ``mine`` adds the caller to
+    the assignees. The ``Link`` header has the URL of the
     next page. Each task has ``project_icons``, and ``blocked_since``
     when it waits on a person, so a client can sort that queue oldest
     block first (O2). ``status=blocked`` also matches every task that
@@ -2143,12 +2146,13 @@ async def list_agent_tasks(
             raise fastapi.HTTPException(
                 status_code=400, detail='Invalid cursor'
             )
-    owners = [*(owner or []), *([auth.principal_name] if mine else [])]
+    assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     rows = await store.search(
         org_id,
         statuses=status,
         agent_ids=agent_id,
-        owners=owners,
+        owners=owner,
+        assignees=assignees,
         text=text or None,
         text_agent_ids=list(agents),
         text_project_ids=list(projects),
@@ -2204,6 +2208,7 @@ async def count_agent_tasks(
     status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
     agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
@@ -2228,12 +2233,13 @@ async def count_agent_tasks(
         _team_filter(db, org_id, team),
         _custom_filters(db, filters),
     )
-    owners = [*(owner or []), *([auth.principal_name] if mine else [])]
+    assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     return await store.count_groups(
         org_id,
         statuses=status,
         agent_ids=agent_id,
-        owners=owners,
+        owners=owner,
+        assignees=assignees,
         text=text or None,
         text_agent_ids=list(agents),
         text_project_ids=list(projects),
@@ -2259,6 +2265,7 @@ async def get_agent_task_position(
     status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
     agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
@@ -2283,13 +2290,14 @@ async def get_agent_task_position(
         _team_filter(db, org_id, team),
         _custom_filters(db, filters),
     )
-    owners = [*(owner or []), *([auth.principal_name] if mine else [])]
+    assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     found = await store.position(
         org_id,
         short_id,
         statuses=status,
         agent_ids=agent_id,
-        owners=owners,
+        owners=owner,
+        assignees=assignees,
         text=text or None,
         text_agent_ids=list(agents),
         text_project_ids=list(projects),

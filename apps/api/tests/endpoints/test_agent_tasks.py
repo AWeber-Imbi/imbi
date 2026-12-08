@@ -1047,12 +1047,37 @@ class ReadTaskTests(AgentTaskTestCase):
             ['T-3', 'T-2', 'T-1'],
         )
         self.assertEqual(
-            await self.list_ids(owner=self.member, mine='true'),
+            await self.list_ids(assignee=self.member, mine='true'),
             ['T-3', 'T-2', 'T-1'],
         )
         self.assertEqual(
             await self.list_ids(owner=self.member, agent_id=deploy), []
         )
+
+    async def test_assignee_is_who_has_the_ticket(self) -> None:
+        """A person ticket that the caller made for another person is
+        theirs; an agent ticket is its owner's."""
+        response = await self.client.post(
+            self.url(),
+            json={
+                'assignee_kind': 'person',
+                'assignee': self.member,
+                'title': 'Review it',
+                'description': 'Review the report.',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual((await self.list_ids(owner=self.email))[:1], ['T-4'])
+        self.assertEqual(
+            await self.list_ids(mine='true'), ['T-3', 'T-2', 'T-1']
+        )
+        self.assertEqual(
+            await self.list_ids(assignee=self.member.upper()), ['T-4']
+        )
+        counts = await self.client.get(
+            self.url('counts'), params={'assignee': self.member}
+        )
+        self.assertEqual(sum(counts.json().values()), 1, counts.text)
 
     async def test_projects(self) -> None:
         response = await self.client.get(self.url('T-2'))

@@ -462,11 +462,11 @@ function TaskInbox({
   )
   const params = {
     agent_id: nonEmpty(filters.agents),
+    assignee: nonEmpty(filters.assignees.filter((a) => a !== ME)),
     filter: nonEmpty(fieldFilters({ ...filters, fields })),
     group_by: byRun ? ('run' as const) : undefined,
     label: nonEmpty(filters.labels),
     mine: filters.assignees.includes(ME),
-    owner: nonEmpty(filters.assignees.filter((a) => a !== ME)),
     q,
     status: nonEmpty(filters.states),
     swarm_runs: filters.swarmRuns || undefined,
@@ -574,7 +574,7 @@ function TaskInbox({
   const tasks = pages.flatMap((p) => p.data ?? [])
   const agentList = useAgentList(orgSlug)
   const { user } = useAuth()
-  const owners = useSeenOwners(tasks, filters.assignees)
+  const owners = useSeenAssignees(tasks, filters.assignees)
   const agents = useMemo(
     () =>
       (agentList.data ?? [])
@@ -1167,14 +1167,17 @@ function TaskRow({
 }
 
 /**
- * The owners of the tasks seen so far, so that the Assignee list keeps
+ * The people who have the tasks seen so far, so that the Assignee list keeps
  * them when a filter hides their tasks. The API has no list of them.
  */
-function useSeenOwners(tasks: TicketListItem[], assignees: string[]) {
+function useSeenAssignees(tasks: TicketListItem[], assignees: string[]) {
   const [seen, setSeen] = useState<string[]>([])
   useEffect(() => {
     const next = new Set(seen)
-    for (const t of tasks) next.add(t.owner)
+    for (const t of tasks)
+      next.add(
+        t.assignee_kind === 'person' && t.assignee ? t.assignee : t.owner,
+      )
     for (const a of assignees) if (a !== ME) next.add(a)
     if (next.size > seen.length) setSeen([...next].sort())
   }, [assignees, seen, tasks])
