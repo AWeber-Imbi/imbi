@@ -255,7 +255,11 @@ def create_server(
         base_url=api_url,
         timeout=30,
         event_hooks={'request': [_inject_auth]},
-        limits=httpx2.Limits(keepalive_expiry=_KEEPALIVE_EXPIRY),
+        limits=httpx2.Limits(
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=_KEEPALIVE_EXPIRY,
+        ),
     )
 
     # FastMCP closes this lifespan with ``aclose()``, so it never sees

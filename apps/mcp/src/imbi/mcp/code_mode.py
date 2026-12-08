@@ -35,7 +35,7 @@ from fastmcp.server import context as fastmcp_context
 from fastmcp.server import dependencies
 from fastmcp.server.transforms.search import base as search_base
 
-from imbi.common import cache
+from imbi.common import cache, redact
 from imbi.common import mcp as common_mcp
 from imbi.mcp import search as tool_search
 from mcp import types as mcp_types
@@ -498,8 +498,12 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
             )
         started = time.monotonic()
         try:
-            result = await super().run(
-                _PRELUDE + code, inputs=inputs, external_functions=functions
+            result = _bounded(
+                await super().run(
+                    _PRELUDE + code,
+                    inputs=inputs,
+                    external_functions=functions,
+                )
             )
         except Exception as error:
             LOGGER.info(
@@ -518,7 +522,7 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
             _elapsed_ms(started),
             _tool_calls(len(calls)),
         )
-        return _bounded(result)
+        return result
 
 
 def _elapsed_ms(started: float) -> int:
@@ -538,7 +542,7 @@ async def _logged_search(
     tools: abc.Sequence[fastmcp_tools.Tool], query: str
 ) -> abc.Sequence[fastmcp_tools.Tool]:
     found = await tool_search.search(tools, query)
-    LOGGER.info('search %r found %d tools', query, len(found))
+    LOGGER.info('search %r found %d tools', redact.scrub(query), len(found))
     return found
 
 

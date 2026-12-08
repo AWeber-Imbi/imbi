@@ -302,6 +302,8 @@ class ApiClientTestCase(unittest.IsolatedAsyncioTestCase):
         ).timeout_keep_alive
         self.assertIsNotNone(limits.keepalive_expiry)
         self.assertLess(limits.keepalive_expiry, api_timeout / 2)
+        self.assertEqual(100, limits.max_connections)
+        self.assertEqual(20, limits.max_keepalive_connections)
 
 
 class _TestCase(unittest.IsolatedAsyncioTestCase):
@@ -593,6 +595,16 @@ class CodeModeServerTestCase(_TestCase):
             '\n'.join(logs.output), r"search 'archive a project' found \d+"
         )
 
+    async def test_search_log_redacts_a_credential(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            async with fastmcp.Client(self.mcp) as client:
+                await client.call_tool(
+                    'search', {'query': 'projects ik_abcdef1234567890abcdef'}
+                )
+        output = '\n'.join(logs.output)
+        self.assertNotIn('ik_abcdef1234567890abcdef', output)
+        self.assertIn('[redacted]', output)
+
     async def test_api_error_is_reported(self) -> None:
         result = await self.run_code(
             'exec_write',
@@ -720,6 +732,14 @@ class LimitsTestCase(_TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         super().setUp()
+
+    async def test_logs_a_result_too_big_as_a_failure(self) -> None:
+        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+            result = await self.run_code('exec_read', "return 'x' * 2000")
+        self.assertTrue(result.is_error)
+        output = '\n'.join(logs.output)
+        self.assertRegex(output, r'Code failed in \d+ ms after 0 tool calls')
+        self.assertNotIn('Code ran', output)
 
     async def test_tool_call_limit(self) -> None:
         for tool in ('exec_read', 'exec_write'):
