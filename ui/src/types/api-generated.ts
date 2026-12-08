@@ -8323,7 +8323,8 @@ export interface paths {
          *     lowers it, because the caller did not choose the budget). A person
          *     ticket to another person changes only the assignee. The owner and
          *     the assignee make this change; other callers need
-         *     ``ticket:manage``. To an agent, the caller also needs
+         *     ``ticket:manage``. Any member of the org can take an unassigned
+         *     person ticket for themselves. To an agent, the caller also needs
          *     ``ticket:create``, and the owner must be able to make tickets (see
          *     :func:`may_create`), as for a create: the agent works for the
          *     owner. An agent hands off its own ticket, to a person only, with
@@ -8331,14 +8332,16 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller is not the owner or the assignee and has no
-         *             ``ticket:manage``; or, to an agent, the caller has no
-         *             ``ticket:create`` or the owner cannot make tickets
+         *             ``ticket:manage``; or, to take an unassigned ticket, the
+         *             caller has no ``ticket:read``; or, to an agent, the caller
+         *             has no ``ticket:create`` or the owner cannot make tickets
          *             (``owner_forbidden``).
          *         404: No such task.
          *         409: The task is closed, is an agent ticket and goes to an agent
          *             (``agent_ticket``), has an open session (``session_open``),
          *             has a pinned chain (``chain_pinned``), or a cancel is not
-         *             done yet. The agent is disabled.
+         *             done yet. The agent is disabled. Another person took the
+         *             unassigned ticket first (``ticket_changed``).
          *         422: The agent or the person is not in the org.
          */
         post: operations["hand_off_ticket_api_organizations__org_slug__tickets__short_id__hand_off_post"];

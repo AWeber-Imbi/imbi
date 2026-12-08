@@ -81,6 +81,7 @@ class FormViewTests(helpers.TestCase):
             ct.form_view(meta(), {ct.KIND: opt('Person', 'person')}, [])
         )
         self.assertIn(ct.PERSON, blocks)
+        self.assertTrue(blocks[ct.PERSON]['optional'])
         self.assertNotIn(ct.AGENT, blocks)
         self.assertEqual(
             blocks[ct.KIND]['element']['initial_option']['value'], 'person'
@@ -411,6 +412,7 @@ class CreateTests(ApiTestCase):
                 'title': 'S',
                 'status': 'open',
                 'assignee_kind': 'person',
+                'assignee': 'bo@example.com',
             },
         )
         self.route('PUT', f'{T}/T-9/parent', 204, None)
@@ -436,6 +438,31 @@ class CreateTests(ApiTestCase):
         text = str(view['blocks'])
         self.assertIn('Assigned to Bo.', text)
         self.assertIn('T-9 was created, but: Needs ticket:manage', text)
+
+    async def test_unassigned_person_ticket(self) -> None:
+        self.route(
+            'POST',
+            f'{T}/',
+            201,
+            {
+                'short_id': 'T-9',
+                'title': 'S',
+                'status': 'open',
+                'assignee_kind': 'person',
+                'assignee': None,
+            },
+        )
+        values = {
+            ct.SUBJECT: 'S',
+            ct.DESCRIPTION: 'Do it',
+            ct.KIND: opt('Person', 'person'),
+        }
+        with self.api():
+            view = await ct.create(USER, meta(), values)
+        body = self.sent('POST', f'{T}/')
+        self.assertEqual(body['assignee_kind'], 'person')
+        self.assertIsNone(body['assignee'])
+        self.assertIn('Unassigned: anyone can take it.', str(view['blocks']))
 
     async def test_missing_custom_field_is_asked_for(self) -> None:
         self.route(

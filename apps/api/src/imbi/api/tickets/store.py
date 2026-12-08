@@ -4384,6 +4384,7 @@ class TicketStore:
         *,
         session_id: uuid.UUID | None = None,
         roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
         """Give the ticket to another assignee; see
         :meth:`hand_off_changed`. Return the new row."""
@@ -4394,6 +4395,7 @@ class TicketStore:
             actor,
             session_id=session_id,
             roles_read=roles_read,
+            check=check,
         )
         return row
 

@@ -507,7 +507,11 @@ def created_view(
     if ticket.get('status') == 'held':
         next_step = 'Starts held: it waits on its gating prerequisites.'
     elif ticket.get('assignee_kind') == 'person':
-        next_step = f'Assigned to {assignee}.'
+        next_step = (
+            f'Assigned to {assignee}.'
+            if ticket.get('assignee')
+            else 'Unassigned: anyone can take it.'
+        )
     else:
         next_step = f'Runs now with {assignee}.'
     blocks: list[Json] = [
@@ -590,8 +594,10 @@ def form_view(
             PERSON,
             'Person',
             _search('Choose a person'),
-            hint='Starts open. Person tickets have no agent, budget, or '
-            'run controls.',
+            optional=True,
+            hint='Starts open. Leave empty to leave it unassigned; anyone '
+            'can take it. Person tickets have no agent, budget, or run '
+            'controls.',
         )
         if _person(values)
         else field(AGENT, 'Agent', _search('Choose an agent')),

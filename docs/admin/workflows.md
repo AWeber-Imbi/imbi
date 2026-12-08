@@ -1176,6 +1176,7 @@ give an agent context in `hand_off.note` instead.
 | `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login of nobody, or of a person who left the organization, is skipped |
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
 | `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
+| `fallback_unassigned` | `true` leaves the ticket unassigned when nothing else matches and `fallback_owner` is `false`. Defaults to `false` |
 | `note` | Why, for the new assignee |
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
@@ -1194,8 +1195,8 @@ the ticket but the role is unchanged. When the person has the ticket
 already, the hand-off changes nothing.
 
 The step takes the `Nobody` port when `hand_off` matches no one: no role
-has a person, no other field names someone, and `fallback_owner` is
-`false`. The other changes are still made. It takes the `Not found` port
+has a person, no other field names someone, and `fallback_owner` and
+`fallback_unassigned` are `false`. The other changes are still made. It takes the `Not found` port
 when the organization has no such ticket. Otherwise it takes `Updated`,
 also when nothing changed.
 
@@ -1253,6 +1254,7 @@ outlives the run.
 | `roles` | People in named roles, as `{role: email}`. Each person must be in the organization | None |
 | `assignee` | The email of the person who gets the ticket, or one plain reference | The owner |
 | `agent_id` | An agent of the organization, as a literal id. The step makes an agent ticket for it. Not with `assignee`. The owner must be able to make agent tickets | None |
+| `unassigned` | `true` makes a person ticket that nobody has yet; anyone in the organization can take it. Not with `assignee` or `agent_id` | `false` |
 | `custom_fields` | The custom fields of the ticket, such as `{"stage": "triage"}`. Templates are allowed. The Ticket blueprints that match the ticket check them, as for a ticket that a person makes. See [Custom fields](tickets.md#custom-fields) | None |
 | `requires` | Prerequisites of the ticket, as `[{"ticket": "T-12", "gates": true}]`. `ticket` is a short id or one plain reference, such as `{{ release.task_id }}`. A gating prerequisite (`gates`, the default) that is open makes the ticket start `held`: an agent ticket starts when its last gating prerequisite closes with a `done_*` outcome. With `gates: false` the dependency is a link only. See [Relations and associated projects](tickets.md#relations-and-associated-projects) | None |
 | `idempotency_key` | A key such as `nightly-{{ trigger.fired_at }}`. A repeat with the key returns the ticket that a step of the same workflow made with it for the same run origin, also in another run: the same scheduler task, webhook, or person. A run of another origin, such as another deployment or another ticket of a trigger, makes its own ticket | The run and the step, so a retry makes no second ticket |

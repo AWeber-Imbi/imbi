@@ -1372,6 +1372,24 @@ class UpdateTicketTestCase(TicketStepTestCase):
         assert target is not None
         return target
 
+    async def test_fallback_unassigned(self) -> None:
+        task = {
+            'short_id': 'T-1',
+            'owner': self.email,
+            'assignee_kind': 'person',
+            'roles': {},
+        }
+        spec = ticket_steps.update_step.HandOff(
+            roles=['tester'], fallback_owner=False, fallback_unassigned=True
+        )
+        target = await ticket_steps._target(
+            self.graph, self.org, task, {}, spec
+        )
+        assert target is not None
+        self.assertEqual(
+            (target.to.assignee_kind, target.to.assignee), ('person', None)
+        )
+
     async def test_later_role_change_keeps_the_target(self) -> None:
         # The tester chose the target; the reviewer was not read.
         target = await self.roles_target(

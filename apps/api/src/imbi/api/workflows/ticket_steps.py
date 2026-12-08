@@ -488,6 +488,8 @@ async def _target(
     if to is None and spec.fallback_owner:
         owner = str(task['owner'])
         to = await _person(db, org_slug, owner)
+    if to is None and spec.fallback_unassigned:
+        to = ticket_store.HandOff('person')
     if to is None:
         return None
     return _Target(
@@ -929,7 +931,7 @@ async def _checked(
     if params.agent_id:
         await _agent(db, org_slug, owner, params.agent_id)
         slug = await ticket_routes.agent_slug(db, org_slug, params.agent_id)
-    else:
+    elif not params.unassigned:
         assignee = params.assignee or owner
         await _person(db, org_slug, assignee)
     due_date: datetime.date | None = None
