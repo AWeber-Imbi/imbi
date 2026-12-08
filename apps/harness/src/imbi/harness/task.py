@@ -1199,7 +1199,7 @@ class TaskRun:
             )
         return done
 
-    async def _work(self) -> sdk.ResultMessage | None:
+    def check_prompt(self) -> None:
         if error := self.bundle.get('prompt_error'):
             # Without its prompt the agent runs on the task description
             # alone and does whatever that suggests.
@@ -1207,6 +1207,9 @@ class TaskRun:
                 'Prompt of %s did not render: %s', self.api.short_id, error
             )
             raise Failed('prompt_render_failed')
+
+    async def _work(self) -> sdk.ResultMessage | None:
+        self.check_prompt()
         if self.build:
             await self.probe_egress()
             await self.build_workspace()

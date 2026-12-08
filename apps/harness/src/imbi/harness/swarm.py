@@ -279,8 +279,14 @@ class SwarmRun(task.TaskRun):
     # --- Work ---------------------------------------------------------
 
     async def _outcome(self) -> tuple[str, str | None]:
+        self.check_prompt()
         self.ticket = await self.api.swarm()
         return await self._run_engine()
+
+    def instructions(self, budget: int = task.PROMPT_BYTES) -> str:  # noqa: ARG002
+        """None: the harness rules name tools of the task session, and
+        the engine has its own tools and instructions."""
+        return ''
 
     async def _run_engine(self) -> tuple[str, str | None]:
         definition: Body = self.ticket.get('definition') or {}
@@ -548,11 +554,12 @@ class SwarmRun(task.TaskRun):
                 'workspace_dir': str(tmp),
                 'dry_run': bool(options.get('dry_run')),
                 'claude': {
+                    'system_prompt': self.system_prompt(),
                     'plugins': {
                         'local_plugins': [
                             {'path': str(p)} for p in self.plugins
                         ]
-                    }
+                    },
                 },
             },
         }

@@ -30,10 +30,15 @@ class ClaudeAgentConfiguration(pydantic.BaseModel):
 
     ``effort`` controls the reasoning budget: ``low``, ``medium``,
     ``high`` (default), ``xhigh``, or ``max``.
+
+    ``system_prompt`` is the system prompt of the Imbi agent that runs
+    the swarm. The engine adds it after its own instructions and before
+    the prompt of the workflow.
     """
 
     enabled: bool = True
     effort: typing.Literal['low', 'medium', 'high', 'xhigh', 'max'] = 'high'
+    system_prompt: str | None = None
     plugins: claude_models.ClaudePluginConfig = pydantic.Field(
         default_factory=claude_models.ClaudePluginConfig
     )

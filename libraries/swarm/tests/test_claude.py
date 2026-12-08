@@ -432,6 +432,36 @@ class ClaudeTestCase(base.AsyncTestCase):
             },
         )
 
+    @mock.patch('claude_agent_sdk.ClaudeAgentOptions')
+    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
+    def test_create_client_appends_agent_system_prompt(
+        self,
+        mock_client_class: mock.MagicMock,
+        mock_options: mock.MagicMock,
+    ) -> None:
+        """The Imbi agent's system prompt follows the engine's own."""
+        self.config.claude.system_prompt = 'You map relationships.'
+        claude.Claude(
+            config=self.config, context=self.context
+        )._create_client()
+
+        append = mock_options.call_args.kwargs['system_prompt']['append']
+        engine = (claude.BASE_PATH / 'claude-code' / 'CLAUDE.md').read_text()
+        self.assertTrue(append.startswith(engine))
+        self.assertIn('\n\n---\n\nYou map relationships.', append)
+
+    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
+    def test_create_client_rejects_oversized_system_prompt(
+        self, mock_client_class: mock.MagicMock
+    ) -> None:
+        """A prompt over the CLI argument limit fails before the CLI runs."""
+        self.config.claude.system_prompt = 'x' * claude.PROMPT_BYTES
+        with self.assertRaisesRegex(RuntimeError, 'byte limit'):
+            claude.Claude(
+                config=self.config, context=self.context
+            )._create_client()
+        mock_client_class.assert_not_called()
+
     async def test_ensure_plugins_installed_serialized(self) -> None:
         """Concurrent installs are serialized by the module-level lock.
 
