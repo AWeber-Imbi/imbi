@@ -13,13 +13,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
 import {
   Check,
-  ChevronDown,
   Copy,
   Stethoscope as DoctorIcon,
   RefreshCw,
   Rocket,
   Settings2 as SettingsIcon,
-  TrendingDown,
 } from 'lucide-react'
 
 import {
@@ -39,7 +37,6 @@ import {
   listProjectPlugins,
   listScoringPolicies,
   previewProjectLifecycle,
-  type ProjectSchemaResponse,
   type ScoreTrend,
 } from '@/api/endpoints'
 import { Breadcrumb } from '@/components/Breadcrumb'
@@ -58,6 +55,7 @@ import { DeploymentsTab } from '@/components/deployments/DeploymentsTab'
 import { ProjectDocumentsTab } from '@/components/documents/ProjectDocumentsTab'
 import { OperationsLog } from '@/components/OperationsLog'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
+import { HealthCard } from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
@@ -78,18 +76,11 @@ import { useReleaseBlockMutation } from '@/components/releases/useReleaseBlockMu
 import { RelocatePreviewDialog } from '@/components/RelocatePreviewDialog'
 import { ScoreHistoryTab } from '@/components/ScoreHistoryTab'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { InlineMultiSelect } from '@/components/ui/inline-edit/InlineMultiSelect'
 import { InlineSelect } from '@/components/ui/inline-edit/InlineSelect'
 import { InlineText } from '@/components/ui/inline-edit/InlineText'
 import { InlineTextarea } from '@/components/ui/inline-edit/InlineTextarea'
-import { ScoreBadge } from '@/components/ui/score-badge'
 import { Sk, SkText, Swap } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -103,6 +94,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { ProjectRepoProvider } from '@/contexts/ProjectRepoContext'
 import { useBalancedEnvLayout } from '@/hooks/useBalancedEnvLayout'
 import { useClipboard } from '@/hooks/useClipboard'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectTypes, useTeams } from '@/hooks/useOrgResources'
 import { useProjectDriftVerdicts } from '@/hooks/useProjectDriftVerdicts'
 import { useProjectPatch } from '@/hooks/useProjectPatch'
@@ -110,16 +102,10 @@ import { resolveDelivery } from '@/lib/delivery'
 import { formatDateTime } from '@/lib/formatDate'
 import { projectRepoUrl } from '@/lib/github-refs'
 import { getIcon, useIconRegistryVersion } from '@/lib/icons'
-import { formatFieldKey } from '@/lib/project-field-formatting'
 import { projectPath } from '@/lib/project-path'
 import { treatNotFoundAsNull } from '@/lib/queryHelpers'
 import { sanitizeHttpUrl, sortEnvironments } from '@/lib/utils'
-import type {
-  LatestDeployment,
-  LifecyclePreviewEntry,
-  Project,
-  ScoringPolicy,
-} from '@/types'
+import type { LatestDeployment, LifecyclePreviewEntry, Project } from '@/types'
 
 // ponytail: a deploy attempt still pending after this long is treated as
 // stuck, so a lost status update cannot disable deploys forever. Raise it
@@ -360,14 +346,25 @@ export function ProjectDetail({
     staleTime: 5 * 60 * 1000,
   })
   const scoreBreakdown = projectWithBreakdown?.breakdown
-  const [breakdownOpen, setBreakdownOpen] = useState(false)
-
-  const { data: scoringPolicies = [] } = useQuery({
-    enabled: breakdownOpen,
+  // The policies give "Update to X" text where a policy has no hint.
+  // Only some roles can read them; the card works without them.
+  const canReadPolicies = useHasPermission('scoring_policy:read', orgSlug)
+  const { data: scoringPolicies } = useQuery({
+    enabled: canReadPolicies && activeTab === 'overview',
     queryFn: ({ signal }) => listScoringPolicies(signal),
     queryKey: ['scoringPolicies'],
     staleTime: 5 * 60 * 1000,
   })
+  const policyBySlug = useMemo(
+    () => new Map((scoringPolicies ?? []).map((p) => [p.slug, p])),
+    [scoringPolicies],
+  )
+  const showScoredField = (c: AttributeContribution) => {
+    const id = c.link_slug ? 'project-links' : `field-${c.attribute_name}`
+    document
+      .getElementById(id)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
 
   // Drives the Doctor tab icon color. A 404 from the API means no
   // report has been generated yet — render that as null instead of
@@ -950,7 +947,6 @@ export function ProjectDetail({
 
   const label = 'text-tertiary'
   const value = 'text-primary'
-  const muted = 'text-tertiary'
   const divider = 'border-tertiary'
 
   const handleCommitName = useCallback(
@@ -1126,7 +1122,10 @@ export function ProjectDetail({
             ready={!linkDefsPending && !orgIntegrationsPending}
             skeleton={<LinksSkeleton count={externalLinks.length} />}
           >
-            <div className="flex flex-wrap items-center gap-3">
+            <div
+              className="flex flex-wrap items-center gap-3"
+              id="project-links"
+            >
               {externalLinks.map(
                 ({ Icon, key, label: linkLabel, url }, index) => (
                   <span className="flex items-center gap-1.5" key={key}>
@@ -1367,57 +1366,26 @@ export function ProjectDetail({
 
             {/* Right column: Health score + Activity. */}
             <div className="flex flex-col gap-6">
-              <Card ref={healthRef}>
-                <CardHeader>
-                  <CardTitle>Health &amp; compliance</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-center gap-3">
-                    <ScoreBadge
-                      score={projectWithBreakdown?.score ?? project.score}
-                      size="lg"
-                      variant="square"
-                    />
-                    <div>
-                      <p className={`text-xs ${muted}`}>Health score</p>
-                      <Swap
-                        ready={!scoreTrendPending}
-                        skeleton={<Sk className="mt-1" h={12} w={90} />}
-                      >
-                        <ScoreTrendPill
-                          liveScore={
-                            projectWithBreakdown?.score ?? project.score
-                          }
-                          scoreTrend={scoreTrend}
-                          sessionBaseScore={sessionBaseScore}
-                        />
-                      </Swap>
-                    </div>
-                  </div>
-                </CardContent>
-                {scoreBreakdown &&
-                  scoreBreakdown.attribute_contributions.length > 0 && (
-                    <CardFooter className="border-tertiary flex-col items-start gap-0 border-t p-0">
-                      <button
-                        className="text-tertiary hover:text-primary flex w-full items-center justify-between px-6 py-3 text-xs font-medium"
-                        onClick={() => setBreakdownOpen((o) => !o)}
-                        type="button"
-                      >
-                        Score breakdown
-                        <ChevronDown
-                          className={`size-3.5 transition-transform ${breakdownOpen ? 'rotate-180' : ''}`}
-                        />
-                      </button>
-                      {breakdownOpen && (
-                        <ScoreBreakdownDetail
-                          contributions={scoreBreakdown.attribute_contributions}
-                          policies={scoringPolicies}
-                          projectSchema={projectSchema}
-                        />
-                      )}
-                    </CardFooter>
-                  )}
-              </Card>
+              <div ref={healthRef}>
+                <HealthCard
+                  contributions={scoreBreakdown?.attribute_contributions ?? []}
+                  onShowField={showScoredField}
+                  policies={policyBySlug}
+                  score={projectWithBreakdown?.score ?? project.score}
+                  trend={
+                    <Swap
+                      ready={!scoreTrendPending}
+                      skeleton={<Sk className="mt-1" h={12} w={90} />}
+                    >
+                      <ScoreTrendPill
+                        liveScore={projectWithBreakdown?.score ?? project.score}
+                        scoreTrend={scoreTrend}
+                        sessionBaseScore={sessionBaseScore}
+                      />
+                    </Swap>
+                  }
+                />
+              </div>
 
               <Card
                 className="flex min-h-0 flex-col"
@@ -1652,39 +1620,6 @@ function AttributesSkeleton() {
 }
 
 // fallow-ignore-next-line complexity
-function buildRecommendation(
-  c: AttributeContribution,
-  policy: ScoringPolicy,
-  allowedValues?: Set<string>,
-): null | string {
-  if (policy.category !== 'attribute') return null
-  const current = c.mapped_score
-  if (policy.value_score_map) {
-    let better = entriesAbove(policy.value_score_map, current)
-    // Clip to values the blueprint actually allows for this attribute, so we
-    // don't suggest frameworks (or whatever) that aren't pickable anymore.
-    // Skip the clip when the blueprint defines no enum for this attribute.
-    if (allowedValues && allowedValues.size > 0) {
-      better = better.filter(([name]) => allowedValues.has(name))
-    }
-    if (better.length === 0) return null
-    const topScore = better[0][1]
-    const top = better
-      .filter(([, score]) => score === topScore)
-      .map(([name]) => name)
-    if (top.length === 1) return `Update to ${top[0]}`
-    if (top.length === 2) return `Update to ${top[0]} or ${top[1]}`
-    return `Update to ${top.slice(0, -1).join(', ')}, or ${top[top.length - 1]}`
-  }
-  if (policy.range_score_map) {
-    const better = entriesAbove(policy.range_score_map, current)
-    if (better.length === 0) return null
-    const [target] = better[0]
-    return `Update to reach ${target}`
-  }
-  return null
-}
-
 /** When unsettled `latest` counts as stuck, or null if it is settled. */
 function deployDeadline(latest: LatestDeployment | null | undefined) {
   if (latest?.status !== 'pending' && latest?.status !== 'in_progress') {
@@ -1693,15 +1628,6 @@ function deployDeadline(latest: LatestDeployment | null | undefined) {
   // Measure from the start: `deployed_at` moves on each status change.
   const at = Date.parse(latest.started_at ?? latest.deployed_at)
   return Number.isFinite(at) ? at + DEPLOY_STUCK_MS : null
-}
-
-function entriesAbove(
-  map: Record<string, number>,
-  current: number,
-): [string, number][] {
-  return Object.entries(map)
-    .filter(([, score]) => score > current)
-    .sort(([, a], [, b]) => b - a)
 }
 
 function EnvironmentsSkeleton({ count }: { count: number }) {
@@ -1731,13 +1657,6 @@ function EnvironmentsSkeleton({ count }: { count: number }) {
       </CardContent>
     </Card>
   )
-}
-
-function fmtAttributeValue(value: unknown): string {
-  const n = Number(value)
-  return isFinite(n) && String(value).trim() !== ''
-    ? String(Math.round(n))
-    : String(value)
 }
 
 // Label for an integration dashboard link in the header bar: prefer the org
@@ -1803,225 +1722,6 @@ async function previewRelocations(
   }
 }
 
-function ScoreBreakdownDetail({
-  contributions,
-  policies,
-  projectSchema,
-}: {
-  contributions: AttributeContribution[]
-  policies: ScoringPolicy[]
-  projectSchema?: ProjectSchemaResponse
-}) {
-  const totalWeight = contributions.reduce((s, c) => s + c.weight, 0)
-  const policyBySlug = useMemo(() => {
-    const map = new Map<string, ScoringPolicy>()
-    for (const p of policies) map.set(p.slug, p)
-    return map
-  }, [policies])
-
-  // attribute_name -> the set of values the blueprint declares as valid for
-  // that attribute. Used to clip score recommendations down to choices the
-  // user can actually pick — a policy may score a wider universe than the
-  // current blueprint enum (e.g. legacy frameworks that have been pruned).
-  // fallow-ignore-next-line complexity
-  const allowedValuesByAttribute = useMemo(() => {
-    const map = new Map<string, Set<string>>()
-    if (!projectSchema) return map
-    for (const section of projectSchema.sections) {
-      for (const [key, def] of Object.entries(section.properties)) {
-        if (def.enum && def.enum.length > 0) {
-          map.set(key, new Set(def.enum))
-        }
-      }
-    }
-    return map
-  }, [projectSchema])
-
-  const enriched = contributions.map((c) => {
-    const maxPts = totalWeight > 0 ? (c.weight / totalWeight) * 100 : 0
-    return {
-      contribution: c,
-      isPerfect:
-        c.category === 'condition'
-          ? c.condition_result === true
-          : c.mapped_score >= 100,
-      maxPts,
-      policy: policyBySlug.get(c.policy_slug),
-    }
-  })
-  const improve = enriched
-    .filter((e) => !e.isPerfect)
-    .sort(
-      (a, b) =>
-        b.maxPts -
-        b.contribution.weighted_contribution -
-        (a.maxPts - a.contribution.weighted_contribution),
-    )
-  const perfect = enriched
-    .filter((e) => e.isPerfect)
-    .sort((a, b) => b.maxPts - a.maxPts)
-
-  return (
-    <div className="flex w-full flex-col gap-5 px-6 pb-4">
-      <p className="text-tertiary text-[11px]">
-        {contributions.length} policies
-      </p>
-      {improve.length > 0 && (
-        <section>
-          <div className="text-tertiary mb-2.5 flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase">
-            <span>To improve</span>
-            <span className="font-mono">{improve.length}</span>
-          </div>
-          <div className="flex flex-col gap-3">
-            {/* fallow-ignore-next-line complexity */}
-            {improve.map(({ contribution: c, maxPts, policy }) => {
-              const fillPct =
-                maxPts > 0 ? (c.weighted_contribution / maxPts) * 100 : 0
-              const lost = Math.round(maxPts - c.weighted_contribution)
-              const isCondition = c.category === 'condition'
-              const policyName = isCondition
-                ? policy?.name || formatFieldKey(c.policy_slug)
-                : formatFieldKey(c.attribute_name) ||
-                  policy?.name ||
-                  formatFieldKey(c.policy_slug)
-              const recommendation =
-                policy && !isCondition
-                  ? buildRecommendation(
-                      c,
-                      policy,
-                      allowedValuesByAttribute.get(c.attribute_name),
-                    )
-                  : null
-              return (
-                <div
-                  className="border-tertiary bg-primary rounded-md border p-3.5"
-                  key={c.policy_slug}
-                >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="text-primary text-[14px] font-semibold">
-                        {policyName}
-                      </span>
-                      <span className="text-tertiary font-mono text-[11px]">
-                        w{c.weight}
-                      </span>
-                    </div>
-                    <div className="shrink-0 font-mono text-[13px] tabular-nums">
-                      <span className="text-primary font-semibold">
-                        {Math.round(c.weighted_contribution)}
-                      </span>
-                      <span className="text-tertiary">
-                        {' '}
-                        / {Math.round(maxPts)}
-                      </span>
-                    </div>
-                  </div>
-                  {isCondition ? (
-                    <div className="text-secondary mt-1 mb-2.5 text-[13px]">
-                      <p>
-                        {policy?.description || 'Condition'}{' '}
-                        <span className="text-danger font-medium">
-                          {c.condition_result === false
-                            ? '· not met'
-                            : '· not evaluated'}
-                        </span>
-                      </p>
-                      {c.matched_neighbours &&
-                        c.matched_neighbours.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            {c.matched_neighbours.map((n) => (
-                              <span
-                                className="bg-danger text-danger inline-flex items-center rounded px-1.5 py-0.5 text-[12px] font-medium"
-                                key={n.id}
-                              >
-                                {n.name || n.slug || n.id}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                    </div>
-                  ) : (
-                    <p className="text-secondary mt-1 mb-2.5 text-[13px]">
-                      Currently{' '}
-                      <span className="text-amber-text font-medium">
-                        {c.value != null
-                          ? fmtAttributeValue(c.value)
-                          : 'Not set'}
-                      </span>
-                    </p>
-                  )}
-                  <div className="bg-secondary relative h-1.5 rounded-full">
-                    {fillPct > 0 && (
-                      <div
-                        className="bg-action absolute inset-y-0 left-0 rounded-full"
-                        style={{ width: `${fillPct}%` }}
-                      />
-                    )}
-                  </div>
-                  <div className="text-secondary mt-2 flex items-center gap-1.5 text-[12.5px]">
-                    <TrendingDown className="text-tertiary size-3 shrink-0" />
-                    <span>
-                      Losing{' '}
-                      <span className="text-danger font-mono font-medium">
-                        {lost} pts
-                      </span>
-                      {recommendation ? ` · ${recommendation}` : ''}
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
-      {perfect.length > 0 && (
-        <section>
-          <div className="text-tertiary mb-2.5 flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase">
-            <span>At maximum</span>
-            <span className="font-mono">{perfect.length}</span>
-          </div>
-          <div className="border-tertiary overflow-hidden rounded-md border">
-            {/* fallow-ignore-next-line complexity */}
-            {perfect.map(({ contribution: c, maxPts, policy }, idx) => {
-              const isCondition = c.category === 'condition'
-              const policyName = isCondition
-                ? policy?.name || formatFieldKey(c.policy_slug)
-                : formatFieldKey(c.attribute_name) ||
-                  policy?.name ||
-                  formatFieldKey(c.policy_slug)
-              return (
-                <div
-                  className={`bg-primary grid grid-cols-[auto_1fr_auto] items-center gap-2.5 px-3 py-2.5 ${
-                    idx > 0 ? 'border-tertiary border-t' : ''
-                  }`}
-                  key={c.policy_slug}
-                >
-                  <span className="bg-success text-success inline-flex size-4 items-center justify-center rounded-full">
-                    <Check className="size-2.5" strokeWidth={3} />
-                  </span>
-                  <span className="text-primary text-[13.5px] font-medium">
-                    {policyName}
-                    <span className="text-tertiary ml-1.5 font-normal">
-                      {isCondition
-                        ? 'met'
-                        : c.value != null
-                          ? fmtAttributeValue(c.value)
-                          : 'Not set'}
-                    </span>
-                  </span>
-                  <span className="text-tertiary font-mono text-[12px] tabular-nums">
-                    {Math.round(c.weighted_contribution)}/{Math.round(maxPts)}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
-    </div>
-  )
-}
-
 // fallow-ignore-next-line complexity
 function ScoreTrendPill({
   liveScore,
@@ -2052,10 +1752,16 @@ function ScoreTrendPill({
     return null
   }
 
+  const pts = Math.abs(Math.round(delta))
+  const when =
+    trendLabel === 'session'
+      ? 'since you opened the page'
+      : `in the last ${trendLabel.replace('d', ' days')}`
   return (
-    <p className="text-tertiary font-mono text-xs">
-      {delta > 0 ? '+' : ''}
-      {Math.round(delta)} pts / {trendLabel}
+    <p>
+      {pts === 0
+        ? `Unchanged ${when}`
+        : `${delta > 0 ? 'Up' : 'Down'} ${pts} pts ${when}`}
     </p>
   )
 }

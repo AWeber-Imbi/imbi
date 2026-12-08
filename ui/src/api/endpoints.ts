@@ -460,8 +460,13 @@ export interface AttributeContribution {
   attribute_name: string
   category?: ScoringPolicyCategory
   condition_result?: boolean | null
+  /** A short fix hint set on the policy. */
+  hint?: null | string
+  link_slug?: null | string
   mapped_score: number
   matched_neighbours?: MatchedNeighbour[]
+  /** The best mapped score the policy can give. */
+  max_score: number
   policy_slug: string
   value: unknown
   weight: number

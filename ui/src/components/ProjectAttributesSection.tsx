@@ -102,7 +102,8 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
 
   return (
     <div
-      className={`flex items-center justify-between border-b py-1.5 ${DIVIDER_CLASS} last:border-0`}
+      className={`flex scroll-mt-24 items-center justify-between border-b py-1.5 ${DIVIDER_CLASS} last:border-0`}
+      id={`field-${field.key}`}
     >
       {labelNode}
       {editable ? (
