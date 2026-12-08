@@ -150,7 +150,9 @@ changes:
    ticket that a run starts after the removal gets no plugin of that
    marketplace. A ticket started before the removal keeps the
    organization configuration that it was pinned to, as an agent
-   ticket does.
+   ticket does. A handoff to an agent pins the ticket to the current
+   organization configuration, so after such a handoff the next claim
+   gets no plugin of a removed marketplace.
 6. Remove each `jira` action; validation refuses it. Swarms have no
    Jira access. Use Imbi tickets to track work.
 
