@@ -1,27 +1,39 @@
+import { useMemo, useState } from 'react'
+
 import { Link, Navigate, useParams } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
 
 import { getProjectsSlim } from '@/api/endpoints'
 import type { PullRequestCounts } from '@/api/pullRequestCounts'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { useAgentUsage } from '@/components/agents/agentQueries'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
+import { AgentStatusBadge } from '@/components/agents/AgentStatusBadge'
 import { teamPath, Trend } from '@/components/teams/parts'
 import {
   type TeamStats,
   useTeamMembers,
   useTeamStats,
 } from '@/components/teams/teamData'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ScoreBadge } from '@/components/ui/score-badge'
 import { Sk } from '@/components/ui/skeleton'
+import { SortButton, type SortState, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
+import { starredFirst } from '@/lib/stars'
 import type { Agent } from '@/types'
 
 const TABS = ['overview', 'agents', 'members', 'projects'] as const
@@ -109,6 +121,7 @@ export function TeamPage() {
           {(current === 'overview' || current === 'projects') && (
             <ProjectsTable
               counts={prCounts}
+              full={current === 'projects'}
               loading={projectsQuery.isLoading}
               projects={projects}
             />
@@ -119,10 +132,18 @@ export function TeamPage() {
             }
           >
             {(current === 'overview' || current === 'members') && (
-              <MembersList error={members.error} members={members.data} />
+              <MembersList
+                error={members.error}
+                full={current === 'members'}
+                members={members.data}
+              />
             )}
             {(current === 'overview' || current === 'agents') && (
-              <AgentsList agents={teamAgents} orgSlug={orgSlug} />
+              <AgentsList
+                agents={teamAgents}
+                full={current === 'agents'}
+                orgSlug={orgSlug}
+              />
             )}
           </div>
         </>
@@ -131,149 +152,359 @@ export function TeamPage() {
   )
 }
 
-function AgentsList({ agents, orgSlug }: { agents: Agent[]; orgSlug: string }) {
-  const usage = useAgentUsage(orgSlug)
-  const runs = new Map(
-    (usage.data?.agents ?? []).map((a) => [a.agent_id, a.tasks]),
-  )
+/**
+ * A list of the team page. On its own tab it has a search and the
+ * Columns cog; on Overview it is a titled card.
+ */
+function Frame({
+  children,
+  count,
+  full,
+  hidden,
+  name,
+  onHide,
+  optional,
+  search,
+  setSearch,
+}: {
+  children: React.ReactNode
+  count: number | undefined
+  full: boolean
+  hidden: string[]
+  name: string
+  onHide: (hidden: string[]) => void
+  optional: [string, string][]
+  search: string
+  setSearch: (search: string) => void
+}) {
+  if (!full)
+    return (
+      <Section count={count} title={name}>
+        {children}
+      </Section>
+    )
   return (
-    <Section count={agents.length} title="Agents">
-      {agents.length === 0 ? (
-        <Empty>No agents belong to this team.</Empty>
-      ) : (
-        agents.map((a) => (
-          <Row key={a.slug}>
-            <Link
-              className="text-primary font-medium hover:underline"
-              to={agentsPath('manage', a.slug)}
-            >
-              {a.name}
-            </Link>
-            <span className="text-tertiary ml-auto text-xs">
-              {a.id && runs.has(a.id)
-                ? `${runs.get(a.id)} runs in 30 days`
-                : 'No runs in 30 days'}
-            </span>
-          </Row>
-        ))
-      )}
-    </Section>
+    <AdminSection
+      errorTitle={`Failed to load ${name.toLowerCase()}`}
+      headerActions={
+        <ColumnPicker columns={optional} hidden={hidden} onChange={onHide} />
+      }
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder={`Search ${name.toLowerCase()}`}
+    >
+      {children}
+    </AdminSection>
   )
 }
 
-function Empty({ children }: { children: React.ReactNode }) {
+/** A sortable column header, with a filter control when given one. */
+function sortHeader<K extends string>(
+  sort: SortState<K>,
+  key: K,
+  label: string,
+  filter?: React.ReactNode,
+) {
+  const button = (
+    <SortButton column={key} sort={sort}>
+      {label}
+    </SortButton>
+  )
+  return {
+    ariaSort: sort.ariaSort(key),
+    header: filter ? headerWithFilter(button, filter) : button,
+    key,
+  }
+}
+
+const matchText = (q: string, ...text: string[]) =>
+  !q || text.join(' ').toLowerCase().includes(q.trim().toLowerCase())
+
+const AGENT_COLUMNS: [string, string][] = [
+  ['runs', 'Runs 30d'],
+  ['status', 'Status'],
+]
+const AGENT_FACETS = ['status'] as const
+
+type Member = { display_name: string; email: string }
+
+function AgentsList({
+  agents,
+  full,
+  orgSlug,
+}: {
+  agents: Agent[]
+  full: boolean
+  orgSlug: string
+}) {
+  const usage = useAgentUsage(orgSlug)
+  const runs = useMemo(
+    () => new Map((usage.data?.agents ?? []).map((a) => [a.agent_id, a.tasks])),
+    [usage.data],
+  )
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('team-agents')
+  const { facet, matches } = useTableFacets(
+    AGENT_FACETS,
+    (a: Agent) => [a.enabled ? 'enabled' : 'disabled'],
+    agents,
+  )
+  const rows = agents.filter(
+    (a) => matchText(search, a.name, a.slug) && matches(a),
+  )
+  const sortKeys = useMemo(
+    () => ({
+      name: (a: Agent) => a.name,
+      runs: (a: Agent) => (a.id ? (runs.get(a.id) ?? 0) : 0),
+      status: (a: Agent) => (a.enabled ? 'Enabled' : 'Disabled'),
+    }),
+    [runs],
+  )
+  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
   return (
-    <p className="text-tertiary px-4 py-6 text-center text-sm">{children}</p>
+    <Frame
+      count={agents.length}
+      full={full}
+      hidden={hidden}
+      name="Agents"
+      onHide={setHidden}
+      optional={AGENT_COLUMNS}
+      search={search}
+      setSearch={setSearch}
+    >
+      <AdminTable
+        columns={(
+          [
+            {
+              ...sortHeader(sort, 'name', 'Agent'),
+              render: (a) => (
+                <span className="text-primary font-medium">{a.name}</span>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'runs', 'Runs 30d'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (a) => (
+                <span className="text-secondary font-mono tabular-nums">
+                  {(a.id && runs.get(a.id)) || 0}
+                </span>
+              ),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'status',
+                'Status',
+                facet('status', 'Status', (s) =>
+                  s === 'enabled' ? 'Enabled' : 'Disabled',
+                ),
+              ),
+              render: (a) => <AgentStatusBadge enabled={a.enabled} />,
+            },
+          ] satisfies AdminTableColumn<Agent>[]
+        ).filter((c) => !hidden.includes(c.key))}
+        emptyMessage={
+          agents.length === 0
+            ? 'No agents belong to this team.'
+            : 'No agents match this search.'
+        }
+        getRowHref={(a) => agentsPath('manage', a.slug)}
+        getRowKey={(a) => a.slug}
+        getRowLabel={(a) => a.name}
+        rows={starredFirst(sort.sorted)}
+      />
+    </Frame>
   )
 }
+
+const MEMBER_COLUMNS: [string, string][] = [['email', 'Email']]
+const MEMBER_SORT = {
+  email: (m: Member) => m.email,
+  name: (m: Member) => m.display_name,
+}
+
+type Project = Awaited<ReturnType<typeof getProjectsSlim>>[number]
 
 function MembersList({
   error,
+  full,
   members,
 }: {
   error: Error | null
-  members: undefined | { display_name: string; email: string }[]
+  full: boolean
+  members: Member[] | undefined
 }) {
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('team-members')
+  const rows = (members ?? []).filter((m) =>
+    matchText(search, m.display_name, m.email),
+  )
+  const sort = useSort(rows, MEMBER_SORT, { dir: 'asc', key: 'name' })
   if (error) return <ErrorBanner error={error} title="Failed to load members" />
   return (
-    <Section count={members?.length} title="Members">
-      {members === undefined ? (
-        <div className="p-4">
-          <Sk h={40} r={6} />
-        </div>
-      ) : members.length === 0 ? (
-        <Empty>This team has no members.</Empty>
-      ) : (
-        members.map((m) => (
-          <Row key={m.email}>
-            <Link
-              className="text-primary hover:underline"
-              to={`/users/${encodeURIComponent(m.email)}`}
-            >
-              {m.display_name}
-            </Link>
-            <span className="text-tertiary ml-auto text-xs">{m.email}</span>
-          </Row>
-        ))
-      )}
-    </Section>
+    <Frame
+      count={members?.length}
+      full={full}
+      hidden={hidden}
+      name="Members"
+      onHide={setHidden}
+      optional={MEMBER_COLUMNS}
+      search={search}
+      setSearch={setSearch}
+    >
+      <AdminTable
+        columns={(
+          [
+            {
+              ...sortHeader(sort, 'name', 'Name'),
+              render: (m) => (
+                <span className="text-primary">{m.display_name}</span>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'email', 'Email'),
+              render: (m) => (
+                <span className="text-tertiary text-xs">{m.email}</span>
+              ),
+            },
+          ] satisfies AdminTableColumn<Member>[]
+        ).filter((c) => !hidden.includes(c.key))}
+        emptyMessage={
+          members?.length === 0
+            ? 'This team has no members.'
+            : 'No members match this search.'
+        }
+        getRowHref={(m) => `/users/${encodeURIComponent(m.email)}`}
+        getRowKey={(m) => m.email}
+        getRowLabel={(m) => m.display_name}
+        loading={members === undefined}
+        rows={sort.sorted}
+      />
+    </Frame>
   )
 }
 
-// fallow-ignore-next-line complexity
+const PROJECT_COLUMNS: [string, string][] = [
+  ['type', 'Type'],
+  ['score', 'Score'],
+  ['production', 'Production'],
+  ['unshipped', 'Unshipped'],
+]
+const PROJECT_FACETS = ['type'] as const
+
 function ProjectsTable({
   counts,
+  full,
   loading,
   projects,
 }: {
   counts: PullRequestCounts | undefined
+  full: boolean
   loading: boolean
-  projects: Awaited<ReturnType<typeof getProjectsSlim>>
+  projects: Project[]
 }) {
-  const terminals = counts?.environments ?? []
-  const unshipped = new Map(
-    (counts?.projects ?? []).map((c) => [c.project_id, c.unshipped]),
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('team-projects')
+  const { facet, matches } = useTableFacets(
+    PROJECT_FACETS,
+    (p: Project) => p.project_types.map((t) => t.slug),
+    projects,
   )
-  return (
-    <Section count={projects.length} title="Projects">
-      {loading ? (
-        <div className="p-4">
-          <Sk h={120} r={6} />
-        </div>
-      ) : projects.length === 0 ? (
-        <Empty>This team owns no projects.</Empty>
-      ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-tertiary text-xs">
-              <th className="px-4 py-2 text-left font-medium">Project</th>
-              <th className="px-4 py-2 text-left font-medium">Type</th>
-              <th className="px-4 py-2 text-right font-medium">Score</th>
-              <th className="px-4 py-2 text-left font-medium">Production</th>
-              <th className="px-4 py-2 text-right font-medium">Unshipped</th>
-            </tr>
-          </thead>
-          <tbody>
-            {projects.map((p) => {
-              const env = terminals.find((t) => p.current_releases?.[t])
-              const release = env ? p.current_releases[env] : undefined
-              return (
-                <tr className="border-tertiary border-t" key={p.id}>
-                  <td className="px-4 py-2">
-                    <Link
-                      className="text-primary font-medium hover:underline"
-                      to={projectPath(p)}
-                    >
-                      {p.name}
-                    </Link>
-                  </td>
-                  <td className="text-secondary px-4 py-2">
-                    {p.project_types.map((t) => t.name).join(', ')}
-                  </td>
-                  <td className="px-4 py-2 text-right">
-                    <ScoreBadge score={p.score} />
-                  </td>
-                  <td className="text-secondary px-4 py-2 font-mono text-xs">
-                    {release ? (release.tag ?? release.committish) : '—'}
-                  </td>
-                  <td className="text-secondary px-4 py-2 text-right font-mono tabular-nums">
-                    {unshipped.get(p.id) ?? 0}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      )}
-    </Section>
+  const typeNames = Object.fromEntries(
+    projects.flatMap((p) => p.project_types.map((t) => [t.slug, t.name])),
   )
-}
-
-function Row({ children }: { children: React.ReactNode }) {
+  const sortKeys = useMemo(() => {
+    const terminals = counts?.environments ?? []
+    const unshipped = new Map(
+      (counts?.projects ?? []).map((c) => [c.project_id, c.unshipped]),
+    )
+    const release = (p: Project) => {
+      const env = terminals.find((t) => p.current_releases?.[t])
+      const r = env ? p.current_releases[env] : undefined
+      return r ? (r.tag ?? r.committish) : null
+    }
+    return {
+      name: (p: Project) => p.name,
+      production: release,
+      score: (p: Project) => p.score,
+      type: (p: Project) => p.project_types.map((t) => t.name).join(', '),
+      unshipped: (p: Project) => unshipped.get(p.id) ?? 0,
+    }
+  }, [counts])
+  const rows = projects.filter(
+    (p) => matchText(search, p.name, p.slug) && matches(p),
+  )
+  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
   return (
-    <div className="border-tertiary flex items-center gap-3 border-t px-4 py-2 text-sm">
-      {children}
-    </div>
+    <Frame
+      count={projects.length}
+      full={full}
+      hidden={hidden}
+      name="Projects"
+      onHide={setHidden}
+      optional={PROJECT_COLUMNS}
+      search={search}
+      setSearch={setSearch}
+    >
+      <AdminTable
+        columns={(
+          [
+            {
+              ...sortHeader(sort, 'name', 'Project'),
+              render: (p) => (
+                <span className="text-primary font-medium">{p.name}</span>
+              ),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'type',
+                'Type',
+                facet('type', 'Type', (t) => typeNames[t] ?? t),
+              ),
+              render: (p) => (
+                <span className="text-secondary">{sortKeys.type(p)}</span>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'score', 'Score'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (p) => <ScoreBadge score={p.score} />,
+            },
+            {
+              ...sortHeader(sort, 'production', 'Production'),
+              render: (p) => (
+                <span className="text-secondary font-mono text-xs">
+                  {sortKeys.production(p) ?? '—'}
+                </span>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'unshipped', 'Unshipped'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (p) => (
+                <span className="text-secondary font-mono tabular-nums">
+                  {sortKeys.unshipped(p)}
+                </span>
+              ),
+            },
+          ] satisfies AdminTableColumn<Project>[]
+        ).filter((c) => !hidden.includes(c.key))}
+        emptyMessage={
+          projects.length === 0
+            ? 'This team owns no projects.'
+            : 'No projects match this search.'
+        }
+        getRowHref={(p) => projectPath(p)}
+        getRowKey={(p) => p.id}
+        getRowLabel={(p) => p.name}
+        loading={loading}
+        rows={starredFirst(sort.sorted)}
+      />
+    </Frame>
   )
 }
 
