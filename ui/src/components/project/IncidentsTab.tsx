@@ -1,15 +1,16 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react'
 
 import { searchProjectIncidents } from '@/api/endpoints'
+import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { formatDateTime } from '@/lib/formatDate'
 import type { IncidentView } from '@/types'
 
@@ -39,6 +40,18 @@ const STATUS_CLASS: Record<string, string> = {
   resolved: 'text-muted-foreground',
   triggered: 'text-red-600 dark:text-red-400',
 }
+
+const time = (value: null | string | undefined) =>
+  value ? Date.parse(value) : null
+
+const SORT = {
+  incident: (i: IncidentView) => i.title || i.id,
+  opened: (i: IncidentView) => time(i.created_at),
+  resolved: (i: IncidentView) => time(i.resolved_at),
+  status: (i: IncidentView) => i.status,
+  urgency: (i: IncidentView) => i.urgency,
+}
+type SortKey = keyof typeof SORT
 
 // fallow-ignore-next-line complexity
 export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
@@ -103,6 +116,16 @@ export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
   }
 
   const nextCursor = query.data?.next_cursor ?? null
+  const sort = useSort<IncidentView, SortKey>(accumulated, SORT)
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
 
   return (
     <div className="space-y-4">
@@ -143,23 +166,73 @@ export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
         </Button>
       </div>
 
-      {query.isLoading && accumulated.length === 0 ? (
-        <IncidentsTableSkeleton />
-      ) : query.isError ? (
+      {query.isError ? (
         <div className="border-destructive/40 bg-destructive/5 text-destructive flex items-center gap-2 rounded-md border p-4 text-sm">
           <AlertTriangle className="size-4" />
           Failed to load incidents.
         </div>
-      ) : accumulated.length === 0 ? (
-        <div className="text-muted-foreground rounded-md border p-8 text-center text-sm">
-          No incidents in the selected window.
-        </div>
       ) : (
-        <IncidentsTableShell>
-          {accumulated.map((incident) => (
-            <IncidentRow incident={incident} key={incident.id} />
-          ))}
-        </IncidentsTableShell>
+        <AdminTable
+          columns={[
+            {
+              ...header('incident', 'Incident'),
+              interactive: true,
+              render: (incident) => (
+                <a
+                  className="text-foreground inline-flex items-center gap-1 hover:text-amber-600 hover:underline hover:dark:text-amber-400"
+                  href={incident.url}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {incident.title || incident.id}
+                  <ExternalLink className="size-3 opacity-60" />
+                </a>
+              ),
+            },
+            {
+              ...header('status', 'Status'),
+              render: (incident) => (
+                <span className={STATUS_CLASS[incident.status] ?? ''}>
+                  {incident.status}
+                </span>
+              ),
+            },
+            {
+              ...header('urgency', 'Urgency'),
+              render: (incident) => (
+                <span
+                  className={
+                    URGENCY_CLASS[incident.urgency ?? ''] ??
+                    'text-muted-foreground'
+                  }
+                >
+                  {incident.urgency ?? '—'}
+                </span>
+              ),
+            },
+            {
+              ...header('opened', 'Opened'),
+              render: (incident) => (
+                <span className="text-muted-foreground">
+                  {formatDateTime(incident.created_at)}
+                </span>
+              ),
+            },
+            {
+              ...header('resolved', 'Resolved'),
+              render: (incident) => (
+                <span className="text-muted-foreground">
+                  {formatDateTime(incident.resolved_at)}
+                </span>
+              ),
+            },
+          ]}
+          emptyMessage="No incidents in the selected window."
+          getRowKey={(incident) => incident.id}
+          loading={query.isLoading && accumulated.length === 0}
+          rows={sort.sorted}
+          skeletonRows={6}
+        />
       )}
 
       {nextCursor && (
@@ -175,88 +248,5 @@ export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
         </div>
       )}
     </div>
-  )
-}
-
-// fallow-ignore-next-line complexity
-function IncidentRow({ incident }: { incident: IncidentView }) {
-  return (
-    <tr className="hover:bg-muted/40">
-      <td className="px-3 py-2">
-        <a
-          className="text-foreground inline-flex items-center gap-1 hover:text-amber-600 hover:underline hover:dark:text-amber-400"
-          href={incident.url}
-          rel="noreferrer"
-          target="_blank"
-        >
-          {incident.title || incident.id}
-          <ExternalLink className="size-3 opacity-60" />
-        </a>
-      </td>
-      <td className={`px-3 py-2 ${STATUS_CLASS[incident.status] ?? ''}`}>
-        {incident.status}
-      </td>
-      <td
-        className={`px-3 py-2 ${URGENCY_CLASS[incident.urgency ?? ''] ?? 'text-muted-foreground'}`}
-      >
-        {incident.urgency ?? '—'}
-      </td>
-      <td className="text-muted-foreground px-3 py-2">
-        {formatDateTime(incident.created_at)}
-      </td>
-      <td className="text-muted-foreground px-3 py-2">
-        {formatDateTime(incident.resolved_at)}
-      </td>
-    </tr>
-  )
-}
-
-// Footprint-matched skeleton for the incidents table: same 5-column
-// header (Incident · Status · Urgency · Opened · Resolved) and row rhythm.
-// Purely presentational.
-// Shared table chrome (wrapper + header) for the incidents list and its
-// loading skeleton, so the two stay in lockstep.
-function IncidentsTableShell({ children }: { children: ReactNode }) {
-  return (
-    <div className="overflow-x-auto rounded-md border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/50 text-muted-foreground border-b text-left text-xs uppercase">
-          <tr>
-            <th className="px-3 py-2 font-medium">Incident</th>
-            <th className="px-3 py-2 font-medium">Status</th>
-            <th className="px-3 py-2 font-medium">Urgency</th>
-            <th className="px-3 py-2 font-medium">Opened</th>
-            <th className="px-3 py-2 font-medium">Resolved</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y">{children}</tbody>
-      </table>
-    </div>
-  )
-}
-
-function IncidentsTableSkeleton({ rows = 6 }: { rows?: number }) {
-  return (
-    <IncidentsTableShell>
-      {Array.from({ length: rows }, (_, i) => (
-        <tr aria-busy key={i}>
-          <td className="px-3 py-2.5">
-            <Sk line w="70%" />
-          </td>
-          <td className="px-3 py-2.5">
-            <Sk line w={64} />
-          </td>
-          <td className="px-3 py-2.5">
-            <Sk line w={40} />
-          </td>
-          <td className="px-3 py-2.5">
-            <Sk line w={120} />
-          </td>
-          <td className="px-3 py-2.5">
-            <Sk line w={120} />
-          </td>
-        </tr>
-      ))}
-    </IncidentsTableShell>
   )
 }
