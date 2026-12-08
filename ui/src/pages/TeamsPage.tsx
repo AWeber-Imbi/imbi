@@ -2,27 +2,17 @@ import { useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
+import { AdminSection } from '@/components/admin/AdminSection'
 import { teamPath, Trend } from '@/components/teams/parts'
-import { useTeamStats } from '@/components/teams/teamData'
+import { type TeamStats, useTeamStats } from '@/components/teams/teamData'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
-import { ErrorBanner } from '@/components/ui/error-banner'
-import { Input } from '@/components/ui/input'
-import { Sk } from '@/components/ui/skeleton'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { settingsPath } from '@/lib/nav'
 
-const COLUMNS = [
-  'Projects',
-  'Score',
-  '30 days',
-  'Open tickets',
-  'Open PRs',
-  'Unshipped merges',
-  'Members',
-  'Agents',
-]
+type TeamRow = ReturnType<typeof useTeamStats>['teams'][number]
 
 /** Catalog › Teams: every team with its projects, health and work. */
 export function TeamsPage() {
@@ -36,89 +26,84 @@ export function TeamsPage() {
   )
   return (
     <ZonePage>
-      <div className="mb-4 flex items-center gap-3">
-        <Input
-          aria-label="Filter teams"
-          className="h-8 w-64 text-sm"
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter teams"
-          value={filter}
+      <AdminSection
+        error={error}
+        errorTitle="Failed to load teams"
+        headerActions={
+          canManage && (
+            <Button asChild size="sm" variant="outline">
+              <Link to={settingsPath('teams')}>Manage teams</Link>
+            </Button>
+          )
+        }
+        headerExtras={
+          <span className="text-tertiary text-sm">{teams.length} teams</span>
+        }
+        onSearchChange={setFilter}
+        search={filter}
+        searchPlaceholder="Search teams"
+      >
+        <AdminTable
+          columns={[
+            {
+              header: 'Team',
+              key: 'team',
+              render: (t) => (
+                <div>
+                  <div className="text-primary font-medium">{t.name}</div>
+                  <div className="text-tertiary font-mono text-xs">
+                    {t.slug}
+                  </div>
+                </div>
+              ),
+            },
+            num('Projects', stats, (s) => s.projects),
+            num('Score', stats, (s) =>
+              s.score == null ? null : Math.round(s.score),
+            ),
+            {
+              cellAlign: 'right',
+              header: '30 days',
+              headerAlign: 'right',
+              key: 'trend',
+              render: (t) => <Trend value={stats.get(t.slug)?.trend ?? null} />,
+            },
+            num('Open tickets', stats, (s) => s.openTickets),
+            num('Open PRs', stats, (s) => s.openPrs),
+            num('Unshipped merges', stats, (s) => s.unshipped),
+            num('Members', stats, (s) => s.members),
+            num('Agents', stats, (s) => s.agents),
+          ]}
+          emptyMessage="No teams match this search."
+          getRowHref={(t) => teamPath(t.slug)}
+          getRowKey={(t) => t.slug}
+          getRowLabel={(t) => t.name}
+          loading={isLoading}
+          rows={shown}
         />
-        <span className="text-tertiary text-sm">{teams.length} teams</span>
-        {canManage && (
-          <Button asChild className="ml-auto" size="sm" variant="outline">
-            <Link to={settingsPath('teams')}>Manage teams</Link>
-          </Button>
-        )}
-      </div>
-      {error ? (
-        <ErrorBanner error={error} title="Failed to load teams" />
-      ) : (
-        <div className="border-tertiary bg-primary overflow-x-auto rounded-lg border">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-tertiary text-tertiary border-b text-xs">
-                <th className="px-4 py-2 text-left font-medium">Team</th>
-                {COLUMNS.map((c) => (
-                  <th className="px-4 py-2 text-right font-medium" key={c}>
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td className="p-4" colSpan={COLUMNS.length + 1}>
-                    <Sk h={160} r={8} />
-                  </td>
-                </tr>
-              )}
-              {shown.map((t) => {
-                const s = stats.get(t.slug)
-                return (
-                  <tr
-                    className="border-tertiary border-b last:border-b-0"
-                    key={t.slug}
-                  >
-                    <td className="px-4 py-3">
-                      <Link
-                        className="text-primary font-medium hover:underline"
-                        to={teamPath(t.slug)}
-                      >
-                        {t.name}
-                      </Link>
-                      <div className="text-tertiary font-mono text-xs">
-                        {t.slug}
-                      </div>
-                    </td>
-                    <Num value={s?.projects} />
-                    <Num
-                      value={s?.score == null ? null : Math.round(s.score)}
-                    />
-                    <td className="px-4 py-3 text-right">
-                      <Trend value={s?.trend ?? null} />
-                    </td>
-                    <Num value={s?.openTickets} />
-                    <Num value={s?.openPrs} />
-                    <Num value={s?.unshipped} />
-                    <Num value={s?.members} />
-                    <Num value={s?.agents} />
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      </AdminSection>
     </ZonePage>
   )
 }
 
-function Num({ value }: { value: null | number | undefined }) {
-  return (
-    <td className="text-secondary px-4 py-3 text-right font-mono tabular-nums">
-      {value ?? '—'}
-    </td>
-  )
+/** A right-aligned number column of the team stats. */
+function num(
+  header: string,
+  stats: Map<string, TeamStats>,
+  value: (s: TeamStats) => null | number | undefined,
+): AdminTableColumn<TeamRow> {
+  return {
+    cellAlign: 'right',
+    header,
+    headerAlign: 'right',
+    key: header,
+    render: (t) => {
+      const s = stats.get(t.slug)
+      return (
+        <span className="text-secondary font-mono tabular-nums">
+          {(s && value(s)) ?? '—'}
+        </span>
+      )
+    },
+  }
 }

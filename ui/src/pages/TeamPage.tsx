@@ -24,7 +24,7 @@ import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Agent } from '@/types'
 
-const TABS = ['overview', 'projects', 'members', 'agents'] as const
+const TABS = ['overview', 'agents', 'members', 'projects'] as const
 type Tab = (typeof TABS)[number]
 
 /**
@@ -63,9 +63,9 @@ export function TeamPage() {
   const tabs = [
     { id: 'overview', label: 'Overview', path: teamPath(slug) },
     {
-      id: 'projects',
-      label: `Projects ${projects.length}`,
-      path: teamPath(slug, 'projects'),
+      id: 'agents',
+      label: `Agents ${teamAgents.length}`,
+      path: teamPath(slug, 'agents'),
     },
     {
       id: 'members',
@@ -73,9 +73,9 @@ export function TeamPage() {
       path: teamPath(slug, 'members'),
     },
     {
-      id: 'agents',
-      label: `Agents ${teamAgents.length}`,
-      path: teamPath(slug, 'agents'),
+      id: 'projects',
+      label: `Projects ${projects.length}`,
+      path: teamPath(slug, 'projects'),
     },
   ]
   const current = tab as Tab
