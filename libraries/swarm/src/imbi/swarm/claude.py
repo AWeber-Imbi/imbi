@@ -30,6 +30,9 @@ BASE_PATH = pathlib.Path(__file__).parent
 COMMIT = 'commit'
 # The model proxy authenticates the pod, not this key; the SDKs need one.
 PROXY_API_KEY = 'placeholder'
+#: The cap on the UTF-8 bytes of the system prompt. The SDK gives it to
+#: the CLI in one argument, and Linux limits one argument to 128 KiB.
+PROMPT_BYTES = 120 * 1024
 
 # Serializes marketplace/plugin installation across concurrently-running
 # Claude instances. They all write to the same shared cache directory, so
@@ -775,6 +778,12 @@ class Claude(mixins.WorkflowLoggerMixin):
                 )
             else:
                 raise RuntimeError
+        size = len(system_prompt.encode())
+        if size > PROMPT_BYTES:
+            raise RuntimeError(
+                f'System prompt is {size} bytes, more than the '
+                f'{PROMPT_BYTES} byte limit of a CLI argument'
+            )
 
         mcp_servers: dict[str, typing.Any] = {'agent_tools': agent_tools}
 

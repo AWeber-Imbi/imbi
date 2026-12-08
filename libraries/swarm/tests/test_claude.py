@@ -450,6 +450,18 @@ class ClaudeTestCase(base.AsyncTestCase):
         self.assertTrue(append.startswith(engine))
         self.assertIn('\n\n---\n\nYou map relationships.', append)
 
+    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
+    def test_create_client_rejects_oversized_system_prompt(
+        self, mock_client_class: mock.MagicMock
+    ) -> None:
+        """A prompt over the CLI argument limit fails before the CLI runs."""
+        self.config.claude.system_prompt = 'x' * claude.PROMPT_BYTES
+        with self.assertRaisesRegex(RuntimeError, 'byte limit'):
+            claude.Claude(
+                config=self.config, context=self.context
+            )._create_client()
+        mock_client_class.assert_not_called()
+
     async def test_ensure_plugins_installed_serialized(self) -> None:
         """Concurrent installs are serialized by the module-level lock.
 
