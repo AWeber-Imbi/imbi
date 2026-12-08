@@ -1085,10 +1085,12 @@ def _search_filters(
     team_ids: list[str] | None = None,
     custom_fields: list[blueprint_attributes.Predicate] | None = None,
     swarm_runs: bool = False,
+    assignees: list[str] | None = None,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
-    ``swarm_runs``.
+    ``swarm_runs``. ``assignees`` matches the person who has the
+    ticket: its assignee when the assignee is a person, else its owner.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
@@ -1112,6 +1114,14 @@ def _search_filters(
     if owners:
         conditions.append(sql.SQL('owner = ANY(%s)'))
         params.append(list(owners))
+    if assignees:
+        conditions.append(
+            sql.SQL(
+                "lower(CASE WHEN assignee_kind = 'person' THEN assignee"
+                ' ELSE owner END) = ANY(%s)'
+            )
+        )
+        params.append([a.lower() for a in assignees])
     if labels:
         conditions.append(sql.SQL('labels @> %s'))
         params.append(normalize_labels(labels))
@@ -1568,6 +1578,7 @@ class TicketStore:
         offset: int = 0,
         limit: int = 50,
         group_by: GroupBy | None = None,
+        assignees: list[str] | None = None,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -1600,6 +1611,7 @@ class TicketStore:
             team_ids,
             custom_fields,
             swarm_runs,
+            assignees,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -1652,6 +1664,7 @@ class TicketStore:
         custom_fields: list[blueprint_attributes.Predicate] | None = None,
         swarm_runs: bool = False,
         group_by: GroupBy | None = None,
+        assignees: list[str] | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -1670,6 +1683,7 @@ class TicketStore:
             team_ids,
             custom_fields,
             swarm_runs,
+            assignees,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -1715,6 +1729,7 @@ class TicketStore:
         custom_fields: list[blueprint_attributes.Predicate] | None = None,
         swarm_runs: bool = False,
         group_by: GroupBy | None = None,
+        assignees: list[str] | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -1734,6 +1749,7 @@ class TicketStore:
             team_ids,
             custom_fields,
             swarm_runs,
+            assignees,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)

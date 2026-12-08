@@ -4263,6 +4263,8 @@ const ticketPath = (orgSlug: string, shortId: string) =>
 
 export interface TicketListParams {
   agent_id?: string[]
+  /** The person who has the ticket: its assignee, else its owner. */
+  assignee?: string[]
   /** Custom field filters, as `field:op[:value]`, combined with AND. */
   filter?: string[]
   /** One inbox group, in the order of the inbox; it pages with `offset`. */

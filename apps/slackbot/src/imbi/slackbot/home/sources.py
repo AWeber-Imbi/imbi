@@ -416,7 +416,7 @@ class Sources:
             _json(
                 self.client,
                 f'{self.base}/tickets/',
-                mine='true',
+                owner=self.email,
                 group=g,
                 limit=25,
             )

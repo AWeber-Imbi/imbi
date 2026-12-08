@@ -7751,9 +7751,11 @@ export interface paths {
          * @description List the tasks in an organization, newest first.
          *
          *     ``q`` matches the title, the short id, the agent name, or the
-         *     project slug, and ``highlights`` says where. ``agent_id`` and
-         *     ``owner`` repeat to match any of their values, and ``mine`` adds
-         *     the caller to the owners. The ``Link`` header has the URL of the
+         *     project slug, and ``highlights`` says where. ``agent_id``,
+         *     ``owner`` and ``assignee`` repeat to match any of their values.
+         *     ``assignee`` matches the person who has the ticket: its assignee
+         *     when that is a person, else its owner. ``mine`` adds the caller to
+         *     the assignees. The ``Link`` header has the URL of the
          *     next page. Each task has ``project_icons``, and ``blocked_since``
          *     when it waits on a person, so a client can sort that queue oldest
          *     block first (O2). ``status=blocked`` also matches every task that
@@ -43054,6 +43056,7 @@ export interface operations {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 owner?: string[] | null;
+                assignee?: string[] | null;
                 label?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
@@ -43152,6 +43155,7 @@ export interface operations {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 owner?: string[] | null;
+                assignee?: string[] | null;
                 label?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
@@ -43195,6 +43199,7 @@ export interface operations {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 owner?: string[] | null;
+                assignee?: string[] | null;
                 label?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */

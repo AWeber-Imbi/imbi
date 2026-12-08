@@ -703,7 +703,7 @@ describe('Tasks', () => {
     expect(
       screen.getByRole('option', { name: 'pat@other.example' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'sam' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'lee' })).toBeInTheDocument()
   })
 
   it('marks the parts of a task that the search matched', async () => {
