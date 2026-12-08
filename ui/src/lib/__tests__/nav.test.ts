@@ -55,6 +55,9 @@ describe('nav registry', () => {
 describe('REDIRECTS', () => {
   it('sends every old prefix to a page path or a child of one', () => {
     for (const [, to] of REDIRECTS) {
+      if (to === '/settings') continue
+      const setting = SETTINGS_PAGES.find((p) => p.path === to)
+      if (setting) continue
       const page = pageForPath(to)
       expect(page, to).toBeDefined()
       expect(to.startsWith(page?.path ?? '?'), to).toBe(true)
@@ -81,6 +84,13 @@ describe('REDIRECTS', () => {
     ['/admin/scheduled-jobs', '/schedules'],
     ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
     ['/reports/open-pull-requests', '/deployments/pull-requests'],
+    ['/admin/teams', '/settings/organization/teams'],
+    ['/admin/users', '/settings/platform/users'],
+    ['/admin/agent-runners', '/settings/organization/runners'],
+    ['/agents/runners', '/settings/organization/runners'],
+    ['/agents/secrets', '/settings/platform/secrets'],
+    ['/settings/api-keys', '/settings/personal/api-keys'],
+    ['/admin', '/settings'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)
   })
@@ -90,7 +100,10 @@ describe('REDIRECTS', () => {
     expect(redirectFor('/admin/scheduled-jobs/acme%3Ajob/edit')).toBe(
       '/schedules/acme%3Ajob/edit',
     )
-    expect(redirectFor('/admin/default-prompts')).toBeNull()
+    expect(redirectFor('/admin/teams/core/edit')).toBe(
+      '/settings/organization/teams/core/edit',
+    )
+    expect(redirectFor('/settings/personal/account')).toBeNull()
     expect(redirectFor('/reports/team-kpi')).toBeNull()
     expect(redirectFor('/opslogs')).toBeNull()
   })

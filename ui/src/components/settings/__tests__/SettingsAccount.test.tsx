@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { updateCurrentUserDisplayName } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 
-import { Settings } from '../../Settings'
 import { SettingsAccount } from '../SettingsAccount'
 
 // fallow-ignore-next-line unresolved-import
@@ -17,10 +16,6 @@ vi.mock('@/hooks/useAuth', () => ({
     user: { display_name: 'Old Name', email: 'ann@example.com' },
   }),
 }))
-
-vi.mock('../SettingsApiKeys', () => ({ SettingsApiKeys: () => null }))
-vi.mock('../SettingsConnections', () => ({ SettingsConnections: () => null }))
-vi.mock('../SettingsSecurity', () => ({ SettingsSecurity: () => null }))
 
 describe('SettingsAccount', () => {
   it('saves the display name through PATCH /users/me', async () => {
@@ -38,9 +33,7 @@ describe('SettingsAccount', () => {
   })
 
   it('has no controls that save nothing', () => {
-    render(<Settings />)
+    render(<SettingsAccount />)
     expect(screen.queryByRole('switch')).toBeNull()
-    expect(screen.queryByRole('tab', { name: /Notifications/ })).toBeNull()
-    expect(screen.getByRole('tab', { name: /Account/ })).toBeInTheDocument()
   })
 })

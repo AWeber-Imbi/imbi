@@ -39,7 +39,7 @@ vi.mock('@/hooks/useAuth', () => ({
 const ADMIN = auth.user
 
 describe('Navigation', () => {
-  it('shows the zones and links Settings to Admin for an admin', async () => {
+  it('shows the zones and links Settings to the Settings area', async () => {
     auth.user = ADMIN
     const { Navigation } = await import('../Navigation')
     render(<Navigation />)
@@ -49,7 +49,7 @@ describe('Navigation', () => {
     expect(screen.queryByText('Admin')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
       'href',
-      '/admin',
+      '/settings',
     )
   })
 

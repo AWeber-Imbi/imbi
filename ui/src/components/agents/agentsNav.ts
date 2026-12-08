@@ -116,7 +116,17 @@ const AGENTS_NAV: AgentsNavItem[] = [
 ]
 
 export function agentsPath(section: AgentsSection, ...rest: string[]): string {
-  return [AGENTS_BASE_PATH, section, ...rest.map(encodeURIComponent)].join('/')
+  const base = SETTINGS_PATHS[section] ?? `${AGENTS_BASE_PATH}/${section}`
+  return [base, ...rest.map(encodeURIComponent)].join('/')
+}
+
+// The agent platform setup pages are Settings pages.
+const SETTINGS_PATHS: Partial<Record<AgentsSection, string>> = {
+  egress: '/settings/platform/egress',
+  platform: '/settings/organization/agent-platform',
+  runners: '/settings/organization/runners',
+  secrets: '/settings/platform/secrets',
+  'swarm-sources': '/settings/organization/swarm-sources',
 }
 
 /** The tickets page (ADR 0028): `/tickets[/<org slug>/<short id>[/<tab>]]`. */

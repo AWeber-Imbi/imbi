@@ -45,7 +45,10 @@ const renderAt = (path: string) => {
   window.history.pushState({}, '', path)
   return render(
     <Routes>
-      <Route element={<SecretsManagement />} path="/agents/secrets/:slug?" />
+      <Route
+        element={<SecretsManagement />}
+        path="/settings/platform/secrets/:slug?"
+      />
     </Routes>,
   )
 }
@@ -80,7 +83,7 @@ describe('SecretsManagement', () => {
   })
 
   it('creates a grant with the modes its bindings allow', async () => {
-    renderAt('/agents/secrets/grants')
+    renderAt('/settings/platform/secrets/grants')
     fireEvent.click(await screen.findByRole('button', { name: 'New grant' }))
     fireEvent.click(await screen.findByLabelText('Release bot'))
     expect(screen.getByLabelText('File')).toBeEnabled()
@@ -133,7 +136,7 @@ describe('SecretsManagement', () => {
         reference: 'secret://production/github/token',
       } as never,
     ])
-    renderAt('/agents/secrets/grants')
+    renderAt('/settings/platform/secrets/grants')
     fireEvent.click(await screen.findByRole('button', { name: 'New grant' }))
     fireEvent.click(
       await screen.findByLabelText('secret://production/github/token'),
@@ -178,7 +181,7 @@ describe('SecretsManagement', () => {
         workflow_ids: ['wf-1'],
       } as never,
     ])
-    renderAt('/agents/secrets/grants')
+    renderAt('/settings/platform/secrets/grants')
     expect(await screen.findByText('Label pull requests')).toBeInTheDocument()
     expect(screen.getByText('HTTP Header')).toBeInTheDocument()
   })
@@ -206,7 +209,7 @@ describe('SecretsManagement', () => {
         state: 'released',
       } as never,
     ])
-    renderAt('/agents/secrets/resolutions')
+    renderAt('/settings/platform/secrets/resolutions')
     expect(
       await screen.findByRole('button', { name: 'Revoke lease' }),
     ).toBeInTheDocument()
@@ -242,7 +245,7 @@ describe('SecretsManagement', () => {
       reference: 'secret://production/github/token',
       state: 'active',
     } as never)
-    renderAt('/agents/secrets/audit')
+    renderAt('/settings/platform/secrets/audit')
     fireEvent.click(await screen.findByRole('combobox', { name: 'Category' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Resolutions' }))
     fireEvent.click(screen.getByRole('combobox', { name: 'Result' }))
@@ -274,12 +277,15 @@ describe('SecretsManagement', () => {
     )
     expect(
       await screen.findByRole('link', { name: 'History' }),
-    ).toHaveAttribute('href', '/agents/secrets/audit?resolution=res-12345678')
+    ).toHaveAttribute(
+      'href',
+      '/settings/platform/secrets/audit?resolution=res-12345678',
+    )
   })
 
   it('lists active resolutions by default', async () => {
     vi.mocked(listSecretResolutions).mockResolvedValue([])
-    renderAt('/agents/secrets/resolutions')
+    renderAt('/settings/platform/secrets/resolutions')
     expect(
       await screen.findByText('No active secret resolutions.'),
     ).toBeInTheDocument()

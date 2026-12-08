@@ -22,8 +22,9 @@ interface AdminNavState {
  * `/admin/<section>` unless `basePath` names a different list path.
  */
 export function useAdminNav(basePath?: string): AdminNavState {
-  const { action, section, slug } = useParams<{
+  const { action, scope, section, slug } = useParams<{
     action?: string
+    scope?: string
     section?: string
     slug?: string
   }>()
@@ -39,7 +40,9 @@ export function useAdminNav(basePath?: string): AdminNavState {
     viewMode = action === 'edit' ? 'edit' : 'detail'
   }
 
-  const base = basePath ?? (section ? `/admin/${section}` : '/admin')
+  const base =
+    basePath ??
+    (scope && section ? `/settings/${scope}/${section}` : `/admin/${section}`)
 
   const listPath = base
   const createPath = `${base}/new`

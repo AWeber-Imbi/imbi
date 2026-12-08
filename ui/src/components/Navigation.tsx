@@ -28,7 +28,6 @@ import { useIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 import type { Organization } from '@/types'
-import { UserResponse } from '@/types'
 
 import { NewTaskDialog } from './agents/NewTaskDialog'
 import { useWaitingTaskCount } from './agents/taskQueries'
@@ -60,9 +59,7 @@ export function Navigation() {
   const setAssistantOpen = useAssistantStore((s) => s.setExpanded)
 
   // Check if user is admin (safely cast to UserResponse to access is_admin)
-  const isAdmin = (user as null | UserResponse)?.is_admin === true
   // One Settings area replaces both in plan slice E2.
-  const settingsPath = isAdmin ? '/admin' : '/settings'
   const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
   // The dialog lists agents, so it needs agent:read too.
   const canCreateTicket = useHasPermission(
@@ -241,7 +238,7 @@ export function Navigation() {
               size="icon"
               variant="ghost"
             >
-              <Link aria-label="Settings" title="Settings" to={settingsPath}>
+              <Link aria-label="Settings" title="Settings" to="/settings">
                 <Settings className="size-4" />
               </Link>
             </Button>

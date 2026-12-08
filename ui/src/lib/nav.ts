@@ -246,87 +246,53 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   personal('connections', 'Connected accounts'),
   personal('api-keys', 'API keys'),
   personal('security', 'Security'),
-  admin('organization', '', 'overview', 'Overview'),
-  admin('organization', 'General', 'teams', 'Teams'),
-  admin('organization', 'General', 'default-settings', 'Defaults'),
-  admin('organization', 'General', 'tags', 'Tags'),
-  admin('organization', 'Access', 'members', 'Members'),
-  admin('organization', 'Access', 'service-accounts', 'Service accounts'),
-  admin('organization', 'Delivery', 'environments', 'Environments'),
-  admin('organization', 'Delivery', 'release-periods', 'Release periods'),
-  admin('organization', 'Catalog model', 'project-types', 'Project types'),
-  admin('organization', 'Catalog model', 'blueprints', 'Blueprints'),
-  admin(
-    'organization',
+  org('', 'overview', 'Overview', 'admin:dashboard:read'),
+  org('General', 'teams', 'Teams', 'team:read'),
+  // Defaults edits the organization; its permission is unverified.
+  org('General', 'default-settings', 'Defaults'),
+  org('General', 'tags', 'Tags', 'tag:read'),
+  org('Access', 'members', 'Members', 'organization:members:manage'),
+  org('Access', 'service-accounts', 'Service accounts', 'service_account:read'),
+  org('Delivery', 'environments', 'Environments', 'environment:read'),
+  org('Delivery', 'release-periods', 'Release periods', 'release_period:read'),
+  org('Catalog model', 'project-types', 'Project types', 'project_type:read'),
+  org('Catalog model', 'blueprints', 'Blueprints', 'blueprint:read'),
+  org(
     'Catalog model',
     'link-definitions',
     'Link definitions',
+    'link_definition:read',
   ),
-  admin(
-    'organization',
+  org(
     'Catalog model',
     'scoring-policies',
     'Scoring policies',
+    'scoring_policy:read',
   ),
-  admin(
-    'organization',
+  org(
     'Catalog model',
     'document-templates',
     'Document templates',
+    'document_template:read',
   ),
-  admin('organization', 'Connections', 'integrations', 'Integrations'),
-  admin('organization', 'Connections', 'webhooks', 'Webhooks'),
-  admin('organization', 'Connections', 'mcp-servers', 'MCP servers'),
-  admin('organization', 'AI', 'ai-models', 'AI models'),
-  admin('organization', 'AI', 'assistant', 'Assistant'),
-  admin('organization', 'AI', 'slackbot', 'Slackbot'),
-  {
-    gate: { anyPermission: ['agent:read'] },
-    group: 'Agent platform',
-    id: 'agent-platform',
-    label: 'Platform',
-    path: '/agents/platform',
-    scope: 'organization',
-  },
-  {
-    gate: { anyPermission: ['harness_pool:read'] },
-    group: 'Agent platform',
-    id: 'runners',
-    label: 'Runners',
-    path: '/agents/runners',
-    scope: 'organization',
-  },
-  {
-    gate: { anyPermission: ['swarm:read'] },
-    group: 'Agent platform',
-    id: 'swarm-sources',
-    label: 'Swarm sources',
-    path: '/agents/swarm-sources',
-    scope: 'organization',
-  },
-  admin('platform', 'Access', 'organizations', 'Organizations'),
-  admin('platform', 'Access', 'users', 'Users'),
-  admin('platform', 'Access', 'roles', 'Roles'),
-  admin('platform', 'Access', 'oauth', 'Auth providers'),
-  {
-    gate: ADMIN,
-    group: 'Agent platform',
-    id: 'secrets',
-    label: 'Secrets',
-    path: '/agents/secrets',
-    scope: 'platform',
-  },
-  {
-    gate: ADMIN,
-    group: 'Agent platform',
-    id: 'egress',
-    label: 'Egress destinations',
-    path: '/agents/egress',
-    scope: 'platform',
-  },
-  admin('platform', 'System', 'plugins', 'Plugins'),
-  admin('platform', 'System', 'default-prompts', 'Default prompts'),
-  admin('platform', 'System', 'maintenance', 'Maintenance'),
+  org('Connections', 'integrations', 'Integrations', 'integration:read'),
+  org('Connections', 'webhooks', 'Webhooks', 'webhook:read'),
+  org('Connections', 'mcp-servers', 'MCP servers', 'mcp_server:read'),
+  org('AI', 'ai-models', 'AI models', 'ai_model:read'),
+  org('AI', 'assistant', 'Assistant', 'prompt:read'),
+  org('AI', 'slackbot', 'Slackbot', 'prompt:read'),
+  org('Agent platform', 'agent-platform', 'Platform', 'agent:read'),
+  org('Agent platform', 'runners', 'Runners', 'harness_pool:read'),
+  org('Agent platform', 'swarm-sources', 'Swarm sources', 'swarm:read'),
+  platform('Access', 'organizations', 'Organizations'),
+  platform('Access', 'users', 'Users'),
+  platform('Access', 'roles', 'Roles'),
+  platform('Access', 'oauth', 'Auth providers'),
+  platform('Agent platform', 'secrets', 'Secrets'),
+  platform('Agent platform', 'egress', 'Egress destinations'),
+  platform('System', 'plugins', 'Plugins'),
+  platform('System', 'default-prompts', 'Default prompts'),
+  platform('System', 'maintenance', 'Maintenance'),
 ]
 
 /** Old path prefix → new path prefix. Filled as pages move. */
@@ -342,6 +308,24 @@ export const REDIRECTS: [string, string][] = [
   ['/admin/scheduled-jobs', '/schedules'],
   ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
   ['/reports/open-pull-requests', '/deployments/pull-requests'],
+  // The Admin area, the Agents setup pages and the user settings tabs
+  // are one Settings area now.
+  ...SETTINGS_PAGES.filter((p) => p.scope !== 'personal').map(
+    (p): [string, string] => [`/admin/${p.id}`, p.path],
+  ),
+  ['/admin/agent-runners', '/settings/organization/runners'],
+  ['/admin/egress-destinations', '/settings/platform/egress'],
+  ['/agents/platform', '/settings/organization/agent-platform'],
+  ['/agents/runners', '/settings/organization/runners'],
+  ['/agents/swarm-sources', '/settings/organization/swarm-sources'],
+  ['/agents/secrets', '/settings/platform/secrets'],
+  ['/agents/egress', '/settings/platform/egress'],
+  ['/agents/ai-models', '/settings/organization/ai-models'],
+  ...SETTINGS_PAGES.filter((p) => p.scope === 'personal').map(
+    (p): [string, string] => [`/settings/${p.id}`, p.path],
+  ),
+  // Last: any other /admin URL opens Settings.
+  ['/admin', '/settings'],
 ]
 
 /** Whether a user with `access` sees an entry with `gate`. */
@@ -383,17 +367,37 @@ export function redirectFor(pathname: string): null | string {
   return null
 }
 
-function admin(
-  scope: SettingsScope,
+/** An organization page, gated by the permission its list route needs. */
+function org(
   group: string,
   id: string,
   label: string,
+  permission?: string,
 ): SettingsPage {
-  return { gate: ADMIN, group, id, label, path: `/admin/${id}`, scope }
+  return {
+    gate: permission ? { anyPermission: [permission] } : ADMIN,
+    group,
+    id,
+    label,
+    path: `/settings/organization/${id}`,
+    scope: 'organization',
+  }
 }
 
 function personal(id: string, label: string): SettingsPage {
-  return { id, label, path: `/settings/${id}`, scope: 'personal' }
+  return { id, label, path: `/settings/personal/${id}`, scope: 'personal' }
+}
+
+/** A platform page: administrators only. */
+function platform(group: string, id: string, label: string): SettingsPage {
+  return {
+    gate: ADMIN,
+    group,
+    id,
+    label,
+    path: `/settings/platform/${id}`,
+    scope: 'platform',
+  }
 }
 
 function report(

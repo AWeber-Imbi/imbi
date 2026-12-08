@@ -73,7 +73,7 @@ function renderAt(path: string) {
     <Routes>
       <Route
         element={<SwarmSourcesPage />}
-        path="/agents/swarm-sources/:slug?/:action?/:tab?"
+        path="/settings/organization/swarm-sources/:slug?/:action?/:tab?"
       />
     </Routes>,
   )
@@ -86,14 +86,14 @@ describe('SwarmSourcesPage', () => {
   })
 
   it('lists the sources with their sync state', async () => {
-    renderAt('/agents/swarm-sources')
+    renderAt('/settings/organization/swarm-sources')
     expect(await screen.findByText('Acme swarms')).toBeInTheDocument()
     expect(screen.getByText('sync failed')).toBeInTheDocument()
     expect(screen.getByText('abcdef1')).toBeInTheDocument()
   })
 
   it('keeps a failed sync apart from a definition that is not valid', async () => {
-    renderAt('/agents/swarm-sources/acme')
+    renderAt('/settings/organization/swarm-sources/acme')
     expect(await screen.findByText('The last sync failed')).toBeInTheDocument()
     expect(
       screen.getByText('The last good commit, abcdef1, stays in use.'),
@@ -104,7 +104,7 @@ describe('SwarmSourcesPage', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'bump' })).toHaveAttribute(
       'href',
-      '/agents/swarm-sources/acme/swarms/bump',
+      '/settings/organization/swarm-sources/acme/swarms/bump',
     )
   })
 })

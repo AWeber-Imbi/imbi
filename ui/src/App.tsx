@@ -57,9 +57,6 @@ const TicketsPage = lazy(() =>
 const WaitingPage = lazy(() =>
   import('./pages/WaitingPage').then((m) => ({ default: m.WaitingPage })),
 )
-const AdminPage = lazy(() =>
-  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
-)
 const LogsPage = lazy(() =>
   import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
 )
@@ -97,29 +94,6 @@ const OAuthCallbackPage = lazy(() =>
   })),
 )
 
-function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading, user } = useAuth()
-
-  useEffect(() => {
-    if (!isAuthenticated && !isLoading) savePostLoginRedirect()
-  }, [isAuthenticated, isLoading])
-
-  if (isLoading) {
-    return <PageFallback />
-  }
-
-  if (!isAuthenticated) {
-    return <Navigate replace to="/login" />
-  }
-
-  const isAdmin = user?.is_admin === true
-  if (!isAdmin) {
-    return <Navigate replace to="/dashboard" />
-  }
-
-  return <>{children}</>
-}
-
 function App() {
   useVersionCheck()
   return (
@@ -149,7 +123,10 @@ function App() {
                       </ProtectedRoute>
                     }
                   >
-                    <Route element={<DashboardPage />} path="/dashboard" />
+                    <Route
+                      element={<DashboardPage />}
+                      path="/dashboard/:tab?"
+                    />
                     <Route
                       element={<DeploymentsPage />}
                       path="/deployments/:tab?"
@@ -173,7 +150,10 @@ function App() {
                       element={<SchedulesPage />}
                       path="/schedules/:slug?/:action?"
                     />
-                    <Route element={<SettingsPage />} path="/settings/:tab?" />
+                    <Route
+                      element={<SettingsPage />}
+                      path="/settings/:scope?/:section?/:slug?/:action?/:tab?/:item?"
+                    />
                     {/* A static segment ranks above the org slug of the
                     tickets route. */}
                     <Route element={<WaitingPage />} path="/tickets/waiting" />
@@ -194,14 +174,6 @@ function App() {
                     <Route
                       element={<AssistantPage />}
                       path="/assistant/:conversationId?"
-                    />
-                    <Route
-                      element={
-                        <AdminProtectedRoute>
-                          <AdminPage />
-                        </AdminProtectedRoute>
-                      }
-                      path="/admin/:section?/:slug?/:action?"
                     />
                     <Route
                       element={<UserProfilePage />}
