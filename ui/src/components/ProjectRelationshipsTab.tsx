@@ -224,11 +224,11 @@ function ProjectRelationshipsSidebar({
             {outbound.length === 0 ? (
               <p className={`text-xs ${sub}`}>None</p>
             ) : (
-              <ul className="space-y-1">
+              <div className="space-y-1">
                 {outbound.map((r, i) => (
                   <SidebarProjectRow key={`out:${r.project.id}:${i}`} rel={r} />
                 ))}
-              </ul>
+              </div>
             )}
           </div>
         )}
@@ -244,11 +244,11 @@ function ProjectRelationshipsSidebar({
             {inbound.length === 0 ? (
               <p className={`text-xs ${sub}`}>None</p>
             ) : (
-              <ul className="space-y-1">
+              <div className="space-y-1">
                 {inbound.map((r, i) => (
                   <SidebarProjectRow key={`in:${r.project.id}:${i}`} rel={r} />
                 ))}
-              </ul>
+              </div>
             )}
           </div>
         )}
@@ -295,7 +295,7 @@ function SidebarProjectRow({ rel }: { rel: ProjectRelationship }) {
   const muted = 'text-tertiary'
 
   return (
-    <li className="flex items-center gap-2 py-1">
+    <div className="flex items-center gap-2 py-1">
       <Link
         className="text-warning truncate text-sm hover:underline"
         to={`/projects/${rel.project.id}`}
@@ -310,6 +310,6 @@ function SidebarProjectRow({ rel }: { rel: ProjectRelationship }) {
           Deprecated
         </span>
       )}
-    </li>
+    </div>
   )
 }
