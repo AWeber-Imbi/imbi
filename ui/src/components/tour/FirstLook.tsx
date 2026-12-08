@@ -96,7 +96,7 @@ export function FirstLook({
   const inDialog = step?.id === 'customize-dialog'
   const customize = shortcuts?.customize
   useEffect(() => {
-    if (run) customize?.(inDialog)
+    if (run) customize?.(inDialog && 'tour')
   }, [customize, inDialog, run])
 
   const end = (how: Ending) => {

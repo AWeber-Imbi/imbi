@@ -25,7 +25,8 @@ function useShortcutState(orgSlug: string) {
     DEFAULT_PREFS,
     parsePrefs,
   )
-  const [customizing, setCustomizing] = useState(false)
+  // 'tour': the First Look tour opened the dialog and keeps focus.
+  const [customizing, setCustomizing] = useState<'tour' | boolean>(false)
   return useMemo(
     () => ({
       customize: setCustomizing,

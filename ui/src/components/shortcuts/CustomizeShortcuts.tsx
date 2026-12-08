@@ -69,10 +69,14 @@ export function CustomizeShortcuts() {
   const shortcuts = useShortcuts()
   if (!shortcuts) return null
   return (
-    <Dialog onOpenChange={shortcuts.customize} open={shortcuts.customizing}>
+    <Dialog onOpenChange={shortcuts.customize} open={!!shortcuts.customizing}>
       <DialogContent
         className="max-h-[90vh] max-w-[940px] gap-0 overflow-y-auto p-0"
         data-tour="customize-dialog"
+        // The tour card takes focus: Enter must not toggle a setting here.
+        onOpenAutoFocus={(e) => {
+          if (shortcuts.customizing === 'tour') e.preventDefault()
+        }}
         // The First Look tour explains this dialog from a card outside it.
         onInteractOutside={(e) => {
           if (
