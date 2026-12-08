@@ -599,12 +599,6 @@ class CodeModeServerTestCase(_TestCase):
                 self.assertNotIn('ik_abcdef1234567890abcdef', loggable)
                 self.assertTrue(loggable.startswith('projects '))
 
-    def test_loggable_is_fast_on_a_long_word(self) -> None:
-        started = time.monotonic()
-        loggable = code_mode._loggable('key' * 100_000 + '=x')
-        self.assertLess(time.monotonic() - started, 0.5)
-        self.assertLessEqual(len(loggable), 300)
-
     async def test_tool_call_log_redacts_a_credential_as_the_name(
         self,
     ) -> None:

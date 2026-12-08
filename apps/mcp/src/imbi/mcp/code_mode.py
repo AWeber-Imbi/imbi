@@ -540,28 +540,17 @@ def _first_line(error: BaseException) -> str:
     appends: it can repeat the request body, secrets included."""
     text = f'{type(error).__name__}: {error}'.strip().splitlines()[0]
     text = re.split(r'[{\[]', text, maxsplit=1)[0].rstrip(' -')
-    return _loggable(text)
+    return _loggable(text)[:300]
 
 
-_ASSIGNMENT = re.compile(r'\b(\w+)\s*[=:]\s*\S+')
-_SECRET_NAME = re.compile(r'(?i)password|secret|token|key')
-
-#: Agent text is cut before it is redacted, so a long input costs no
-#: more than a short one.
-_LOGGED_CHARS = 300
+_ASSIGNED_SECRET = re.compile(
+    r'(?i)\b(\w*(?:password|secret|token|key)\w*)\s*[=:]\s*\S+'
+)
 
 
 def _loggable(text: str) -> str:
-    """Agent-supplied text, cut short, with anything credential-shaped
-    redacted."""
-
-    def redacted(match: re.Match[str]) -> str:
-        name = match.group(1)
-        if _SECRET_NAME.search(name):
-            return f'{name}=[redacted]'
-        return match.group(0)
-
-    return _ASSIGNMENT.sub(redacted, redact.scrub(text[:_LOGGED_CHARS]))
+    """Agent-supplied text with anything credential-shaped redacted."""
+    return _ASSIGNED_SECRET.sub(r'\1=[redacted]', redact.scrub(text))
 
 
 async def _logged_search(
