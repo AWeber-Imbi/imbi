@@ -49,6 +49,7 @@ export function HandOffControl({
   const [assignee, setAssignee] = useState('')
   const [agentSlug, setAgentSlug] = useState('')
   const [note, setNote] = useState('')
+  const [returnStep, setReturnStep] = useState<'' | 'merge' | 'verify'>('')
   const {
     isError: peopleError,
     isLoading: peopleLoading,
@@ -94,7 +95,11 @@ export function HandOffControl({
               {
                 ...(toAgent
                   ? { agent_slug: agentSlug, assignee_kind: 'agent' }
-                  : { assignee, assignee_kind: 'person' }),
+                  : {
+                      assignee,
+                      assignee_kind: 'person',
+                      return_step: returnStep || null,
+                    }),
                 note: note.trim() || null,
               },
               {
@@ -102,6 +107,7 @@ export function HandOffControl({
                   setOpen(false)
                   setAssignee('')
                   setNote('')
+                  setReturnStep('')
                 },
               },
             )
@@ -140,6 +146,23 @@ export function HandOffControl({
               people={people}
               value={assignee}
             />
+          )}
+          {!toAgent && (
+            <label className="text-secondary flex items-center justify-between gap-2 text-xs">
+              Comes back to you to
+              <select
+                aria-label="Comes back to you to"
+                className="border-secondary bg-primary h-8 rounded-md border px-2 text-sm"
+                onChange={(e) =>
+                  setReturnStep(e.target.value as '' | 'merge' | 'verify')
+                }
+                value={returnStep}
+              >
+                <option value="">None</option>
+                <option value="verify">Verify</option>
+                <option value="merge">Merge</option>
+              </select>
+            </label>
           )}
           <Textarea
             aria-label="Note"

@@ -4459,6 +4459,16 @@ export const updateTicket = (
   body: TicketUpdate,
 ) => apiClient.patch<Ticket>(ticketPath(orgSlug, shortId), body)
 
+/** Set or clear the short progress note of a person ticket. */
+export const setTicketProgressNote = (
+  orgSlug: string,
+  shortId: string,
+  note: null | string,
+) =>
+  apiClient.put<Ticket>(`${ticketPath(orgSlug, shortId)}/progress-note`, {
+    note,
+  })
+
 /** Remove the rank of a ticket: the undo of a rank. */
 export const unrankTicket = (orgSlug: string, shortId: string) =>
   apiClient.delete<Ticket>(`${ticketPath(orgSlug, shortId)}/rank`)

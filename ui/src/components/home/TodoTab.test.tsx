@@ -17,6 +17,7 @@ vi.mock('@/api/endpoints', () => ({
   listTicketTodo: vi.fn(),
   nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
   rankTicket: vi.fn(() => Promise.resolve({})),
+  setTicketProgressNote: vi.fn(() => Promise.resolve({})),
   setTicketStatus: vi.fn(() => Promise.resolve({})),
   unrankTicket: vi.fn(() => Promise.resolve({})),
   updateTicket: vi.fn(() => Promise.resolve({})),
@@ -111,6 +112,15 @@ const TICKETS = [
   }),
   todo({ short_id: 'T-12', title: 'Decide on it' }),
   todo({
+    assignee: 'me@x.com',
+    progress_note: 'reading logs',
+    short_id: 'T-14',
+    stage: 'verify',
+    status: 'in_progress',
+    target_hours: 24,
+    title: 'Check the fix',
+  }),
+  todo({
     short_id: 'T-13',
     stage: 'held',
     target_hours: null,
@@ -130,6 +140,8 @@ beforeEach(() => {
         ? [
             listed({
               assignee: 'pat@x.com',
+              progress_note: 'exploring',
+              return_step: 'verify',
               short_id: 'T-20',
               status: 'in_progress',
               title: 'With Pat',
@@ -177,8 +189,8 @@ describe('TodoTab', () => {
     const next = await screen.findByRole('region', { name: 'Do next' })
     expect(within(next).getByText('Review the result')).toBeInTheDocument()
     expect(within(next).getByText('urgent')).toBeInTheDocument()
-    expect(screen.getByText(/3 tickets wait/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'All 2' })).toBeInTheDocument()
+    expect(screen.getByText(/4 tickets wait/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All 3' })).toBeInTheDocument()
     expect(screen.getByText('40× its target')).toBeInTheDocument()
     expect(screen.getByText(/Promote 2.4.1 to staging/)).toBeInTheDocument()
     expect(
@@ -189,6 +201,14 @@ describe('TodoTab', () => {
     const off = await screen.findByRole('region', { name: 'Handed off' })
     expect(within(off).getByText('In flight')).toBeInTheDocument()
     expect(within(off).getByText('Coming back')).toBeInTheDocument()
+    expect(within(off).getByText('→ Verify · you')).toBeInTheDocument()
+    expect(within(off).getByText('exploring')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Verify · you 1' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^Merge/ }),
+    ).not.toBeInTheDocument()
   })
 
   it('filters the Then rows by stage', async () => {
@@ -201,7 +221,10 @@ describe('TodoTab', () => {
   it('accepts and closes a ticket under review', async () => {
     render(<TodoTab orgSlug="acme" />)
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Accept and close' }),
+      within(await screen.findByRole('region', { name: 'Do next' })).getByRole(
+        'button',
+        { name: 'Accept and close' },
+      ),
     )
     await waitFor(() =>
       expect(endpoints.setTicketStatus).toHaveBeenCalledWith('acme', 'T-10', {
@@ -282,5 +305,22 @@ describe('TodoTab', () => {
     expect(options.action.label).toBe('Undo')
     options.action.onClick()
     expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-12')
+  })
+
+  it('edits the progress note of a ticket assigned to me', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    expect(await screen.findByText('reading logs')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Progress note' }), {
+      target: { value: 'fix deployed' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(endpoints.setTicketProgressNote).toHaveBeenCalledWith(
+        'acme',
+        'T-14',
+        'fix deployed',
+      ),
+    )
   })
 })

@@ -198,6 +198,35 @@ export function TodoActions({
         </LinkAction>,
       )
       break
+    case 'merge':
+    case 'verify':
+      // A person handoff came back: check it, then close it or send it
+      // back.
+      if (t.stage === 'merge' && pr)
+        actions.push(
+          <LinkAction external key="pr" to={pr.url} variant="default">
+            View PR ↗
+          </LinkAction>,
+        )
+      actions.push(
+        <LinkAction key="view" to={view}>
+          View
+        </LinkAction>,
+        <MutationAction
+          key="accept"
+          label="Accept and close"
+          orgSlug={orgSlug}
+          run={close('done_acted')}
+          shortId={id}
+        />,
+        <HandOffControl
+          key="back"
+          label="Send back"
+          orgSlug={orgSlug}
+          task={asTicket(t, me)}
+        />,
+      )
+      break
     case 'review':
       actions.push(
         <LinkAction key="view" to={view} variant="default">

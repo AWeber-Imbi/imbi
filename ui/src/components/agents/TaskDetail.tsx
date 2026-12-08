@@ -73,6 +73,7 @@ import type { RevealState } from './conversationTurns'
 import { HandOffControl } from './HandOffControl'
 import { PersonStatusControls } from './PersonStatusControls'
 import { PriorityBadge, priorityLabel, PriorityPicker } from './priority'
+import { ProgressNote } from './ProgressNote'
 import { StatisticsTab } from './StatisticsTab'
 import {
   checksFrom,
@@ -907,6 +908,7 @@ function TaskHeader({
         <TicketReopen orgSlug={orgSlug} task={task} />
         <TaskDelete orgSlug={orgSlug} task={task} />
       </div>
+      <ProgressNote orgSlug={orgSlug} task={task} />
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Fact>
           {task.assignee ? (

@@ -9,12 +9,24 @@ export const STAGES: Record<Stage, { color: string; label: string }> = {
   answer: { color: '#7f77dd', label: 'Answer' },
   go_no_go: { color: '#ef9f27', label: 'Go / no-go' },
   held: { color: '#e24b4a', label: 'Held' },
+  merge: { color: '#ba7517', label: 'Merge · you' },
   review: { color: '#639922', label: 'Review' },
   ship: { color: 'var(--ds-text-info)', label: 'Ship' },
+  verify: { color: '#ba7517', label: 'Verify · you' },
 }
 
-/** The stages of the filters, in the order of the design. */
-export const STAGE_ORDER: Stage[] = ['answer', 'review', 'ship', 'go_no_go']
+/**
+ * The stages of the filters, in the server order. Verify and Merge (a
+ * person handoff that came back) show only when a row has them.
+ */
+export const STAGE_ORDER: Stage[] = [
+  'answer',
+  'review',
+  'verify',
+  'merge',
+  'ship',
+  'go_no_go',
+]
 
 export type HandedOffGroup = 'Coming back' | 'In flight' | 'Waiting'
 
@@ -34,8 +46,9 @@ export function formatWait(hours: number): string {
 
 /**
  * The open tickets the user owns that someone or something else has
- * now, grouped: agents at work (In flight), people at work (Coming
- * back), and people who have not started (Waiting).
+ * now, grouped: agents at work (In flight), people who hand it back to
+ * the user to verify or merge (Coming back), and the other people
+ * (Waiting).
  */
 export function handedOff(
   tickets: TicketListItem[],
@@ -46,7 +59,7 @@ export function handedOff(
   const group = (t: TicketListItem): HandedOffGroup =>
     t.assignee_kind === 'agent'
       ? 'In flight'
-      : t.status === 'in_progress'
+      : t.return_step
         ? 'Coming back'
         : 'Waiting'
   const order: HandedOffGroup[] = ['In flight', 'Coming back', 'Waiting']
@@ -106,6 +119,13 @@ export function promoteStep(
   }
 }
 
+/** The step a person handoff comes back to the owner for. */
+export function returnLabel(step?: null | string): null | string {
+  if (step === 'verify') return 'Verify · you'
+  if (step === 'merge') return 'Merge · you'
+  return null
+}
+
 /** The targets line: "answer 4 hours · review 1 day · …". */
 export function targetsLine(targets: TicketTodo['targets']): string {
   const span = (h: number) =>
@@ -134,6 +154,8 @@ export function todoLine(t: TicketTodoItem): string {
       return `Waiting ${formatWait(t.waited_hours)}, never ranked.${waits}`
     case 'held':
       return 'A prerequisite closed without releasing it.'
+    case 'merge':
+      return 'It came back to you to merge. Merge it, then close the ticket.'
     case 'review':
       return 'The work is back with you. Review the result.'
     case 'ship': {
@@ -144,6 +166,8 @@ export function todoLine(t: TicketTodoItem): string {
         waits
       )
     }
+    case 'verify':
+      return 'It came back to you to verify. Check the result, then close it.'
   }
 }
 

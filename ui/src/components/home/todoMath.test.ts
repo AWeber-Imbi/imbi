@@ -110,7 +110,12 @@ describe('handedOff', () => {
       [
         t({ assignee: 'pat@x.com', short_id: 'T-2', status: 'open' }),
         t({ assignee_kind: 'agent', short_id: 'T-3', status: 'running' }),
-        t({ assignee: 'pat@x.com', short_id: 'T-4', status: 'in_progress' }),
+        t({
+          assignee: 'pat@x.com',
+          return_step: 'verify',
+          short_id: 'T-4',
+          status: 'in_progress',
+        }),
         t({ assignee: 'me@x.com', short_id: 'T-5' }),
         t({ assignee: 'pat@x.com', short_id: 'T-6', status: 'closed' }),
         t({ assignee: 'pat@x.com', owner: 'pat@x.com', short_id: 'T-7' }),

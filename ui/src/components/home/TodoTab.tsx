@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { ticketsPath } from '@/components/agents/agentsNav'
+import { ProgressNote } from '@/components/agents/ProgressNote'
 import { formatElapsed, statusLabel } from '@/components/agents/taskEvents'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { useAuth } from '@/hooks/useAuth'
@@ -20,6 +21,7 @@ import {
   isUrgent,
   logWidth,
   overLabel,
+  returnLabel,
   type Stage,
   STAGE_ORDER,
   STAGES,
@@ -148,7 +150,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                         <Meta orgSlug={orgSlug} t={t} />
                       </td>
                       <td className="px-2.5 py-2.5">
-                        <WhatToDo t={t} />
+                        <WhatToDo me={me} orgSlug={orgSlug} t={t} />
                       </td>
                       <td className="py-2.5 pr-4.5 pl-2.5">
                         <TodoActions
@@ -253,7 +255,16 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                     <span className="text-tertiary">
                       {statusLabel(t).toLowerCase()}
                     </span>
-                    {/* F6: the path back to you goes here. */}
+                    {returnLabel(t.return_step) && (
+                      <span className="bg-amber-bg text-amber-text ml-1.5 rounded-lg px-2 py-px font-medium">
+                        → {returnLabel(t.return_step)}
+                      </span>
+                    )}
+                    {t.progress_note && (
+                      <div className="text-secondary mt-0.5 italic">
+                        {t.progress_note}
+                      </div>
+                    )}
                   </td>
                   <td className="text-tertiary px-2.5 py-2.5 text-right tabular-nums">
                     {
@@ -315,7 +326,7 @@ function DoNext({
           <h2 className="text-[21px] leading-snug font-medium">{t.title}</h2>
           <Meta orgSlug={orgSlug} t={t} />
           <div className="mt-1.5 text-[15px]">
-            <WhatToDo t={t} />
+            <WhatToDo me={me} orgSlug={orgSlug} t={t} />
           </div>
         </div>
         <div className="flex flex-col items-end gap-3">
@@ -347,7 +358,13 @@ function Filters({
   onPick: (s: 'all' | Stage) => void
   value: 'all' | Stage
 }) {
-  const items: ('all' | Stage)[] = ['all', ...STAGE_ORDER]
+  // Verify and Merge show only when a row has them.
+  const items: ('all' | Stage)[] = [
+    'all',
+    ...STAGE_ORDER.filter(
+      (s) => counts[s] > 0 || (s !== 'verify' && s !== 'merge'),
+    ),
+  ]
   return (
     <div
       aria-label="Filter by stage"
@@ -476,12 +493,25 @@ function Waited({ t }: { t: TicketTodoItem }) {
 }
 
 /** The sentence, the PR line and the env track of a row. */
-function WhatToDo({ t }: { t: TicketTodoItem }) {
+function WhatToDo({
+  me,
+  orgSlug,
+  t,
+}: {
+  me: string
+  orgSlug: string
+  t: TicketTodoItem
+}) {
   const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
   const live = t.track[0]?.tag
   return (
     <>
       <div className="text-secondary">{todoLine(t)}</div>
+      {t.assignee?.toLowerCase() === me && (
+        <div className="mt-0.5">
+          <ProgressNote orgSlug={orgSlug} task={t} />
+        </div>
+      )}
       {pr && (
         <div className="mt-0.5 text-[12.5px]">
           <a

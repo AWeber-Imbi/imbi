@@ -60,12 +60,16 @@ describe('HandOffControl', () => {
     fireEvent.change(screen.getByLabelText('Note'), {
       target: { value: 'Merge it' },
     })
+    fireEvent.change(screen.getByLabelText('Comes back to you to'), {
+      target: { value: 'merge' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Hand off' }))
     await waitFor(() =>
       expect(endpoints.handOffTicket).toHaveBeenCalledWith('acme', 'T-1', {
         assignee: 'ops@example.com',
         assignee_kind: 'person',
         note: 'Merge it',
+        return_step: 'merge',
       }),
     )
   })
