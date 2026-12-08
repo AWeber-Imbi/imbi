@@ -503,7 +503,6 @@ function WhatToDo({
   t: TicketTodoItem
 }) {
   const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
-  const live = t.track[0]?.tag
   return (
     <>
       <div className="text-secondary">{todoLine(t)}</div>
@@ -532,7 +531,7 @@ function WhatToDo({
       {t.track.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-3.5">
           {t.track.map((e) => {
-            const on = !!live && e.tag === live
+            const on = e.has_change
             return (
               <span
                 className="flex items-center gap-1.5 text-[12.5px]"

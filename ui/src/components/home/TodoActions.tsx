@@ -34,7 +34,12 @@ import {
 } from '@/components/ui/popover'
 import type { Ticket, TicketTodoItem } from '@/types'
 
-import { type HandedOffGroup, nudgeMessage, promoteStep } from './todoMath'
+import {
+  type HandedOffGroup,
+  nudgeMessage,
+  promoteLabel,
+  promoteStep,
+} from './todoMath'
 
 type Variant = 'default' | 'ghost' | 'outline'
 
@@ -124,7 +129,7 @@ export function TodoActions({
   const view = ticketsPath(orgSlug, id)
   const isPerson = t.assignee_kind === 'person'
   const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
-  const step = promoteStep(t.track)
+  const step = promoteStep(t)
   const project = t.projects.length === 1 ? t.projects[0] : null
   const close = (outcome: 'cancelled_by_human' | 'done_acted') => () =>
     setTicketStatus(orgSlug, id, { outcome, status: 'closed' })
@@ -252,16 +257,23 @@ export function TodoActions({
         />,
       )
       break
-    case 'ship':
-      if (project && step)
+    case 'ship': {
+      const shipProject = pr?.project_id ?? project?.id
+      if (step?.tag && shipProject)
         actions.push(
           <LinkAction
             key="promote"
-            to={`/projects/${encodeURIComponent(project.id)}/deployments`}
+            to={`/projects/${encodeURIComponent(shipProject)}/deployments`}
             variant="default"
           >
-            Promote to {step.toName.toLowerCase()}
+            {promoteLabel(step)}
           </LinkAction>,
+        )
+      else if (step)
+        actions.push(
+          <span className="text-tertiary text-xs" key="promote">
+            {promoteLabel(step)}
+          </span>,
         )
       if (pr)
         actions.push(
@@ -270,15 +282,21 @@ export function TodoActions({
           </LinkAction>,
         )
       break
+    }
   }
   const openPr = t.pull_requests.find((p) => p.state === 'open' && p.number)
-  if ((t.stage === 'review' || t.stage === 'ship') && openPr?.number && project)
+  const reviewProject = openPr?.project_id ?? project?.id
+  if (
+    (t.stage === 'review' || t.stage === 'ship') &&
+    openPr?.number &&
+    reviewProject
+  )
     actions.push(
       <ReviewerAction
         key="reviewer"
         number={openPr.number}
         orgSlug={orgSlug}
-        projectId={project.id}
+        projectId={reviewProject}
       />,
     )
   return (

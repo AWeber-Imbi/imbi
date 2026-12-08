@@ -8,6 +8,7 @@ import {
   handedOff,
   logWidth,
   overLabel,
+  promoteLabel,
   promoteStep,
   targetsLine,
 } from './todoMath'
@@ -64,33 +65,54 @@ describe('targetsLine', () => {
 })
 
 describe('promoteStep', () => {
-  const env = (slug: string, tag: null | string) => ({
+  const env = (slug: string, has_change: boolean) => ({
     deployed_at: '2026-12-01T00:00:00Z',
+    has_change,
     name: slug[0].toUpperCase() + slug.slice(1),
     slug,
-    tag,
+  })
+  const pr = (merged_at: string, release_version: null | string) => ({
+    merged_at,
+    release_version,
+    state: 'merged' as const,
+    unshipped: true,
+    url: 'https://github.com/o/r/pull/1',
   })
 
-  it('promotes the first release to the first environment behind it', () => {
-    expect(
-      promoteStep([
-        env('testing', '2.4.1'),
-        env('staging', '2.3.0'),
-        env('production', '2.3.0'),
-      ]),
-    ).toEqual({
-      from: 'testing',
-      tag: '2.4.1',
-      to: 'staging',
-      toName: 'Staging',
-    })
-  })
-
-  it('has nothing to promote when every environment runs it', () => {
-    expect(promoteStep([env('testing', '1'), env('production', '1')])).toBe(
-      null,
+  it('promotes the release of the latest merge to the first env without it', () => {
+    const step = promoteStep(
+      todo({
+        pull_requests: [
+          pr('2026-12-01T00:00:00Z', 'v1.2.0'),
+          pr('2026-12-03T00:00:00Z', 'v1.3.0'),
+        ],
+        track: [
+          env('testing', true),
+          env('staging', false),
+          env('production', false),
+        ],
+      }),
     )
-    expect(promoteStep([])).toBe(null)
+    expect(step).toEqual({ tag: 'v1.3.0', to: 'staging', toName: 'Staging' })
+    expect(promoteLabel(step!)).toBe('Promote v1.3.0 to staging')
+  })
+
+  it('waits for a release when the latest merge has none', () => {
+    const step = promoteStep(
+      todo({
+        pull_requests: [
+          pr('2026-12-01T00:00:00Z', 'v1.2.0'),
+          pr('2026-12-03T00:00:00Z', null),
+        ],
+        track: [env('testing', false)],
+      }),
+    )
+    expect(promoteLabel(step!)).toBe('Waiting for a release')
+  })
+
+  it('has nothing to promote when every environment has the change', () => {
+    expect(promoteStep(todo({ track: [env('production', true)] }))).toBe(null)
+    expect(promoteStep(todo({}))).toBe(null)
   })
 })
 

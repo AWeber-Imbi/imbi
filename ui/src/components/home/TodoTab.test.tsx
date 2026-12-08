@@ -94,7 +94,10 @@ const TICKETS = [
     projects: [{ id: 'p1', slug: 'avro' }],
     pull_requests: [
       {
+        merged_at: '2026-11-30T00:00:00Z',
         number: 10,
+        project_id: 'p1',
+        release_version: '2.4.1',
         state: 'merged',
         unshipped: true,
         url: 'https://github.com/o/avro/pull/10',
@@ -107,12 +110,14 @@ const TICKETS = [
     track: [
       {
         deployed_at: '2026-12-01T00:00:00Z',
+        has_change: true,
         name: 'Testing',
         slug: 'testing',
         tag: '2.4.1',
       },
       {
         deployed_at: '2026-12-01T00:00:00Z',
+        has_change: false,
         name: 'Staging',
         slug: 'staging',
         tag: '2.3.0',
@@ -202,9 +207,11 @@ describe('TodoTab', () => {
     expect(screen.getByText(/4 tickets wait/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'All 3' })).toBeInTheDocument()
     expect(screen.getByText('40× its target')).toBeInTheDocument()
-    expect(screen.getByText(/Promote 2.4.1 to staging/)).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'Promote to staging' }),
+      screen.getByText(/\. Promote 2.4.1 to staging\./),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Promote 2.4.1 to staging' }),
     ).toHaveAttribute('href', '/projects/p1/deployments')
     const held = screen.getByRole('region', { name: 'Held' })
     expect(within(held).getByText('Held one')).toBeInTheDocument()

@@ -31,8 +31,7 @@ export const STAGE_ORDER: Stage[] = [
 export type HandedOffGroup = 'Coming back' | 'In flight' | 'Waiting'
 
 export interface PromoteStep {
-  from: string
-  tag: string
+  tag: null | string
   to: string
   toName: string
 }
@@ -99,21 +98,27 @@ export function overLabel(t: TicketTodoItem): string {
     : 'within target'
 }
 
+/** "Promote v1.2.0 to staging", or "Waiting for a release". */
+export function promoteLabel(step: PromoteStep): string {
+  return step.tag
+    ? `Promote ${step.tag} to ${step.toName.toLowerCase()}`
+    : 'Waiting for a release'
+}
+
 /**
- * The next promotion of a project track (pipeline order): the release
- * of the first environment, to the first environment that runs another
- * release. Null when every environment runs the same release.
+ * The next promotion of a ship row: the release of the latest merged
+ * pull request (null until it is released) to the first environment, in
+ * pipeline order, that does not run the change. Null when every
+ * environment runs it.
  */
-export function promoteStep(
-  track: TicketTodoItem['track'],
-): null | PromoteStep {
-  const source = track[0]
-  if (!source?.tag) return null
-  const target = track.find((e) => e.tag !== source.tag)
+export function promoteStep(t: TicketTodoItem): null | PromoteStep {
+  const target = t.track.find((e) => !e.has_change)
   if (!target) return null
+  const latest = t.pull_requests
+    .filter((p) => p.state === 'merged')
+    .sort((a, b) => (b.merged_at ?? '').localeCompare(a.merged_at ?? ''))[0]
   return {
-    from: source.slug,
-    tag: source.tag,
+    tag: latest?.release_version ?? null,
     to: target.slug,
     toName: target.name,
   }
@@ -159,10 +164,10 @@ export function todoLine(t: TicketTodoItem): string {
     case 'review':
       return 'The work is back with you. Review the result.'
     case 'ship': {
-      const step = promoteStep(t.track)
+      const step = promoteStep(t)
       return (
         `Merged ${days} ${days === 1 ? 'day' : 'days'} ago and not in production.` +
-        (step ? ` Promote ${step.tag} to ${step.toName.toLowerCase()}.` : '') +
+        (step ? ` ${promoteLabel(step)}.` : '') +
         waits
       )
     }
