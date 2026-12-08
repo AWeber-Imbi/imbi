@@ -2,7 +2,9 @@ import { memo } from 'react'
 
 import { ChevronDown } from 'lucide-react'
 
+import { Collapsible, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
+  IconTooltip,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -80,143 +82,145 @@ export const OperationsLogStreamRow = memo(function OperationsLogStreamRow({
   const railColor = isRestart ? undefined : envColors?.border
 
   return (
-    <div
-      className={cn(
-        'border-b border-tertiary last:border-b-0',
-        isOpen && 'bg-secondary',
-      )}
-      style={{
-        containIntrinsicSize: 'auto 72px',
-        contentVisibility: 'auto',
-      }}
-    >
-      <button
-        aria-controls={`ops-log-details-${id}`}
-        aria-expanded={isOpen}
+    <Collapsible asChild open={isOpen}>
+      <div
         className={cn(
-          'group grid w-full cursor-pointer items-center gap-x-3 gap-y-1 text-left transition-colors',
-          OPS_ROW_PAD,
-          !isOpen && 'hover:bg-secondary',
+          'border-b border-tertiary last:border-b-0',
+          isOpen && 'bg-secondary',
         )}
-        onClick={() => onToggle(id)}
         style={{
-          gridTemplateColumns: OPS_ROW_GRID,
-          gridTemplateRows: desc ? 'auto auto' : 'auto',
+          containIntrinsicSize: 'auto 72px',
+          contentVisibility: 'auto',
         }}
-        type="button"
       >
-        <span
-          aria-hidden
+        <CollapsibleTrigger
+          aria-controls={`ops-log-details-${id}`}
+          aria-expanded={isOpen}
           className={cn(
-            'self-stretch rounded-r-sm',
-            isRestart && 'bg-danger',
-            !isRestart && !railColor && 'bg-tertiary',
+            'group grid w-full cursor-pointer items-center gap-x-3 gap-y-1 text-left transition-colors',
+            OPS_ROW_PAD,
+            !isOpen && 'hover:bg-secondary',
           )}
+          onClick={() => onToggle(id)}
           style={{
-            ...(railColor ? { backgroundColor: railColor } : {}),
-            gridColumn: 1,
-            gridRow: '1 / -1',
+            gridTemplateColumns: OPS_ROW_GRID,
+            gridTemplateRows: desc ? 'auto auto' : 'auto',
           }}
-        />
-        <span
-          className={cn(
-            'flex size-6.5 items-center justify-center rounded-md',
-            isDeploy
-              ? 'bg-success text-success'
-              : isRestart
-                ? 'bg-danger text-danger'
-                : 'bg-secondary text-secondary',
-          )}
-          style={{ gridColumn: 2, gridRow: 1 }}
-        >
-          <Icon className="size-3.5" />
-        </span>
-        <span
-          className="text-primary truncate text-sm font-medium"
-          style={{ gridColumn: 3, gridRow: 1 }}
-          title={projectLabel}
-        >
-          {projectLabel}
-        </span>
-        <span
-          className="text-secondary truncate font-mono text-xs"
-          style={{ gridColumn: 4, gridRow: 1 }}
-        >
-          {entry.version || '—'}
-        </span>
-        {desc ? null : (
-          <span
-            className="text-tertiary min-w-0 truncate text-sm"
-            style={{ gridColumn: 5 }}
-          >
-            —
-          </span>
-        )}
-        <span
-          className="flex items-center justify-center"
-          style={{ gridColumn: 6, gridRow: '1 / -1' }}
         >
           <span
-            className="inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium"
-            style={
-              envColors
-                ? {
-                    backgroundColor: envColors.bg,
-                    borderColor: envColors.border,
-                    color: envColors.fg,
-                  }
-                : undefined
-            }
-          >
-            {envDisplay}
-          </span>
-        </span>
-        <OpsLogPerformer
-          agent={agentMap.get(performer)}
-          displayName={displayName}
-          performer={performer}
-        />
-        <TooltipProvider delayDuration={250}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                className="text-tertiary self-center text-right text-xs whitespace-nowrap tabular-nums"
-                style={{ gridColumn: 8, gridRow: '1 / -1' }}
-              >
-                {relTime(entry.occurred_at)}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{absTime(entry.occurred_at)}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <span
-          className="text-tertiary flex items-center justify-center self-center"
-          style={{ gridColumn: 9, gridRow: '1 / -1' }}
-        >
-          <ChevronDown
+            aria-hidden
             className={cn(
-              'size-3.5 transition-transform',
-              isOpen && 'rotate-180 text-primary',
+              'self-stretch rounded-r-sm',
+              isRestart && 'bg-danger',
+              !isRestart && !railColor && 'bg-tertiary',
             )}
+            style={{
+              ...(railColor ? { backgroundColor: railColor } : {}),
+              gridColumn: 1,
+              gridRow: '1 / -1',
+            }}
           />
-        </span>
-        {desc ? (
           <span
-            className="text-secondary min-w-0 truncate text-sm"
-            style={{ gridColumn: '3 / 6', gridRow: 2 }}
+            className={cn(
+              'flex size-6.5 items-center justify-center rounded-md',
+              isDeploy
+                ? 'bg-success text-success'
+                : isRestart
+                  ? 'bg-danger text-danger'
+                  : 'bg-secondary text-secondary',
+            )}
+            style={{ gridColumn: 2, gridRow: 1 }}
           >
-            {desc}
+            <Icon className="size-3.5" />
           </span>
+          <IconTooltip label={projectLabel}>
+            <span
+              className="text-primary truncate text-sm font-medium"
+              style={{ gridColumn: 3, gridRow: 1 }}
+            >
+              {projectLabel}
+            </span>
+          </IconTooltip>
+          <span
+            className="text-secondary truncate font-mono text-xs"
+            style={{ gridColumn: 4, gridRow: 1 }}
+          >
+            {entry.version || '—'}
+          </span>
+          {desc ? null : (
+            <span
+              className="text-tertiary min-w-0 truncate text-sm"
+              style={{ gridColumn: 5 }}
+            >
+              —
+            </span>
+          )}
+          <span
+            className="flex items-center justify-center"
+            style={{ gridColumn: 6, gridRow: '1 / -1' }}
+          >
+            <span
+              className="inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium"
+              style={
+                envColors
+                  ? {
+                      backgroundColor: envColors.bg,
+                      borderColor: envColors.border,
+                      color: envColors.fg,
+                    }
+                  : undefined
+              }
+            >
+              {envDisplay}
+            </span>
+          </span>
+          <OpsLogPerformer
+            agent={agentMap.get(performer)}
+            displayName={displayName}
+            performer={performer}
+          />
+          <TooltipProvider delayDuration={250}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  className="text-tertiary self-center text-right text-xs whitespace-nowrap tabular-nums"
+                  style={{ gridColumn: 8, gridRow: '1 / -1' }}
+                >
+                  {relTime(entry.occurred_at)}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{absTime(entry.occurred_at)}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <span
+            className="text-tertiary flex items-center justify-center self-center"
+            style={{ gridColumn: 9, gridRow: '1 / -1' }}
+          >
+            <ChevronDown
+              className={cn(
+                'size-3.5 transition-transform',
+                isOpen && 'rotate-180 text-primary',
+              )}
+            />
+          </span>
+          {desc ? (
+            <span
+              className="text-secondary min-w-0 truncate text-sm"
+              style={{ gridColumn: '3 / 6', gridRow: 2 }}
+            >
+              {desc}
+            </span>
+          ) : null}
+        </CollapsibleTrigger>
+        {isOpen ? (
+          <div
+            className="border-tertiary border-t border-dashed"
+            id={`ops-log-details-${id}`}
+          >
+            <OperationsLogEntryDetails entry={entry} />
+          </div>
         ) : null}
-      </button>
-      {isOpen ? (
-        <div
-          className="border-tertiary border-t border-dashed"
-          id={`ops-log-details-${id}`}
-        >
-          <OperationsLogEntryDetails entry={entry} />
-        </div>
-      ) : null}
-    </div>
+      </div>
+    </Collapsible>
   )
 })
