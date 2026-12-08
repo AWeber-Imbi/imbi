@@ -6,7 +6,6 @@ goes into a table that more people can read than the server log.
 """
 
 import re
-import typing
 
 _REDACTED = '[redacted]'
 
@@ -72,26 +71,6 @@ _CREDENTIAL_KEY = re.compile(
 def is_credential_key(name: str) -> bool:
     """Whether a field or key named `name` holds a credential."""
     return _CREDENTIAL_KEY.search(name) is not None
-
-
-def credential_values(value: object) -> object:
-    """Return `value` with the value under each credential key redacted.
-
-    Walks nested dicts and lists, so a request body echoed in an error
-    keeps its shape without the secrets in it.
-    """
-    if isinstance(value, dict):
-        mapping = typing.cast('dict[object, object]', value)
-        return {
-            key: _REDACTED
-            if isinstance(key, str) and is_credential_key(key)
-            else credential_values(item)
-            for key, item in mapping.items()
-        }
-    if isinstance(value, list):
-        items = typing.cast('list[object]', value)
-        return [credential_values(item) for item in items]
-    return value
 
 
 def scrub(text: str) -> str:

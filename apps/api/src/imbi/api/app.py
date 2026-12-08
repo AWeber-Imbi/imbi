@@ -58,21 +58,26 @@ LOGGER = logging.getLogger(__name__)
 def _validation_errors(
     errors: abc.Sequence[typing.Any],
 ) -> list[dict[str, typing.Any]]:
-    """Return FastAPI's 422 errors without a credential in `input`.
+    """Return FastAPI's 422 errors with `input` only where it is safe.
 
     FastAPI echoes the offending value, or the whole body when a field is
-    missing, and a caller such as an MCP client logs the response.
+    missing, and a caller such as an MCP client logs the response. A name
+    list cannot know every secret field, so only a scalar value of a field
+    without a credential-like name is echoed.
     """
     redacted: list[dict[str, typing.Any]] = []
     for error in errors:
         error = dict(error)
-        if any(
+        loc: list[object] = list(error.get('loc', ()))
+        credential = any(
             isinstance(part, str) and redact.is_credential_key(part)
-            for part in error.get('loc', ())
-        ):
+            for part in loc
+        )
+        structured = isinstance(
+            error.get('input'), dict | list | bytes | bytearray
+        )
+        if credential or structured or loc == ['body']:
             error.pop('input', None)
-        elif 'input' in error:
-            error['input'] = redact.credential_values(error['input'])
         redacted.append(error)
     return redacted
 

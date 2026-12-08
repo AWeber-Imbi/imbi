@@ -272,6 +272,37 @@ class ValidationErrorTestCase(unittest.TestCase):
         self.assertEqual(error['loc'], ['body', 'api_key'])
         self.assertNotIn('sk-too-short', response.text)
 
+    def test_missing_field_does_not_echo_headers_or_static_values(
+        self,
+    ) -> None:
+        response = self._post(
+            {
+                'api_key': 'x' * 40,
+                'settings': {
+                    'static_value': 'static-secret',
+                    'extra_headers': {'Authorization': 'Bearer hdr-secret'},
+                },
+            }
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn('static-secret', response.text)
+        self.assertNotIn('hdr-secret', response.text)
+
+    def test_non_json_body_is_not_echoed(self) -> None:
+        application = app.create_app()
+
+        async def _create(credentials: _Credentials) -> None:
+            del credentials
+
+        application.add_api_route('/credentials', _create, methods=['POST'])
+        response = fastapi.testclient.TestClient(application).post(
+            '/credentials',
+            content='{"name": "ok", "api_key": "sk-raw-body-value"}',
+            headers={'Content-Type': 'text/plain'},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn('sk-raw-body-value', response.text)
+
     def test_invalid_ordinary_field_still_echoes_its_value(self) -> None:
         response = self._post({'name': 'too-long', 'api_key': 'x' * 40})
         self.assertEqual(response.status_code, 422)
