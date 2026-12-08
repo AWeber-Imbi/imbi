@@ -5,9 +5,10 @@ import { Link, useParams } from 'react-router-dom'
 import { GitBranch, Plus } from 'lucide-react'
 
 import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import {
   SegmentedControl,
@@ -109,6 +110,7 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
   const [search, setSearch] = useState('')
   const [state, setState] = useState<'all' | SwarmState>('all')
   const [running, setRunning] = useState<null | Swarm>(null)
+  const [hidden, setHidden] = useHiddenColumns('swarms')
   const swarms = list.data ?? []
   const { facet, matches } = useTableFacets(FACETS, facetValues, swarms)
   const q = search.trim().toLowerCase()
@@ -168,6 +170,13 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
       <AdminSection
         error={list.error}
         errorTitle="Failed to load swarms"
+        headerActions={
+          <ColumnPicker
+            columns={OPTIONAL_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+        }
         headerExtras={
           <>
             <SegmentedControl
@@ -202,64 +211,79 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
               </Button>
             ) : null
           }
-          columns={[
-            {
-              ...header('name', 'Name'),
-              render: (s) => (
-                <div className="flex min-w-0 flex-col">
-                  <span className="text-sm font-medium">{s.name}</span>
-                  {s.description && (
-                    <span className="text-tertiary max-w-90 truncate text-xs">
-                      {s.description}
-                    </span>
-                  )}
-                </div>
-              ),
-            },
-            {
-              ...header(
-                'origin',
-                'Origin',
-                facet('origin', 'Origin', originLabel),
-              ),
-              render: (s) =>
-                s.origin === 'imbi' ? (
-                  <span className="text-sm">Imbi</span>
-                ) : (
-                  <span className="flex items-center gap-1.5 text-sm">
-                    <GitBranch className="text-tertiary size-3.5" />
-                    {s.origin}
-                  </span>
+          columns={(
+            [
+              {
+                ...header('name', 'Name'),
+                render: (s) => (
+                  <div className="flex min-w-0 flex-col">
+                    <span className="text-sm font-medium">{s.name}</span>
+                    {s.description && (
+                      <span className="text-tertiary max-w-90 truncate text-xs">
+                        {s.description}
+                      </span>
+                    )}
+                  </div>
                 ),
-            },
-            {
-              ...header(
-                'team',
-                'Owner team',
-                facet('team', 'Owner team', (t) => teamNames[t]),
-              ),
-              render: (s) => (
-                <span className="text-sm">{s.owner_team?.name ?? '—'}</span>
-              ),
-            },
-            {
-              ...header('agent', 'Agent'),
-              render: (s) => {
-                const name = agentName(s.agent_id)
-                return name ? (
-                  <span className="text-sm">{name}</span>
-                ) : (
-                  <span className="text-warning text-sm">
-                    {agents.data ? 'Agent removed' : '—'}
-                  </span>
-                )
               },
-            },
-            {
-              ...header('state', 'State'),
-              render: (s) => <SwarmStateBadge swarm={s} />,
-            },
-          ]}
+              {
+                ...header(
+                  'origin',
+                  'Origin',
+                  facet('origin', 'Origin', originLabel),
+                ),
+                render: (s) =>
+                  s.origin === 'imbi' ? (
+                    <span className="text-sm">Imbi</span>
+                  ) : (
+                    <span className="flex items-center gap-1.5 text-sm">
+                      <GitBranch className="text-tertiary size-3.5" />
+                      {s.origin}
+                    </span>
+                  ),
+              },
+              {
+                ...header(
+                  'team',
+                  'Owner team',
+                  facet('team', 'Owner team', (t) => teamNames[t]),
+                ),
+                render: (s) => (
+                  <span className="text-sm">{s.owner_team?.name ?? '—'}</span>
+                ),
+              },
+              {
+                ...header(
+                  'agent',
+                  'Agent',
+                  facet(
+                    'agent',
+                    'Agent',
+                    (id) =>
+                      agentName(id) ?? (agents.data ? 'Agent removed' : id),
+                  ),
+                ),
+                render: (s) => {
+                  const name = agentName(s.agent_id)
+                  return name ? (
+                    <span className="text-sm">{name}</span>
+                  ) : (
+                    <span className="text-warning text-sm">
+                      {agents.data ? 'Agent removed' : '—'}
+                    </span>
+                  )
+                },
+              },
+              {
+                ...header(
+                  'state',
+                  'State',
+                  facet('state', 'State', (k) => STATES[k as SwarmState]),
+                ),
+                render: (s) => <SwarmStateBadge swarm={s} />,
+              },
+            ] satisfies AdminTableColumn<Swarm>[]
+          ).filter((c) => !hidden.includes(c.key))}
           emptyMessage={
             list.data?.length
               ? 'No swarms match the filters.'
@@ -306,9 +330,19 @@ function swarmState({
   return 'active'
 }
 
-const FACETS = ['origin', 'team'] as const
+const FACETS = ['agent', 'origin', 'state', 'team'] as const
+
+// The columns the user can hide; Name always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['origin', 'Origin'],
+  ['team', 'Owner team'],
+  ['agent', 'Agent'],
+  ['state', 'State'],
+]
 
 function facetValues(s: Swarm, key: (typeof FACETS)[number]): string[] {
+  if (key === 'agent') return [s.agent_id]
   if (key === 'origin') return [s.origin]
+  if (key === 'state') return [swarmState(s)]
   return s.owner_team ? [s.owner_team.slug] : []
 }

@@ -231,6 +231,73 @@ describe('SwarmsManagement', () => {
     expect(screen.getByText('Add a linter')).toBeInTheDocument()
   })
 
+  it('narrows the rows by the Agent header filter', async () => {
+    vi.mocked(endpoints.listAgents).mockResolvedValue([
+      { id: 'agent-2', name: 'Linter bot' },
+    ] as Awaited<ReturnType<typeof endpoints.listAgents>>)
+    vi.mocked(endpoints.listSwarms).mockResolvedValue([
+      SWARM,
+      { ...SWARM, agent_id: 'agent-2', name: 'Add a linter', slug: 'linter' },
+    ])
+    renderAt('/agents/swarms')
+    await screen.findByText('Linter bot')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Agent' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByText('Linter bot'),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Python 3.12 upgrade')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Add a linter')).toBeInTheDocument()
+  })
+
+  it('narrows the rows by the State header filter', async () => {
+    vi.mocked(endpoints.listSwarms).mockResolvedValue([
+      SWARM,
+      {
+        ...SWARM,
+        active_version: null,
+        draft_version: 1,
+        name: 'Add a linter',
+        slug: 'linter',
+      },
+    ])
+    renderAt('/agents/swarms')
+    await screen.findByText('Add a linter')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by State' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByText('Draft'),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Python 3.12 upgrade')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Add a linter')).toBeInTheDocument()
+  })
+
+  it('hides a column from the column picker and remembers it', async () => {
+    renderAt('/agents/swarms')
+    await screen.findByText('Python 3.12 upgrade')
+    expect(
+      screen.getByRole('columnheader', { name: /Agent/ }),
+    ).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Agent' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('columnheader', { name: /Agent/ }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.swarms',
+      '["agent"]',
+    )
+  })
+
   it('puts the list in the zone shell', async () => {
     renderAt('/agents/swarms')
     await screen.findByText('Python 3.12 upgrade')
