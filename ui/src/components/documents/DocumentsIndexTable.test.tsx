@@ -1,15 +1,24 @@
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { render, screen } from '@/test/utils'
 import type { Document } from '@/types'
 
-import { DocumentsIndexTable } from './DocumentsIndexTable'
+import {
+  DocumentsIndexTable,
+  OPTIONAL_DOCUMENT_COLUMNS,
+} from './DocumentsIndexTable'
+
+vi.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ isDarkMode: false }),
+}))
 
 function doc(
   id: string,
   title: string,
   kind: 'project' | 'project_type' | 'user',
+  tags: string[] = [],
 ): Document {
   return {
     attached_to: { id, kind, name: `${title} home` },
@@ -22,14 +31,14 @@ function doc(
     like_count: 0,
     liked_by_me: false,
     name: title,
-    tags: [],
+    tags: tags.map((t) => ({ name: t, slug: t.toLowerCase() })),
     title,
     version: 1,
   } as Document
 }
 
 const documents = [
-  doc('1', 'Bravo', 'project'),
+  doc('1', 'Bravo', 'project', ['Runbook']),
   doc('2', 'Alpha', 'user'),
   doc('3', 'Charlie', 'project_type'),
 ]
@@ -45,7 +54,7 @@ describe('DocumentsIndexTable', () => {
     render(
       <DocumentsIndexTable
         documents={documents}
-        onOpen={vi.fn()}
+        hidden={[]}
         onTogglePin={vi.fn()}
       />,
     )
@@ -62,7 +71,7 @@ describe('DocumentsIndexTable', () => {
     render(
       <DocumentsIndexTable
         documents={documents}
-        onOpen={vi.fn()}
+        hidden={[]}
         onTogglePin={vi.fn()}
       />,
     )
@@ -74,5 +83,87 @@ describe('DocumentsIndexTable', () => {
     expect(screen.getByText('Alpha')).toBeInTheDocument()
     expect(screen.queryByText('Bravo')).not.toBeInTheDocument()
     expect(screen.queryByText('Charlie')).not.toBeInTheDocument()
+  })
+
+  it('filters by tag', async () => {
+    render(
+      <DocumentsIndexTable
+        documents={documents}
+        hidden={[]}
+        onTogglePin={vi.fn()}
+      />,
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Filter by Tags' }),
+    )
+    await userEvent.click(screen.getByLabelText(/Runbook/))
+
+    expect(screen.getByText('Bravo')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument()
+  })
+
+  it('filters by author', async () => {
+    render(
+      <DocumentsIndexTable
+        documents={documents}
+        hidden={[]}
+        onTogglePin={vi.fn()}
+      />,
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Filter by Author' }),
+    )
+    await userEvent.click(screen.getByLabelText(/^3/))
+
+    expect(screen.getByText('Charlie')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument()
+  })
+
+  it('opens a document from its row', () => {
+    render(
+      <DocumentsIndexTable
+        documents={documents}
+        hidden={[]}
+        onTogglePin={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getAllByRole('link').map((a) => a.getAttribute('href')),
+    ).toContain('/documents/2')
+  })
+
+  it('hides a column from the column picker and remembers it', async () => {
+    function Harness() {
+      const [hidden, setHidden] = useHiddenColumns('documents')
+      return (
+        <>
+          <ColumnPicker
+            columns={OPTIONAL_DOCUMENT_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+          <DocumentsIndexTable
+            documents={documents}
+            hidden={hidden}
+            onTogglePin={vi.fn()}
+          />
+        </>
+      )
+    }
+    render(<Harness />)
+    expect(
+      screen.getByRole('columnheader', { name: /Tags/ }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    await userEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Tags' }),
+    )
+    expect(
+      screen.queryByRole('columnheader', { name: /Tags/ }),
+    ).not.toBeInTheDocument()
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.documents',
+      '["tags"]',
+    )
   })
 })

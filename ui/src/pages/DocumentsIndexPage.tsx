@@ -13,12 +13,16 @@ import {
   listProjectTypes,
   patchOrgDocument,
 } from '@/api/endpoints'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { DocumentsFeed } from '@/components/documents/DocumentsFeed'
 import {
   attachmentDisplay,
   documentTitle,
 } from '@/components/documents/documentsHelpers'
-import { DocumentsIndexTable } from '@/components/documents/DocumentsIndexTable'
+import {
+  DocumentsIndexTable,
+  OPTIONAL_DOCUMENT_COLUMNS,
+} from '@/components/documents/DocumentsIndexTable'
 import {
   type DocumentsListContext,
   DocumentsTab,
@@ -210,6 +214,7 @@ function DocumentsIndexList({
   setTab: (value: 'feed' | 'index') => void
   tab: 'feed' | 'index'
 }) {
+  const [hidden, setHidden] = useHiddenColumns('documents')
   const searched = useMemo(
     () => filterDocuments(sortByUpdated(ctx.documents), search),
     [ctx.documents, search],
@@ -235,15 +240,26 @@ function DocumentsIndexList({
         </TabsList>
       </Tabs>
 
-      <div className="relative mb-6 max-w-md">
-        <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-        <Input
-          aria-label="Search all documents"
-          className="pl-10"
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search all documents"
-          value={search}
-        />
+      <div className="mb-6 flex items-center gap-3">
+        <div className="relative max-w-md flex-1">
+          <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+          <Input
+            aria-label="Search all documents"
+            className="pl-10"
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search all documents"
+            value={search}
+          />
+        </div>
+        {tab === 'index' && (
+          <div className="ml-auto">
+            <ColumnPicker
+              columns={OPTIONAL_DOCUMENT_COLUMNS}
+              hidden={hidden}
+              onChange={setHidden}
+            />
+          </div>
+        )}
       </div>
 
       {tab === 'feed' && (
@@ -257,7 +273,7 @@ function DocumentsIndexList({
         <DocumentsIndexTable
           displayNames={ctx.displayNames}
           documents={searched}
-          onOpen={ctx.onOpen}
+          hidden={hidden}
           onTogglePin={ctx.onTogglePin}
         />
       )}
