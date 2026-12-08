@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { getMyIdentities } from '@/api/endpoints'
 import { pluginWidgetText } from '@/components/plugin-packages'
+import { Button } from '@/components/ui/button'
 import { useConnectableIdentities } from '@/hooks/useConnectableIdentities'
 import { storage } from '@/lib/storage'
 import type { IdentityConnectionResponse } from '@/types'
@@ -62,8 +63,8 @@ export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
               plugin.description ||
               `Imbi can act on your behalf in ${label} once you link your account.`}
           </span>
-          <button
-            className="h-7.5 rounded-lg bg-[#ba7517] px-3 text-[13px] font-medium text-white hover:bg-[#854f0b]"
+          <Button
+            className="h-7.5 rounded-lg px-3 text-[13px]"
             onClick={() =>
               navigate(
                 `/settings/connections?connect=${encodeURIComponent(id)}`,
@@ -72,15 +73,16 @@ export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
             type="button"
           >
             {conn ? 'Reconnect' : 'Connect'} {label}
-          </button>
-          <button
+          </Button>
+          <Button
             aria-label={`Remind me later about ${label}`}
-            className="h-7.5 px-2 text-[13px] underline underline-offset-[3px]"
+            className="text-amber-text h-7.5 px-2 text-[13px] underline underline-offset-[3px]"
             onClick={() => snooze(id)}
             type="button"
+            variant="link"
           >
             Not now
-          </button>
+          </Button>
         </div>
       ))}
     </div>
