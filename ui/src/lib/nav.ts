@@ -150,9 +150,8 @@ export const PAGES: NavPage[] = [
     icon: Rocket,
     id: 'deployments',
     label: 'Deployments',
-    match: ['/reports/merged-not-deployed', '/reports/open-pull-requests'],
     note: 'What is running, ready or waiting, by environment',
-    path: '/reports/merged-not-deployed',
+    path: '/deployments',
     zone: 'work',
   },
   {
@@ -341,6 +340,8 @@ export const REDIRECTS: [string, string][] = [
   ['/reports/problem-packages', '/packages/problem-packages'],
   ['/admin/prompts', '/prompts'],
   ['/admin/scheduled-jobs', '/schedules'],
+  ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
+  ['/reports/open-pull-requests', '/deployments/pull-requests'],
 ]
 
 /** Whether a user with `access` sees an entry with `gate`. */

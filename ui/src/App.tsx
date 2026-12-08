@@ -24,6 +24,11 @@ const ActivityPage = lazy(() =>
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 )
+const DeploymentsPage = lazy(() =>
+  import('./pages/DeploymentsPage').then((m) => ({
+    default: m.DeploymentsPage,
+  })),
+)
 const PackagesPage = lazy(() =>
   import('./pages/PackagesPage').then((m) => ({ default: m.PackagesPage })),
 )
@@ -145,6 +150,10 @@ function App() {
                     }
                   >
                     <Route element={<DashboardPage />} path="/dashboard" />
+                    <Route
+                      element={<DeploymentsPage />}
+                      path="/deployments/:tab?"
+                    />
                     <Route element={<ProjectsPage />} path="/projects" />
                     <Route element={<ProjectDetailPage />} path="/projects/*" />
                     <Route element={<ActivityPage />} path="/activity" />

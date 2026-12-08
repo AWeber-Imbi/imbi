@@ -79,6 +79,8 @@ describe('REDIRECTS', () => {
     ['/reports/problem-packages', '/packages/problem-packages'],
     ['/admin/prompts', '/prompts'],
     ['/admin/scheduled-jobs', '/schedules'],
+    ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
+    ['/reports/open-pull-requests', '/deployments/pull-requests'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)
   })

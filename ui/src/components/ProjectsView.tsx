@@ -1563,6 +1563,30 @@ const LATEST_LABEL: Record<DeploymentStatus, string> = {
   success: 'deployed',
 }
 
+// The environments of a deployable project, or the release of a
+// releasable one. The project list and Work › Deployments show it.
+// fallow-ignore-next-line complexity
+export function ProjectPipeline({ project }: { project: ProjectListItem }) {
+  const deployments = deploymentsHref(project)
+  if (isProjectDeployable(project)) {
+    return project.environments?.length > 0 ? (
+      <ScrollableDeployments environments={project.environments}>
+        <DeploymentCards deployments={deployments} project={project} />
+      </ScrollableDeployments>
+    ) : null
+  }
+  return isProjectReleasable(project) && project.release_summary ? (
+    <div className="min-w-0 overflow-x-auto">
+      <ReleaseCards
+        deployments={deployments}
+        projectName={project.name}
+        release_summary={project.release_summary}
+        releaseDrifted={project.release_drifted}
+      />
+    </div>
+  ) : null
+}
+
 // Status affordance for a deployment attempt newer than the release the
 // environment serves: a rollout in flight, or one that failed. Absent
 // (and so nothing rendered) when the newest attempt is the current
@@ -1818,7 +1842,6 @@ function withCounts(
 const ProjectListRow = React.memo(function ProjectListRow({
   project,
 }: ProjectListRowProps) {
-  const deployments = deploymentsHref(project)
   return (
     <div className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors">
       <Link
@@ -1866,25 +1889,7 @@ const ProjectListRow = React.memo(function ProjectListRow({
         className="flex min-w-0 flex-1 px-6 py-4"
         style={{ justifyContent: 'safe center' }}
       >
-        {isProjectDeployable(project) &&
-          project.environments &&
-          project.environments.length > 0 && (
-            <ScrollableDeployments environments={project.environments}>
-              <DeploymentCards deployments={deployments} project={project} />
-            </ScrollableDeployments>
-          )}
-        {!isProjectDeployable(project) &&
-          isProjectReleasable(project) &&
-          project.release_summary && (
-            <div className="min-w-0 overflow-x-auto">
-              <ReleaseCards
-                deployments={deployments}
-                projectName={project.name}
-                release_summary={project.release_summary}
-                releaseDrifted={project.release_drifted}
-              />
-            </div>
-          )}
+        <ProjectPipeline project={project} />
       </div>
       <div className="flex w-28 shrink-0 justify-center px-6 py-4 whitespace-nowrap">
         <ScoreBadge score={project.score} size="md" variant="circle" />

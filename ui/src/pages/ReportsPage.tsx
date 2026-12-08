@@ -10,16 +10,12 @@ import {
   BookOpen,
   Bot,
   GitCommitHorizontal,
-  GitMerge,
-  GitPullRequest,
   TrendingUp,
 } from 'lucide-react'
 
 import { AgentUsageReport } from '@/components/reports/AgentUsageReport'
 import { DocumentReadershipReport } from '@/components/reports/DocumentReadershipReport'
-import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedReport'
 import { MonthlyImprovementReport } from '@/components/reports/MonthlyImprovementReport'
-import { OpenPullRequestsReport } from '@/components/reports/OpenPullRequestsReport'
 import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
@@ -38,9 +34,8 @@ interface Report {
   subtitle: string
 }
 
-// The body of each report. The sidebar lists the reports of the nav
-// registry. Open Pull Requests and Merged, Not Deployed are not listed:
-// they are Work › Deployments until that page has its own route.
+// The body of each report. The sidebar lists them in the groups of the
+// nav registry.
 const REPORTS: Report[] = [
   {
     component: MonthlyImprovementReport,
@@ -49,23 +44,6 @@ const REPORTS: Report[] = [
     id: 'monthly-improvement',
     label: 'Monthly Improvement',
     subtitle: 'Score improvement by team for a selected month',
-  },
-  {
-    component: OpenPullRequestsReport,
-    description: 'Open pull requests across the org',
-    icon: GitPullRequest,
-    id: 'open-pull-requests',
-    label: 'Open Pull Requests',
-    subtitle: 'Open pull requests, filterable by team and project type',
-  },
-  {
-    component: MergedNotDeployedReport,
-    description: 'Merged pull requests waiting on a deploy',
-    icon: GitMerge,
-    id: 'merged-not-deployed',
-    label: 'Merged, Not Deployed',
-    subtitle:
-      'Pull requests merged in the last 90 days whose project has not been deployed to a terminal environment since',
   },
   {
     component: PRActivityReport,
