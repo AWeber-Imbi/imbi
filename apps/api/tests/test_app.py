@@ -253,13 +253,17 @@ class ValidationErrorTestCase(unittest.TestCase):
         response = self._post(
             {
                 'api_key': 'sk-top-level-' + 'x' * 40,
-                'settings': {'secrets': {'GH': 'ghs-nested-value'}},
+                'settings': {
+                    'secrets': {'GH': 'ghs-nested-value'},
+                    'hooks': [{'token': 'tok-in-list'}],
+                },
             }
         )
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()['detail'][0]['loc'], ['body', 'name'])
         self.assertNotIn('sk-top-level-', response.text)
         self.assertNotIn('ghs-nested-value', response.text)
+        self.assertNotIn('tok-in-list', response.text)
 
     def test_invalid_credential_field_does_not_echo_its_value(self) -> None:
         response = self._post({'name': 'ok', 'api_key': 'sk-too-short'})

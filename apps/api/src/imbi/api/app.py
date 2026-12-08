@@ -37,6 +37,7 @@ from imbi.common import (
     lifespan,
     metrics,
     posthog,
+    redact,
     relational,
     sentry,
     valkey,
@@ -53,25 +54,6 @@ from imbi.common.prompts import pool as prompt_pool
 
 LOGGER = logging.getLogger(__name__)
 
-_CREDENTIAL_NAME = re.compile(
-    r'(?i)password|secret|token|api_?key|private_?key|credential'
-)
-
-
-def _without_credentials(value: object) -> object:
-    if isinstance(value, dict):
-        mapping = typing.cast('dict[object, object]', value)
-        return {
-            key: '[redacted]'
-            if isinstance(key, str) and _CREDENTIAL_NAME.search(key)
-            else _without_credentials(item)
-            for key, item in mapping.items()
-        }
-    if isinstance(value, list):
-        items = typing.cast('list[object]', value)
-        return [_without_credentials(item) for item in items]
-    return value
-
 
 def _validation_errors(
     errors: abc.Sequence[typing.Any],
@@ -85,12 +67,12 @@ def _validation_errors(
     for error in errors:
         error = dict(error)
         if any(
-            isinstance(part, str) and _CREDENTIAL_NAME.search(part)
+            isinstance(part, str) and redact.is_credential_key(part)
             for part in error.get('loc', ())
         ):
             error.pop('input', None)
         elif 'input' in error:
-            error['input'] = _without_credentials(error['input'])
+            error['input'] = redact.credential_values(error['input'])
         redacted.append(error)
     return redacted
 
@@ -263,8 +245,6 @@ def create_app() -> fastapi.FastAPI:
             headers=headers,
         )
 
-    # The endpoint found the organization, but a delete committed before
-    # the store write took its lock (relational.lock_organization_shared).
     @app.exception_handler(exceptions.RequestValidationError)
     async def _request_validation_error(  # pyright: ignore[reportUnusedFunction]
         _request: fastapi.Request,
@@ -279,6 +259,8 @@ def create_app() -> fastapi.FastAPI:
             },
         )
 
+    # The endpoint found the organization, but a delete committed before
+    # the store write took its lock (relational.lock_organization_shared).
     @app.exception_handler(relational.OrganizationDeleted)
     async def _organization_deleted(  # pyright: ignore[reportUnusedFunction]
         _request: fastapi.Request,

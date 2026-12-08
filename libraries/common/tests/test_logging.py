@@ -3,8 +3,6 @@
 import logging as stdlib_logging
 import unittest
 
-import fastmcp
-
 from imbi.common import logging
 
 
@@ -57,6 +55,8 @@ class TestConfigureLogging(unittest.TestCase):
         self.assertEqual(logger.level, stdlib_logging.DEBUG)
 
     def test_fastmcp_logs_go_through_the_imbi_handler(self):
+        import fastmcp
+
         self.assertTrue(fastmcp.settings.log_enabled)
         logging.configure_logging()
 
