@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import {
   useMutation,
@@ -23,6 +23,10 @@ import {
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
@@ -59,6 +63,18 @@ const FILTERS: [Filter, string][] = [
 const RECENT_RUNS = 8
 
 type SortKey = 'calls' | 'enabled' | 'job' | 'last' | 'next'
+
+const FACET_KEYS = ['calls', 'enabled', 'kind', 'last', 'schedule'] as const
+type FacetKey = (typeof FACET_KEYS)[number]
+
+const FACET_LABELS: Record<string, string> = {
+  disabled: 'Off',
+  enabled: 'On',
+  gateway: 'Gateway',
+  system: 'System',
+  user: 'Custom',
+  ...STATE_LABELS,
+}
 
 // The columns the user can hide; Job always shows.
 const OPTIONAL_COLUMNS: [string, string][] = [
@@ -152,10 +168,28 @@ function ScheduledJobsList() {
     paused: (t) => !t.enabled,
     system: (t) => t.kind === 'system',
   }
+  const facetValues = (t: ScheduledTask, key: FacetKey): string[] => {
+    if (key === 'kind') return [t.kind]
+    if (key === 'enabled') return [t.enabled ? 'enabled' : 'disabled']
+    if (key === 'schedule') return [triggerSummary(t.trigger)]
+    if (key === 'calls')
+      return [t.target.kind === 'api' ? t.target.method : 'gateway']
+    const state = stateOf(t)
+    return state ? [state] : []
+  }
+  const { facet, matches: facetMatch } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    tasks,
+  )
+  const facetOf = (key: FacetKey, label: string) =>
+    facet(key, label, (v) => FACET_LABELS[v] ?? v)
   const query = search.toLowerCase()
   const rows = tasks.filter(
     (t) =>
-      matches[filter](t) && `${t.name} ${t.slug}`.toLowerCase().includes(query),
+      matches[filter](t) &&
+      facetMatch(t) &&
+      `${t.name} ${t.slug}`.toLowerCase().includes(query),
   )
   // ponytail: the accessors change every render (the last state reads the
   // runs), so useSort re-sorts each render; fine for a page of jobs.
@@ -170,12 +204,13 @@ function ScheduledJobsList() {
     next: (t) =>
       t.enabled && t.next_run_at ? Date.parse(t.next_run_at) : null,
   })
-  const header = (key: SortKey, label: string) => ({
+  const header = (key: SortKey, label: string, filter?: ReactNode) => ({
     ariaSort: sort.ariaSort(key),
-    header: (
+    header: headerWithFilter(
       <SortButton column={key} sort={sort}>
         {label}
-      </SortButton>
+      </SortButton>,
+      filter,
     ),
     key,
   })
@@ -215,7 +250,7 @@ function ScheduledJobsList() {
         columns={(
           [
             {
-              ...header('job', 'Job'),
+              ...header('job', 'Job', facetOf('kind', 'Kind')),
               render: (t) => (
                 <div>
                   <div className="text-primary flex items-center gap-2 font-medium">
@@ -231,7 +266,10 @@ function ScheduledJobsList() {
               ),
             },
             {
-              header: 'Schedule',
+              header: headerWithFilter(
+                'Schedule',
+                facetOf('schedule', 'Schedule'),
+              ),
               key: 'schedule',
               render: (t) => (
                 <div>
@@ -241,7 +279,7 @@ function ScheduledJobsList() {
               ),
             },
             {
-              ...header('calls', 'Calls'),
+              ...header('calls', 'Calls', facetOf('calls', 'Method')),
               render: (t) => (
                 <span className="font-mono text-xs">{targetSummary(t)}</span>
               ),
@@ -256,7 +294,7 @@ function ScheduledJobsList() {
                 ),
             },
             {
-              ...header('last', 'Last run'),
+              ...header('last', 'Last run', facetOf('last', 'Last run')),
               render: (t) => {
                 const state = stateOf(t)
                 return state ? <StatePill state={state} /> : '—'
@@ -268,7 +306,7 @@ function ScheduledJobsList() {
               render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
             },
             {
-              ...header('enabled', 'On'),
+              ...header('enabled', 'On', facetOf('enabled', 'On')),
               interactive: true,
               render: (t) => (
                 <Switch

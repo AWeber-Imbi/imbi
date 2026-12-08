@@ -147,6 +147,38 @@ describe('ScheduledJobsManagement list', () => {
     expect(localStorage.setItem).toHaveBeenCalledWith('columns.schedules', '[]')
   })
 
+  it.each([
+    ['Kind', /^Custom/, 'Weekly scoring webhook', 'Sync agent marketplaces'],
+    [
+      'Schedule',
+      /^Every 6 hours/,
+      'Sync agent marketplaces',
+      'Weekly scoring webhook',
+    ],
+    ['Method', /^POST/, 'Sync agent marketplaces', 'Weekly scoring webhook'],
+    [
+      'Last run',
+      /^Paused/,
+      'Weekly scoring webhook',
+      'Sync agent marketplaces',
+    ],
+    ['On', /^Off/, 'Weekly scoring webhook', 'Sync agent marketplaces'],
+  ])('filters by the %s header facet', async (label, option, kept, gone) => {
+    // Show every column, Calls too.
+    vi.mocked(localStorage.getItem).mockReturnValue('[]')
+    const api = await mockLists()
+    vi.mocked(api.listScheduledTaskRuns).mockResolvedValue([])
+    const { ScheduledJobsManagement } =
+      await import('../ScheduledJobsManagement')
+    render(<ScheduledJobsManagement />)
+    await screen.findByText(gone)
+    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: option }))
+    expect(screen.getByText(kept)).toBeInTheDocument()
+    expect(screen.queryByText(gone)).not.toBeInTheDocument()
+    vi.mocked(localStorage.getItem).mockReset()
+  })
+
   it('renders jobs with schedule, system badge, and last state', async () => {
     const api = await mockLists()
     vi.mocked(api.listScheduledTaskRuns).mockImplementation(async (slug) =>
