@@ -22,7 +22,11 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         async def pull_requests(
             _db: object, _org_slug: str, urls: list[str]
         ) -> dict[str, ticket_todo.TodoPullRequest]:
-            return {u: p for u, p in self.prs.items() if u in urls}
+            return {
+                u: self.prs.get(u)
+                or ticket_todo.TodoPullRequest(url=u, state='unknown')
+                for u in urls
+            }
 
         patcher = mock.patch.object(
             ticket_todo, '_pull_requests', new=pull_requests

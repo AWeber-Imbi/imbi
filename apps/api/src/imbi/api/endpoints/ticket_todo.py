@@ -144,16 +144,25 @@ async def _org_settings(
 async def _pull_requests(
     db: graph.Graph, org_slug: str, urls: list[str]
 ) -> dict[str, TodoPullRequest]:
-    """The synced state of each PR url, with ``unshipped`` set."""
-    if not urls:
-        return {}
+    """The synced state of each PR url, with ``unshipped`` set.
+
+    Only the PRs of the projects of the organization count: a link to
+    the PR of another organization is ``unknown``, like a PR that is
+    not synced.
+    """
+    found = {url: TodoPullRequest(url=url, state='unknown') for url in urls}
+    fetch_projects = pull_requests._fetch_org_projects  # pyright: ignore[reportPrivateUsage]
+    org_projects = list(await fetch_projects(db, org_slug)) if urls else []
+    if not org_projects:
+        return found
     rows = await clickhouse.query(
         'SELECT url, project_id, pr_number, state, merged,'
         ' created_at, merged_at FROM pull_requests FINAL'
-        ' WHERE url IN {urls:Array(String)}',
+        ' WHERE url IN {urls:Array(String)}'
+        ' AND project_id IN (SELECT project_id FROM project_ids)',
         {'urls': urls},
+        project_ids=org_projects,
     )
-    found: dict[str, TodoPullRequest] = {}
     merged_projects: set[str] = set()
     for row in rows:
         merged = bool(row['merged'])
@@ -179,6 +188,7 @@ async def _pull_requests(
         'SELECT pr.url AS url FROM pull_requests AS pr FINAL'
         ' INNER JOIN project_ids AS d ON d.project_id = pr.project_id'
         ' WHERE pr.url IN {urls:Array(String)}'
+        ' AND pr.project_id IN (SELECT project_id FROM project_ids)'
         ' AND pr.merged AND d.last_deployed_at <= pr.merged_at',
         {'urls': urls},
         project_ids=deployed,
@@ -277,10 +287,7 @@ async def list_ticket_todo(
     now = datetime.datetime.now(datetime.UTC)
     found: list[TodoTicket] = []
     for row in rows:
-        linked = [
-            prs.get(url) or TodoPullRequest(url=url, state='unknown')
-            for url in row['pr_urls']
-        ]
+        linked = [prs[url] for url in row['pr_urls']]
         classified = _classify(row, linked)
         if classified is None:
             continue

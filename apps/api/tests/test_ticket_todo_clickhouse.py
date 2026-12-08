@@ -26,19 +26,27 @@ class TodoPullRequestsTestCase(unittest.IsolatedAsyncioTestCase):
         await clickhouse.initialize()
         await clickhouse.setup_schema()
         self.project = f'todo-{uuid.uuid4().hex[:10]}'
+        # A project of another organization.
+        self.other = f'todo-other-{uuid.uuid4().hex[:10]}'
 
     async def _restore_singleton(self) -> None:
         await clickhouse.aclose()
         client.Clickhouse._instance = self._previous
 
-    def _pr(self, n: int, merged_days_ago: int | None) -> PullRequestRecord:
+    def _pr(
+        self,
+        n: int,
+        merged_days_ago: int | None,
+        project: str | None = None,
+    ) -> PullRequestRecord:
         merged = merged_days_ago is not None
+        project = project or self.project
         return PullRequestRecord(
-            project_id=self.project,
-            pr_id=f'{self.project}-{n}',
+            project_id=project,
+            pr_id=f'{project}-{n}',
             pr_number=n,
             title='PR',
-            url=f'https://github.com/octo/{self.project}/pull/{n}',
+            url=f'https://github.com/octo/{project}/pull/{n}',
             state='closed' if merged else 'open',
             author='octocat',
             draft=False,
@@ -50,7 +58,12 @@ class TodoPullRequestsTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_states_and_unshipped(self) -> None:
-        records = [self._pr(1, None), self._pr(2, 5), self._pr(3, 20)]
+        records = [
+            self._pr(1, None),
+            self._pr(2, 5),
+            self._pr(3, 20),
+            self._pr(4, 5, project=self.other),
+        ]
         with support.sink_to_clickhouse():
             await iggy.publish('pull_requests', 'github', records)
         deployed = [
@@ -61,7 +74,13 @@ class TodoPullRequestsTestCase(unittest.IsolatedAsyncioTestCase):
             )
         ]
         urls = [r.url for r in records] + ['https://example.test/none']
+        deploys = mock.AsyncMock(return_value=deployed)
         with (
+            mock.patch.object(
+                pull_requests,
+                '_fetch_org_projects',
+                mock.AsyncMock(return_value={self.project: 'Demo'}),
+            ),
             mock.patch.object(
                 pull_requests,
                 '_fetch_terminal_environments',
@@ -70,11 +89,20 @@ class TodoPullRequestsTestCase(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(
                 pull_requests,
                 '_last_terminal_deploys',
-                mock.AsyncMock(return_value=deployed),
+                deploys,
             ),
         ):
             found = await ticket_todo._pull_requests(mock.Mock(), 'octo', urls)
         self.assertEqual(
             {(p.number, p.state, p.unshipped) for p in found.values()},
-            {(1, 'open', False), (2, 'merged', True), (3, 'merged', False)},
+            {
+                (1, 'open', False),
+                (2, 'merged', True),
+                (3, 'merged', False),
+                # The PR of another organization, and an unsynced URL.
+                (None, 'unknown', False),
+            },
         )
+        self.assertEqual('unknown', found[records[3].url].state)
+        # Only the projects of the organization are read for deploys.
+        self.assertEqual([self.project], deploys.call_args.args[1])
