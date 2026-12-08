@@ -28,7 +28,7 @@ import { PersonPicker, usePeople } from './ticketAttributes'
  * Hand a ticket to a person or an agent (ADR 0028). An agent ticket
  * goes to a person only. The owner, the assignee, and holders of
  * `ticket:manage` see it. Imbi refuses a ticket with an open session:
- * pause it first.
+ * pause it first. A person ticket can also go to nobody (unassigned).
  */
 export function HandOffControl({
   orgSlug,
@@ -61,6 +61,23 @@ export function HandOffControl({
 
   const toAgent = isPerson && kind === 'agent'
   const agents = agentList.filter((a) => a.enabled)
+  /** `person` null unassigns the ticket. */
+  const send = (person: null | string) =>
+    handOff.mutate(
+      {
+        ...(toAgent
+          ? { agent_slug: agentSlug, assignee_kind: 'agent' }
+          : { assignee: person, assignee_kind: 'person' }),
+        note: note.trim() || null,
+      },
+      {
+        onSuccess: () => {
+          setOpen(false)
+          setAssignee('')
+          setNote('')
+        },
+      },
+    )
   return (
     <Popover
       onOpenChange={(next) => {
@@ -84,21 +101,7 @@ export function HandOffControl({
           className="flex flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            handOff.mutate(
-              {
-                ...(toAgent
-                  ? { agent_slug: agentSlug, assignee_kind: 'agent' }
-                  : { assignee, assignee_kind: 'person' }),
-                note: note.trim() || null,
-              },
-              {
-                onSuccess: () => {
-                  setOpen(false)
-                  setAssignee('')
-                  setNote('')
-                },
-              },
-            )
+            send(assignee)
           }}
         >
           {isPerson && (
@@ -145,13 +148,27 @@ export function HandOffControl({
           <p className="text-tertiary text-xs">
             Open questions to people close as withdrawn.
           </p>
-          <Button
-            disabled={handOff.isPending || !(toAgent ? agentSlug : assignee)}
-            size="sm"
-            type="submit"
-          >
-            Hand off
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              className="flex-1"
+              disabled={handOff.isPending || !(toAgent ? agentSlug : assignee)}
+              size="sm"
+              type="submit"
+            >
+              Hand off
+            </Button>
+            {isPerson && task.assignee && !toAgent && (
+              <Button
+                disabled={handOff.isPending}
+                onClick={() => send(null)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Unassign
+              </Button>
+            )}
+          </div>
           {handOff.error && (
             <p className="text-danger text-xs" role="alert">
               {errorMessage(handOff.error)}

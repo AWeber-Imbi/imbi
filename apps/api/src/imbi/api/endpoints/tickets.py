@@ -187,7 +187,7 @@ class AgentTaskCreate(pydantic.BaseModel):
     assignee: pydantic.EmailStr | None = pydantic.Field(
         default=None,
         description='The email of the person of a person ticket. Must be '
-        'in the org.',
+        'in the org. ``null`` on a person ticket: nobody has it yet.',
     )
     title: str = pydantic.Field(min_length=1)
     description: str = pydantic.Field(
@@ -259,19 +259,13 @@ class AgentTaskCreate(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _assignee(self) -> typing.Self:
-        """An agent ticket names an agent; a person ticket names a
-        person and has no budget."""
+        """An agent ticket names an agent; a person ticket has no
+        budget, and names a person or nobody (unassigned)."""
         if self.assignee_kind == 'agent':
             if self.agent_slug is None or self.assignee is not None:
                 raise ValueError('an agent ticket needs agent_slug only')
-        elif (
-            self.assignee is None
-            or self.agent_slug is not None
-            or self.budget is not None
-        ):
-            raise ValueError(
-                'a person ticket needs assignee, and no agent_slug or budget'
-            )
+        elif self.agent_slug is not None or self.budget is not None:
+            raise ValueError('a person ticket has no agent_slug or budget')
         if len({r.short_id.upper() for r in self.requires}) < len(
             self.requires
         ):
@@ -898,7 +892,7 @@ class TicketHandOff(pydantic.BaseModel):
     assignee: pydantic.EmailStr | None = pydantic.Field(
         default=None,
         description='The email of the person, for a person. Must be in the '
-        'org.',
+        'org. ``null`` with the kind person unassigns the ticket.',
     )
     note: str | None = pydantic.Field(
         default=None,
@@ -909,13 +903,11 @@ class TicketHandOff(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _assignee(self) -> typing.Self:
-        person = self.assignee_kind == 'person'
-        if person != (self.assignee is not None) or person == (
-            self.agent_slug is not None
-        ):
-            raise ValueError(
-                'send agent_slug for an agent, or assignee for a person'
-            )
+        if self.assignee_kind == 'agent':
+            if self.agent_slug is None or self.assignee is not None:
+                raise ValueError('send agent_slug only for an agent')
+        elif self.agent_slug is not None:
+            raise ValueError('send assignee (or null) for a person')
         return self
 
 
@@ -1868,12 +1860,15 @@ async def _create_task(
 async def person_assignee(
     db: graph.Graph, org_slug: str, email: str | None
 ) -> tickets.HandOff:
-    """Return a person as an assignee, or raise 422.
+    """Return a person as an assignee, or raise 422. ``None``: nobody,
+    an unassigned person ticket.
 
     Raises:
         422: The person is not a member of the org.
 
     """
+    if email is None:
+        return tickets.HandOff('person')
     if not await db.execute(
         _MEMBER_QUERY, {'email': email, 'org_slug': org_slug}, ['email']
     ):

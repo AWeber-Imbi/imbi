@@ -249,6 +249,22 @@ class HandOffTests(HandOffTestCase):
         await self.to_person(assignee=self.email)
         self.assertEqual((await self.task_row())['last_seq'], before)
 
+    async def test_unassign_and_take(self) -> None:
+        await self.to_person()
+        response = await self.to_person(assignee=None)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['assignee'])
+        self.assertEqual(response.json()['status'], 'open')
+        event = (await self.events())[-1]
+        self.assertEqual(event['type'], 'assignee.changed')
+        self.assertEqual(
+            event['payload'], {'from': self.member, 'to': None, 'note': None}
+        )
+        # The owner takes the unassigned ticket.
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
+
     async def test_refusals(self) -> None:
         response = await self.to_agent()
         self.assertEqual(response.status_code, 409, response.text)
@@ -256,7 +272,7 @@ class HandOffTests(HandOffTestCase):
         response = await self.to_person(assignee='nobody@example.com')
         self.assertEqual(response.status_code, 422, response.text)
         for body in (
-            {'assignee_kind': 'person'},
+            {'assignee_kind': 'agent'},
             {'assignee_kind': 'agent', 'assignee': self.member},
             {
                 'assignee_kind': 'person',
