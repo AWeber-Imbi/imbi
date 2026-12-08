@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import {
   Link,
@@ -56,7 +56,14 @@ const SORT = {
 }
 type SortKey = keyof typeof SORT
 
-const NAMESPACE_FACET = ['namespace'] as const
+const FACET_KEYS = ['kind', 'labels', 'namespace'] as const
+
+// What the badges of the Prompt column show.
+const KIND_LABELS: Record<string, string> = {
+  custom: 'Customized',
+  decision: 'Decision',
+  default: 'Default',
+}
 
 /**
  * Every prompt in the organization (or one namespace) as a table. A row
@@ -100,6 +107,15 @@ export function PromptLibrary({
   )
 }
 
+function facetValues(p: Prompt, key: (typeof FACET_KEYS)[number]): string[] {
+  if (key === 'namespace') return [p.namespace]
+  if (key === 'labels') return p.labels.map((l) => l.name)
+  return [
+    ...(p.kind === 'decision' ? ['decision'] : []),
+    p.scope === 'override' ? 'custom' : 'default',
+  ]
+}
+
 function PromptDetail({
   promptRef,
   section,
@@ -116,7 +132,7 @@ function PromptDetail({
   return (
     <div>
       <Link
-        className="mb-4 inline-flex items-center gap-1.5 text-sm text-secondary hover:text-primary"
+        className="text-secondary hover:text-primary mb-4 inline-flex items-center gap-1.5 text-sm"
         to={back}
       >
         <ArrowLeft className="size-3.5" />
@@ -124,7 +140,7 @@ function PromptDetail({
       </Link>
       <PromptEditor
         emptyState={
-          <p className="py-12 text-center text-sm text-tertiary">
+          <p className="text-tertiary py-12 text-center text-sm">
             No prompt {promptRef}.
           </p>
         }
@@ -187,11 +203,7 @@ function PromptList({
     [namespace, promptsQuery.data],
   )
   const namespaces = [...new Set(prompts.map((p) => p.namespace))].sort()
-  const { facet, matches } = useTableFacets(
-    NAMESPACE_FACET,
-    (p: Prompt) => [p.namespace],
-    prompts,
-  )
+  const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, prompts)
   const needle = search.trim().toLowerCase()
   const rows = prompts.filter(
     (p) =>
@@ -203,12 +215,13 @@ function PromptList({
     dir: 'asc',
     key: 'prompt',
   })
-  const header = (key: SortKey, label: string) => ({
+  const header = (key: SortKey, label: string, filter?: ReactNode) => ({
     ariaSort: sort.ariaSort(key),
-    header: (
+    header: headerWithFilter(
       <SortButton column={key} sort={sort}>
         {label}
-      </SortButton>
+      </SortButton>,
+      filter,
     ),
     key,
   })
@@ -256,10 +269,14 @@ function PromptList({
       <AdminTable
         columns={[
           {
-            ...header('prompt', 'Prompt'),
+            ...header(
+              'prompt',
+              'Prompt',
+              facet('kind', 'Kind', (k) => KIND_LABELS[k] ?? k),
+            ),
             render: (p) => (
               <div>
-                <div className="flex items-center gap-2 font-medium text-primary">
+                <div className="text-primary flex items-center gap-2 font-medium">
                   {p.name}
                   {p.kind === 'decision' && (
                     <Badge variant="info">decision</Badge>
@@ -268,25 +285,25 @@ function PromptList({
                     <Badge variant="warning">custom</Badge>
                   )}
                 </div>
-                <div className="font-mono text-xs text-tertiary">{p.ref}</div>
+                <div className="text-tertiary font-mono text-xs">{p.ref}</div>
               </div>
             ),
           },
           {
-            ...header('namespace', 'Namespace'),
-            header: headerWithFilter(
-              <SortButton column="namespace" sort={sort}>
-                Namespace
-              </SortButton>,
-              namespaces.length > 1 &&
-                facet('namespace', 'Namespace', (n) => n),
+            ...header(
+              'namespace',
+              'Namespace',
+              facet('namespace', 'Namespace', (n) => n),
             ),
             render: (p) => (
               <span className="font-mono text-xs">{p.namespace}</span>
             ),
           },
           {
-            header: 'Labels',
+            header: headerWithFilter(
+              'Labels',
+              facet('labels', 'Labels', (l) => l),
+            ),
             key: 'labels',
             render: (p) =>
               p.labels.length ? (

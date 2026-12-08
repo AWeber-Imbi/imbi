@@ -158,6 +158,34 @@ describe('PromptLibrary', () => {
     expect(screen.queryByText('imbi-assistant/system')).not.toBeInTheDocument()
   })
 
+  it('filters by a label', async () => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.listPrompts).mockResolvedValue([
+      prompt(),
+      { ...assistant, labels: [] },
+    ])
+    await renderLibrary()
+    await screen.findByText('mender/core')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Labels' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^stable/ }))
+    expect(screen.getByText('mender/core')).toBeInTheDocument()
+    expect(screen.queryByText('imbi-assistant/system')).not.toBeInTheDocument()
+  })
+
+  it('filters by the kind the badges show', async () => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.listPrompts).mockResolvedValue([
+      prompt(),
+      { ...assistant, kind: 'decision' },
+    ])
+    await renderLibrary()
+    await screen.findByText('mender/core')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Kind' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Decision/ }))
+    expect(screen.getByText('imbi-assistant/system')).toBeInTheDocument()
+    expect(screen.queryByText('mender/core')).not.toBeInTheDocument()
+  })
+
   it('limits the list to one namespace', async () => {
     await renderLibrary('/admin/prompts', 'mender')
     await screen.findByText('mender/core')
