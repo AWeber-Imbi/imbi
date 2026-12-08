@@ -1,6 +1,7 @@
 import { ArrowUpRight, Pin } from 'lucide-react'
 
 import { TagChip } from '@/components/tags/TagChip'
+import { Button } from '@/components/ui/button'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { cn } from '@/lib/utils'
@@ -90,14 +91,15 @@ function RowIconButton({
 }) {
   return (
     <IconTooltip label={title}>
-      <button
+      <Button
         aria-label={title}
-        className="text-tertiary hover:bg-tertiary inline-flex size-[22px] cursor-pointer items-center justify-center rounded border-0 bg-transparent"
+        className="text-tertiary hover:bg-tertiary size-[22px] rounded"
         onClick={onClick}
-        type="button"
+        size="icon"
+        variant="ghost"
       >
         {children}
-      </button>
+      </Button>
     </IconTooltip>
   )
 }
