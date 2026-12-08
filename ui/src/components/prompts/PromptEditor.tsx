@@ -53,6 +53,8 @@ interface PromptEditorProps {
   onDeleted?: () => void
   /** Show only this section, under `tabs`. Unset: every section. */
   section?: PromptSection
+  /** Unset or true: show the prompt ref as the h1. */
+  showTitle?: boolean
   slug: string
   /** The section tabs, rendered under the prompt header. */
   tabs?: ReactNode
@@ -68,6 +70,7 @@ export function PromptEditor({
   namespace,
   onDeleted,
   section,
+  showTitle,
   slug,
   tabs,
 }: PromptEditorProps) {
@@ -102,6 +105,7 @@ export function PromptEditor({
       onDeleted={onDeleted}
       prompt={promptQuery.data}
       section={section}
+      showTitle={showTitle}
       tabs={tabs}
     />
   )
@@ -208,12 +212,14 @@ function PromptView({
   onDeleted,
   prompt,
   section,
+  showTitle = true,
   tabs,
 }: {
   className?: string
   onDeleted?: () => void
   prompt: Prompt
   section?: PromptSection
+  showTitle?: boolean
   tabs?: ReactNode
 }) {
   const shows = (s: PromptSection) => section === undefined || section === s
@@ -314,9 +320,11 @@ function PromptView({
       <div className="mb-1.5 flex items-start gap-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-primary font-mono text-base font-medium">
-              {prompt.ref}
-            </h1>
+            {showTitle && (
+              <h1 className="text-primary font-mono text-base font-medium">
+                {prompt.ref}
+              </h1>
+            )}
             {prompt.type && <Badge variant="neutral">{prompt.type}</Badge>}
             {prompt.kind === 'decision' && (
               <Badge variant="info">decision</Badge>

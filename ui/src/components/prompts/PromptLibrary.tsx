@@ -49,23 +49,50 @@ const MATCHES: Record<Filter, (p: Prompt) => boolean> = {
  * its versions. The selection is in the search params, so the library
  * works on any route (Automate › Prompts and Settings › Default
  * prompts) and the old `?prompt=` links still open the prompt.
+ *
+ * A page that shows its own New prompt button and prompt title (a
+ * ZonePage) gives `creating` and `onCreatingChange`; the library then
+ * leaves both out.
  */
-export function PromptLibrary({ namespace }: { namespace?: string }) {
+export function PromptLibrary({
+  creating,
+  namespace,
+  onCreatingChange,
+}: {
+  creating?: boolean
+  namespace?: string
+  onCreatingChange?: (open: boolean) => void
+}) {
   const [searchParams] = useSearchParams()
   const ref = searchParams.get('prompt')
   if (ref) {
     const tab = searchParams.get('tab') === 'versions' ? 'versions' : 'overview'
-    return <PromptDetail key={ref} promptRef={ref} section={tab} />
+    return (
+      <PromptDetail
+        key={ref}
+        promptRef={ref}
+        section={tab}
+        showTitle={!onCreatingChange}
+      />
+    )
   }
-  return <PromptList namespace={namespace} />
+  return (
+    <PromptList
+      creating={creating}
+      namespace={namespace}
+      onCreatingChange={onCreatingChange}
+    />
+  )
 }
 
 function PromptDetail({
   promptRef,
   section,
+  showTitle,
 }: {
   promptRef: string
   section: PromptSection
+  showTitle: boolean
 }) {
   const navigate = useNavigate()
   const pathFor = usePromptPath()
@@ -89,6 +116,7 @@ function PromptDetail({
         namespace={promptRef.slice(0, cut)}
         onDeleted={() => navigate(back)}
         section={section}
+        showTitle={showTitle}
         slug={promptRef.slice(cut + 1)}
         tabs={
           <PageTabs
@@ -112,13 +140,23 @@ function PromptDetail({
   )
 }
 
-function PromptList({ namespace }: { namespace?: string }) {
+function PromptList({
+  creating: controlledCreating,
+  namespace,
+  onCreatingChange,
+}: {
+  creating?: boolean
+  namespace?: string
+  onCreatingChange?: (open: boolean) => void
+}) {
   const navigate = useNavigate()
   const pathFor = usePromptPath()
   const queryClient = useQueryClient()
   const orgSlug = usePromptOrg()
   const canCreate = usePromptPermission('prompt:create')
-  const [creating, setCreating] = useState(false)
+  const [ownCreating, setOwnCreating] = useState(false)
+  const creating = controlledCreating ?? ownCreating
+  const setCreating = onCreatingChange ?? setOwnCreating
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
 
@@ -175,7 +213,9 @@ function PromptList({ namespace }: { namespace?: string }) {
           ))}
         </SegmentedControl>
       }
-      onCreate={canCreate ? () => setCreating(true) : undefined}
+      onCreate={
+        canCreate && !onCreatingChange ? () => setCreating(true) : undefined
+      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search prompts"
