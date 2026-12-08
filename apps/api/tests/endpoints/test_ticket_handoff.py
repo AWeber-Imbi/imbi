@@ -249,6 +249,22 @@ class HandOffTests(HandOffTestCase):
         await self.to_person(assignee=self.email)
         self.assertEqual((await self.task_row())['last_seq'], before)
 
+    async def test_unassign_and_take(self) -> None:
+        await self.to_person()
+        response = await self.to_person(assignee=None)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['assignee'])
+        self.assertEqual(response.json()['status'], 'open')
+        event = (await self.events())[-1]
+        self.assertEqual(event['type'], 'assignee.changed')
+        self.assertEqual(
+            event['payload'], {'from': self.member, 'to': None, 'note': None}
+        )
+        # The owner takes the unassigned ticket.
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
+
     async def test_refusals(self) -> None:
         response = await self.to_agent()
         self.assertEqual(response.status_code, 409, response.text)
@@ -256,7 +272,7 @@ class HandOffTests(HandOffTestCase):
         response = await self.to_person(assignee='nobody@example.com')
         self.assertEqual(response.status_code, 422, response.text)
         for body in (
-            {'assignee_kind': 'person'},
+            {'assignee_kind': 'agent'},
             {'assignee_kind': 'agent', 'assignee': self.member},
             {
                 'assignee_kind': 'person',
@@ -479,6 +495,20 @@ class HarnessHandOffTests(test_harness.RunnerTestCase):
         # The ticket left the agent: its token no longer works on it.
         response = await self.as_agent(self.token, 'GET', 'T-1/events')
         self.assertIn(response.status_code, (403, 404), response.text)
+
+    async def test_repeat_after_unassign_is_refused(self) -> None:
+        response = await self.agent_hand_off()
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.as_user(
+            'POST',
+            'T-1/hand-off',
+            json={'assignee_kind': 'person', 'assignee': None},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['assignee'])
+        # The recipient changed: the repeat is not the same handoff.
+        response = await self.agent_hand_off()
+        self.assertEqual(response.status_code, 403, response.text)
 
     async def test_session_closed_by_a_cancel_is_not_handed_off(self) -> None:
         response = await self.as_user('POST', 'T-1/cancel')

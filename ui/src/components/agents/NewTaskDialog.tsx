@@ -229,12 +229,10 @@ export function NewTaskDialog({
   const source = detectSource(description)
   const person = kind === 'person'
   const chosenAgent = agents.find((a) => a.slug === agentSlug)
-  const assigneeName = person ? nameOf(assignee) : chosenAgent?.name
+  const assigneeName = person ? assignee && nameOf(assignee) : chosenAgent?.name
   const heldOn = requires.filter((r) => r.gates && r.status !== 'closed')
   const ready =
-    !!description.trim() &&
-    !!title.trim() &&
-    (person ? !!assignee : !!agentSlug)
+    !!description.trim() && !!title.trim() && (person || !!agentSlug)
   const ownerEmail = owner || me
   const roleMap = rolesOf(roles)
   const { data: teams = [] } = useTeams(orgSlug, { enabled: isOpen })
@@ -251,7 +249,7 @@ export function NewTaskDialog({
     mutationFn: async () => {
       const task = await createTicket(orgSlug, {
         ...(person
-          ? { assignee, assignee_kind: 'person' }
+          ? { assignee: assignee || null, assignee_kind: 'person' }
           : { agent_slug: agentSlug, assignee_kind: 'agent' }),
         custom_fields: customFields,
         description: description.trim(),
@@ -421,13 +419,28 @@ export function NewTaskDialog({
                 </SegmentedControl>
               )}
               {person ? (
-                <PersonPicker
-                  ariaLabel="Assignee"
-                  loadError={peopleError}
-                  onChange={setAssignee}
-                  people={people}
-                  value={assignee}
-                />
+                <>
+                  <PersonPicker
+                    ariaLabel="Assignee"
+                    loadError={peopleError}
+                    onChange={setAssignee}
+                    people={people}
+                    placeholder="Unassigned"
+                    value={assignee}
+                  />
+                  {assignee && (
+                    <Button
+                      aria-label="Clear assignee"
+                      className="size-8 shrink-0"
+                      onClick={() => setAssignee('')}
+                      size="icon"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  )}
+                </>
               ) : (
                 <AgentPicker
                   agents={agents}
@@ -439,8 +452,8 @@ export function NewTaskDialog({
             </div>
             {person && (
               <span className="text-tertiary text-[12.5px]">
-                Starts open. Person tickets have no agent, budget, or run
-                controls.
+                Starts open. Leave the person empty to leave it unassigned.
+                Person tickets have no agent, budget, or run controls.
               </span>
             )}
           </Field>
@@ -822,16 +835,19 @@ function FooterHint({
   if (!ready)
     return (
       <span className="text-tertiary text-[13px]">
-        Needs a description and an assignee.
+        {person
+          ? 'Needs a description.'
+          : 'Needs a description and an assignee.'}
       </span>
     )
+  const target = assigneeName ? `Assigns to ${assigneeName}` : 'Unassigned'
   if (heldOn.length)
     return (
       <span className="text-warning flex min-w-0 items-center gap-1.5 text-[13px]">
         <Clock aria-hidden className="size-3.25 shrink-0" />
         <span className="truncate">
           {person
-            ? `Assigns to ${assigneeName}, starts held`
+            ? `${target}, starts held`
             : `Starts held: waits on ${heldOn.join(', ')}`}
         </span>
       </span>
@@ -844,7 +860,7 @@ function FooterHint({
         className={cn('size-3.25 shrink-0', !person && 'text-success')}
       />
       <span className="truncate">
-        {person ? 'Assigns to' : 'Runs now with'} {assigneeName}
+        {person ? target : `Runs now with ${assigneeName}`}
       </span>
     </span>
   )

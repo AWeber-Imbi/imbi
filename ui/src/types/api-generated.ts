@@ -15270,7 +15270,7 @@ export interface components {
             agent_slug?: string | null;
             /**
              * Assignee
-             * @description The email of the person of a person ticket. Must be in the org.
+             * @description The email of the person of a person ticket. Must be in the org. ``null`` on a person ticket: nobody has it yet.
              */
             assignee?: string | null;
             /** Title */
@@ -28346,7 +28346,7 @@ export interface components {
             agent_slug?: string | null;
             /**
              * Assignee
-             * @description The email of the person, for a person. Must be in the org.
+             * @description The email of the person, for a person. Must be in the org. ``null`` with the kind person unassigns the ticket.
              */
             assignee?: string | null;
             /**

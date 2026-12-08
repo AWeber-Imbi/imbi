@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Tag,
   UserRound,
+  UserRoundCheck,
   Users,
   X,
 } from 'lucide-react'
@@ -69,7 +70,7 @@ interface Field {
 /** A list of the filters, or `field:<name>` for a custom field. */
 type FieldKey = `field:${string}` | ListKey
 
-type ListKey = 'agent' | 'assignee' | 'label' | 'state' | 'team'
+type ListKey = 'agent' | 'assignee' | 'label' | 'owner' | 'state' | 'team'
 
 interface Option {
   badge?: ReturnType<typeof statusVariant>
@@ -168,6 +169,14 @@ export function TaskFilterBar({
   const localPart = (o: string) => o.split('@')[0]
   const shared = (o: string) =>
     others.some((x) => x !== o && localPart(x) === localPart(o))
+  const people: Option[] = [
+    { icon: myAvatar, label: 'Me', value: ME },
+    ...others.map((o) => ({
+      icon: <PersonMark email={o} />,
+      label: shared(o) ? o : localPart(o),
+      value: o,
+    })),
+  ]
   const fields: Field[] = [
     {
       icon: CircleDot,
@@ -182,15 +191,9 @@ export function TaskFilterBar({
       icon: UserRound,
       key: 'assignee',
       label: 'Assignee',
-      options: [
-        { icon: myAvatar, label: 'Me', value: ME },
-        ...others.map((o) => ({
-          icon: <PersonMark email={o} />,
-          label: shared(o) ? o : localPart(o),
-          value: o,
-        })),
-      ],
+      options: people,
     },
+    { icon: UserRoundCheck, key: 'owner', label: 'Owner', options: people },
     {
       icon: Bot,
       key: 'agent',
@@ -332,6 +335,17 @@ export function TaskFilterBar({
                           {myAvatar}
                           Assigned to me
                         </CommandItem>
+                        <CommandItem
+                          aria-checked={filters.owners.includes(ME)}
+                          className={PICKED}
+                          onSelect={() =>
+                            onChange(toggled(filters, 'owner', ME))
+                          }
+                          value="Tickets I own"
+                        >
+                          {myAvatar}
+                          Tickets I own
+                        </CommandItem>
                       </CommandGroup>
                       <CommandSeparator />
                       <CommandGroup>
@@ -459,6 +473,7 @@ const LISTS = {
   agent: 'agents',
   assignee: 'assignees',
   label: 'labels',
+  owner: 'owners',
   state: 'states',
   team: 'teams',
 } as const satisfies Record<ListKey, keyof TaskFilters>

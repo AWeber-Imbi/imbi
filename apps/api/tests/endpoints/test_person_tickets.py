@@ -51,7 +51,6 @@ _INVALID: list[tuple[str, dict[str, typing.Any], str]] = [
     ('agent with assignee', {**_AGENT, 'assignee': 'p@x.com'}, 'agent'),
     ('agent open', {**_AGENT, 'status': 'open'}, 'agent'),
     ('agent in_progress', {**_AGENT, 'status': 'in_progress'}, 'agent'),
-    ('person without assignee', {**_PERSON, 'assignee': None}, 'person'),
     ('person with empty assignee', {**_PERSON, 'assignee': ''}, 'person'),
     ('person with agent_id', {**_PERSON, 'agent_id': 'agent-1'}, 'person'),
     ('person with agent_version', {**_PERSON, 'agent_version': 1}, 'person'),
@@ -118,6 +117,7 @@ class CheckTests(PersonTicketTestCase):
     async def test_valid_rows(self) -> None:
         await self.insert(_AGENT)
         await self.insert(_PERSON)
+        await self.insert({**_PERSON, 'assignee': None})
         for status in ('held', 'in_progress', 'blocked', 'closed'):
             await self.insert({**_PERSON, 'status': status})
 
@@ -148,11 +148,30 @@ class CreateTests(PersonTicketTestCase):
         listed = (await self.client.get(self.url())).json()
         self.assertEqual([t['short_id'] for t in listed], ['T-1'])
 
+    async def test_create_unassigned(self) -> None:
+        response = await self.create_person(assignee=None)
+        self.assertEqual(response.status_code, 201, response.text)
+        task = response.json()
+        self.assertIsNone(task['assignee'])
+        self.assertEqual(task['status'], 'open')
+        self.assertEqual(task['owner'], self.email)
+
+        async def listed(**params: typing.Any) -> list[str]:
+            response = await self.client.get(self.url(), params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            return [t['short_id'] for t in response.json()]
+
+        # Nobody has it: not in "Assignee is Me" of the owner, but in
+        # the tickets that the owner owns.
+        self.assertEqual(await listed(mine='true'), [])
+        self.assertEqual(await listed(owner=self.email), ['T-1'])
+        response = await self.client.get(self.url('waiting'))
+        self.assertEqual(response.json()['count'], 0)
+
     async def test_invalid_bodies(self) -> None:
         await self.make_agent()
         bodies: list[dict[str, typing.Any]] = [
             {'agent_slug': 'triage'},
-            {'assignee': None},
             {'budget': '1.00'},
             {'assignee': f'nobody-{self.org}@example.com'},
             {'requires': [{'short_id': 'T-99'}]},

@@ -895,7 +895,7 @@ function TaskHeader({
           className="mt-1 size-4"
         />
         <Badge variant={statusVariant(task)}>{statusLabel(task)}</Badge>
-        {task.assignee ? (
+        {task.assignee_kind === 'person' ? (
           <PersonStatusControls orgSlug={orgSlug} task={task} />
         ) : (
           <>
@@ -922,8 +922,10 @@ function TaskHeader({
             >
               {agent.name}
             </Link>
-          ) : (
+          ) : task.agent_id ? (
             <span className="font-mono text-xs">{task.agent_id}</span>
+          ) : (
+            <span className="text-tertiary">Unassigned</span>
           )}
           {task.agent_version && (
             <span className="text-tertiary font-mono text-xs">

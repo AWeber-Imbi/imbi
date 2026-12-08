@@ -20,6 +20,16 @@ describe('swarm runs filter', () => {
   })
 })
 
+describe('owner filter', () => {
+  it('keeps the owners in the address and counts them', () => {
+    const filters = { ...NO_FILTERS, owners: ['me'] }
+    const search = writeFilters('', filters)
+    expect(search).toBe('?owner=me')
+    expect(readFilters(search).owners).toEqual(['me'])
+    expect(activeCount(filters)).toBe(1)
+  })
+})
+
 describe('fieldFilters', () => {
   it('sends a value with a comma as eq, and keeps it in the address', () => {
     const filters = {

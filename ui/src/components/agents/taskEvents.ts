@@ -79,12 +79,15 @@ const GROUP_OF: Record<TicketStatus, InboxGroupId> = {
   running: 'running',
 }
 
+type Holder = { agent_id?: null | string; assignee?: null | string }
+
 /** Who works a ticket: its person, or its agent by `nameOf` (ADR 0028). */
 export function assigneeOf(
-  task: { agent_id?: null | string; assignee?: null | string },
+  task: Holder,
   nameOf: (id: string) => string,
 ): string {
-  return task.assignee ?? nameOf(task.agent_id ?? '')
+  if (task.assignee) return task.assignee
+  return task.agent_id ? nameOf(task.agent_id) : 'Unassigned'
 }
 
 /**
@@ -246,6 +249,11 @@ export function isFailed(task: {
       task.outcome === 'exceeded_ceiling' ||
       task.outcome === 'request_expired')
   )
+}
+
+/** A person ticket that nobody has: no person and no agent. */
+export function isUnassigned(task: Holder): boolean {
+  return !task.assignee && !task.agent_id
 }
 
 /** The phases of a task in order, with the time spent in each (F7). */
