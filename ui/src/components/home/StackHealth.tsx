@@ -1,6 +1,8 @@
+import { Table, TableBody, TableHeader, TableRow } from '@/components/ui/table'
+
 import { MONTH_NAMES, type TeamHealthRow, teamHealthRows } from './overviewMath'
 import { useTeamHealth } from './queries'
-import { Panel } from './ui'
+import { Panel, Td, Th } from './ui'
 
 const x = (score: number) => 8 + (score / 100) * 240
 
@@ -13,77 +15,69 @@ export function StackHealth({ orgSlug }: { orgSlug: string }) {
   const cur = MONTH_NAMES[month - 1]
   const prev = MONTH_NAMES[(month + 10) % 12]
   const short = cur.slice(0, 3)
-  const head = 'text-overline text-tertiary py-1.5 font-medium uppercase'
   return (
     <Panel
       note={`Now: the average of every project's latest score. Arrow: ${prev} to ${cur}, projects scored that month. Ticks at 70, 80 and 90.`}
       title="Stack health score by team"
     >
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-200 border-collapse text-sm">
-          <thead>
-            <tr className="border-border border-b text-left">
-              <th className={head}>Team</th>
-              <th className={`${head} text-right`}>Now</th>
-              <th className={`${head} pl-4`}>
-                <span className="sr-only">
-                  {prev} to {cur}
-                </span>
-              </th>
-              <th className={`${head} text-right`}>{short} change</th>
-              <th className={`${head} text-right`}>Scored in {short}</th>
-              <th className={`${head} text-right`}>Last scored</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const change =
-                r.cur != null && r.prev != null ? r.cur - r.prev : null
-              return (
-                <tr
-                  className="border-border border-b last:border-b-0"
-                  key={r.key}
+      <Table className="min-w-200">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <Th>Team</Th>
+            <Th className="text-right">Now</Th>
+            <Th className="pl-4">
+              <span className="sr-only">
+                {prev} to {cur}
+              </span>
+            </Th>
+            <Th className="text-right">{short} change</Th>
+            <Th className="text-right">Scored in {short}</Th>
+            <Th className="text-right">Last scored</Th>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((r) => {
+            const change =
+              r.cur != null && r.prev != null ? r.cur - r.prev : null
+            return (
+              <TableRow key={r.key}>
+                <Td className="font-medium">{r.name}</Td>
+                <Td
+                  className={`text-right font-medium tabular-nums ${tier(r.now)}`}
                 >
-                  <td className="py-1.5 font-medium">{r.name}</td>
-                  <td
-                    className={`py-1.5 text-right font-medium tabular-nums ${tier(r.now)}`}
-                  >
-                    {r.now.toFixed(1)}
-                  </td>
-                  <td className="py-1.5 pl-4">
-                    <Arrow row={r} />
-                  </td>
-                  <td
-                    className={`py-1.5 text-right font-medium tabular-nums ${
-                      change == null
-                        ? 'text-tertiary'
-                        : change >= 0
-                          ? 'text-success'
-                          : 'text-danger'
-                    }`}
-                  >
-                    {change == null
-                      ? ''
-                      : `${change >= 0 ? '+' : '−'}${Math.abs(change).toFixed(1)}`}
-                  </td>
-                  <td className="text-secondary py-1.5 text-right tabular-nums">
-                    {r.count ?? ''}
-                  </td>
-                  <td
-                    className={`py-1.5 text-right tabular-nums ${
-                      r.cur == null
-                        ? 'text-danger font-medium'
-                        : 'text-tertiary'
-                    }`}
-                  >
-                    {shortDate(r.last)}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+                  {r.now.toFixed(1)}
+                </Td>
+                <Td className="pl-4">
+                  <Arrow row={r} />
+                </Td>
+                <Td
+                  className={`text-right font-medium tabular-nums ${
+                    change == null
+                      ? 'text-tertiary'
+                      : change >= 0
+                        ? 'text-success'
+                        : 'text-danger'
+                  }`}
+                >
+                  {change == null
+                    ? ''
+                    : `${change >= 0 ? '+' : '−'}${Math.abs(change).toFixed(1)}`}
+                </Td>
+                <Td className="text-secondary text-right tabular-nums">
+                  {r.count ?? ''}
+                </Td>
+                <Td
+                  className={`text-right tabular-nums ${
+                    r.cur == null ? 'text-danger font-medium' : 'text-tertiary'
+                  }`}
+                >
+                  {shortDate(r.last)}
+                </Td>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
     </Panel>
   )
 }

@@ -4,8 +4,9 @@ import {
   dailyValues,
   formatCount,
 } from '@/components/agents/agentUsage'
+import { Table, TableBody, TableRow } from '@/components/ui/table'
 
-import { Empty, Panel, Sparkline } from './ui'
+import { Empty, Panel, Sparkline, Td } from './ui'
 
 /** The five agents with the most runs in 30 days, on one scale. */
 export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
@@ -27,15 +28,18 @@ export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
       {rows.length === 0 ? (
         <Empty>No runs in the last 30 days.</Empty>
       ) : (
-        <table className="w-full border-collapse text-sm">
-          <tbody>
+        <Table>
+          <TableBody>
             {rows.map((r) => (
-              <tr key={r.agent_id}>
-                <td className="truncate py-1">{nameOf(r.agent_id)}</td>
-                <td className="w-12 py-1 text-right tabular-nums">
+              <TableRow
+                className="border-0 hover:bg-transparent"
+                key={r.agent_id}
+              >
+                <Td className="truncate py-1">{nameOf(r.agent_id)}</Td>
+                <Td className="w-12 py-1 text-right tabular-nums">
                   {formatCount(r.tasks)}
-                </td>
-                <td className="w-30 py-1 pl-2">
+                </Td>
+                <Td className="w-30 py-1 pl-2">
                   <Sparkline
                     height={18}
                     label={`${nameOf(r.agent_id)}, daily runs over 30 days`}
@@ -43,11 +47,11 @@ export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
                     values={r.daily}
                     width={112}
                   />
-                </td>
-              </tr>
+                </Td>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </Panel>
   )

@@ -1,5 +1,7 @@
+import { Table, TableBody, TableRow } from '@/components/ui/table'
+
 import { useDeploymentMetrics, useEnvironmentName } from './queries'
-import { DayBars, Empty, Panel } from './ui'
+import { DayBars, Empty, Panel, Td } from './ui'
 
 /** `Deployed` rows per day and environment, 7 days, most first. */
 export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
@@ -12,23 +14,23 @@ export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
       {data.environments.length === 0 ? (
         <Empty>No releases in the last 7 days.</Empty>
       ) : (
-        <table className="w-full border-collapse text-sm">
-          <tbody>
+        <Table>
+          <TableBody>
             {data.environments.map((e) => (
-              <tr key={e.slug}>
-                <td className="text-secondary py-1">{nameOf(e.slug)}</td>
-                <td className="w-10 py-1 text-right tabular-nums">{e.total}</td>
-                <td className="w-30 py-1 pl-2">
+              <TableRow className="border-0 hover:bg-transparent" key={e.slug}>
+                <Td className="text-secondary py-1">{nameOf(e.slug)}</Td>
+                <Td className="w-10 py-1 text-right tabular-nums">{e.total}</Td>
+                <Td className="w-30 py-1 pl-2">
                   <DayBars
                     label={`${nameOf(e.slug)}, releases per day: ${e.daily.join(', ')}`}
                     max={max}
                     values={e.daily}
                   />
-                </td>
-              </tr>
+                </Td>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </Panel>
   )
