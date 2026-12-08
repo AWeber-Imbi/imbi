@@ -115,10 +115,12 @@ export function TeamKPIReport() {
       <div className="grid grid-cols-3 gap-4">
         <StatCard
           label="Teams tracked"
+          loading={isLoading}
           value={isLoading || hasError ? '—' : String(rows.length)}
         />
         <StatCard
           label="Org avg score"
+          loading={isLoading}
           value={
             isLoading || hasError || avgOfAvgs == null
               ? '—'
@@ -128,6 +130,7 @@ export function TeamKPIReport() {
         />
         <StatCard
           label="Top team score"
+          loading={isLoading}
           value={isLoading || hasError || top == null ? '—' : fmtScore(top)}
           valueColor={top != null ? scoreColor(top) : undefined}
         />

@@ -48,6 +48,8 @@ describe('TeamKPIReport', () => {
     expect(
       screen.getAllByRole('row').filter((r) => r.getAttribute('aria-busy')),
     ).toHaveLength(6)
+    // The three stat cards show skeletons, not a dash.
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
   })
 
   it('sorts by average score, then by team on a header click', async () => {
