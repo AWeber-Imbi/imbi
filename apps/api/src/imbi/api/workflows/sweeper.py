@@ -28,8 +28,9 @@ steps that waited and ended the same way
 
 It also starts again the ``ticket_state_changed`` runs of the ticket
 changes that keep a ``trigger_outbox`` row (:func:`retry_task_triggers`),
-and the ``ticket_commented`` and ``ticket_fields_changed`` runs of the
-rows of ``comment_outbox`` and ``fields_outbox``.
+and the ``ticket_commented``, ``ticket_fields_changed``, and
+``ticket_labels_changed`` runs of the rows of ``comment_outbox`` and
+``fields_outbox``.
 The change hook starts them once, after the commit, and a failure there
 is only logged. The run idempotency key makes a repeat start no second
 run. It does the same for the ``deployment_recorded`` runs of the

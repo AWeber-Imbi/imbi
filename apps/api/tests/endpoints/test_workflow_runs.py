@@ -4419,6 +4419,28 @@ class RunForTestCase(unittest.TestCase):
             found['payload'], {'task_id': 'T-1', 'status': 'open'}
         )
 
+    def test_ticket_labels_changed_run_hides_the_ticket(self) -> None:
+        """The labels are ticket content: only the ticket and its
+        status stay."""
+        auth = mock.Mock(is_admin=False, permissions=set())
+        found = workflow_runs._run_for(
+            auth,
+            {
+                **self.RUN,
+                'origin_kind': 'ticket_labels_changed',
+                'payload': {
+                    'task_id': 'T-1',
+                    'status': 'open',
+                    'added': ['secret-label'],
+                    'removed': [],
+                    'title': 'Secret title',
+                },
+            },
+        )
+        self.assertEqual(
+            found['payload'], {'task_id': 'T-1', 'status': 'open'}
+        )
+
     def test_run_without_agent_content_is_unchanged(self) -> None:
         auth = mock.Mock(is_admin=False, permissions=set())
         self.assertEqual(

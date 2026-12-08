@@ -702,6 +702,28 @@ class UpdateTicketTestCase(TicketStepTestCase):
             [{'field': 'stage', 'from': None, 'to': 'implementing'}],
         )
 
+    async def test_labels_start_a_labels_changed_run(self) -> None:
+        """Labels that an ``update_ticket`` step adds and removes write
+        the ``labels`` of a ``fields_outbox`` row, as a person's write
+        does."""
+        task = await self.ticket(labels=['old'])
+        with mock.patch.object(
+            tickets.store, '_labels_filter', mock.AsyncMock(return_value=True)
+        ):
+            response = await self.update(
+                {
+                    'ticket': task['short_id'],
+                    'labels_add': ['Ticket Flow'],
+                    'labels_remove': ['old'],
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        [row] = await self.tasks.field_changes(task['id'])
+        self.assertEqual(
+            (row['changes'], row['labels']),
+            ([], {'added': ['ticket-flow'], 'removed': ['old']}),
+        )
+
     async def test_stage_needs_a_blueprint(self) -> None:
         task = await self.ticket()
         response = await self.update(
