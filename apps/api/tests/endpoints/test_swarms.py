@@ -23,6 +23,7 @@ from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import swarms as swarms_api
+from imbi.api.harness import platform
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
 from imbi.api.swarms import store as swarm_store
@@ -2772,12 +2773,52 @@ class ClaimPluginTests(unittest.TestCase):
             'origin_kind': 'swarm_run',
             'origin': {'plugins': [pinned, same]},
         }
-        merged = harness_api._with_swarm_plugins(task, [own])
+        merged = harness_api._with_swarm_plugins(task, [own], ['m'])
         self.assertEqual(
             [(p.plugin, p.sha) for p in merged], [('a', '1'), ('b', '2')]
         )
         task['origin_kind'] = 'human'
-        self.assertEqual(harness_api._with_swarm_plugins(task, [own]), [own])
+        self.assertEqual(
+            harness_api._with_swarm_plugins(task, [own], ['m']), [own]
+        )
+
+    def test_leaves_out_a_marketplace_that_is_no_longer_allowed(
+        self,
+    ) -> None:
+        """#1433: a run that started before the removal."""
+        pinned = {'marketplace': 'gone', 'plugin': 'b', 'url': 'u', 'sha': '2'}
+        task = {'origin_kind': 'swarm_run', 'origin': {'plugins': [pinned]}}
+        self.assertEqual(harness_api._with_swarm_plugins(task, [], ['m']), [])
+
+
+class PinnedPluginsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refuses_a_marketplace_removed_after_activation(
+        self,
+    ) -> None:
+        """#1433: the allowlist is checked at run start, not only when
+        the version is saved and activated."""
+        definition = {
+            'name': 'x',
+            'plugins': {'enabled_plugins': {'tool@gone': True}},
+        }
+        runners = mock.AsyncMock()
+        config = platform.AgentPlatformConfig(allowed_marketplaces=['ours'])
+        with (
+            mock.patch.object(
+                platform, 'load', mock.AsyncMock(return_value=(None, config))
+            ),
+            self.assertRaises(fastapi.HTTPException) as caught,
+        ):
+            await swarms_api.pinned_plugins(runners, 'org', definition)
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertEqual(
+            caught.exception.detail['errors'],
+            [
+                "plugins: marketplace 'gone' is not allowed in this "
+                'organization'
+            ],
+        )
+        runners.marketplaces.assert_not_called()
 
 
 class ValidationTests(unittest.TestCase):
