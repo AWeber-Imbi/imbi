@@ -17,8 +17,14 @@ import { DiffBar } from '@/components/pull-requests/DiffBar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import {
   Table,
   TableBody,
@@ -47,6 +53,20 @@ const STATE_FILTERS: ReadonlySet<string> = new Set<StateFilter>([
   'merged',
   'open',
 ])
+
+const stateOf = (pr: PullRequest) =>
+  pr.draft ? 'draft' : pr.merged ? 'merged' : pr.state
+
+const SORT = {
+  author: (pr: PullRequest) => pr.author,
+  diff: (pr: PullRequest) => pr.additions + pr.deletions,
+  files: (pr: PullRequest) => pr.changed_files,
+  number: (pr: PullRequest) => pr.pr_number,
+  state: stateOf,
+  title: (pr: PullRequest) => pr.title,
+  updated: (pr: PullRequest) => Date.parse(pr.updated_at),
+}
+type SortKey = keyof typeof SORT
 
 // fallow-ignore-next-line complexity
 export function ProjectPullRequestsTab({ orgSlug, projectId }: Props) {
@@ -201,6 +221,21 @@ export function ProjectPullRequestsTab({ orgSlug, projectId }: Props) {
     return prs
   }, [authorPRs, stateFilter, search])
 
+  const sort = useSort<PullRequest, SortKey>(filtered, SORT, {
+    dir: 'desc',
+    key: 'updated',
+  })
+  const head = (key: SortKey, label: string, className: string) => (
+    <TableHead
+      aria-sort={sort.ariaSort(key)}
+      className={`text-tertiary h-auto py-2 text-xs font-medium tracking-wide uppercase ${className}`}
+    >
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    </TableHead>
+  )
+
   function handleRefresh() {
     void refetchOpen()
     void refetchClosed()
@@ -218,44 +253,37 @@ export function ProjectPullRequestsTab({ orgSlug, projectId }: Props) {
     <Card>
       {/* Toolbar */}
       <div className="border-border flex flex-wrap items-center gap-4 border-b px-4 py-3">
-        <div className="flex items-center gap-0.5">
+        <SegmentedControl
+          ariaLabel="State"
+          onValueChange={(v) => setStateFilter(v as StateFilter)}
+          value={stateFilter}
+        >
           {filterOptions.map(([s, label]) => (
-            <button
-              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                stateFilter === s
-                  ? 'bg-action text-action-foreground'
-                  : 'text-secondary hover:text-primary'
-              }`}
-              key={s}
-              onClick={() => setStateFilter(s)}
-              type="button"
-            >
+            <SegmentedControlItem key={s} value={s}>
               {label}
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         {login && (
-          <button
+          <Button
             aria-pressed={mineRequested}
-            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              mineRequested
-                ? 'border-info bg-info text-info'
-                : 'border-border text-secondary hover:text-primary'
+            className={`h-8 gap-1 rounded-full px-3 text-xs ${
+              mineRequested ? 'border-info bg-info text-info hover:bg-info' : ''
             }`}
             onClick={toggleMine}
-            type="button"
+            size="sm"
+            variant="outline"
           >
             <User className="size-3.5" />
             Mine
-          </button>
+          </Button>
         )}
         <div className="flex flex-1 items-center justify-end gap-2">
-          <input
+          <Input
             aria-label="Filter pull requests"
-            className="border-input bg-background text-primary focus:ring-action h-8 w-56 rounded border px-3 text-sm focus:ring-1 focus:outline-none"
+            className="h-8 w-56"
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by title, author, or #"
-            type="text"
             value={search}
           />
           <span className="text-tertiary text-xs">
@@ -279,27 +307,13 @@ export function ProjectPullRequestsTab({ orgSlug, projectId }: Props) {
       <Table>
         <TableHeader>
           <TableRow className="border-border hover:bg-transparent">
-            <TableHead className="text-tertiary h-auto w-16 py-2 text-xs font-medium tracking-wide uppercase">
-              #
-            </TableHead>
-            <TableHead className="text-tertiary h-auto py-2 text-xs font-medium tracking-wide uppercase">
-              Title
-            </TableHead>
-            <TableHead className="text-tertiary h-auto w-24 py-2 text-center text-xs font-medium tracking-wide uppercase">
-              State
-            </TableHead>
-            <TableHead className="text-tertiary h-auto w-40 py-2 text-center text-xs font-medium tracking-wide uppercase">
-              Author
-            </TableHead>
-            <TableHead className="text-tertiary h-auto w-14 py-2 text-center text-xs font-medium tracking-wide uppercase">
-              Files
-            </TableHead>
-            <TableHead className="text-tertiary h-auto w-36 py-2 text-center text-xs font-medium tracking-wide uppercase">
-              Diff
-            </TableHead>
-            <TableHead className="text-tertiary h-auto w-20 py-2 text-right text-xs font-medium tracking-wide uppercase">
-              Updated
-            </TableHead>
+            {head('number', '#', 'w-16')}
+            {head('title', 'Title', '')}
+            {head('state', 'State', 'w-24 text-center')}
+            {head('author', 'Author', 'w-40 text-center')}
+            {head('files', 'Files', 'w-14 text-center')}
+            {head('diff', 'Diff', 'w-36 text-center')}
+            {head('updated', 'Updated', 'w-20 text-right')}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -309,13 +323,13 @@ export function ProjectPullRequestsTab({ orgSlug, projectId }: Props) {
                 <div className="text-danger text-sm">
                   Failed to load pull requests.
                 </div>
-                <button
-                  className="text-action mt-2 text-xs hover:underline"
+                <Button
+                  className="text-action mt-2 h-auto p-0 text-xs"
                   onClick={handleRefresh}
-                  type="button"
+                  variant="link"
                 >
                   Retry
-                </button>
+                </Button>
               </TableCell>
             </TableRow>
           ) : isLoading && allPRs.length === 0 ? (
@@ -330,7 +344,7 @@ export function ProjectPullRequestsTab({ orgSlug, projectId }: Props) {
               </TableCell>
             </TableRow>
           ) : (
-            filtered.map((pr) => (
+            sort.sorted.map((pr) => (
               <PrRow
                 displayNames={displayNames}
                 key={pr.pr_id}
