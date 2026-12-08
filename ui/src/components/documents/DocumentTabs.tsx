@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Rss, Table, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -6,28 +6,48 @@ import { IconTooltip } from '@/components/ui/tooltip'
 
 import type { DocumentTabsState } from './useDocumentTabs'
 
-const INDEX = '__index'
+export type ListTab = 'feed' | 'index'
 
 /**
- * The strip of open documents, like editor tabs: the index first and
- * fixed, then one closable tab per open document. Not shown while no
- * document is open.
+ * The one tab bar of the Documents page, like editor tabs: Activity
+ * feed and Index first and fixed, then one closable tab per open
+ * document.
  */
 export function DocumentTabs({
   activeId,
   close,
   ids,
+  indexCount,
+  listTab,
+  onListTab,
   select,
   titles,
-}: DocumentTabsState) {
-  if (ids.length === 0) return null
+}: DocumentTabsState & {
+  indexCount: number
+  listTab: ListTab
+  onListTab: (tab: ListTab) => void
+}) {
   return (
     <Tabs
-      onValueChange={(v) => select(v === INDEX ? null : v)}
-      value={activeId && ids.includes(activeId) ? activeId : INDEX}
+      onValueChange={(v) => {
+        if (v === 'feed' || v === 'index') {
+          onListTab(v)
+          if (activeId) select(null)
+        } else {
+          select(v)
+        }
+      }}
+      value={activeId && ids.includes(activeId) ? activeId : listTab}
     >
-      <TabsList className="mb-6 gap-4 overflow-x-auto">
-        <TabsTrigger value={INDEX}>All documents</TabsTrigger>
+      <TabsList className="mb-6 overflow-x-auto">
+        <TabsTrigger className="gap-1.5" value="feed">
+          <Rss className="size-3.5" />
+          Activity feed
+        </TabsTrigger>
+        <TabsTrigger className="gap-1.5" value="index">
+          <Table className="size-3.5" />
+          Index ({indexCount})
+        </TabsTrigger>
         {ids.map((id) => {
           const title = titles.get(id) ?? 'Loading…'
           return (

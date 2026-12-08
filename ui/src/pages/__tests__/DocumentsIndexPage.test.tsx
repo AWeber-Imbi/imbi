@@ -11,7 +11,14 @@ import type { Document } from '@/types'
 import { DocumentsIndexPage } from '../DocumentsIndexPage'
 
 const doc = (id: string, title: string) =>
-  ({ content: '', id, tags: [], title }) as unknown as Document
+  ({
+    content: '',
+    created_at: '2026-12-01',
+    created_by: 'ann@example.com',
+    id,
+    tags: [],
+    title,
+  }) as unknown as Document
 
 const DOCS = vi.hoisted(() => ({ list: [] as Document[] }))
 
@@ -28,6 +35,7 @@ vi.mock('@/hooks/useNavAccess', () => ({
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
+  useOptionalOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
   useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))
 
@@ -51,12 +59,20 @@ vi.mock('@/components/documents/DocumentsTab', () => ({
   DocumentsTab: ({
     initialDocumentId,
     readerFrame,
+    renderList,
   }: {
     initialDocumentId?: string
     readerFrame: (d: Document, actions: ReactNode, body: ReactNode) => ReactNode
+    renderList: (ctx: object) => ReactNode
   }) => {
     const document = DOCS.list.find((d) => d.id === initialDocumentId)
-    if (!document) return <p>Document list</p>
+    if (!document)
+      return renderList({
+        documents: DOCS.list,
+        onCreate: vi.fn(),
+        onOpen: vi.fn(),
+        onTogglePin: vi.fn(),
+      })
     return readerFrame(document, <span>Reader actions</span>, <p>Body</p>)
   },
 }))
@@ -108,7 +124,12 @@ describe('DocumentsIndexPage tabs', () => {
   it('adds a tab for an opened document and stores the list', async () => {
     renderAt('/documents/d2', ['d1'])
     await waitFor(() =>
-      expect(tabNames()).toEqual(['All documents', 'Alpha', 'Beta']),
+      expect(tabNames()).toEqual([
+        'Activity feed',
+        'Index (3)',
+        'Alpha',
+        'Beta',
+      ]),
     )
     expect(screen.getByRole('tab', { name: 'Beta' })).toHaveAttribute(
       'aria-selected',
@@ -129,16 +150,39 @@ describe('DocumentsIndexPage tabs', () => {
     await screen.findByRole('heading', { level: 1, name: 'Alpha' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Alpha' }))
-    await screen.findByText('Document list')
-    expect(screen.queryByRole('tab', { name: 'All documents' })).toBeNull()
+    await waitFor(() =>
+      expect(tabNames()).toEqual(['Activity feed', 'Index (3)']),
+    )
+    expect(screen.getByRole('tab', { name: 'Activity feed' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
     expect(lastStored()).toBe('[]')
+  })
+
+  it('goes back to the list from a document by the Index tab', async () => {
+    renderAt('/documents/d1', ['d1'])
+    const index = await screen.findByRole('tab', { name: 'Index (3)' })
+    fireEvent.mouseDown(index, { button: 0 })
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Index (3)' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    )
+    expect(
+      screen.queryByRole('heading', { level: 1, name: 'Alpha' }),
+    ).toBeNull()
+    expect(tabNames()).toEqual(['Activity feed', 'Index (3)', 'Alpha'])
   })
 
   it('closes a tab on middle-click', async () => {
     renderAt('/documents/d1', ['d1', 'd2'])
     const beta = await screen.findByRole('tab', { name: 'Beta' })
     fireEvent(beta, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
-    await waitFor(() => expect(tabNames()).toEqual(['All documents', 'Alpha']))
+    await waitFor(() =>
+      expect(tabNames()).toEqual(['Activity feed', 'Index (3)', 'Alpha']),
+    )
   })
 
   it('drops ids that fail to load', async () => {

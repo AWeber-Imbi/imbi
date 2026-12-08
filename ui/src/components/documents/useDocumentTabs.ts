@@ -8,7 +8,7 @@ import type { Document } from '@/types'
 import { documentTitle } from './documentsHelpers'
 
 /** The most document tabs kept open; opening one more drops the oldest. */
-export const MAX_DOCUMENT_TABS = 10
+const MAX_DOCUMENT_TABS = 10
 
 export interface DocumentTabsState {
   activeId?: string

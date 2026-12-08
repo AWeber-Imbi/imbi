@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { useParams } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
-import { Rss, Search, Table } from 'lucide-react'
+import { Search } from 'lucide-react'
 
 import {
   createProjectTypeDocument,
@@ -27,13 +27,10 @@ import {
   type DocumentsListContext,
   DocumentsTab,
 } from '@/components/documents/DocumentsTab'
-import { DocumentTabs } from '@/components/documents/DocumentTabs'
+import { DocumentTabs, type ListTab } from '@/components/documents/DocumentTabs'
 import { NewDocumentMenu } from '@/components/documents/NewDocumentMenu'
 import type { DocumentsScope } from '@/components/documents/useDocumentsController'
-import {
-  type DocumentTabsState,
-  useDocumentTabs,
-} from '@/components/documents/useDocumentTabs'
+import { useDocumentTabs } from '@/components/documents/useDocumentTabs'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -43,7 +40,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -127,7 +123,7 @@ function DocumentsIndexBody({
   initialDocumentId?: string
   orgSlug: string
 }) {
-  const [tab, setTab] = useState<'feed' | 'index'>('feed')
+  const [tab, setTab] = useState<ListTab>('feed')
   const [search, setSearch] = useState('')
   const [attachTo, setAttachTo] = useState<AttachTarget>('user')
 
@@ -142,6 +138,19 @@ function DocumentsIndexBody({
     queryKey: ['orgDocuments', orgSlug],
   })
   const tabs = useDocumentTabs(orgSlug, initialDocumentId, documents)
+  const searched = useMemo(
+    () => filterDocuments(sortByUpdated(documents ?? []), search),
+    [documents, search],
+  )
+  // One tab bar for the list and the reader.
+  const tabBar = (
+    <DocumentTabs
+      {...tabs}
+      indexCount={searched.length}
+      listTab={tab}
+      onListTab={setTab}
+    />
+  )
 
   const { displayNames } = useUserDisplayNames()
   const { user } = useAuth()
@@ -184,10 +193,10 @@ function DocumentsIndexBody({
       }}
       orgSlug={orgSlug}
       search={search}
+      searched={searched}
       setSearch={setSearch}
-      setTab={setTab}
       tab={tab}
-      tabs={tabs}
+      tabBar={tabBar}
     />
   )
 
@@ -206,7 +215,7 @@ function DocumentsIndexBody({
       orgSlug={orgSlug}
       readerFrame={(document, actions, body) => (
         <ZonePage actions={actions} entity={documentTitle(document)}>
-          <DocumentTabs {...tabs} />
+          {tabBar}
           {body}
         </ZonePage>
       )}
@@ -221,46 +230,28 @@ function DocumentsIndexList({
   onCreate,
   orgSlug,
   search,
+  searched,
   setSearch,
-  setTab,
   tab,
-  tabs,
+  tabBar,
 }: {
   ctx: DocumentsListContext
   onCreate: (template?: DocumentTemplate) => void
   orgSlug: string
   search: string
+  searched: Document[]
   setSearch: (value: string) => void
-  setTab: (value: 'feed' | 'index') => void
-  tab: 'feed' | 'index'
-  tabs: DocumentTabsState
+  tab: ListTab
+  tabBar: ReactNode
 }) {
   const [hidden, setHidden] = useHiddenColumns('documents')
-  const searched = useMemo(
-    () => filterDocuments(sortByUpdated(ctx.documents), search),
-    [ctx.documents, search],
-  )
-
   return (
     <ZonePage
       actions={
         <NewDocumentMenu context="org" onCreate={onCreate} orgSlug={orgSlug} />
       }
     >
-      <DocumentTabs {...tabs} />
-      {/* Feed | Index tabs */}
-      <Tabs onValueChange={(v) => setTab(v as 'feed' | 'index')} value={tab}>
-        <TabsList className="mb-6">
-          <TabsTrigger className="gap-1.5" value="feed">
-            <Rss className="size-3.5" />
-            Activity feed
-          </TabsTrigger>
-          <TabsTrigger className="gap-1.5" value="index">
-            <Table className="size-3.5" />
-            Index ({searched.length})
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      {tabBar}
 
       <div className="mb-6 flex items-center gap-3">
         <div className="relative max-w-md flex-1">
