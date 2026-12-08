@@ -124,9 +124,6 @@ class JiraActions(mixins.WorkflowLoggerMixin):
             ),
             _TOOL_SCHEMA,
         )(handler)
-        jira_mcp = claude_agent_sdk.create_sdk_mcp_server(
-            'jira_tools', '1.0.0', [create_tool]
-        )
 
         claude_client = claude.Claude(
             self.configuration, self.context, self.verbose
@@ -163,7 +160,7 @@ class JiraActions(mixins.WorkflowLoggerMixin):
                 await claude_client.custom_tool_session(
                     prompt,
                     mcp_server_name='jira_tools',
-                    mcp_server=jira_mcp,
+                    tools=[create_tool],
                     allowed_tools=allowed_tools,
                     timeout=timeout,
                 )

@@ -34,11 +34,16 @@ class ClaudeAgentConfiguration(pydantic.BaseModel):
     ``system_prompt`` is the system prompt of the Imbi agent that runs
     the swarm. The engine adds it after its own instructions and before
     the prompt of the workflow.
+
+    With ``runner``, the runner runs each Claude Code session with the
+    whole configuration of that agent (ADR 0029): the engine asks for it
+    through the broker, and the other settings here do not apply.
     """
 
     enabled: bool = True
     effort: typing.Literal['low', 'medium', 'high', 'xhigh', 'max'] = 'high'
     system_prompt: str | None = None
+    runner: bool = False
     plugins: claude_models.ClaudePluginConfig = pydantic.Field(
         default_factory=claude_models.ClaudePluginConfig
     )

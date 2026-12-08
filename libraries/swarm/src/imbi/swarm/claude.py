@@ -426,6 +426,19 @@ _REQUIRED_RESPONSE_FIELD: dict[models.ClaudeAgentType | None, str] = {
 }
 
 
+def _tool_spec(
+    tool: claude_agent_sdk.SdkMcpTool[typing.Any],
+) -> dict[str, typing.Any]:
+    """A tool of the engine for a session of the runner."""
+    schema = typing.cast('dict[str, typing.Any]', tool.input_schema)
+    return {
+        'name': tool.name,
+        'description': tool.description,
+        'input_schema': schema,
+        'required': list(schema.get('required') or []),
+    }
+
+
 def _tool_error(text: str) -> dict[str, typing.Any]:
     return {'content': [{'type': 'text', 'text': text}], 'is_error': True}
 
@@ -514,6 +527,10 @@ class Claude(mixins.WorkflowLoggerMixin):
         """
         # Parse timeout to seconds
         timeout_seconds = utils.parse_timeout(timeout)
+        if self.configuration.claude.runner:
+            return await self._runner_query(
+                prompt, agent_type, timeout_seconds
+            )
 
         # Execute SDK interaction with timeout wrapper
         try:
@@ -639,19 +656,39 @@ class Claude(mixins.WorkflowLoggerMixin):
         prompt: str,
         *,
         mcp_server_name: str,
-        mcp_server: typing.Any,
+        tools: list[claude_agent_sdk.SdkMcpTool[typing.Any]],
         allowed_tools: list[str],
         cwd: pathlib.Path | None = None,
         timeout: str = '5m',
     ) -> None:
-        """Run a one-shot SDK session with a custom MCP tool.
+        """Run a one-shot SDK session with custom MCP tools.
 
         Reuses the initialized working dir, settings, and installed plugin
         paths from this Claude instance. Does not use the planning/task/
         validation agent structure — the prompt is submitted directly.
+
+        When the runner runs the session, it records each call of a
+        tool, and the handler of the tool runs here after the session.
         """
         timeout_seconds = utils.parse_timeout(timeout)
-        mcp_servers: dict[str, typing.Any] = {mcp_server_name: mcp_server}
+        if self.configuration.claude.runner:
+            calls = await self._runner_session(
+                prompt,
+                mcp_server_name,
+                [_tool_spec(tool) for tool in tools],
+                cwd or self.context.working_directory,
+                timeout_seconds,
+                self.configuration.claude.system_prompt or '',
+            )
+            handlers = {tool.name: tool.handler for tool in tools}
+            for call in calls:
+                await handlers[call['name']](call['arguments'])
+            return
+        mcp_servers: dict[str, typing.Any] = {
+            mcp_server_name: claude_agent_sdk.create_sdk_mcp_server(
+                mcp_server_name, '1.0.0', tools
+            )
+        }
 
         async def run() -> None:
             # Inside the timeout: plugin installation can clone repos.
@@ -741,26 +778,14 @@ class Claude(mixins.WorkflowLoggerMixin):
             'ANTHROPIC_API_KEY': PROXY_API_KEY,
         }
 
-    def _create_client(self) -> claude_agent_sdk.ClaudeSDKClient:
-        """Create the Claude SDK client using pre-initialized settings."""
-        LOGGER.debug('Claude Code settings: %s', self._settings_path)
+    def _system_prompt(self) -> str:
+        """The engine instructions, the system prompt of the Imbi agent,
+        and the prompt of the workflow.
 
-        # Create MCP tool for unified agent responses
-        @claude_agent_sdk.tool(
-            'submit_agent_response',
-            'Submit the final agent response (required)',
-            models.ClaudeAgentResponse.model_json_schema(),
-        )
-        async def submit_agent_response(
-            args: dict[str, typing.Any],
-        ) -> dict[str, typing.Any]:
-            """Submit unified agent response via MCP tool."""
-            return self._submit_response(args)
+        Raises:
+            RuntimeError: The prompt is larger than one CLI argument.
 
-        agent_tools = claude_agent_sdk.create_sdk_mcp_server(
-            'agent_tools', '1.0.0', [submit_agent_response]
-        )
-
+        """
         system_prompt = (BASE_PATH / 'claude-code' / 'CLAUDE.md').read_text()
         if self.configuration.claude.system_prompt:
             system_prompt += (
@@ -784,6 +809,106 @@ class Claude(mixins.WorkflowLoggerMixin):
                 f'System prompt is {size} bytes, more than the '
                 f'{PROMPT_BYTES} byte limit of a CLI argument'
             )
+        return system_prompt
+
+    async def _runner_session(
+        self,
+        prompt: str,
+        server: str,
+        tools: list[dict[str, typing.Any]],
+        cwd: pathlib.Path,
+        timeout: int,
+        system_prompt: str = '',
+    ) -> list[dict[str, typing.Any]]:
+        """Ask the runner to run a Claude Code session with the
+        configuration of the Imbi agent (ADR 0029). The runner answers
+        the calls of ``tools`` (of the MCP server ``server``) and returns
+        them.
+
+        Raises:
+            TimeoutError: The session took more than ``timeout`` seconds.
+            RuntimeError: The session ended with an error.
+
+        """
+        reply = await self.configuration.broker.run_session(
+            {
+                'prompt': prompt,
+                'system_prompt': system_prompt,
+                'cwd': str(cwd),
+                'timeout': timeout,
+                'server': server,
+                'tools': tools,
+            }
+        )
+        if reply.get('timed_out'):
+            raise TimeoutError(
+                f'Claude Code execution timed out after {timeout}s'
+            )
+        if reply.get('error'):
+            raise RuntimeError(
+                f'Claude Code run ended with an error: {reply["error"]}'
+            )
+        return list(reply.get('calls') or [])
+
+    async def _runner_query(
+        self,
+        prompt: str,
+        agent_type: models.ClaudeAgentType | None,
+        timeout: int,
+    ) -> AgentResult:
+        """:meth:`agent_query` in a session of the runner. The last
+        valid ``submit_agent_response`` call is the response."""
+        self._submitted_response = None
+        self._agent_type = agent_type
+        field = _REQUIRED_RESPONSE_FIELD.get(agent_type)
+        calls = await self._runner_session(
+            prompt,
+            'agent_tools',
+            [
+                {
+                    'name': 'submit_agent_response',
+                    'description': 'Submit the final agent response '
+                    '(required)',
+                    'input_schema': (
+                        models.ClaudeAgentResponse.model_json_schema()
+                    ),
+                    'required': [field] if field else [],
+                }
+            ],
+            self.context.working_directory / 'repository',
+            timeout,
+            self._system_prompt(),
+        )
+        for call in calls:
+            self._submit_response(call['arguments'])
+        if self._submitted_response is None:
+            raise RuntimeError(
+                'No response received from Claude Code - agent must call '
+                'submit_agent_response tool'
+            )
+        return self._submitted_response
+
+    def _create_client(self) -> claude_agent_sdk.ClaudeSDKClient:
+        """Create the Claude SDK client using pre-initialized settings."""
+        LOGGER.debug('Claude Code settings: %s', self._settings_path)
+
+        # Create MCP tool for unified agent responses
+        @claude_agent_sdk.tool(
+            'submit_agent_response',
+            'Submit the final agent response (required)',
+            models.ClaudeAgentResponse.model_json_schema(),
+        )
+        async def submit_agent_response(
+            args: dict[str, typing.Any],
+        ) -> dict[str, typing.Any]:
+            """Submit unified agent response via MCP tool."""
+            return self._submit_response(args)
+
+        agent_tools = claude_agent_sdk.create_sdk_mcp_server(
+            'agent_tools', '1.0.0', [submit_agent_response]
+        )
+
+        system_prompt = self._system_prompt()
 
         mcp_servers: dict[str, typing.Any] = {'agent_tools': agent_tools}
 

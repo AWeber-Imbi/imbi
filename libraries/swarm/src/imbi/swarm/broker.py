@@ -92,6 +92,19 @@ class UnixSocketBroker:
     async def delete_branch(self, branch: str) -> None:
         await self._git('delete-branch', {'branch': branch})
 
+    async def run_session(
+        self, body: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        """Ask the runner to run a Claude Code session. The runner
+        enforces the timeout of the session."""
+        async with httpx.AsyncClient(
+            transport=self.transport(),
+            base_url=BASE_URL,
+            timeout=None,  # noqa: S113
+        ) as client:
+            response = await client.post('/swarm/session', json=body)
+        return response.raise_for_status().json()
+
     async def _git(self, operation: str, body: dict[str, str]) -> None:
         async with httpx.AsyncClient(
             transport=self.transport(),

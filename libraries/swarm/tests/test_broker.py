@@ -72,6 +72,15 @@ class UnixSocketBrokerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((method, target), ('POST', '/git/delete-branch'))
         self.assertEqual(json.loads(body), {'branch': 'feature'})
 
+    async def test_run_session(self) -> None:
+        reply = await broker.UnixSocketBroker(self.path).run_session(
+            {'prompt': 'p'}
+        )
+        self.assertEqual(reply, {'ok': True})
+        self.assertEqual(
+            self.requests, [('POST', '/swarm/session', b'{"prompt":"p"}')]
+        )
+
     async def test_conflict(self) -> None:
         self.status = '409 Conflict'
         with self.assertRaises(errors.BranchConflict):

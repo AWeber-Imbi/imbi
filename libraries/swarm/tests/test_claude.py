@@ -451,6 +451,86 @@ class ClaudeTestCase(base.AsyncTestCase):
         self.assertIn('\n\n---\n\nYou map relationships.', append)
 
     @mock.patch('claude_agent_sdk.ClaudeSDKClient')
+    async def test_runner_runs_the_agent_query(
+        self, mock_client_class: mock.MagicMock
+    ) -> None:
+        """With ``runner``, the runner runs the session and the engine
+        gets the calls of its response tool back."""
+        broker = mock.Mock()
+        broker.run_session = mock.AsyncMock(
+            return_value={
+                'calls': [
+                    {
+                        'name': 'submit_agent_response',
+                        'arguments': {'message': 'done'},
+                    }
+                ]
+            }
+        )
+        self.config.broker = broker
+        self.config.claude.runner = True
+        self.config.claude.system_prompt = 'You map relationships.'
+        result = await claude.Claude(
+            config=self.config, context=self.context
+        ).agent_query('Fix it', '5m', models.ClaudeAgentType.task)
+
+        assert result is not None
+        self.assertEqual(result.message, 'done')
+        mock_client_class.assert_not_called()
+        request = broker.run_session.await_args.args[0]
+        self.assertEqual(request['timeout'], 300)
+        self.assertEqual(request['server'], 'agent_tools')
+        self.assertEqual(request['tools'][0]['required'], ['message'])
+        self.assertEqual(
+            request['cwd'], str(self.working_directory / 'repository')
+        )
+        self.assertIn('You map relationships.', request['system_prompt'])
+
+    async def test_runner_session_errors(self) -> None:
+        broker = mock.Mock()
+        self.config.broker = broker
+        self.config.claude.runner = True
+        subject = claude.Claude(config=self.config, context=self.context)
+        for reply, error in (
+            ({'timed_out': True}, TimeoutError),
+            ({'error': 'denied'}, RuntimeError),
+            ({'calls': []}, RuntimeError),
+        ):
+            broker.run_session = mock.AsyncMock(return_value=reply)
+            with self.assertRaises(error):
+                await subject.agent_query('Fix it')
+
+    async def test_runner_tool_session_runs_the_handlers_after(
+        self,
+    ) -> None:
+        """The runner records the calls of the engine's tools; their
+        handlers run in the engine after the session."""
+        broker = mock.Mock()
+        broker.run_session = mock.AsyncMock(
+            return_value={
+                'calls': [{'name': 'create', 'arguments': {'summary': 's'}}]
+            }
+        )
+        self.config.broker = broker
+        self.config.claude.runner = True
+        handler = mock.AsyncMock(return_value={'content': []})
+        tool = claude_agent_sdk.SdkMcpTool(
+            'create', 'Create', {'required': ['summary']}, handler
+        )
+        await claude.Claude(
+            config=self.config, context=self.context
+        ).custom_tool_session(
+            'Make a ticket',
+            mcp_server_name='jira_tools',
+            tools=[tool],
+            allowed_tools=['mcp__jira_tools__create'],
+        )
+        handler.assert_awaited_once_with({'summary': 's'})
+        request = broker.run_session.await_args.args[0]
+        self.assertEqual(request['server'], 'jira_tools')
+        self.assertEqual(request['tools'][0]['required'], ['summary'])
+
+    @mock.patch('claude_agent_sdk.ClaudeSDKClient')
     def test_create_client_rejects_oversized_system_prompt(
         self, mock_client_class: mock.MagicMock
     ) -> None:
@@ -1102,7 +1182,7 @@ class ClaudeTestCase(base.AsyncTestCase):
             await instance.custom_tool_session(
                 'prompt',
                 mcp_server_name='x',
-                mcp_server={},
+                tools=[],
                 allowed_tools=[],
                 timeout='1ms',
             )
