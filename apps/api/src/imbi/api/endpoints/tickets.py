@@ -53,7 +53,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import code_channel, custom_fields
+from imbi.api.tickets import code_channel, custom_fields, handoffs
 from imbi.api.tickets.store import (
     MAX_LABEL_LENGTH,
     ActorKind,
@@ -3287,6 +3287,69 @@ async def rank_ticket(
             if after is None or str(e) != after:
                 raise
             raise _unprocessable(f'{after!r} is not in the backlog') from e
+
+
+@tickets_router.post('/{short_id}/nudge', status_code=204)
+async def nudge_ticket(
+    org_id: OrgId,
+    short_id: str,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> fastapi.Response:
+    """Remind the person assignee of an open ticket in Slack: a direct
+    message in the thread of the ticket, as a handoff is. The ticket
+    log gets ``nudged``. One nudge of a ticket is allowed every four
+    hours.
+
+    Raises:
+        403: The caller is not a member of the org.
+        404: No such task.
+        409: The task is closed (``ticket_closed``), is not assigned to
+            a person (``not_a_person_ticket``), or is assigned to the
+            caller (``own_ticket``).
+        429: The ticket was nudged in the last four hours. The
+            ``Retry-After`` header gives the seconds to wait.
+        503: Imbi cannot send messages now.
+
+    """
+    task = await _get_task(store, org_id, short_id)
+    if task['status'] == 'closed':
+        raise _conflict('ticket_closed', f'Task {short_id!r} is closed')
+    if task['assignee_kind'] != 'person' or not task['assignee']:
+        raise _conflict(
+            'not_a_person_ticket',
+            f'Task {short_id!r} is not assigned to a person',
+        )
+    if auth.user is not None and (
+        task['assignee'].lower() == auth.user.email.lower()
+    ):
+        raise _conflict('own_ticket', f'Task {short_id!r} is yours')
+    ticket_id = str(task['id'])
+    try:
+        wait = await handoffs.claim_nudge(ticket_id)
+    except RuntimeError as e:
+        raise fastapi.HTTPException(
+            status_code=503, detail='Messages are not available'
+        ) from e
+    if wait:
+        raise fastapi.HTTPException(
+            status_code=429,
+            detail=f'Task {short_id!r} was nudged recently',
+            headers={'Retry-After': str(wait)},
+        )
+    try:
+        with write_errors(short_id):
+            task, event = await store.nudge(
+                org_id, short_id.upper(), _actor(auth)
+            )
+        await handoffs.nudge(task, event)
+    except Exception:
+        await handoffs.release_nudge(ticket_id)
+        raise
+    return fastapi.Response(status_code=204)
 
 
 @tickets_router.delete('/{short_id}/rank', response_model=AgentTaskResponse)

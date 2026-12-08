@@ -8504,6 +8504,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/{short_id}/nudge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Nudge Ticket
+         * @description Remind the person assignee of an open ticket in Slack: a direct
+         *     message in the thread of the ticket, as a handoff is. The ticket
+         *     log gets ``nudged``. One nudge of a ticket is allowed every four
+         *     hours.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         *         404: No such task.
+         *         409: The task is closed (``ticket_closed``), is not assigned to
+         *             a person (``not_a_person_ticket``), or is assigned to the
+         *             caller (``own_ticket``).
+         *         429: The ticket was nudged in the last four hours. The
+         *             ``Retry-After`` header gives the seconds to wait.
+         *         503: Imbi cannot send messages now.
+         */
+        post: operations["nudge_ticket_api_organizations__org_slug__tickets__short_id__nudge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/{short_id}/requests/{request_id}/resolve": {
         parameters: {
             query?: never;
@@ -44412,6 +44445,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentTaskResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    nudge_ticket_api_organizations__org_slug__tickets__short_id__nudge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

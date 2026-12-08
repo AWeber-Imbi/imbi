@@ -2839,6 +2839,23 @@ class TicketStore:
                 write.task = await _fetch_task(write.conn, write.task['id'])
         return write.task
 
+    async def nudge(
+        self, organization_id: str, short_id: str, actor: Actor
+    ) -> tuple[Row, Row]:
+        """Write ``nudged`` (``to``: the person assignee) on an open
+        task, and return the task and the event.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            event = await write.event(
+                'nudged', {'to': write.task['assignee']}, actor
+            )
+        return write.task, event
+
     async def unrank(
         self, organization_id: str, short_id: str, actor: Actor
     ) -> Row:

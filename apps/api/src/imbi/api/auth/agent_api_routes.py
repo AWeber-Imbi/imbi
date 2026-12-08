@@ -347,6 +347,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/tickets/{short_id}/cancel',
         'POST /organizations/{org_slug}/tickets/{short_id}/hand-off',
         'POST /organizations/{org_slug}/tickets/{short_id}/links',
+        'POST /organizations/{org_slug}/tickets/{short_id}/nudge',
         'POST /organizations/{org_slug}/tickets/{short_id}/pause',
         'POST /organizations/{org_slug}/tickets/{short_id}/priority',
         'POST /organizations/{org_slug}/tickets/{short_id}/rank',

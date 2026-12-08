@@ -203,7 +203,9 @@ def message(entry: Entry, org_slug: str, *, first: bool = False) -> str:
     text of a person or an agent, so they cannot notify a channel."""
     parts = [
         heading(entry['short_id'], entry['ticket_title'], org_slug),
-        f'{_by(entry)} handed this ticket to you.',
+        f'{_by(entry)} asks how this ticket is going.'
+        if entry.get('nudge')
+        else f'{_by(entry)} handed this ticket to you.',
     ]
     if entry.get('note'):
         note = '\n'.join(f'> {line}' for line in entry['note'].splitlines())

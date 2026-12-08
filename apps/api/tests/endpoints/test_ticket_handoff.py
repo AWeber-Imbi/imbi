@@ -1010,3 +1010,41 @@ class HandOffMessageTests(HandOffTestCase):
             handoffs.change([event('reopened', {'reason': 'x'})])
         )
         self.assertIsNone(handoffs.change([event('turn', {'body': 'x'})]))
+
+
+class NudgeTests(HandOffMessageTests):
+    """A nudge goes to the slackbot at once, once in four hours."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        prefix = f'test:nudges:{uuid.uuid4().hex}'
+        patcher = mock.patch.object(handoffs, 'NUDGE_PREFIX', prefix)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addAsyncCleanup(self.valkey.delete, f'{prefix}:{self.ticket_id}')
+
+    async def nudge(self) -> httpx.Response:
+        return await self.as_user('POST', 'T-1/nudge')
+
+    async def test_nudge_tells_the_assignee_once(self) -> None:
+        response = await self.nudge()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'not_a_person_ticket'
+        )
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+
+        response = await self.nudge()
+        self.assertEqual(response.status_code, 204, response.text)
+        (entry,) = await self.sent()
+        self.assertTrue(entry['nudge'])
+        self.assertEqual(entry['recipient'], self.member)
+        self.assertEqual(entry['by'], self.email)
+        self.assertIn('nudged', await self.types())
+
+        response = await self.nudge()
+        self.assertEqual(response.status_code, 429, response.text)
+        retry = int(response.headers['Retry-After'])
+        self.assertGreater(retry, handoffs.NUDGE_SECONDS - 60)
+        self.assertEqual(len(await self.sent()), 1)

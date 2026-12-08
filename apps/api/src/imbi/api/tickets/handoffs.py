@@ -12,6 +12,10 @@ its event drops the waiting handoff.
 :data:`imbi.common.valkey.TICKET_REQUESTS_STREAM` with ``handoff`` set,
 when the ticket is still open and still with that person. The slackbot
 sends it as a direct message (``imbi.slackbot.handoffs``).
+
+A nudge (:func:`nudge`) goes to the stream at once, with ``nudge`` set:
+the slackbot sends it in the same thread. :func:`claim_nudge` allows one
+nudge of a ticket in :data:`NUDGE_SECONDS`.
 """
 
 from __future__ import annotations
@@ -45,6 +49,10 @@ ENTRIES_KEY = 'imbi:ticket-handoffs:entries'
 SEQ_PREFIX = 'imbi:ticket-handoffs:seq'
 #: Seconds that the last ``seq`` of a ticket is kept.
 _SEQ_TTL = 86400
+#: Seconds between two nudges of one ticket.
+NUDGE_SECONDS = 4 * 3600
+#: The key that blocks another nudge of a ticket, by ticket id.
+NUDGE_PREFIX = 'imbi:ticket-nudges'
 #: The most handoffs that one poll takes.
 _BATCH = 100
 #: Seconds that a taken handoff is held for the poll that took it.
@@ -185,6 +193,46 @@ async def schedule(
         )
     except Exception:
         LOGGER.exception('Could not keep the handoff of %s', task['short_id'])
+
+
+async def claim_nudge(ticket_id: str) -> int:
+    """Claim the nudge of a ticket; return 0, or the seconds until the
+    next nudge is allowed when one was sent in the last
+    :data:`NUDGE_SECONDS`.
+
+    Raises:
+        RuntimeError: Valkey is not set up.
+
+    """
+    client: typing.Any = valkey.get_client()
+    key = f'{NUDGE_PREFIX}:{ticket_id}'
+    if await client.set(key, b'1', nx=True, ex=NUDGE_SECONDS):
+        return 0
+    return max(int(await client.ttl(key)), 1)
+
+
+async def release_nudge(ticket_id: str) -> None:
+    """Give back a claim of :func:`claim_nudge` when nothing was sent."""
+    client: typing.Any = valkey.get_client()
+    await client.delete(f'{NUDGE_PREFIX}:{ticket_id}')
+
+
+async def nudge(task: Row, event: Row) -> None:
+    """Add the nudge ``event`` of ``task`` to the stream for its person
+    assignee, at once.
+
+    Raises:
+        RuntimeError: Valkey is not set up.
+
+    """
+    client: typing.Any = valkey.get_client()
+    value = {**entry(task, task['assignee'], event), 'nudge': True}
+    await client.xadd(
+        valkey.TICKET_REQUESTS_STREAM,
+        {'request': orjson.dumps(value)},
+        maxlen=valkey.TICKET_REQUESTS_MAXLEN,
+        approximate=True,
+    )
 
 
 async def deliver(
