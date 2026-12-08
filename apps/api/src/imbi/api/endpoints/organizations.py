@@ -120,6 +120,7 @@ from .swarms import swarms_router
 from .tags import tags_router
 from .teams import teams_router
 from .ticket_harness import ticket_harness_router
+from .ticket_todo import ticket_todo_router
 from .tickets import ticket_operation_id, tickets_router
 from .uploads import upload_files_router, uploads_router
 from .webhooks import project_services_router, webhooks_router
@@ -358,7 +359,13 @@ org_router.include_router(
     mcp_servers_router,
     prefix='/mcp-servers',
 )
-# ADR 0028: tickets at /tickets, with ticket operation ids.
+# ADR 0028: tickets at /tickets, with ticket operation ids. The To do
+# list goes first, so that ``/{short_id}`` does not match ``/todo``.
+org_router.include_router(
+    ticket_todo_router,
+    prefix='/tickets',
+    generate_unique_id_function=ticket_operation_id,
+)
 org_router.include_router(
     tickets_router,
     prefix='/tickets',
@@ -567,6 +574,15 @@ async def create_organization(
     return result
 
 
+def _default_settings(org_data: dict[str, typing.Any]) -> None:
+    """Fill the settings that a stored organization can lack, and parse
+    the ones that the graph stores as JSON strings."""
+    org_data.setdefault('field_groups', [])
+    org_data['stage_targets'] = models.StageTargets.model_validate(
+        org_data.get('stage_targets') or {}
+    ).model_dump()
+
+
 @organizations_router.get('/', tags=['Organizations'])
 async def list_organizations(
     request: fastapi.Request,
@@ -621,7 +637,7 @@ async def list_organizations(
     )
     for record in records:
         org_data = graph.parse_agtype(record['o'])
-        org_data.setdefault('field_groups', [])
+        _default_settings(org_data)
         team_count = graph.parse_agtype(record['team_count'])
         member_count = graph.parse_agtype(record['member_count'])
         project_count = graph.parse_agtype(record['project_count'])
@@ -689,7 +705,7 @@ async def get_organization(
         )
     org_data: dict[str, typing.Any] = graph.parse_agtype(records[0]['o'])
     slug = org_data['slug']
-    org_data.setdefault('field_groups', [])
+    _default_settings(org_data)
     org_data['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=slug),
         {
@@ -800,6 +816,7 @@ async def _persist_organization(
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
             ' n.field_groups = {field_groups},'
+            ' n.stage_targets = {stage_targets},'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -819,6 +836,7 @@ async def _persist_organization(
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
             ' n.field_groups = {field_groups},'
+            ' n.stage_targets = {stage_targets},'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -837,6 +855,7 @@ async def _persist_organization(
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
         'field_groups': props['field_groups'],
+        'stage_targets': props['stage_targets'],
         'swarm': props['swarm'],
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],

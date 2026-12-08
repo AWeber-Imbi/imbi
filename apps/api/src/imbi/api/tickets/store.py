@@ -329,6 +329,63 @@ _WAITING_COUNT: typing.LiteralString = (
     + ') AS count'
 )
 
+#: The open tickets that ``%(email)s`` owns or that are assigned to
+#: them as a person, with when each To do stage started for them (see
+#: :meth:`TicketStore.todo`).
+_TODO: typing.LiteralString = (
+    'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
+    ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
+    ' t.backlog_rank, r.id AS request_id, r.title AS request_title,'
+    ' r.opened_at AS answer_since,'
+    " CASE WHEN t.status = 'needs_review' THEN COALESCE("
+    ' (SELECT max(e.at) FROM tickets.events AS e'
+    " WHERE e.ticket_id = t.id AND e.type = 'state.changed'"
+    " AND e.payload->>'to' = 'needs_review'), t.updated_at)"
+    ' END AS review_since,'
+    " CASE WHEN t.status = 'held' AND lower(t.owner) = %(email)s THEN"
+    ' (SELECT max(p.closed_at) FROM tickets.ticket_dependencies AS d'
+    ' JOIN tickets.tickets AS p ON p.organization_id = d.organization_id'
+    ' AND p.id = d.prerequisite_ticket_id'
+    ' WHERE d.dependent_ticket_id = t.id AND d.gates'
+    " AND p.status = 'closed' AND NOT p.outcome = ANY(%(done)s))"
+    ' END AS held_since,'
+    ' GREATEST(t.created_at, (SELECT max(e.at) FROM tickets.events AS e'
+    ' WHERE e.ticket_id = t.id AND ('
+    " (e.type IN ('assignee.changed', 'owner.changed')"
+    " AND lower(e.payload->>'to') = %(email)s)"
+    " OR (e.type = 'handed_off'"
+    " AND lower(e.payload->'to'->>'assignee') = %(email)s))))"
+    ' AS assigned_since,'
+    ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
+    ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
+    ' AND dt.id = d.dependent_ticket_id'
+    ' WHERE d.organization_id = t.organization_id'
+    " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
+    ' AS dependents,'
+    ' ARRAY(SELECT l.url FROM tickets.ticket_links AS l'
+    ' WHERE l.organization_id = t.organization_id AND l.ticket_id = t.id'
+    " AND l.kind = 'pull_request' ORDER BY l.added_at, l.url)"
+    ' AS pr_urls,'
+    " ARRAY(SELECT json_build_object('id', tp.project_id,"
+    " 'slug', tp.project_slug) FROM tickets.ticket_projects AS tp"
+    ' WHERE tp.organization_id = t.organization_id'
+    ' AND tp.ticket_id = t.id ORDER BY tp.added_at, tp.project_id)'
+    ' AS projects'
+    ' FROM tickets.tickets AS t'
+    # The oldest open request, on a ticket that the caller owns.
+    ' LEFT JOIN LATERAL (SELECT r.id, r.title, r.opened_at'
+    ' FROM tickets.requests AS r WHERE r.ticket_id = t.id'
+    " AND r.status = 'open'"
+    ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
+    ' AND lower(t.owner) = %(email)s'
+    ' ORDER BY r.opened_at, r.id LIMIT 1) AS r ON TRUE'
+    ' WHERE t.organization_id = %(org)s'
+    " AND t.status <> 'closed'"
+    ' AND (lower(t.owner) = %(email)s'
+    " OR (t.assignee_kind = 'person' AND lower(t.assignee) = %(email)s))"
+)
+
+
 #: The inbox groups of the task list, in order.
 Group = typing.Literal['input', 'running', 'paused', 'queued', 'closed']
 
@@ -1903,6 +1960,31 @@ class TicketStore:
                 await cursor.execute(query, params)
                 found[key] = await cursor.fetchall()
         return {'count': sum(map(len, found.values())), **found}
+
+    async def todo(self, organization_id: str, email: str) -> list[Row]:
+        """Return the open tickets that the person ``email`` owns or that
+        are assigned to them, for the To do list. Each row has when each
+        stage started for them, or ``NULL``: ``answer_since`` (the
+        oldest open request, on a ticket that they own),
+        ``review_since`` (the last change to ``needs_review``),
+        ``held_since`` (the last close of a gating prerequisite that
+        does not release a held ticket that they own), and
+        ``assigned_since`` (the creation, or the last time it was given
+        to them). ``dependents`` counts the open tickets that depend on
+        it. ``pr_urls`` and ``projects`` are its pull request links and
+        its projects. Emails match without case.
+        """
+        params = {
+            'org': organization_id,
+            'email': email.lower(),
+            'done': list(DONE_OUTCOMES),
+        }
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(_TODO, params)
+            return await cursor.fetchall()
 
     async def events(
         self, task_id: uuid.UUID, after_seq: int, limit: int

@@ -7761,6 +7761,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/todo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ticket Todo
+         * @description List the tickets that wait on the caller, in the order to do
+         *     them, each in one To do stage (``answer``, ``review``, ``ship``,
+         *     ``go_no_go``, or ``held``) with when its clock started, the open
+         *     tickets that depend on it, its pull requests, and the releases of
+         *     its project. ``targets`` are the stage targets of the organization,
+         *     in hours. A caller that is not a person has none.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         */
+        get: operations["list_ticket_todo_api_organizations__org_slug__tickets_todo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/": {
         parameters: {
             query?: never;
@@ -21998,6 +22026,7 @@ export interface components {
              * @default []
              */
             field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /** Organization */
         "Organization-Output": {
@@ -22042,6 +22071,7 @@ export interface components {
              * @default []
              */
             field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /** OrganizationMember */
         OrganizationMember: {
@@ -27031,6 +27061,33 @@ export interface components {
             directories: components["schemas"]["SourceDirectory"][];
         };
         /**
+         * StageTargets
+         * @description The hours that a ticket can wait on a person in each To do stage
+         *     before it is late.
+         */
+        StageTargets: {
+            /**
+             * Answer
+             * @default 4
+             */
+            answer: number;
+            /**
+             * Review
+             * @default 24
+             */
+            review: number;
+            /**
+             * Ship
+             * @default 24
+             */
+            ship: number;
+            /**
+             * Go No Go
+             * @default 168
+             */
+            go_no_go: number;
+        };
+        /**
          * StaleSideEffect
          * @description A side effect of a run that started and did not finish.
          */
@@ -28786,6 +28843,108 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * TodoEnvironment
+         * @description The release that one environment of the project runs.
+         */
+        TodoEnvironment: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Tag */
+            tag?: string | null;
+            /** Committish */
+            committish?: string | null;
+            /**
+             * Deployed At
+             * Format: date-time
+             */
+            deployed_at: string;
+        };
+        /** TodoProject */
+        TodoProject: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+        };
+        /**
+         * TodoPullRequest
+         * @description A pull request linked to the ticket, as ClickHouse has it.
+         *
+         *     ``state`` is ``unknown`` when the PR is not synced. ``unshipped``:
+         *     merged, and not deployed to a terminal environment since.
+         */
+        TodoPullRequest: {
+            /** Url */
+            url: string;
+            /** Number */
+            number?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "closed" | "merged" | "unknown";
+            /** Created At */
+            created_at?: string | null;
+            /** Merged At */
+            merged_at?: string | null;
+            /**
+             * Unshipped
+             * @default false
+             */
+            unshipped: boolean;
+        };
+        /** TodoResponse */
+        TodoResponse: {
+            targets: components["schemas"]["StageTargets"];
+            /** Tickets */
+            tickets: components["schemas"]["TodoTicket"][];
+        };
+        /** TodoTicket */
+        TodoTicket: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
+            /** Priority */
+            priority: string;
+            /** Assignee Kind */
+            assignee_kind: string;
+            /** Assignee */
+            assignee?: string | null;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "answer" | "review" | "ship" | "go_no_go" | "held";
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Waited Hours */
+            waited_hours: number;
+            /** Target Hours */
+            target_hours?: number | null;
+            /** Score */
+            score?: number | null;
+            /** Dependents */
+            dependents: number;
+            /** Request Id */
+            request_id?: string | null;
+            /** Request Title */
+            request_title?: string | null;
+            /** Projects */
+            projects: components["schemas"]["TodoProject"][];
+            /** Pull Requests */
+            pull_requests: components["schemas"]["TodoPullRequest"][];
+            /** Track */
+            track: components["schemas"]["TodoEnvironment"][];
+        };
         /** TokenExchangerType */
         TokenExchangerType: {
             /** Vendor */
@@ -30399,6 +30558,7 @@ export interface components {
              * @default []
              */
             field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /** OrganizationResponse */
         OrganizationBlueprintResponse: {
@@ -30455,6 +30615,7 @@ export interface components {
              * @default []
              */
             field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
             /**
              * Relationships
              * @default null
@@ -30836,6 +30997,7 @@ export interface components {
              * @default []
              */
             field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /**
          * SwarmSettings
@@ -43284,6 +43446,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MCPServerResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_ticket_todo_api_organizations__org_slug__tickets_todo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoResponse"];
                 };
             };
             /** @description Validation Error */
