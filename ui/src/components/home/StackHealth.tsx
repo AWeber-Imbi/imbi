@@ -20,7 +20,7 @@ export function StackHealth({ orgSlug }: { orgSlug: string }) {
       title="Stack health score by team"
     >
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[800px] border-collapse text-sm">
+        <table className="w-full min-w-200 border-collapse text-sm">
           <thead>
             <tr className="border-border border-b text-left">
               <th className={head}>Team</th>

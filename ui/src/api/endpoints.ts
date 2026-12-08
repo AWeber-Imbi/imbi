@@ -239,6 +239,7 @@ import type {
   TicketStatus,
   TicketStatusSet,
   TicketSubject,
+  TicketTodo,
   TicketUpdate,
   TicketWaiting,
   TokenResponse,
@@ -4315,6 +4316,14 @@ export const listTickets = (
   apiClient.get<TicketListItem[]>(
     `${ticketsApiPath(orgSlug)}/`,
     { ...params },
+    signal,
+  )
+
+/** The tickets that wait on the caller, by stage, in the order to do them. */
+export const listTicketTodo = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<TicketTodo>(
+    `${ticketsApiPath(orgSlug)}/todo`,
+    undefined,
     signal,
   )
 

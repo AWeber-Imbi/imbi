@@ -1,0 +1,328 @@
+import type { ReactNode } from 'react'
+
+import { Link } from 'react-router-dom'
+
+import {
+  controlTicket,
+  handOffTicket,
+  rankTicket,
+  setTicketStatus,
+} from '@/api/endpoints'
+import { ticketsPath } from '@/components/agents/agentsNav'
+import { HandOffControl } from '@/components/agents/HandOffControl'
+import { requestsFrom } from '@/components/agents/taskEvents'
+import {
+  errorMessage,
+  useTicket,
+  useTicketEvents,
+  useTicketMutation,
+} from '@/components/agents/taskQueries'
+import { RequestCard } from '@/components/agents/TaskTabs'
+import { Button } from '@/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import type { Ticket, TicketTodoItem } from '@/types'
+
+import { promoteStep } from './todoMath'
+
+type Variant = 'default' | 'ghost' | 'outline'
+
+/** The actions of a Handed off row. */
+export function HandedOffActions({
+  me,
+  orgSlug,
+  t,
+}: {
+  me: string
+  orgSlug: string
+  t: { assignee_kind: string; short_id: string }
+}) {
+  const id = t.short_id
+  if (t.assignee_kind === 'agent')
+    return (
+      <div className="flex justify-end gap-1.5">
+        <LinkAction to={ticketsPath(orgSlug, id)}>Watch</LinkAction>
+        <MutationAction
+          label="Cancel"
+          orgSlug={orgSlug}
+          run={() => controlTicket(orgSlug, id, 'cancel')}
+          shortId={id}
+          variant="ghost"
+        />
+      </div>
+    )
+  return (
+    <div className="flex justify-end gap-1.5">
+      {/* F5: Nudge goes here. */}
+      <MutationAction
+        label="Take back"
+        orgSlug={orgSlug}
+        run={() =>
+          handOffTicket(orgSlug, id, { assignee: me, assignee_kind: 'person' })
+        }
+        shortId={id}
+        variant="ghost"
+      />
+    </div>
+  )
+}
+
+/** A link styled as a small button. */
+export function LinkAction({
+  children,
+  external,
+  to,
+  variant = 'outline',
+}: {
+  children: ReactNode
+  external?: boolean
+  to: string
+  variant?: Variant
+}) {
+  return (
+    <Button asChild size="sm" variant={variant}>
+      {external ? (
+        <a href={to} rel="noreferrer" target="_blank">
+          {children}
+        </a>
+      ) : (
+        <Link to={to}>{children}</Link>
+      )}
+    </Button>
+  )
+}
+
+/**
+ * The actions of a To do row, by stage. Only actions with an endpoint
+ * today; Park, Nudge and Request reviewer come with F5.
+ */
+export function TodoActions({
+  me,
+  onRank,
+  orgSlug,
+  t,
+}: {
+  me: string
+  onRank: () => void
+  orgSlug: string
+  t: TicketTodoItem
+}) {
+  const id = t.short_id
+  const view = ticketsPath(orgSlug, id)
+  const isPerson = t.assignee_kind === 'person'
+  const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
+  const step = promoteStep(t.track)
+  const project = t.projects.length === 1 ? t.projects[0] : null
+  const close = (outcome: 'cancelled_by_human' | 'done_acted') => () =>
+    setTicketStatus(orgSlug, id, { outcome, status: 'closed' })
+  const actions: ReactNode[] = []
+  switch (t.stage) {
+    case 'answer':
+      if (t.request_id)
+        actions.push(
+          <ReplyAction
+            key="reply"
+            orgSlug={orgSlug}
+            requestId={t.request_id}
+            shortId={id}
+          />,
+        )
+      actions.push(
+        <LinkAction key="view" to={view} variant="ghost">
+          View session
+        </LinkAction>,
+      )
+      break
+    case 'go_no_go':
+      actions.push(
+        <Button key="rank" onClick={onRank} size="sm">
+          Rank
+        </Button>,
+        isPerson && t.status === 'open' ? (
+          <MutationAction
+            key="start"
+            label="Start"
+            orgSlug={orgSlug}
+            run={() => setTicketStatus(orgSlug, id, { status: 'in_progress' })}
+            shortId={id}
+          />
+        ) : (
+          // An agent ticket starts when a runner claims it: rank it first.
+          <MutationAction
+            key="start"
+            label="Start"
+            orgSlug={orgSlug}
+            run={() => rankTicket(orgSlug, id, null)}
+            shortId={id}
+          />
+        ),
+        <HandOffControl
+          key="handoff"
+          label="Hand off"
+          orgSlug={orgSlug}
+          task={asTicket(t, me)}
+        />,
+        // F5: Park goes here.
+        <MutationAction
+          key="close"
+          label="Close"
+          orgSlug={orgSlug}
+          run={
+            isPerson
+              ? close('cancelled_by_human')
+              : () => controlTicket(orgSlug, id, 'cancel')
+          }
+          shortId={id}
+          variant="ghost"
+        />,
+      )
+      break
+    case 'held':
+      actions.push(
+        <LinkAction key="view" to={view}>
+          View
+        </LinkAction>,
+      )
+      break
+    case 'review':
+      actions.push(
+        <LinkAction key="view" to={view} variant="default">
+          Review result
+        </LinkAction>,
+        <MutationAction
+          key="accept"
+          label="Accept and close"
+          orgSlug={orgSlug}
+          run={close('done_acted')}
+          shortId={id}
+        />,
+        <HandOffControl
+          key="back"
+          label="Send back"
+          orgSlug={orgSlug}
+          task={asTicket(t, me)}
+        />,
+      )
+      // F5: Request reviewer goes here.
+      break
+    case 'ship':
+      if (project && step)
+        actions.push(
+          <LinkAction
+            key="promote"
+            to={`/projects/${encodeURIComponent(project.id)}/deployments`}
+            variant="default"
+          >
+            Promote to {step.toName.toLowerCase()}
+          </LinkAction>,
+        )
+      if (pr)
+        actions.push(
+          <LinkAction external key="pr" to={pr.url}>
+            View PR ↗
+          </LinkAction>,
+        )
+      break
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      {actions}
+    </div>
+  )
+}
+
+/** The fields of a To do row that the hand-off control reads. */
+function asTicket(t: TicketTodoItem, me: string) {
+  return {
+    assignee: t.assignee ?? null,
+    assignee_kind: t.assignee_kind as Ticket['assignee_kind'],
+    // A To do ticket waits on the caller: they own it or have it.
+    owner: me,
+    short_id: t.short_id,
+    status: t.status as Ticket['status'],
+  }
+}
+
+/** A button that runs one ticket mutation and shows its error. */
+function MutationAction({
+  label,
+  orgSlug,
+  run,
+  shortId,
+  variant = 'outline',
+}: {
+  label: string
+  orgSlug: string
+  run: () => Promise<unknown>
+  shortId: string
+  variant?: Variant
+}) {
+  const m = useTicketMutation(orgSlug, shortId, run)
+  return (
+    <>
+      <Button
+        disabled={m.isPending}
+        onClick={() => m.mutate(undefined)}
+        size="sm"
+        variant={variant}
+      >
+        {label}
+      </Button>
+      {m.error && (
+        <span className="text-danger text-xs" role="alert">
+          {errorMessage(m.error)}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** Reply: the request card of the ticket page, in a popover. */
+function ReplyAction({
+  orgSlug,
+  requestId,
+  shortId,
+}: {
+  orgSlug: string
+  requestId: string
+  shortId: string
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="sm">Reply</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-130 p-0">
+        <RequestLoader
+          orgSlug={orgSlug}
+          requestId={requestId}
+          shortId={shortId}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** The open request of a ticket, read when the popover opens. */
+function RequestLoader({
+  orgSlug,
+  requestId,
+  shortId,
+}: {
+  orgSlug: string
+  requestId: string
+  shortId: string
+}) {
+  const task = useTicket(orgSlug, shortId)
+  const events = useTicketEvents(orgSlug, shortId, false)
+  if (!task.data || !events.data)
+    return <p className="text-tertiary text-sm">Loading…</p>
+  const request = requestsFrom(events.data, Date.now()).find(
+    (r) => r.id === requestId,
+  )
+  if (!request) return <p className="text-tertiary text-sm">Answered.</p>
+  return <RequestCard orgSlug={orgSlug} request={request} task={task.data} />
+}

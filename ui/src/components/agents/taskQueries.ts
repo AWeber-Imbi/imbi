@@ -85,7 +85,10 @@ export function ticketPageQuery(
  * Whether the caller may change who works the ticket (hand off, reopen):
  * its owner, its assignee, or a holder of `ticket:manage`.
  */
-export function useCanChangeTicket(orgSlug: string, task: Ticket): boolean {
+export function useCanChangeTicket(
+  orgSlug: string,
+  task: Pick<Ticket, 'assignee' | 'owner'>,
+): boolean {
   const { user } = useAuth()
   const canManage = useHasPermission('ticket:manage', orgSlug)
   const email = user?.email?.toLowerCase()

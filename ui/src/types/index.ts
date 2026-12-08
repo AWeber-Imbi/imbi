@@ -1952,6 +1952,11 @@ export type TicketStatusSet = Schemas['TicketStatusSet']
 
 export type TicketSubject = Schemas['TicketSubjectResponse']
 
+// The To do list of the caller: the tickets that wait on them, in order.
+export type TicketTodo = Schemas['TodoResponse']
+
+export type TicketTodoItem = Schemas['TodoTicket']
+
 export type TicketType = Ticket['type']
 
 // A unit of work in the run view of the ticket list: a workflow run and

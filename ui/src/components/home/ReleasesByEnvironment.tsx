@@ -18,7 +18,7 @@ export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
               <tr key={e.slug}>
                 <td className="text-secondary py-1">{nameOf(e.slug)}</td>
                 <td className="w-10 py-1 text-right tabular-nums">{e.total}</td>
-                <td className="w-[120px] py-1 pl-2">
+                <td className="w-30 py-1 pl-2">
                   <DayBars
                     label={`${nameOf(e.slug)}, releases per day: ${e.daily.join(', ')}`}
                     max={max}

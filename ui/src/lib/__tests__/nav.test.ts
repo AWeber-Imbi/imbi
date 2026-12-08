@@ -44,7 +44,7 @@ describe('nav registry', () => {
     expect(pageForPath('/reports')?.id).toBe('reports')
     expect(pageForPath('/activity')?.id).toBe('activity')
     expect(pageForPath('/reports/team-kpi')?.id).toBe('reports')
-    expect(pageForPath('/tickets/waiting')?.id).toBe('home')
+    expect(pageForPath('/dashboard/todo')?.id).toBe('home')
     expect(pageForPath('/tickets/acme/T-1')?.id).toBe('tickets')
     expect(pageForPath('/projects/abc/overview')?.id).toBe('projects')
     expect(pageForPath('/agents/swarms/x')?.id).toBe('swarm')
@@ -92,6 +92,7 @@ describe('REDIRECTS', () => {
     ['/agents/runners', '/settings/organization/runners'],
     ['/agents/secrets', '/settings/platform/secrets'],
     ['/settings/api-keys', '/settings/personal/api-keys'],
+    ['/tickets/waiting', '/dashboard/todo'],
     ['/admin', '/settings'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)

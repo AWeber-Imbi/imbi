@@ -8,6 +8,7 @@ import {
   getScoreRollup,
   listTeams,
   listTickets,
+  listTicketTodo,
 } from '@/api/endpoints'
 import { useOrgEnvironments } from '@/components/agents/agentQueries'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -131,6 +132,17 @@ export function useTicketFigures(orgSlug: string, enabled: boolean) {
   return { all, running }
 }
 
+/** The tickets that wait on the caller, in the order to do them. */
+export function useTodo(orgSlug: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryFn: ({ signal }) => listTicketTodo(orgSlug, signal),
+    // Under `tickets`, so every ticket mutation refreshes it.
+    queryKey: queryKeys.tickets(orgSlug, { todo: true }),
+    refetchInterval: POLL_MS,
+  })
+}
+
 /** Tickets that wait on a person, oldest wait first. */
 export function useWaitingTickets(orgSlug: string, enabled: boolean) {
   return useQuery({
@@ -141,6 +153,34 @@ export function useWaitingTickets(orgSlug: string, enabled: boolean) {
       group: 'input',
       limit: WAITING_LIMIT,
     }),
+    refetchInterval: POLL_MS,
+  })
+}
+
+// ponytail: the caller's newest 200 owned tickets, and the first 200 of
+// the org backlog; a server filter if a backlog grows past that.
+const LIST_LIMIT = 200
+
+/** The org backlog (the queued inbox group), for the Rank panel. */
+export function useBacklog(orgSlug: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryFn: ({ signal }) =>
+      listTickets(orgSlug, { group: 'queued', limit: LIST_LIMIT }, signal),
+    queryKey: queryKeys.tickets(orgSlug, {
+      group: 'queued',
+      limit: LIST_LIMIT,
+    }),
+  })
+}
+
+/** The open tickets the caller owns, for Handed off. */
+export function useOwnedTickets(orgSlug: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryFn: ({ signal }) =>
+      listTickets(orgSlug, { limit: LIST_LIMIT, mine: true }, signal),
+    queryKey: queryKeys.tickets(orgSlug, { limit: LIST_LIMIT, mine: true }),
     refetchInterval: POLL_MS,
   })
 }

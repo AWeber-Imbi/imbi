@@ -101,7 +101,6 @@ export const PAGES: NavPage[] = [
     icon: House,
     id: 'home',
     label: 'Home',
-    match: ['/dashboard', '/tickets/waiting'],
     note: 'What waits on you, and the organization at a glance',
     path: '/dashboard',
     zone: 'home',
@@ -334,6 +333,8 @@ export const REDIRECTS: [string, string][] = [
   ...SETTINGS_PAGES.filter((p) => p.scope === 'personal').map(
     (p): [string, string] => [`/settings/${p.id}`, p.path],
   ),
+  // Waiting on me is the To do tab of Home.
+  ['/tickets/waiting', '/dashboard/todo'],
   // Last: any other /admin URL opens Settings.
   ['/admin', '/settings'],
 ]

@@ -48,7 +48,7 @@ export function Overview({ orgSlug }: { orgSlug: string }) {
   return (
     <section aria-label="Overview" className="flex flex-col gap-4">
       {text && (
-        <p className="text-secondary m-0 max-w-[1040px] text-base leading-relaxed">
+        <p className="text-secondary m-0 max-w-260 text-base leading-relaxed">
           {text}
         </p>
       )}

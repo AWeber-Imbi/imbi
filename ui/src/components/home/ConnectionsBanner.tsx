@@ -63,7 +63,7 @@ export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
               `Imbi can act on your behalf in ${label} once you link your account.`}
           </span>
           <button
-            className="h-[30px] rounded-lg bg-[#ba7517] px-3 text-[13px] font-medium text-white hover:bg-[#854f0b]"
+            className="h-7.5 rounded-lg bg-[#ba7517] px-3 text-[13px] font-medium text-white hover:bg-[#854f0b]"
             onClick={() =>
               navigate(
                 `/settings/connections?connect=${encodeURIComponent(id)}`,
@@ -75,7 +75,7 @@ export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
           </button>
           <button
             aria-label={`Remind me later about ${label}`}
-            className="h-[30px] px-2 text-[13px] underline underline-offset-[3px]"
+            className="h-7.5 px-2 text-[13px] underline underline-offset-[3px]"
             onClick={() => snooze(id)}
             type="button"
           >

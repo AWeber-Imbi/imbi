@@ -31,11 +31,17 @@ import { PersonPicker, usePeople } from './ticketAttributes'
  * pause it first.
  */
 export function HandOffControl({
+  label,
   orgSlug,
   task,
 }: {
+  /** A text button with this label; default: an icon button. */
+  label?: string
   orgSlug: string
-  task: Ticket
+  task: Pick<
+    Ticket,
+    'assignee' | 'assignee_kind' | 'owner' | 'short_id' | 'status'
+  >
 }) {
   const allowed = useCanChangeTicket(orgSlug, task)
   const [open, setOpen] = useState(false)
@@ -71,12 +77,12 @@ export function HandOffControl({
     >
       <PopoverTrigger asChild>
         <Button
-          aria-label="Hand off ticket"
+          aria-label={label ? undefined : 'Hand off ticket'}
           size="sm"
           title="Hand off"
           variant="outline"
         >
-          <ArrowRightLeft className="size-4" />
+          {label ?? <ArrowRightLeft className="size-4" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-80 flex-col gap-3">
