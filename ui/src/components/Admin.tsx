@@ -20,7 +20,6 @@ import {
   Link2,
   Lock,
   MessagesSquare,
-  Network,
   Puzzle,
   Server,
   Shield,
@@ -47,7 +46,6 @@ import { BlueprintManagement } from './admin/BlueprintManagement'
 import { DefaultSettingsManagement } from './admin/DefaultSettingsManagement'
 import { DocumentTemplateManagement } from './admin/DocumentTemplateManagement'
 import { EnvironmentManagement } from './admin/EnvironmentManagement'
-import { GraphQueryManagement } from './admin/GraphQueryManagement'
 import { IntegrationsManagement } from './admin/integrations/IntegrationsManagement'
 import { LinkDefinitionManagement } from './admin/LinkDefinitionManagement'
 import { MaintenanceManagement } from './admin/MaintenanceManagement'
@@ -337,15 +335,6 @@ const SECTIONS: SectionDef[] = [
     icon: CalendarClock,
     id: 'scheduled-jobs',
     label: 'Scheduled Jobs',
-    scope: 'system',
-  },
-  {
-    component: GraphQueryManagement,
-    description: 'Run ad-hoc Cypher queries against the graph database',
-    group: 'System',
-    icon: Network,
-    id: 'graph-query',
-    label: 'Graph Query',
     scope: 'system',
   },
 ]

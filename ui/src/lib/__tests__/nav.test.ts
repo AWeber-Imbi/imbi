@@ -73,6 +73,8 @@ describe('REDIRECTS', () => {
     ['/operations-log', '/activity'],
     ['/opslog', '/activity'],
     ['/reports/operations-log', '/activity'],
+    ['/reports/projects-graph', '/graph'],
+    ['/admin/graph-query', '/graph/query'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)
   })

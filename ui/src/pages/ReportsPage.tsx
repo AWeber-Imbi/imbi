@@ -12,7 +12,6 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
-  Network,
   Package,
   ShieldAlert,
   TrendingUp,
@@ -26,7 +25,6 @@ import { OpenPullRequestsReport } from '@/components/reports/OpenPullRequestsRep
 import { PackageUsageReport } from '@/components/reports/PackageUsageReport'
 import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ProblemPackagesReport } from '@/components/reports/ProblemPackagesReport'
-import { ProjectsGraphReport } from '@/components/reports/ProjectsGraphReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -95,14 +93,6 @@ const REPORTS: Report[] = [
     label: 'Problem Packages',
     subtitle:
       'Projects running a marked package version or one with a known advisory',
-  },
-  {
-    component: ProjectsGraphReport,
-    description: 'Service dependency graph',
-    icon: Network,
-    id: 'projects-graph',
-    label: 'Projects Graph',
-    subtitle: 'Project relationships across the org',
   },
   {
     component: ScoreHistoryReport,
