@@ -200,7 +200,7 @@ describe('SwarmEditor', () => {
     vi.mocked(endpoints.saveSwarm).mockResolvedValue(SWARM)
     renderAt('/agents/swarms/bump/edit')
     fireEvent.change(await screen.findByLabelText('Slack channel'), {
-      target: { value: ' #bump-runs ' },
+      target: { value: '#bump-runs' },
     })
     fireEvent.click(screen.getByRole('switch'))
     expect(screen.getByLabelText('Slack channel')).toBeDisabled()
@@ -210,7 +210,7 @@ describe('SwarmEditor', () => {
         'acme',
         'bump',
         expect.objectContaining({
-          slack_channel: 'bump-runs',
+          slack_channel: '#bump-runs',
           slack_notify: false,
         }),
       ),

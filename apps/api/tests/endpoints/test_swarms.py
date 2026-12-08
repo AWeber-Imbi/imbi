@@ -1177,15 +1177,15 @@ class RunTests(SwarmTestCase):
     async def test_swarm_slack_channel_replaces_the_team_channel(
         self,
     ) -> None:
-        entries = await self._notices(slack_channel='#bump-runs')
+        entries = await self._notices(slack_channel=' #bump-runs ')
         self.assertEqual(
             [(e['state'], e['slack_channel']) for e in entries],
-            [('paused', '#bump-runs'), ('finished', '#bump-runs')],
+            [('paused', 'bump-runs'), ('finished', 'bump-runs')],
         )
         swarm = (await self.client.get(f'{self.base}/bump')).json()
         self.assertEqual(
             (swarm['slack_notify'], swarm['slack_channel']),
-            (True, '#bump-runs'),
+            (True, 'bump-runs'),
         )
 
     async def test_swarm_with_slack_notify_off_sends_no_notice(
@@ -2062,7 +2062,9 @@ class RaceTests(SwarmTestCase):
                 ' WHERE id = %s',
                 (checked['id'],),
             )
-        fields = swarms.Fields('Bump', '', self.team_id, checked['agent_id'])
+        fields = swarms.Fields(
+            'Bump', '', self.team_id, checked['agent_id'], True, None
+        )
         version = swarms.Version(DEFINITION, {}, self.email)
         self.assertFalse(
             await self.swarms.save(self.org, checked, fields, version)

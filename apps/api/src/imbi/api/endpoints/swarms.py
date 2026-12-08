@@ -97,6 +97,11 @@ class SwarmWrite(pydantic.BaseModel):
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
         return _check_files(files)
 
+    @pydantic.field_validator('slack_channel')
+    @classmethod
+    def _channel(cls, channel: str | None) -> str | None:
+        return (channel or '').strip().lstrip('#') or None
+
 
 def _utf8(path: str, data: bytes) -> str:
     """Decode a file of git that Imbi stores as text.
@@ -520,7 +525,7 @@ async def _fields(
         owner_team_id=team,
         agent_id=agent,
         slack_notify=data.slack_notify,
-        slack_channel=data.slack_channel or None,
+        slack_channel=data.slack_channel,
     )
 
 

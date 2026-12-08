@@ -86,8 +86,8 @@ class Fields:
     description: str
     owner_team_id: str
     agent_id: str
-    slack_notify: bool = True
-    slack_channel: str | None = None
+    slack_notify: bool
+    slack_channel: str | None
 
 
 @dataclasses.dataclass(frozen=True)

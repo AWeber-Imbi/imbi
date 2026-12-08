@@ -312,7 +312,7 @@ function EditorForm({
         files: submitted.files,
         name: submitted.name,
         owner_team: submitted.owner_team,
-        slack_channel: submitted.slack_channel.trim().replace(/^#/, '') || null,
+        slack_channel: submitted.slack_channel,
         slack_notify: submitted.slack_notify,
       }
       return swarm
