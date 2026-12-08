@@ -122,10 +122,10 @@ export function agentsPath(section: AgentsSection, ...rest: string[]): string {
 
 // The agent platform setup pages are Settings pages.
 const SETTINGS_PATHS: Partial<Record<AgentsSection, string>> = {
-  egress: '/settings/platform/egress',
+  egress: '/settings/organization/egress',
   platform: '/settings/organization/agent-platform',
   runners: '/settings/organization/runners',
-  secrets: '/settings/platform/secrets',
+  secrets: '/settings/organization/secrets',
   'swarm-sources': '/settings/organization/swarm-sources',
 }
 

@@ -89,7 +89,7 @@ describe('REDIRECTS', () => {
     ['/admin/users', '/settings/platform/users'],
     ['/admin/agent-runners', '/settings/organization/runners'],
     ['/agents/runners', '/settings/organization/runners'],
-    ['/agents/secrets', '/settings/platform/secrets'],
+    ['/agents/secrets', '/settings/organization/secrets'],
     ['/settings/api-keys', '/settings/personal/api-keys'],
     ['/tickets/waiting', '/dashboard/todo'],
     ['/admin', '/settings'],
