@@ -112,6 +112,24 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     source repository of a synced swarm), then activate the new
     version.
 
+1. Swarms: each Claude Code session of a swarm ticket now runs in the
+   runner under the configuration of the swarm's agent: its denied
+   tools, approvals, rate limits and pause. A swarm fails at a tool that
+   its agent does not allow; for example, the AI commit fails when the
+   agent denies `Bash`. Before you deploy, make sure the agent of each
+   active swarm allows the tools that the swarm's actions use.
+1. Tickets API: the ticket list (and its `/counts` and
+   `/{short_id}/position`) now matches `owner` and `mine` together with AND. Before, a ticket
+   matched when it had either one. `mine` now matches the person who has
+   the ticket (the new `assignee` parameter), not the owner. Update API
+   clients that send `owner` and `mine` together.
+1. Workflows: when `stage_from` of an **Update ticket** step does not
+   allow the ticket's stage, the step now changes nothing (no fields,
+   labels, comment, reopen or hand-off) and takes the new
+   **Stage refused** port. Before, it skipped only the stage move. If a
+   workflow relied on the other writes of a refused step, move them to
+   their own step.
+
 ## 2.75.0
 
 1. Promotes: the promote status of each tag is now kept on the
