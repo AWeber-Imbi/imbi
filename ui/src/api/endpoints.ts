@@ -4357,18 +4357,6 @@ export const countWaitingTickets = (orgSlug: string, signal?: AbortSignal) =>
     signal,
   )
 
-/**
- * What waits on the caller (ADR 0028): open requests on their tickets,
- * person tickets assigned to them, and their held tickets whose gate
- * failed. A previous-release API sends `count` only.
- */
-export const listWaitingTickets = (orgSlug: string, signal?: AbortSignal) =>
-  apiClient.get<TicketWaiting>(
-    `${ticketsApiPath(orgSlug)}/waiting`,
-    { lists: true },
-    signal,
-  )
-
 export const createTicket = (orgSlug: string, task: TicketCreate) =>
   apiClient.post<Ticket>(`${ticketsApiPath(orgSlug)}/`, task)
 
@@ -4470,6 +4458,14 @@ export const updateTicket = (
   shortId: string,
   body: TicketUpdate,
 ) => apiClient.patch<Ticket>(ticketPath(orgSlug, shortId), body)
+
+/** Remove the rank of a ticket: the undo of a rank. */
+export const unrankTicket = (orgSlug: string, shortId: string) =>
+  apiClient.delete<Ticket>(`${ticketPath(orgSlug, shortId)}/rank`)
+
+/** Ask the person who has a ticket, in Slack, to look at it. */
+export const nudgeTicket = (orgSlug: string, shortId: string) =>
+  apiClient.post<void>(`${ticketPath(orgSlug, shortId)}/nudge`)
 
 /** Move a ticket in the backlog: right after `after`, or first. */
 export const rankTicket = (

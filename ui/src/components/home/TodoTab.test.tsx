@@ -1,5 +1,7 @@
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketListItem, TicketTodoItem } from '@/types'
@@ -9,12 +11,19 @@ import { TodoTab } from './TodoTab'
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
   controlTicket: vi.fn(() => Promise.resolve({})),
+  getTicket: vi.fn(() => Promise.resolve({ labels: ['bug'] })),
   handOffTicket: vi.fn(() => Promise.resolve({})),
   listTickets: vi.fn(),
   listTicketTodo: vi.fn(),
+  nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
   rankTicket: vi.fn(() => Promise.resolve({})),
   setTicketStatus: vi.fn(() => Promise.resolve({})),
+  unrankTicket: vi.fn(() => Promise.resolve({})),
+  updateTicket: vi.fn(() => Promise.resolve({})),
 }))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useAuth', () => ({
@@ -126,6 +135,12 @@ beforeEach(() => {
               title: 'With Pat',
             }),
             listed({
+              assignee: 'sam@x.com',
+              short_id: 'T-22',
+              status: 'open',
+              title: 'With Sam',
+            }),
+            listed({
               assignee_kind: 'agent',
               short_id: 'T-21',
               status: 'running',
@@ -214,12 +229,58 @@ describe('TodoTab', () => {
 
   it('takes back a ticket from a person', async () => {
     render(<TodoTab orgSlug="acme" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Take back' }))
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Take back' }))[0],
+    )
     await waitFor(() =>
       expect(endpoints.handOffTicket).toHaveBeenCalledWith('acme', 'T-20', {
         assignee: 'me@x.com',
         assignee_kind: 'person',
       }),
     )
+  })
+
+  it('parks a Go / no-go ticket by adding the parked label', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Park' }))
+    await waitFor(() =>
+      expect(endpoints.updateTicket).toHaveBeenCalledWith('acme', 'T-12', {
+        labels: ['bug', 'parked'],
+      }),
+    )
+  })
+
+  it('nudges only a Waiting person, and says when to nudge again', async () => {
+    vi.mocked(endpoints.nudgeTicket).mockRejectedValue(
+      new ApiError(
+        429,
+        'Too Many Requests',
+        { detail: 'nudged recently' },
+        new Headers({ 'Retry-After': '7000' }),
+      ),
+    )
+    render(<TodoTab orgSlug="acme" />)
+    const nudges = await screen.findAllByRole('button', { name: 'Nudge' })
+    expect(nudges).toHaveLength(1)
+    fireEvent.click(nudges[0])
+    expect(
+      await screen.findByText('Nudged; you can nudge again in 2 h'),
+    ).toBeInTheDocument()
+    expect(endpoints.nudgeTicket).toHaveBeenCalledWith('acme', 'T-22')
+  })
+
+  it('offers Undo after a rank, which unranks only that ticket', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Rank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rank first' }))
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    const [message, options] = vi.mocked(toast).mock.calls[0] as unknown as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ]
+    expect(message).toBe('T-12 ranked #1 in your backlog')
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-12')
   })
 })

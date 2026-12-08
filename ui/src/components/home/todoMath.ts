@@ -1,4 +1,6 @@
 /** Pure helpers of the Home › To do tab. */
+import { ApiError } from '@/api/client'
+import { errorMessage } from '@/components/agents/taskQueries'
 import type { TicketListItem, TicketTodo, TicketTodoItem } from '@/types'
 
 export type Stage = TicketTodoItem['stage']
@@ -166,4 +168,16 @@ export function defaultSlot(
     if ((PRIORITY_RANK[t.priority] ?? 2) <= mine) slot = i + 1
   })
   return slot
+}
+
+/** "Nudged" text after a nudge, or why Imbi refused it. */
+export function nudgeMessage(error: Error): string {
+  if (error instanceof ApiError && error.status === 429) {
+    const seconds = Number(error.headers?.get('Retry-After'))
+    const hours = Math.max(1, Math.ceil(seconds / 3600))
+    return Number.isFinite(seconds)
+      ? `Nudged; you can nudge again in ${hours} h`
+      : 'Nudged recently'
+  }
+  return errorMessage(error)
 }

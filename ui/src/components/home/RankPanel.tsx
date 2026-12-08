@@ -1,11 +1,15 @@
 import { Fragment, useState } from 'react'
 
-import { rankTicket } from '@/api/endpoints'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+
+import { rankTicket, unrankTicket } from '@/api/endpoints'
 import {
   errorMessage,
   useTicketMutation,
 } from '@/components/agents/taskQueries'
 import { Button } from '@/components/ui/button'
+import { queryKeys } from '@/lib/queryKeys'
 import type { TicketTodoItem } from '@/types'
 
 import { useBacklog } from './queries'
@@ -45,9 +49,26 @@ export function RankPanel({
     .sort((a, b) => (a.backlog_rank ?? 0) - (b.backlog_rank ?? 0))
   const slot = picked ?? defaultSlot(backlog, t.priority)
   const failure = rank.error ?? error
+  const queryClient = useQueryClient()
   const submit = (at: number) =>
     rank.mutate(at === 0 ? null : backlog[at - 1].short_id, {
-      onSuccess: onClose,
+      onSuccess: () => {
+        onClose()
+        // Undo removes only this ticket's rank; it goes back to Go / no-go.
+        toast(`${t.short_id} ranked #${at + 1} in your backlog`, {
+          action: {
+            label: 'Undo',
+            onClick: () =>
+              void unrankTicket(orgSlug, t.short_id)
+                .then(() =>
+                  queryClient.invalidateQueries({
+                    queryKey: queryKeys.tickets(orgSlug),
+                  }),
+                )
+                .catch((e: unknown) => toast.error(errorMessage(e as Error))),
+          },
+        })
+      },
     })
 
   const target = (
@@ -110,7 +131,6 @@ export function RankPanel({
             Cancel
           </Button>
         </div>
-        {/* F5: Undo needs Unrank. */}
         {failure && (
           <p className="text-danger text-xs" role="alert">
             {errorMessage(failure)}

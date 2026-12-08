@@ -54,9 +54,6 @@ const AgentsPage = lazy(() =>
 const TicketsPage = lazy(() =>
   import('./pages/TicketsPage').then((m) => ({ default: m.TicketsPage })),
 )
-const WaitingPage = lazy(() =>
-  import('./pages/WaitingPage').then((m) => ({ default: m.WaitingPage })),
-)
 const LogsPage = lazy(() =>
   import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
 )
@@ -160,9 +157,6 @@ function App() {
                       element={<SettingsPage />}
                       path="/settings/:scope?/:section?/:slug?/:action?/:tab?/:item?"
                     />
-                    {/* A static segment ranks above the org slug of the
-                    tickets route. */}
-                    <Route element={<WaitingPage />} path="/tickets/waiting" />
                     <Route
                       element={<TicketsPage />}
                       path="/tickets/:slug?/:action?/:tab?"

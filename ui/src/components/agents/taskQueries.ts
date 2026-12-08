@@ -19,7 +19,6 @@ import {
   listTicketLinks,
   listTicketProjects,
   listTickets,
-  listWaitingTickets,
   replyTicket,
   type TicketListParams,
 } from '@/api/endpoints'
@@ -336,17 +335,6 @@ export function useTickets(orgSlug: string, params: TicketListParams) {
   return useQuery({
     queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
     queryKey: queryKeys.tickets(orgSlug, params),
-    refetchInterval: LIST_POLL_MS,
-  })
-}
-
-/** What waits on the caller in the org (ADR 0028, Waiting on me). */
-export function useWaiting(orgSlug: string | undefined) {
-  const canRead = useHasPermission('ticket:read', orgSlug)
-  return useQuery({
-    enabled: !!orgSlug && canRead,
-    queryFn: ({ signal }) => listWaitingTickets(orgSlug!, signal),
-    queryKey: [...queryKeys.ticketsWaiting(orgSlug ?? ''), 'lists'],
     refetchInterval: LIST_POLL_MS,
   })
 }

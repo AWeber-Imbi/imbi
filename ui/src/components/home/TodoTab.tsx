@@ -263,7 +263,12 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                     }
                   </td>
                   <td className="py-2.5 pr-4.5 pl-2.5">
-                    <HandedOffActions me={me} orgSlug={orgSlug} t={t} />
+                    <HandedOffActions
+                      group={group}
+                      me={me}
+                      orgSlug={orgSlug}
+                      t={t}
+                    />
                   </td>
                 </tr>
               ))}

@@ -4,9 +4,12 @@ import { Link } from 'react-router-dom'
 
 import {
   controlTicket,
+  getTicket,
   handOffTicket,
+  nudgeTicket,
   rankTicket,
   setTicketStatus,
+  updateTicket,
 } from '@/api/endpoints'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { HandOffControl } from '@/components/agents/HandOffControl'
@@ -26,16 +29,18 @@ import {
 } from '@/components/ui/popover'
 import type { Ticket, TicketTodoItem } from '@/types'
 
-import { promoteStep } from './todoMath'
+import { type HandedOffGroup, nudgeMessage, promoteStep } from './todoMath'
 
 type Variant = 'default' | 'ghost' | 'outline'
 
 /** The actions of a Handed off row. */
 export function HandedOffActions({
+  group,
   me,
   orgSlug,
   t,
 }: {
+  group: HandedOffGroup
   me: string
   orgSlug: string
   t: { assignee_kind: string; short_id: string }
@@ -56,7 +61,7 @@ export function HandedOffActions({
     )
   return (
     <div className="flex justify-end gap-1.5">
-      {/* F5: Nudge goes here. */}
+      {group === 'Waiting' && <NudgeAction orgSlug={orgSlug} shortId={id} />}
       <MutationAction
         label="Take back"
         orgSlug={orgSlug}
@@ -96,8 +101,8 @@ export function LinkAction({
 }
 
 /**
- * The actions of a To do row, by stage. Only actions with an endpoint
- * today; Park, Nudge and Request reviewer come with F5.
+ * The actions of a To do row, by stage. Request reviewer waits for its
+ * API (the GitHub permission check).
  */
 export function TodoActions({
   me,
@@ -165,7 +170,13 @@ export function TodoActions({
           orgSlug={orgSlug}
           task={asTicket(t, me)}
         />,
-        // F5: Park goes here.
+        <MutationAction
+          key="park"
+          label="Park"
+          orgSlug={orgSlug}
+          run={() => park(orgSlug, id)}
+          shortId={id}
+        />,
         <MutationAction
           key="close"
           label="Close"
@@ -278,6 +289,46 @@ function MutationAction({
       )}
     </>
   )
+}
+
+/** Nudge: a Slack message to the person who has the ticket. */
+function NudgeAction({
+  orgSlug,
+  shortId,
+}: {
+  orgSlug: string
+  shortId: string
+}) {
+  const m = useTicketMutation(orgSlug, shortId, () =>
+    nudgeTicket(orgSlug, shortId),
+  )
+  return (
+    <>
+      {m.isSuccess && <span className="text-tertiary text-xs">Nudged</span>}
+      {m.error && (
+        <span className="text-tertiary text-xs" role="status">
+          {nudgeMessage(m.error)}
+        </span>
+      )}
+      <Button
+        disabled={m.isPending || m.isSuccess}
+        onClick={() => m.mutate(undefined)}
+        size="sm"
+        variant="outline"
+      >
+        Nudge
+      </Button>
+    </>
+  )
+}
+
+/** Park: add the `parked` label; a parked ticket leaves Go / no-go. */
+async function park(orgSlug: string, shortId: string) {
+  const ticket = await getTicket(orgSlug, shortId)
+  if (ticket.labels.includes('parked')) return ticket
+  return updateTicket(orgSlug, shortId, {
+    labels: [...ticket.labels, 'parked'],
+  })
 }
 
 /** Reply: the request card of the ticket page, in a popover. */
