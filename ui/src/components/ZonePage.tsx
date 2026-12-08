@@ -18,7 +18,8 @@ export interface PageTab {
 
 /**
  * The tabs of a page. Each tab is a URL; the caller renders the content
- * of `active`. Tabs the user cannot open are not shown.
+ * of `active`. Tabs the user cannot open are not shown, and the strip
+ * is not shown when fewer than two tabs are left.
  */
 export function PageTabs({
   active,
@@ -30,6 +31,8 @@ export function PageTabs({
   const navigate = useNavigate()
   const access = useNavAccess()
   const visible = tabs.filter((t) => canSee(t.gate, access))
+  // One tab is no choice: show none.
+  if (visible.length < 2) return null
   return (
     <Tabs
       onValueChange={(id) => {
