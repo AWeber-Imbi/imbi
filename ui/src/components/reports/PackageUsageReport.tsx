@@ -189,6 +189,19 @@ export function PackageUsageReport() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        <div className="w-96 shrink-0">
+          <PackageSearch
+            hits={hits}
+            isSearching={results.isFetching}
+            onSearch={runSearch}
+            onSelect={select}
+            query={query}
+            recent={recent}
+            search={search}
+            setSearch={setSearch}
+            total={total}
+          />
+        </div>
         <FilterPopover
           activeFilters={ecosystems}
           label="Package type"
@@ -227,18 +240,6 @@ export function PackageUsageReport() {
           />
         </div>
       </div>
-
-      <PackageSearch
-        hits={hits}
-        isSearching={results.isFetching}
-        onSearch={runSearch}
-        onSelect={select}
-        query={query}
-        recent={recent}
-        search={search}
-        setSearch={setSearch}
-        total={total}
-      />
 
       {!componentId && <EmptyPrompt />}
       {componentId && usage.isLoading && <UsageSkeleton />}
@@ -602,7 +603,7 @@ function PackageSearch({
       }}
       onFocus={() => setOpen(true)}
     >
-      <Search className="text-tertiary absolute top-4 left-3.5 size-4" />
+      <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
       <input
         aria-activedescendant={
           open && active >= 0 ? optionId(active) : undefined
@@ -610,7 +611,7 @@ function PackageSearch({
         aria-controls={LIST_ID}
         aria-expanded={open}
         aria-label="Search packages"
-        className="border-tertiary bg-primary text-primary placeholder:text-tertiary focus:border-action h-12 w-full rounded-lg border pr-24 pl-10 text-sm outline-none"
+        className="border-tertiary bg-primary text-primary placeholder:text-tertiary focus:border-action h-10 w-full rounded-lg border pr-24 pl-10 text-sm outline-none"
         onChange={(e) => {
           setSearch(e.target.value)
           setActive(-1)
@@ -623,12 +624,12 @@ function PackageSearch({
         // click has to reopen the list itself.
         onClick={() => setOpen(true)}
         onKeyDown={onKeyDown}
-        placeholder="Search packages by name, then press Enter — jsonschema, react, axios…"
+        placeholder="Search packages, then press Enter"
         role="combobox"
         value={search}
       />
       {isSearching && (
-        <span className="text-tertiary absolute top-3.5 right-3.5 flex items-center gap-1.5 text-xs">
+        <span className="text-tertiary absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-1.5 text-xs">
           <Loader2 className="size-3.5 animate-spin" />
           Searching…
         </span>
@@ -639,7 +640,7 @@ function PackageSearch({
         // blur's relatedTarget is null there and the container check
         // above would unmount the option under the pointer.
         <div
-          className="border-tertiary bg-primary absolute z-10 mt-1 max-h-80 w-full overflow-y-auto rounded-lg border py-2 shadow-lg"
+          className="border-tertiary bg-primary absolute z-10 mt-1 max-h-80 w-[min(48rem,calc(100vw-4rem))] overflow-y-auto rounded-lg border py-2 shadow-lg"
           id={LIST_ID}
           onMouseDown={(e) => e.preventDefault()}
           role="listbox"
