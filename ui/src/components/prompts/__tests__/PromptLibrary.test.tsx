@@ -149,6 +149,15 @@ describe('PromptLibrary', () => {
     expect(await screen.findByText('mender/core@2')).toBeInTheDocument()
   })
 
+  it('filters by the namespace picked', async () => {
+    await renderLibrary()
+    await screen.findByText('mender/core')
+    fireEvent.click(screen.getByRole('combobox', { name: 'Namespace' }))
+    fireEvent.click(screen.getByRole('option', { name: 'mender' }))
+    expect(screen.getByText('mender/core')).toBeInTheDocument()
+    expect(screen.queryByText('imbi-assistant/system')).not.toBeInTheDocument()
+  })
+
   it('limits the list to one namespace', async () => {
     await renderLibrary('/admin/prompts', 'mender')
     await screen.findByText('mender/core')
