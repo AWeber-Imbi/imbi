@@ -84,49 +84,68 @@ describe('PromptLibrary', () => {
     ])
   })
 
-  it('groups prompts by namespace in the tree', async () => {
+  it('lists the prompts in a table', async () => {
     await renderLibrary()
-    await waitFor(() =>
-      expect(screen.getByText('imbi-assistant')).toBeInTheDocument(),
-    )
-    expect(screen.getByText('mender')).toBeInTheDocument()
-    expect(screen.getByText('system')).toBeInTheDocument()
-    expect(screen.getByText('v5')).toBeInTheDocument()
-    expect(screen.getByText('Nothing selected')).toBeInTheDocument()
+    const row = (await screen.findByText('imbi-assistant/system')).closest(
+      'tr',
+    )!
+    expect(row).toHaveTextContent('imbi-assistant')
+    expect(row).toHaveTextContent('v5')
+    expect(screen.getByText('mender/core')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /New prompt/ })).toBeVisible()
   })
 
-  it('opens the selected prompt and keeps it in ?prompt=', async () => {
+  it('filters by the search', async () => {
     await renderLibrary()
-    await waitFor(() => expect(screen.getByText('core')).toBeInTheDocument())
-    fireEvent.click(screen.getByText('core'))
-    await waitFor(() =>
-      expect(screen.getByText('mender/core@2')).toBeInTheDocument(),
-    )
+    await screen.findByText('mender/core')
+    fireEvent.change(screen.getByLabelText('Search prompts'), {
+      target: { value: 'assistant' },
+    })
+    expect(screen.queryByText('mender/core')).not.toBeInTheDocument()
+    expect(screen.getByText('imbi-assistant/system')).toBeInTheDocument()
+  })
+
+  it('opens a prompt from its row, with Back to the list', async () => {
+    await renderLibrary()
+    await screen.findByText('mender/core')
+    fireEvent.click(screen.getByRole('link', { name: /mender\/core/ }))
+    expect(
+      await screen.findByRole('heading', { name: 'mender/core' }),
+    ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/prompts')
     expect(new URLSearchParams(window.location.search).get('prompt')).toBe(
       'mender/core',
     )
-  })
-
-  it('restores the selection from ?prompt=', async () => {
-    await renderLibrary('/admin/prompts?prompt=mender/core')
-    await waitFor(() =>
-      expect(screen.getByText('mender/core@2')).toBeInTheDocument(),
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('link', { name: 'Prompts' })).toHaveAttribute(
+      'href',
+      '/admin/prompts',
     )
   })
 
-  it('limits the tree to one namespace', async () => {
+  it('restores the selection and the tab from the URL', async () => {
+    await renderLibrary('/admin/prompts?prompt=mender/core&tab=versions')
+    expect(
+      await screen.findByRole('tab', { name: 'Versions' }),
+    ).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('mender/core@2')).toBeInTheDocument()
+  })
+
+  it('limits the list to one namespace', async () => {
     await renderLibrary('/admin/prompts', 'mender')
-    await waitFor(() => expect(screen.getByText('core')).toBeInTheDocument())
-    expect(screen.queryByText('imbi-assistant')).not.toBeInTheDocument()
+    await screen.findByText('mender/core')
+    expect(screen.queryByText('imbi-assistant/system')).not.toBeInTheDocument()
   })
 
   it('hides New prompt without prompt:create', async () => {
     auth.user = { is_admin: false, permissions: ['prompt:read'] }
     await renderLibrary()
-    await waitFor(() => expect(screen.getByText('mender')).toBeInTheDocument())
+    await screen.findByText('mender/core')
     expect(
-      screen.queryByRole('button', { name: 'New prompt' }),
+      screen.queryByRole('button', { name: /New prompt/ }),
     ).not.toBeInTheDocument()
   })
 
@@ -150,10 +169,8 @@ describe('PromptLibrary', () => {
     ])
     vi.mocked(endpoints.getPrompt).mockResolvedValue(prompt({ scope: 'org' }))
     await renderLibrary('/prompts?prompt=mender/core', undefined, org)
-    await waitFor(() =>
-      expect(screen.getByText('mender/core@2')).toBeInTheDocument(),
-    )
-    for (const name of ['New prompt', 'Delete prompt', 'Promote']) {
+    await screen.findByRole('heading', { name: 'mender/core' })
+    for (const name of ['Delete prompt', 'Promote']) {
       const button = screen.queryByRole('button', { name })
       if (shown) expect(button, name).toBeInTheDocument()
       else expect(button, name).not.toBeInTheDocument()
