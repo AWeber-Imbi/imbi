@@ -1,7 +1,11 @@
 import { useMemo } from 'react'
 
 import { getOrgLogsHistogram, searchOrgLogs } from '@/api/endpoints'
-import { LogsExplorer, LogsUnavailable } from '@/components/LogsExplorer'
+import {
+  LogsExplorer,
+  LogsExplorerSkeleton,
+  LogsUnavailable,
+} from '@/components/LogsExplorer'
 import { Button } from '@/components/ui/button'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -58,26 +62,23 @@ export function LogsPage() {
             Try again
           </Button>
         </div>
+      ) : !logSources || !environments ? (
+        <LogsExplorerSkeleton />
       ) : (
-        logSources &&
-        environments && (
-          <LogsExplorer
-            environments={environments}
-            envsAtMount
-            fetchHistogram={(params, signal) =>
-              getOrgLogsHistogram(orgSlug, params, signal)
-            }
-            fetchLogs={(params, signal) =>
-              searchOrgLogs(orgSlug, params, signal)
-            }
-            key={orgSlug}
-            queryKey={['org-logs', orgSlug]}
-            showQuery
-            showService
-            sources={sources}
-            storageKey={`imbi.logs.config.org.${orgSlug}`}
-          />
-        )
+        <LogsExplorer
+          environments={environments}
+          envsAtMount
+          fetchHistogram={(params, signal) =>
+            getOrgLogsHistogram(orgSlug, params, signal)
+          }
+          fetchLogs={(params, signal) => searchOrgLogs(orgSlug, params, signal)}
+          key={orgSlug}
+          queryKey={['org-logs', orgSlug]}
+          showQuery
+          showService
+          sources={sources}
+          storageKey={`imbi.logs.config.org.${orgSlug}`}
+        />
       )}
     </ZonePage>
   )
