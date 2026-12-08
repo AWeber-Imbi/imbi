@@ -68,4 +68,44 @@ describe('BlueprintFields', () => {
       'md:grid-cols-2',
     )
   })
+
+  it('puts the leading rows under General, not the first group', () => {
+    render(
+      <BlueprintFields
+        groups={[{ label: 'Build & CI', slug: 'build' }]}
+        leading={<p>Team row</p>}
+        patch={vi.fn()}
+        pendingPaths={new Set()}
+        readOnly
+        sections={[
+          {
+            name: 'Base',
+            properties: {
+              ci: { title: 'CI build result', type: 'string' },
+              runner: {
+                title: 'Runner',
+                type: 'string',
+                'x-ui': { group: 'build' },
+              },
+            },
+            slug: 'base',
+          },
+        ]}
+        valueOf={() => 'ok'}
+      />,
+    )
+    const section = (name: string) =>
+      screen.getByRole('heading', { level: 3, name }).closest('section')
+    expect(
+      screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent),
+    ).toEqual(['General', 'Build & CI', 'Other'])
+    expect(section('General')).toContainElement(screen.getByText('Team row'))
+    expect(section('Build & CI')).toContainElement(screen.getByText('Runner'))
+    expect(section('Build & CI')).not.toContainElement(
+      screen.getByText('Team row'),
+    )
+    expect(section('Other')).toContainElement(
+      screen.getByText('CI build result'),
+    )
+  })
 })

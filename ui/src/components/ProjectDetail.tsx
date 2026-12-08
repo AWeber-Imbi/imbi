@@ -66,7 +66,11 @@ import { LogsTab } from '@/components/project/LogsTab'
 import { projectMetaLine } from '@/components/project/projectMeta'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
 import { ProjectActivityLog } from '@/components/ProjectActivityLog'
-import { ProjectAttributesSection } from '@/components/ProjectAttributesSection'
+import {
+  GENERAL,
+  ProjectAttributesSection,
+  withGeneral,
+} from '@/components/ProjectAttributesSection'
 import { ProjectDoctorTab } from '@/components/ProjectDoctorTab'
 import {
   EnvironmentCount,
@@ -1723,12 +1727,12 @@ function AttributesSkeleton({
   }
   return (
     <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
-      {groups.map((g, i) => (
+      {withGeneral(groups).map((g) => (
         <section key={g.slug}>
           <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">
             {g.label}
           </h3>
-          {i === 0 && leading}
+          {g.slug === GENERAL.slug && leading}
           {rows}
         </section>
       ))}

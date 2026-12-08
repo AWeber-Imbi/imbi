@@ -31,7 +31,6 @@ describe('groupFields', () => {
     )
     expect(out.map(([label, list]) => [label, list.map((f) => f.key)])).toEqual(
       [
-        ['Ownership', []],
         ['Build', ['first', 'alpha', 'zeta']],
         ['Runtime', ['lang']],
         ['Other', ['loose', 'stray']],
@@ -39,8 +38,10 @@ describe('groupFields', () => {
     )
   })
 
-  it('drops an empty group after the first', () => {
+  it('drops empty groups, except the one to keep', () => {
     const out = groupFields([field('lang', 'runtime')], GROUPS)
-    expect(out.map(([label]) => label)).toEqual(['Ownership', 'Runtime'])
+    expect(out.map(([label]) => label)).toEqual(['Runtime'])
+    const kept = groupFields([field('lang', 'runtime')], GROUPS, 'build')
+    expect(kept.map(([label]) => label)).toEqual(['Build', 'Runtime'])
   })
 })

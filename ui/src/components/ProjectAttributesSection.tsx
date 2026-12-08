@@ -215,14 +215,19 @@ export function BlueprintFields({
     )
   }
   // Groups flow in two columns, in order: row by row, left then right.
+  // The leading rows go in General, not in whichever group is first.
   return (
     <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
-      {groupFields(attributeFields, groups).map(([label, fields], i) => (
-        <section key={label}>
+      {groupFields(
+        attributeFields,
+        leading ? withGeneral(groups) : groups,
+        leading ? GENERAL.slug : undefined,
+      ).map(([label, fields, slug]) => (
+        <section key={slug}>
           <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">
             {label}
           </h3>
-          {i === 0 && leading}
+          {slug === GENERAL.slug && leading}
           {fields.map(row)}
         </section>
       ))}
@@ -230,15 +235,20 @@ export function BlueprintFields({
   )
 }
 
+/** The group of the core project fields (Team, Slug, types, Created). */
+export const GENERAL: FieldGroup = { label: 'General', slug: 'general' }
+
 /**
  * Fields by group, in the order of `groups`, each group by x-ui order
- * then A to Z. Fields with no group or an unknown one go in Other, last.
- * The first group is always kept, for the core project fields.
+ * then A to Z, as [label, fields, slug]. Fields with no group or an
+ * unknown one go in Other, last. Empty groups are dropped, except the
+ * one with the slug `keep` (it holds rows given from outside).
  */
 export function groupFields(
   fields: AttributeField[],
   groups: FieldGroup[],
-): [string, AttributeField[]][] {
+  keep?: string,
+): [string, AttributeField[], string][] {
   const byGroup = new Map<string, AttributeField[]>(
     groups.map((g) => [g.slug, []]),
   )
@@ -254,15 +264,14 @@ export function groupFields(
     [...list].sort(
       (a, b) => order(a) - order(b) || a.label.localeCompare(b.label),
     )
-  const out: [string, AttributeField[]][] = groups
-    .map((g, i): [string, AttributeField[], number] => [
+  const out = groups
+    .map((g): [string, AttributeField[], string] => [
       g.label,
       sorted(byGroup.get(g.slug) ?? []),
-      i,
+      g.slug,
     ])
-    .filter(([, list, i]) => i === 0 || list.length > 0)
-    .map(([label, list]) => [label, list])
-  if (other.length > 0) out.push(['Other', sorted(other)])
+    .filter(([, list, slug]) => slug === keep || list.length > 0)
+  if (other.length > 0) out.push(['Other', sorted(other), '__other'])
   return out
 }
 
@@ -306,4 +315,11 @@ export function ProjectAttributesSection({
       valueOf={valueOf}
     />
   )
+}
+
+/** `groups` with General first, unless the organization already has it. */
+export function withGeneral(groups: FieldGroup[]): FieldGroup[] {
+  return groups.some((g) => g.slug === GENERAL.slug)
+    ? groups
+    : [GENERAL, ...groups]
 }
