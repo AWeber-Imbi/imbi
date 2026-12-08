@@ -219,6 +219,10 @@ describe('WorkflowsManagement', () => {
       'aria-pressed',
       'true',
     )
+    // The Starred toggle in the toolbar shows only starred workflows.
+    fireEvent.click(screen.getByRole('button', { name: /^Starred/ }))
+    expect(names()).toHaveLength(1)
+    expect(names()[0]).toContain('Zulu')
   })
 
   it('starts a run from the trigger cell of an active manual workflow', async () => {
