@@ -174,6 +174,9 @@ async def make_ticket(
             if kind == PROJECT_RUN_KIND
             else None,
             team_id=swarm['owner_team_id'],
+            parent=run['planner_ticket_short_id']
+            if kind == PROJECT_RUN_KIND
+            else None,
         ),
         ACTOR,
         {

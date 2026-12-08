@@ -837,6 +837,9 @@ class RunTests(SwarmTestCase):
         assert ticket is not None
         self.assertEqual(ticket['origin']['task_kind'], 'swarm')
         self.assertEqual(ticket['origin']['accountable'], self.email)
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(ticket['parent_id'], planner['id'])
         self.assertEqual(
             ticket['output_schema']['properties']['result']['enum'],
             ['succeeded', 'skipped', 'failed', 'conflict'],
