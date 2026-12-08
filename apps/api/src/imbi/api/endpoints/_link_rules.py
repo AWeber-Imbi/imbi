@@ -46,7 +46,19 @@ def _finding(
     The description names the broken rules but not the URL, which can
     hold an authorization segment.
     """
-    problems = link_policy.violations(url, policy)
+    try:
+        problems = link_policy.violations(url, policy)
+    except ValueError:
+        return AnalysisResultItem(
+            slug=f'{LINK_RULES_PLUGIN_SLUG}:{link_slug}',
+            title=f'Link cannot be parsed: {link_slug}',
+            description=(
+                f'The `{link_slug}` link is not a valid URL, so its link '
+                f'definition rules cannot be checked. Edit the project '
+                f'link to fix it.'
+            ),
+            status='warn',
+        )
     if not problems:
         return None
     fixed = link_policy.normalize(url, policy)
@@ -134,7 +146,17 @@ async def remediate_link_rules(
             message=f'The project has no `{link_slug}` link.',
         )
     policy = (await link_policy.load_policies(db, org_slug)).get(link_slug)
-    if policy is None or not link_policy.violations(url, policy):
+    try:
+        problems = policy is not None and link_policy.violations(url, policy)
+    except ValueError:
+        return RemediationResult(
+            status='failed',
+            message=(
+                f'The `{link_slug}` link is not a valid URL. Edit the '
+                f'project link to fix it.'
+            ),
+        )
+    if policy is None or not problems:
         return RemediationResult(
             status='noop',
             message=f'The `{link_slug}` link already follows its rules.',

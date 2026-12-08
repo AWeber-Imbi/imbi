@@ -57,6 +57,16 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('pass', item.status)
         self.assertEqual('link-rules:ok', item.slug)
 
+    async def test_check_reports_unparsable_link(self) -> None:
+        self.links = {
+            'grafana': 'http://[::1/x?x=1',
+            'docs': 'http://docs.example.com/',
+        }
+        [item] = await _link_rules.check_link_rules(self.db, 'eng', 'p1')
+        self.assertEqual('warn', item.status)
+        self.assertEqual('link-rules:grafana', item.slug)
+        self.assertIsNone(item.remediation)
+
     async def test_check_offers_fix_for_fixable_link(self) -> None:
         self.links = {'grafana': 'http://u:p@g.example.com/d/a?var-env=t'}
         [item] = await _link_rules.check_link_rules(self.db, 'eng', 'p1')
@@ -134,6 +144,14 @@ class LinkRulesTestCase(unittest.IsolatedAsyncioTestCase):
             self.db, 'eng', 'p1', 'normalize-link:grafana'
         )
         self.assertEqual('failed', result.status)
+
+    async def test_remediate_fails_for_unparsable_link(self) -> None:
+        self.links = {'grafana': 'http://[::1/x?x=1'}
+        result = await _link_rules.remediate_link_rules(
+            self.db, 'eng', 'p1', 'normalize-link:grafana'
+        )
+        self.assertEqual('failed', result.status)
+        self.update.assert_not_awaited()
 
     async def test_remediate_rejects_unknown_id(self) -> None:
         result = await _link_rules.remediate_link_rules(
