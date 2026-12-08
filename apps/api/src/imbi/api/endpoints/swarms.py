@@ -63,7 +63,37 @@ RunAuth = typing.Annotated[
 # --- Schemas -----------------------------------------------------------
 
 
-class SwarmWrite(pydantic.BaseModel):
+class SwarmSlack(pydantic.BaseModel):
+    """The Slack notice settings of a swarm. A sourced swarm can change
+    them too."""
+
+    slack_notify: bool = pydantic.Field(
+        default=True,
+        description='Post to Slack when a run finishes or pauses.',
+    )
+    slack_channel: str | None = pydantic.Field(
+        default=None,
+        max_length=80,
+        description='The Slack channel of the run notices. Empty: the '
+        "owner team's channel.",
+    )
+
+    @pydantic.field_validator('slack_channel', mode='before')
+    @classmethod
+    def _channel(cls, channel: typing.Any) -> typing.Any:
+        """Remove the outer spaces and the leading ``#`` before the
+        length check, so ``#`` does not count as a character of the
+        name. Refuse a name with a space in it: no Slack channel has
+        one, and to remove it can name a different channel."""
+        if not isinstance(channel, str):
+            return channel
+        channel = channel.strip().lstrip('#')
+        if any(c.isspace() for c in channel):
+            raise ValueError('A Slack channel has no spaces')
+        return channel or None
+
+
+class SwarmWrite(SwarmSlack):
     name: str = pydantic.Field(min_length=1, max_length=200)
     description: str = pydantic.Field(default='', max_length=4000)
     owner_team: str = pydantic.Field(
@@ -81,35 +111,11 @@ class SwarmWrite(pydantic.BaseModel):
         description='The other files of the directory (prompts/, '
         'templates/), as {path: content}.',
     )
-    slack_notify: bool = pydantic.Field(
-        default=True,
-        description='Post to Slack when a run finishes or pauses.',
-    )
-    slack_channel: str | None = pydantic.Field(
-        default=None,
-        max_length=80,
-        description='The Slack channel of the run notices. Empty: the '
-        "owner team's channel.",
-    )
 
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
         return _check_files(files)
-
-    @pydantic.field_validator('slack_channel', mode='before')
-    @classmethod
-    def _channel(cls, channel: typing.Any) -> typing.Any:
-        """Remove the outer spaces and the leading ``#`` before the
-        length check, so ``#`` does not count as a character of the
-        name. Refuse a name with a space in it: no Slack channel has
-        one, and to remove it can name a different channel."""
-        if not isinstance(channel, str):
-            return channel
-        channel = channel.strip().lstrip('#')
-        if any(c.isspace() for c in channel):
-            raise ValueError('A Slack channel has no spaces')
-        return channel or None
 
 
 def _utf8(path: str, data: bytes) -> str:
@@ -793,6 +799,35 @@ async def save_swarm(
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
     if not await store.save(org_id, current, fields, version):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Swarm {slug!r} not found'
+        )
+    return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+@swarms_router.put('/{slug}/slack', response_model=Swarm)
+async def set_swarm_slack(
+    org_id: OrgId,
+    slug: str,
+    data: SwarmSlack,
+    db: graph.Pool,
+    store: swarms.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Change only the Slack notice settings of a swarm. A sourced
+    swarm can change them too: a sync keeps them.
+
+    Raises:
+        403: ``owner_team_forbidden``.
+        404: No such swarm.
+        422: The channel is not valid.
+
+    """
+    current = await _swarm(store, org_id, slug)
+    await require_owner(db, auth, current['owner_team_id'])
+    if not await store.set_slack(
+        org_id, current, data.slack_notify, data.slack_channel
+    ):
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
         )
