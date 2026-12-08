@@ -146,9 +146,11 @@ changes:
    plugin that brings the MCP server. A plugin marketplace must be in
    the allowed marketplaces of the organization. A run start checks
    this again: when an admin removes a marketplace, an active version
-   that uses it cannot start a run (422 `invalid_definition`). A run
-   that already started gives its tickets no plugin of that
-   marketplace.
+   that uses it cannot start a run (422 `invalid_definition`). A
+   ticket that a run starts after the removal gets no plugin of that
+   marketplace. A ticket started before the removal keeps the
+   organization configuration that it was pinned to, as an agent
+   ticket does.
 6. Remove each `jira` action; validation refuses it. Swarms have no
    Jira access. Use Imbi tickets to track work.
 
