@@ -376,9 +376,11 @@ async def pause(
 
 
 #: The Slack channel of a team: its ``slack_channel``, else its slug, as
-#: for the escalation of a ticket request.
+#: for the escalation of a ticket request. ``channel`` is null when the
+#: team is gone.
 _TEAM_CHANNEL_QUERY: typing.LiteralString = """
-MATCH (t:Team {{id: {id}}})-[:BELONGS_TO]->(o:Organization {{id: {org}}})
+MATCH (o:Organization {{id: {org}}})
+OPTIONAL MATCH (t:Team {{id: {id}}})-[:BELONGS_TO]->(o)
 RETURN o.slug AS org_slug,
        CASE WHEN coalesce(t.slack_channel, '') = '' THEN t.slug
             ELSE t.slack_channel END AS channel
@@ -391,11 +393,13 @@ async def notify(
     """Tell the owner team of the swarm, in its Slack channel, that
     ``run`` finished or paused (ADR 0029). The slackbot posts the entry.
     Only the change of state calls this, so each change sends one
-    notice. Never raises: the run is in the UI."""
+    notice. The ``slack_channel`` of the swarm replaces the channel of
+    the team; a swarm with ``slack_notify`` off sends no notice. Never
+    raises: the run is in the UI."""
     org_id = run['organization_id']
     try:
         swarm = await store.swarm(org_id, run['swarm_id'])
-        if swarm is None:
+        if swarm is None or not swarm['slack_notify']:
             return
         records = await db.execute(
             _TEAM_CHANNEL_QUERY,
@@ -403,6 +407,11 @@ async def notify(
             ['org_slug', 'channel'],
         )
         if not records:
+            return
+        channel = swarm['slack_channel'] or graph.parse_agtype(
+            records[0]['channel']
+        )
+        if not channel:
             return
         totals = (await store.totals([run['id']]))[run['id']]
         client = valkey.get_client()
@@ -418,7 +427,7 @@ async def notify(
         {
             'swarm_run': True,
             'org_slug': graph.parse_agtype(records[0]['org_slug']),
-            'slack_channel': graph.parse_agtype(records[0]['channel']),
+            'slack_channel': channel,
             'swarm_slug': swarm['slug'],
             'swarm_name': swarm['name'],
             'run_id': str(run['id']),

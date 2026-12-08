@@ -81,11 +81,35 @@ class SwarmWrite(pydantic.BaseModel):
         description='The other files of the directory (prompts/, '
         'templates/), as {path: content}.',
     )
+    slack_notify: bool = pydantic.Field(
+        default=True,
+        description='Post to Slack when a run finishes or pauses.',
+    )
+    slack_channel: str | None = pydantic.Field(
+        default=None,
+        max_length=80,
+        description='The Slack channel of the run notices. Empty: the '
+        "owner team's channel.",
+    )
 
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
         return _check_files(files)
+
+    @pydantic.field_validator('slack_channel', mode='before')
+    @classmethod
+    def _channel(cls, channel: typing.Any) -> typing.Any:
+        """Remove the outer spaces and the leading ``#`` before the
+        length check, so ``#`` does not count as a character of the
+        name. Refuse a name with a space in it: no Slack channel has
+        one, and to remove it can name a different channel."""
+        if not isinstance(channel, str):
+            return channel
+        channel = channel.strip().lstrip('#')
+        if any(c.isspace() for c in channel):
+            raise ValueError('A Slack channel has no spaces')
+        return channel or None
 
 
 def _utf8(path: str, data: bytes) -> str:
@@ -157,6 +181,8 @@ class Swarm(pydantic.BaseModel):
     origin: str
     active_version: int | None
     draft_version: int | None
+    slack_notify: bool
+    slack_channel: str | None
     created_by: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -507,6 +533,8 @@ async def _fields(
         description=data.description,
         owner_team_id=team,
         agent_id=agent,
+        slack_notify=data.slack_notify,
+        slack_channel=data.slack_channel,
     )
 
 
@@ -1104,6 +1132,8 @@ async def duplicate_swarm(
         description=description,
         owner_team_id=swarm['owner_team_id'],
         agent_id=swarm['agent_id'],
+        slack_notify=swarm['slack_notify'],
+        slack_channel=swarm['slack_channel'],
     )
     with conflict_on_unique_violation(f'Swarm {data.slug!r} already exists'):
         await store.create(org_id, data.slug, fields, version)

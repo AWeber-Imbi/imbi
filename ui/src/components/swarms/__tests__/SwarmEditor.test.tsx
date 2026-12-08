@@ -60,6 +60,8 @@ const SWARM: Swarm = {
   name: 'Bump',
   origin: 'imbi',
   owner_team: { id: 't', name: 'Platform', slug: 'platform' },
+  slack_channel: null,
+  slack_notify: true,
   slug: 'bump',
   updated_at: '',
 }
@@ -192,6 +194,27 @@ describe('SwarmEditor', () => {
     ).toBeInTheDocument()
     // The type fields come from the model of the discriminator.
     expect(screen.getByLabelText(/command/i)).toHaveValue('make')
+  })
+
+  it('saves the Slack notice settings', async () => {
+    vi.mocked(endpoints.saveSwarm).mockResolvedValue(SWARM)
+    renderAt('/agents/swarms/bump/edit')
+    fireEvent.change(await screen.findByLabelText('Slack channel'), {
+      target: { value: '#bump-runs' },
+    })
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByLabelText('Slack channel')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() =>
+      expect(endpoints.saveSwarm).toHaveBeenCalledWith(
+        'acme',
+        'bump',
+        expect.objectContaining({
+          slack_channel: '#bump-runs',
+          slack_notify: false,
+        }),
+      ),
+    )
   })
 
   it('picks a claude prompt from the files', async () => {

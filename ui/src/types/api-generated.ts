@@ -27235,6 +27235,10 @@ export interface components {
             active_version: number | null;
             /** Draft Version */
             draft_version: number | null;
+            /** Slack Notify */
+            slack_notify: boolean;
+            /** Slack Channel */
+            slack_channel: string | null;
             /** Created By */
             created_by: string;
             /**
@@ -27302,6 +27306,17 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
             /**
              * Slug
              * @description Defaults to the name in lower case, with `_` changed to `-`, as the CLI does for a directory name.
@@ -28007,6 +28022,17 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
         };
         /** TagCreate */
         TagCreate: {

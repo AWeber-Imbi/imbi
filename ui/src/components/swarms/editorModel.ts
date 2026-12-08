@@ -20,6 +20,8 @@ export interface Draft {
   files: Record<string, string>
   name: string
   owner_team: string
+  slack_channel: string
+  slack_notify: boolean
   /** Only for a new swarm; the slug does not change after the first save. */
   slug: string
 }

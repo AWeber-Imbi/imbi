@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import type { JsonSchema } from '@/components/workflows/types'
 import { queryKeys } from '@/lib/queryKeys'
@@ -287,7 +288,7 @@ export function RepositorySection({
   )
 }
 
-/** Name, slug, owner team, agent, and the base prompt. */
+/** Name, slug, owner team, agent, the base prompt, and Slack notices. */
 export function SettingsSection({
   agents,
   draft,
@@ -383,6 +384,28 @@ export function SettingsSection({
           />
         </FormField>
       </div>
+      <label className="col-span-2 flex items-center gap-2.5">
+        <Switch
+          checked={draft.slack_notify}
+          onCheckedChange={(slack_notify) => onChange({ slack_notify })}
+        />
+        <span className="text-primary text-sm">
+          Post to Slack when a run finishes or pauses
+        </span>
+      </label>
+      <FormField
+        description="Empty: the channel of the owner team."
+        htmlFor="swarm-slack-channel"
+        label="Slack channel"
+      >
+        <Input
+          disabled={!draft.slack_notify}
+          id="swarm-slack-channel"
+          onChange={(e) => onChange({ slack_channel: e.target.value })}
+          placeholder="#channel"
+          value={draft.slack_channel}
+        />
+      </FormField>
     </div>
   )
 }

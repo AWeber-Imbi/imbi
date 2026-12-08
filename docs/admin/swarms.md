@@ -306,11 +306,24 @@ A run pauses by itself when its cost reaches `cost_limit` (reason
 cancels the project runs that are not claimed.
 
 When a run finishes or pauses (for any reason, also a pause by a
-person), the Slack bot posts one notice to the channel of the owner
-team: the team's Slack channel, else a channel with the slug of the
-team. The notice names the swarm and links the run, and shows the
+person), the Slack bot posts one notice to the Slack channel of the
+swarm. When the swarm has no Slack channel, it posts to the channel of
+the owner team: the team's Slack channel, else a channel with the slug
+of the team. The notice names the swarm and links the run, and shows the
 reason of a pause, the number of project runs in each state, and the
 cost. A run that fails or that a person cancels sends no notice.
+
+To set the notices, open the swarm editor (**Agents > Swarms**, then
+**Edit**) and go to **Settings**:
+
+- **Post to Slack when a run finishes or pauses**: turn it off to stop
+  the notices of the swarm. It is on by default.
+- **Slack channel**: the channel of the notices, for example
+  `#bump-runs`. Keep it empty to use the channel of the owner team.
+
+The API fields are `slack_notify` and `slack_channel`. The same people
+that can change the swarm can change them. A sourced swarm is
+read-only, so its notices go to the channel of the owner team.
 
 The start refuses a model that the runner cannot call
 (`unsupported_driver`).
