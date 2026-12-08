@@ -122,7 +122,6 @@ export function capabilities(
     lines.push('Pushes to the default branch with no review')
   else if (git.clone !== false) lines.push('Opens pull requests')
   if (count('imbi')) lines.push('Writes to the Imbi API')
-  if (count('jira')) lines.push('Creates Jira tickets')
   if (count('github')) lines.push('Changes repository settings')
   return lines
 }

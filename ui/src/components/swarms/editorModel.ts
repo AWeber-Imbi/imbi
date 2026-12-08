@@ -53,7 +53,7 @@ export const STAGES: { id: Stage; label: string }[] = [
   { id: 'on_error', label: 'On error' },
 ]
 
-/** The ten action types, with the line that the "Add action" menu shows. */
+/** The nine action types, with the line that the "Add action" menu shows. */
 export const ACTION_TYPES = [
   { note: 'Run a Python function on the runner', type: 'callable' },
   { note: 'Ask Claude to change the repository', type: 'claude' },
@@ -62,7 +62,6 @@ export const ACTION_TYPES = [
   { note: 'Extract from history or clone a repository', type: 'git' },
   { note: 'Change repository settings', type: 'github' },
   { note: 'Read or write Imbi', type: 'imbi' },
-  { note: 'Create a Jira ticket', type: 'jira' },
   { note: 'Run a shell command', type: 'shell' },
   { note: 'Render a template into the repository', type: 'template' },
 ] as const

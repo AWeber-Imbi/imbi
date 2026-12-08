@@ -99,7 +99,6 @@ class ExternalWrite(pydantic.BaseModel):
         'pull_request',
         'github',
         'imbi',
-        'jira',
         'shell',
         'callable',
     ]

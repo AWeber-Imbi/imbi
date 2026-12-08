@@ -19496,7 +19496,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "push" | "branch_delete" | "pull_request" | "github" | "imbi" | "jira" | "shell" | "callable";
+            kind: "push" | "branch_delete" | "pull_request" | "github" | "imbi" | "shell" | "callable";
             /**
              * Target
              * @description What the write changes: a branch, a URL, or a route.
