@@ -92,6 +92,8 @@ describe('REDIRECTS', () => {
     ['/agents/secrets', '/settings/organization/secrets'],
     ['/settings/api-keys', '/settings/personal/api-keys'],
     ['/tickets/waiting', '/dashboard/todo'],
+    ['/settings/organization/overview', '/reports/system-health'],
+    ['/admin/overview', '/reports/system-health'],
     ['/admin', '/settings'],
   ])('maps %s to %s', (from, to) => {
     expect(redirectFor(from)).toBe(to)

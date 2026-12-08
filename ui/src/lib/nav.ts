@@ -65,7 +65,7 @@ export interface NavZone {
 export interface ReportEntry {
   gate?: NavGate
   /** The question group on the Reports page. */
-  group: 'Delivery' | 'Quality' | 'Usage'
+  group: 'Delivery' | 'Platform' | 'Quality' | 'Usage'
   id: string
   label: string
   path: string
@@ -239,6 +239,7 @@ export const REPORTS: ReportEntry[] = [
   report('Delivery', 'pr-activity', 'PR Activity'),
   report('Usage', 'agent-usage', 'Agent Usage'),
   report('Usage', 'document-readership', 'Document Readership'),
+  report('Platform', 'system-health', 'System Health', ADMIN),
 ]
 
 // Today's gates. Settings pages under /admin are for administrators
@@ -248,7 +249,6 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   personal('connections', 'Connected accounts'),
   personal('api-keys', 'API keys'),
   personal('security', 'Security'),
-  org('', 'overview', 'Overview', 'admin:dashboard:read'),
   org('General', 'teams', 'Teams', 'team:read'),
   // Defaults edits the organization; its permission is unverified.
   org('General', 'default-settings', 'Defaults'),
@@ -309,6 +309,9 @@ export const REDIRECTS: [string, string][] = [
   ['/admin/prompts', '/prompts'],
   ['/admin/scheduled-jobs', '/schedules'],
   ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
+  // The Settings Overview is the System Health report now.
+  ['/settings/organization/overview', '/reports/system-health'],
+  ['/admin/overview', '/reports/system-health'],
   ['/reports/open-pull-requests', '/deployments/pull-requests'],
   // The Admin area, the Agents setup pages and the user settings tabs
   // are one Settings area now.
@@ -423,8 +426,9 @@ function report(
   group: ReportEntry['group'],
   id: string,
   label: string,
+  gate?: NavGate,
 ): ReportEntry {
-  return { group, id, label, path: `/reports/${id}` }
+  return { gate, group, id, label, path: `/reports/${id}` }
 }
 
 function startsWithSegment(pathname: string, prefix: string): boolean {

@@ -10,6 +10,7 @@ import {
   BookOpen,
   Bot,
   GitCommitHorizontal,
+  HeartPulse,
   TrendingUp,
 } from 'lucide-react'
 
@@ -19,9 +20,11 @@ import { MonthlyImprovementReport } from '@/components/reports/MonthlyImprovemen
 import { OperationsLogReport } from '@/components/reports/OperationsLogReport'
 import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
+import { SystemHealthReport } from '@/components/reports/SystemHealthReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
+import { useNavAccess } from '@/hooks/useNavAccess'
 import { usePageTitle } from '@/hooks/usePageTitle'
-import { REPORTS as LISTED, type ReportEntry } from '@/lib/nav'
+import { canSee, REPORTS as LISTED, type ReportEntry } from '@/lib/nav'
 
 interface Report {
   // Owned by the report definition so adding a report is a single entry
@@ -95,21 +98,38 @@ const REPORTS: Report[] = [
     label: 'Agent Usage',
     subtitle: 'Token use and cost of the agents, by day and by agent',
   },
+  {
+    component: SystemHealthReport,
+    description: 'Datastores, services and Iggy topics',
+    icon: HeartPulse,
+    id: 'system-health',
+    label: 'System Health',
+    subtitle: 'The state of the datastores and services of this Imbi',
+  },
 ]
 
-const GROUPS: ReportEntry['group'][] = ['Quality', 'Delivery', 'Usage']
+const GROUPS: ReportEntry['group'][] = [
+  'Quality',
+  'Delivery',
+  'Usage',
+  'Platform',
+]
 
 const DEFAULT_REPORT = 'monthly-improvement'
-const VALID_IDS = new Set(REPORTS.map((r) => r.id))
 
 // fallow-ignore-next-line complexity
 export function ReportsPage() {
   usePageTitle('Reports')
   const { reportId } = useParams<{ reportId?: string }>()
   const navigate = useNavigate()
+  const access = useNavAccess()
+  // A report the user may not open counts as unknown.
+  const listed = LISTED.filter((e) => canSee(e.gate, access))
 
   const activeId =
-    reportId && VALID_IDS.has(reportId) ? reportId : DEFAULT_REPORT
+    reportId && listed.some((e) => e.id === reportId)
+      ? reportId
+      : DEFAULT_REPORT
   const active = REPORTS.find((r) => r.id === activeId) ?? REPORTS[0]
 
   // Canonicalize bare /reports (and unknown ids) to an explicit report URL
@@ -130,25 +150,29 @@ export function ReportsPage() {
                 Reports
               </div>
             </div>
-            {GROUPS.map((group) => (
-              <div className="space-y-1 p-2" key={group}>
-                <div className="text-tertiary px-4 py-1 text-xs font-medium">
-                  {group}
+            {GROUPS.filter((g) => listed.some((e) => e.group === g)).map(
+              (group) => (
+                <div className="space-y-1 p-2" key={group}>
+                  <div className="text-tertiary px-4 py-1 text-xs font-medium">
+                    {group}
+                  </div>
+                  {listed
+                    .filter((e) => e.group === group)
+                    .map((e) => {
+                      const r = REPORTS.find((b) => b.id === e.id)
+                      return (
+                        r && (
+                          <ReportLink
+                            active={r.id === activeId}
+                            key={r.id}
+                            report={r}
+                          />
+                        )
+                      )
+                    })}
                 </div>
-                {LISTED.filter((e) => e.group === group).map((e) => {
-                  const r = REPORTS.find((b) => b.id === e.id)
-                  return (
-                    r && (
-                      <ReportLink
-                        active={r.id === activeId}
-                        key={r.id}
-                        report={r}
-                      />
-                    )
-                  )
-                })}
-              </div>
-            ))}
+              ),
+            )}
           </div>
         </aside>
 

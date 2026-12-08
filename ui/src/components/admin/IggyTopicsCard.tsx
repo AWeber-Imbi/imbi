@@ -1,4 +1,4 @@
-// Admin · Overview · Iggy topics.
+// Reports › System Health › Iggy topics.
 //
 // One row per topic Imbi publishes, with the sink consumer group that
 // drains it. A group with more members than members that own a

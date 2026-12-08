@@ -2,7 +2,6 @@ import { type ComponentType, useEffect, useState } from 'react'
 
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom'
 
-import { AdminOverview } from '@/components/admin/AdminOverview'
 import { AgentRunners } from '@/components/admin/AgentRunners'
 import { AIModelsManagement } from '@/components/admin/AIModelsManagement'
 import { AuthProvidersManagement } from '@/components/admin/AuthProvidersManagement'
@@ -67,7 +66,6 @@ export const SETTINGS_COMPONENTS: Record<string, ComponentType> = {
   members: MemberManagement,
   oauth: AuthProvidersManagement,
   organizations: OrganizationManagement,
-  overview: AdminOverview,
   plugins: PluginsManagement,
   'project-types': ProjectTypeManagement,
   'release-periods': ReleasePeriodManagement,
