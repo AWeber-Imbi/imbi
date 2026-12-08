@@ -15,9 +15,23 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { Team } from '@/types'
+
+import { ScorePill } from './ScorePill'
 
 const MONTH_NAMES = [
   'January',
@@ -142,11 +156,18 @@ export function MonthlyImprovementReport() {
     }
   }, [rows])
 
+  const { facet, matches } = useTableFacets(
+    ['team'] as const,
+    (r: TeamRow) => [r.key],
+    rows,
+  )
+  const teamName = (slug: string) =>
+    rows.find((r) => r.key === slug)?.name ?? slug
+  const shown = sorted.filter(matches)
+
   return (
     <div className="flex flex-col gap-5">
-      {/* Month selector */}
       <div className="flex items-center gap-3">
-        <span className="text-secondary text-sm">Month</span>
         <Select
           onValueChange={(v) => {
             const opt = monthOptions[Number(v)]
@@ -154,7 +175,7 @@ export function MonthlyImprovementReport() {
           }}
           value={String(monthOptions.indexOf(selected))}
         >
-          <SelectTrigger aria-label="Month" className="h-8 w-40">
+          <SelectTrigger aria-label="Month" className="h-8 w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -167,202 +188,119 @@ export function MonthlyImprovementReport() {
         </Select>
       </div>
 
-      {/* Table */}
-      <div
-        aria-label="Monthly improvement by team"
-        className="border-tertiary bg-primary overflow-hidden rounded-lg border"
-        role="table"
-      >
-        {/* Table header */}
-        <div
-          className="border-tertiary bg-secondary grid border-b"
-          role="row"
-          style={COL_GRID}
-        >
-          <SortHeader
-            as="div"
-            className="text-primary px-5 py-3 text-[13px] font-medium"
-            column="name"
-            sort={sort}
-          >
-            Team
-          </SortHeader>
-          <SortHeader
-            as="div"
-            className="text-primary px-5 py-3 text-right text-[13px] font-medium"
-            column="improvement"
-            sort={sort}
-          >
-            Monthly improvement
-          </SortHeader>
-          <SortHeader
-            as="div"
-            className="text-primary px-5 py-3 text-right text-[13px] font-medium"
-            column="score"
-            sort={sort}
-          >
-            Stack health score
-          </SortHeader>
-        </div>
-
-        {isLoading ? (
-          <ImprovementRowsSkeleton />
-        ) : hasError ? (
-          <div className="text-danger py-16 text-center text-sm">
-            Failed to load report data. Please try again.
-          </div>
-        ) : sorted.length === 0 ? (
-          <div className="text-tertiary py-16 text-center text-sm">
-            No score data for {selected.label}.
-          </div>
-        ) : (
-          <>
-            {sorted.map((row, i) => (
-              <div
-                className={`border-tertiary hover:bg-secondary grid items-center transition-colors last:border-0 ${i === sorted.length - 1 ? 'border-0' : 'border-b'}`}
-                key={row.key}
-                role="row"
-                style={COL_GRID}
-              >
-                <div
-                  className="text-primary px-5 py-3.5 text-[13px]"
-                  role="cell"
-                >
-                  <span className="text-tertiary mr-2 tabular-nums">
-                    {i + 1}.
-                  </span>
-                  {row.name}
-                </div>
-                <div className="px-5 py-3.5 text-right" role="cell">
-                  <ImprovementPill value={row.improvement} />
-                </div>
-                <div className="px-5 py-3.5 text-right" role="cell">
-                  {row.current_avg_score != null ? (
-                    <ScorePill score={row.current_avg_score} />
-                  ) : (
-                    <span className="text-tertiary inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums">
-                      —
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-
-            {/* Org-wide summary row */}
-            <div
-              className="border-tertiary bg-secondary grid items-center border-t"
-              role="row"
-              style={COL_GRID}
-            >
-              <div
-                className="text-primary px-5 py-4 text-[13px] font-medium tracking-wide uppercase"
-                role="cell"
-              >
-                {orgName} wide
-              </div>
-              <div className="px-5 py-4 text-right" role="cell">
-                <ImprovementPill value={orgWide.improvement} />
-              </div>
-              <div className="px-5 py-4 text-right" role="cell">
-                {orgWide.avg_score != null ? (
-                  <ScorePill score={orgWide.avg_score} />
-                ) : (
-                  <span className="text-tertiary inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums">
-                    —
-                  </span>
+      <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
+        <Table aria-label="Monthly improvement by team">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead aria-sort={sort.ariaSort('name')} className="px-5">
+                {headerWithFilter(
+                  <SortButton column="name" sort={sort}>
+                    Team
+                  </SortButton>,
+                  facet('team', 'team', teamName),
                 )}
-              </div>
-            </div>
-          </>
-        )}
+              </TableHead>
+              <TableHead
+                aria-sort={sort.ariaSort('improvement')}
+                className="w-56 px-5 text-right"
+              >
+                <SortButton column="improvement" sort={sort}>
+                  Monthly improvement
+                </SortButton>
+              </TableHead>
+              <TableHead
+                aria-sort={sort.ariaSort('score')}
+                className="w-56 px-5 text-right"
+              >
+                <SortButton column="score" sort={sort}>
+                  Stack health score
+                </SortButton>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <ImprovementRowsSkeleton />
+            ) : hasError ? (
+              <Message className="text-danger">
+                Failed to load report data. Please try again.
+              </Message>
+            ) : shown.length === 0 ? (
+              <Message>
+                {rows.length === 0
+                  ? `No score data for ${selected.label}.`
+                  : 'No teams match these filters.'}
+              </Message>
+            ) : (
+              <>
+                {shown.map((row, i) => (
+                  <TableRow key={row.key}>
+                    <TableCell className="text-primary px-5 text-[13px]">
+                      <span className="text-tertiary mr-2 tabular-nums">
+                        {i + 1}.
+                      </span>
+                      {row.name}
+                    </TableCell>
+                    <TableCell className="px-5 text-right">
+                      <ScorePill delta digits={2} value={row.improvement} />
+                    </TableCell>
+                    <TableCell className="px-5 text-right">
+                      <ScorePill value={row.current_avg_score} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+                <TableRow className="bg-secondary hover:bg-secondary">
+                  <TableCell className="text-primary px-5 text-[13px] font-medium tracking-wide uppercase">
+                    {orgName} wide
+                  </TableCell>
+                  <TableCell className="px-5 text-right">
+                    <ScorePill delta digits={2} value={orgWide.improvement} />
+                  </TableCell>
+                  <TableCell className="px-5 text-right">
+                    <ScorePill value={orgWide.avg_score} />
+                  </TableCell>
+                </TableRow>
+              </>
+            )}
+          </TableBody>
+        </Table>
       </div>
     </div>
   )
 }
 
-const COL_GRID = {
-  gridTemplateColumns: '1fr 220px 220px',
-}
-
-function ImprovementPill({ value }: { value: null | number }) {
-  if (value == null) {
-    return (
-      <span className="text-tertiary inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums">
-        —
-      </span>
-    )
-  }
-
-  const positive = value > 0
-  const zero = value === 0
-  const bg = zero
-    ? 'var(--background-color-secondary)'
-    : positive
-      ? 'var(--background-color-success)'
-      : 'var(--background-color-danger)'
-  const color = zero
-    ? 'var(--text-color-secondary)'
-    : positive
-      ? 'var(--text-color-success)'
-      : 'var(--text-color-danger)'
-
-  return (
-    <span
-      className="inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums"
-      style={{ background: bg, color }}
-    >
-      {positive ? '+' : ''}
-      {value.toFixed(2)}
-    </span>
-  )
-}
-
 function ImprovementRowsSkeleton() {
+  return Array.from({ length: 6 }, (_, i) => (
+    <TableRow aria-busy className="hover:bg-transparent" key={i}>
+      <TableCell className="px-5">
+        <Sk line w="55%" />
+      </TableCell>
+      <TableCell className="px-5">
+        <Sk className="ml-auto" h={26} r={6} w={58} />
+      </TableCell>
+      <TableCell className="px-5">
+        <Sk className="ml-auto" h={26} r={6} w={48} />
+      </TableCell>
+    </TableRow>
+  ))
+}
+
+/** One line of text across the table: an error or the empty state. */
+function Message({
+  children,
+  className = 'text-tertiary',
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
   return (
-    <div aria-busy>
-      {Array.from({ length: 6 }, (_, i) => (
-        <div
-          className="border-tertiary grid items-center border-b last:border-0"
-          key={i}
-          style={COL_GRID}
-        >
-          <div className="px-5 py-3.5">
-            <Sk line w="55%" />
-          </div>
-          <div className="flex justify-end px-5 py-3.5">
-            <Sk h={24} r={4} w={64} />
-          </div>
-          <div className="flex justify-end px-5 py-3.5">
-            <Sk h={24} r={4} w={64} />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function scoreBgColor(score: number): string {
-  if (score >= 85) return 'var(--background-color-success)'
-  if (score >= 70) return 'var(--background-color-warning)'
-  return 'var(--background-color-danger)'
-}
-
-function scoreColor(score: number): string {
-  if (score >= 85) return 'var(--text-color-success)'
-  if (score >= 70) return 'var(--text-color-warning)'
-  return 'var(--text-color-danger)'
-}
-
-function ScorePill({ score }: { score: number }) {
-  return (
-    <span
-      className="inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums"
-      style={{
-        background: scoreBgColor(score),
-        color: scoreColor(score),
-      }}
-    >
-      {score.toFixed(1)}
-    </span>
+    <TableRow className="hover:bg-transparent">
+      <TableCell
+        className={`py-10 text-center text-sm ${className}`}
+        colSpan={3}
+      >
+        {children}
+      </TableCell>
+    </TableRow>
   )
 }
