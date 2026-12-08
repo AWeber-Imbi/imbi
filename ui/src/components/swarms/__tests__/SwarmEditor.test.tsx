@@ -23,6 +23,7 @@ vi.mock('@/api/endpoints', () => ({
   listTeams: vi.fn(),
   renderSwarmToml: vi.fn(),
   saveSwarm: vi.fn(),
+  setSwarmSlack: vi.fn(),
 }))
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -321,5 +322,25 @@ describe('SwarmEditor', () => {
     expect(await screen.findByText(/It is read-only here/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull()
     expect(screen.getByLabelText(/Name/)).toBeDisabled()
+  })
+
+  it('saves the Slack settings of a sourced swarm', async () => {
+    const sourced = { ...SWARM, origin: 'platform-swarms' }
+    vi.mocked(endpoints.getSwarm).mockResolvedValue(sourced)
+    vi.mocked(endpoints.setSwarmSlack).mockResolvedValue({
+      ...sourced,
+      slack_channel: 'runs',
+    })
+    renderAt('/agents/swarms/bump/edit')
+    const channel = await screen.findByLabelText('Slack channel')
+    expect(channel).toBeEnabled()
+    fireEvent.change(channel, { target: { value: '#runs' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Slack settings' }))
+    await waitFor(() =>
+      expect(endpoints.setSwarmSlack).toHaveBeenCalledWith('acme', 'bump', {
+        slack_channel: '#runs',
+        slack_notify: true,
+      }),
+    )
   })
 })

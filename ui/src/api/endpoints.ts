@@ -25,6 +25,7 @@ import type {
   Swarm,
   SwarmCreate,
   SwarmRun,
+  SwarmSlack,
   SwarmVersion,
   SwarmVersionDetail,
   SwarmWrite,
@@ -5169,6 +5170,13 @@ export const createSwarm = (orgSlug: string, body: SwarmCreate) =>
 
 export const saveSwarm = (orgSlug: string, slug: string, body: SwarmWrite) =>
   apiClient.put<Swarm>(swarmPath(orgSlug, slug), body)
+
+/** Only the Slack notice settings; a sourced swarm can change them too. */
+export const setSwarmSlack = (
+  orgSlug: string,
+  slug: string,
+  body: SwarmSlack,
+) => apiClient.put<Swarm>(`${swarmPath(orgSlug, slug)}/slack`, body)
 
 /** `updatedAt` is the revision of the draft that the caller reviewed. */
 export const activateSwarm = (

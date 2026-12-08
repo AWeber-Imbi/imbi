@@ -23,6 +23,8 @@ type Plugin = { marketplace: string; plugin: string }
 /** A row of `enabled_plugins`. A new row has no `enabled`; it is on. */
 type Row = Plugin & { enabled?: boolean }
 
+type Slack = Pick<Draft, 'slack_channel' | 'slack_notify'>
+
 /**
  * The files of the swarm: prompts and templates. An action refers to a
  * file by its path, for example `prompts/task.md`.
@@ -288,18 +290,23 @@ export function RepositorySection({
   )
 }
 
-/** Name, slug, owner team, agent, the base prompt, and Slack notices. */
+/**
+ * Name, slug, owner team, agent, the base prompt, and, with `slack`, the
+ * Slack notices.
+ */
 export function SettingsSection({
   agents,
   draft,
   isNew,
   onChange,
+  slack,
   teams,
 }: {
   agents: Agent[]
   draft: Draft
   isNew: boolean
   onChange: (patch: Partial<Draft>) => void
+  slack: boolean
   teams: Team[]
 }) {
   return (
@@ -384,12 +391,27 @@ export function SettingsSection({
           />
         </FormField>
       </div>
+      {slack && <SlackFields onChange={onChange} value={draft} />}
+    </div>
+  )
+}
+
+/** The Slack notice settings, as two cells of a two-column grid. */
+export function SlackFields({
+  onChange,
+  value,
+}: {
+  onChange: (patch: Partial<Slack>) => void
+  value: Slack
+}) {
+  return (
+    <>
       <label className="col-span-2 flex items-center gap-2.5">
         <Switch
-          checked={draft.slack_notify}
+          checked={value.slack_notify}
           onCheckedChange={(slack_notify) => onChange({ slack_notify })}
         />
-        <span className="text-primary text-sm">
+        <span className="text-sm text-primary">
           Post to Slack when a run finishes or pauses
         </span>
       </label>
@@ -399,14 +421,14 @@ export function SettingsSection({
         label="Slack channel"
       >
         <Input
-          disabled={!draft.slack_notify}
+          disabled={!value.slack_notify}
           id="swarm-slack-channel"
           onChange={(e) => onChange({ slack_channel: e.target.value })}
           placeholder="#channel"
-          value={draft.slack_channel}
+          value={value.slack_channel}
         />
       </FormField>
-    </div>
+    </>
   )
 }
 
@@ -422,14 +444,14 @@ function ReadOnlyPlugins({
       {plugins.length ? (
         plugins.map((p) => (
           <span
-            className="text-secondary font-mono text-xs"
+            className="font-mono text-xs text-secondary"
             key={`${p.plugin}@${p.marketplace}`}
           >
             {p.plugin}@{p.marketplace}
           </span>
         ))
       ) : (
-        <span className="text-tertiary text-sm">None</span>
+        <span className="text-sm text-tertiary">None</span>
       )}
     </Part>
   )

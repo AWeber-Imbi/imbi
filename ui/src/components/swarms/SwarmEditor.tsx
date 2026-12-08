@@ -13,6 +13,7 @@ import {
   getSwarmSchema,
   renderSwarmToml,
   saveSwarm,
+  setSwarmSlack,
 } from '@/api/endpoints'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
@@ -51,6 +52,7 @@ import {
   PluginsSection,
   RepositorySection,
   SettingsSection,
+  SlackFields,
 } from './EditorSections'
 import { Crumbs, ErrorList, PageState } from './parts'
 import { capabilities } from './runs'
@@ -448,6 +450,7 @@ function EditorForm({
             draft={draft}
             isNew={!swarm}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            slack={!sourced}
             teams={teams}
           />
         )
@@ -504,8 +507,8 @@ function EditorForm({
       </div>
       {sourced && (
         <p className="border-tertiary text-secondary rounded-md border p-3 text-sm">
-          This swarm comes from the source {swarm.origin}. It is read-only here;
-          change it in its repository.
+          This swarm comes from the source {swarm.origin}. It is read-only here,
+          except its Slack notices (Settings); change it in its repository.
         </p>
       )}
       {!sourced && canWrite && !canReadAgents && (
@@ -540,19 +543,26 @@ function EditorForm({
         </nav>
         {/* The actions section disables only its edit controls. A new
             swarm locks while it saves, because the editor reloads after. */}
-        <fieldset
-          className="min-w-0"
-          disabled={
-            (readOnly && section !== 'actions') || (!swarm && save.isPending)
-          }
-        >
-          {section !== 'actions' && (
-            <div className="mb-4">
-              <ErrorList errors={sectionErrors} />
-            </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <fieldset
+            className="min-w-0"
+            disabled={
+              (readOnly && section !== 'actions') || (!swarm && save.isPending)
+            }
+          >
+            {section !== 'actions' && (
+              <div className="mb-4">
+                <ErrorList errors={sectionErrors} />
+              </div>
+            )}
+            {body}
+          </fieldset>
+          {sourced && section === 'settings' && (
+            <fieldset disabled={!canWrite}>
+              <SourcedSlackSettings orgSlug={orgSlug} swarm={swarm} />
+            </fieldset>
           )}
-          {body}
-        </fieldset>
+        </div>
       </div>
       {dialog === 'toml' && (
         <TomlDialog
@@ -573,6 +583,55 @@ function EditorForm({
           swarm={swarm}
         />
       )}
+    </div>
+  )
+}
+
+/**
+ * The Slack notice settings of a sourced swarm. They save on their own
+ * route, as the rest of the swarm is read-only.
+ */
+function SourcedSlackSettings({
+  orgSlug,
+  swarm,
+}: {
+  orgSlug: string
+  swarm: Swarm
+}) {
+  const queryClient = useQueryClient()
+  const stored = (s: Swarm) => ({
+    slack_channel: s.slack_channel ?? '',
+    slack_notify: s.slack_notify,
+  })
+  const [value, setValue] = useState(() => stored(swarm))
+  const save = useMutation({
+    mutationFn: () => setSwarmSlack(orgSlug, swarm.slug, value),
+    onError: (error) =>
+      toast.error(`Failed to save: ${extractApiErrorDetail(error)}`),
+    onSuccess: (result) => {
+      setValue(stored(result))
+      queryClient.setQueryData(queryKeys.swarms(orgSlug, result.slug), result)
+      toast.success('Slack settings saved')
+    },
+  })
+  const saved = stored(swarm)
+  const dirty =
+    value.slack_notify !== saved.slack_notify ||
+    value.slack_channel !== saved.slack_channel
+  return (
+    <div className="grid max-w-2xl grid-cols-2 gap-4">
+      <SlackFields
+        onChange={(patch) => setValue((v) => ({ ...v, ...patch }))}
+        value={value}
+      />
+      <div className="col-span-2">
+        <Button
+          disabled={!dirty || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? 'Saving…' : 'Save Slack settings'}
+        </Button>
+      </div>
     </div>
   )
 }

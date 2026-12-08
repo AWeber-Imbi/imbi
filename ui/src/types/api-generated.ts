@@ -10259,6 +10259,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/swarms/{slug}/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Swarm Slack
+         * @description Change only the Slack notice settings of a swarm. A sourced
+         *     swarm can change them too: a sync keeps them.
+         *
+         *     Raises:
+         *         403: ``owner_team_forbidden``.
+         *         404: No such swarm.
+         *         422: The channel is not valid.
+         */
+        put: operations["set_swarm_slack_api_organizations__org_slug__swarms__slug__slack_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/swarms/{slug}/versions": {
         parameters: {
             query?: never;
@@ -27275,6 +27301,17 @@ export interface components {
         };
         /** SwarmCreate */
         SwarmCreate: {
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
             /** Name */
             name: string;
             /**
@@ -27306,17 +27343,6 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
-            /**
-             * Slack Notify
-             * @description Post to Slack when a run finishes or pauses.
-             * @default true
-             */
-            slack_notify: boolean;
-            /**
-             * Slack Channel
-             * @description The Slack channel of the run notices. Empty: the owner team's channel.
-             */
-            slack_channel?: string | null;
             /**
              * Slug
              * @description Defaults to the name in lower case, with `_` changed to `-`, as the CLI does for a directory name.
@@ -27691,6 +27717,24 @@ export interface components {
             };
         };
         /**
+         * SwarmSlack
+         * @description The Slack notice settings of a swarm. A sourced swarm can change
+         *     them too.
+         */
+        SwarmSlack: {
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
+        };
+        /**
          * SwarmSource
          * @description The source of a sourced version: clone ``url`` at ``sha`` and
          *     read the directory ``path``.
@@ -27991,6 +28035,17 @@ export interface components {
         };
         /** SwarmWrite */
         SwarmWrite: {
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
             /** Name */
             name: string;
             /**
@@ -28022,17 +28077,6 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
-            /**
-             * Slack Notify
-             * @description Post to Slack when a run finishes or pauses.
-             * @default true
-             */
-            slack_notify: boolean;
-            /**
-             * Slack Channel
-             * @description The Slack channel of the run notices. Empty: the owner team's channel.
-             */
-            slack_channel?: string | null;
         };
         /** TagCreate */
         TagCreate: {
@@ -46332,6 +46376,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_swarm_slack_api_organizations__org_slug__swarms__slug__slack_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwarmSlack"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Swarm"];
+                };
             };
             /** @description Validation Error */
             422: {
