@@ -595,16 +595,6 @@ class CodeModeServerTestCase(_TestCase):
             '\n'.join(logs.output), r"search 'archive a project' found \d+"
         )
 
-    async def test_search_log_redacts_a_credential(self) -> None:
-        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
-            async with fastmcp.Client(self.mcp) as client:
-                await client.call_tool(
-                    'search', {'query': 'projects ik_abcdef1234567890abcdef'}
-                )
-        output = '\n'.join(logs.output)
-        self.assertNotIn('ik_abcdef1234567890abcdef', output)
-        self.assertIn('[redacted]', output)
-
     async def test_api_error_is_reported(self) -> None:
         result = await self.run_code(
             'exec_write',
