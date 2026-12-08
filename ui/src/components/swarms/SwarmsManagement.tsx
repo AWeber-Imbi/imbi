@@ -1,11 +1,10 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link, useParams } from 'react-router-dom'
 
 import { GitBranch, Plus } from 'lucide-react'
 
 import { AdminSection } from '@/components/admin/AdminSection'
-import { FilterSelect } from '@/components/admin/FilterSelect'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
@@ -15,6 +14,10 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -104,19 +107,17 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
   const agentName = (id: string) =>
     agents.data?.find((a) => a.id === id)?.name ?? null
   const [search, setSearch] = useState('')
-  const [origin, setOrigin] = useState('')
-  const [team, setTeam] = useState('')
   const [state, setState] = useState<'all' | SwarmState>('all')
   const [running, setRunning] = useState<null | Swarm>(null)
   const swarms = list.data ?? []
+  const { facet, matches } = useTableFacets(FACETS, facetValues, swarms)
   const q = search.trim().toLowerCase()
-  // The state counts take the search and the other filters.
+  // The state counts take the search and the header filters.
   const filtered = swarms.filter(
     (s) =>
       (!q ||
         `${s.name} ${s.description} ${s.slug}`.toLowerCase().includes(q)) &&
-      (!origin || s.origin === origin) &&
-      (!team || s.owner_team?.slug === team),
+      matches(s),
   )
   const rows = filtered.filter(
     (s) => state === 'all' || swarmState(s) === state,
@@ -131,20 +132,24 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
     team: (s: Swarm) => s.owner_team?.name,
   }
   const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
-  const header = (key: keyof typeof sortKeys, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
+  const header = (
+    key: keyof typeof sortKeys,
+    label: string,
+    filter?: ReactNode,
+  ) => {
+    const button = (
       <SortButton column={key} sort={sort}>
         {label}
       </SortButton>
-    ),
-    key,
-  })
-  const origins = [...new Set(swarms.map((s) => s.origin))].sort()
-  const teams = new Map(
-    swarms.flatMap((s) =>
-      s.owner_team ? [[s.owner_team.slug, s.owner_team.name]] : [],
-    ) as [string, string][],
+    )
+    return {
+      ariaSort: sort.ariaSort(key),
+      header: filter ? headerWithFilter(button, filter) : button,
+      key,
+    }
+  }
+  const teamNames = Object.fromEntries(
+    swarms.map((s) => [s.owner_team?.slug ?? '', s.owner_team?.name ?? '']),
   )
 
   return (
@@ -182,18 +187,6 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
-            <FilterSelect
-              label="Origin"
-              onChange={setOrigin}
-              options={origins.map((o) => [o, originLabel(o)])}
-              value={origin}
-            />
-            <FilterSelect
-              label="Owner team"
-              onChange={setTeam}
-              options={[...teams].sort((a, b) => a[1].localeCompare(b[1]))}
-              value={team}
-            />
           </>
         }
         onSearchChange={setSearch}
@@ -224,7 +217,11 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
               ),
             },
             {
-              ...header('origin', 'Origin'),
+              ...header(
+                'origin',
+                'Origin',
+                facet('origin', 'Origin', originLabel),
+              ),
               render: (s) =>
                 s.origin === 'imbi' ? (
                   <span className="text-sm">Imbi</span>
@@ -236,7 +233,11 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
                 ),
             },
             {
-              ...header('team', 'Owner team'),
+              ...header(
+                'team',
+                'Owner team',
+                facet('team', 'Owner team', (t) => teamNames[t]),
+              ),
               render: (s) => (
                 <span className="text-sm">{s.owner_team?.name ?? '—'}</span>
               ),
@@ -303,4 +304,11 @@ function swarmState({
   if (active === null) return 'draft'
   if (draft !== null && draft > active) return 'update'
   return 'active'
+}
+
+const FACETS = ['origin', 'team'] as const
+
+function facetValues(s: Swarm, key: (typeof FACETS)[number]): string[] {
+  if (key === 'origin') return [s.origin]
+  return s.owner_team ? [s.owner_team.slug] : []
 }
