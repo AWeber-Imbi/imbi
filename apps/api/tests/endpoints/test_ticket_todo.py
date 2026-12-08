@@ -6,7 +6,8 @@ from unittest import mock
 
 from apps.api.tests.endpoints import test_agent_tasks
 from imbi.api import tickets
-from imbi.api.endpoints import ticket_todo
+from imbi.api.endpoints import projects, ticket_todo
+from imbi.common import models
 
 PR_URL = 'https://github.com/octo/demo/pull/7'
 
@@ -206,3 +207,124 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
     async def test_service_account_has_none(self) -> None:
         await self.act_as_service_account(member=True)
         self.assertEqual((await self.todo())['tickets'], [])
+
+    async def test_release_version_and_track(self) -> None:
+        await self.create_task()  # T-1: ship
+        await self.store.associate_project(
+            self.org, 'T-1', 'p1', 'demo', self.agent
+        )
+        await self.store.add_link(
+            self.org,
+            'T-1',
+            tickets.Link(url=PR_URL, kind='pull_request'),
+            self.agent,
+        )
+        now = datetime.datetime.now(datetime.UTC)
+        self.prs[PR_URL] = ticket_todo.TodoPullRequest(
+            url=PR_URL,
+            state='merged',
+            merged_at=now - datetime.timedelta(days=3),
+            unshipped=True,
+            project_id='p1',
+        )
+        releases = {
+            'p1': [
+                (now - datetime.timedelta(days=5), 'v1.0.0'),
+                (now - datetime.timedelta(days=2), 'v1.1.0'),
+                (now - datetime.timedelta(days=1), 'v1.2.0'),
+            ]
+        }
+        envs = [
+            {'slug': 'testing', 'name': 'Testing', 'sort_order': 1},
+            {'slug': 'staging', 'name': 'Staging', 'sort_order': 2},
+            {'slug': 'production', 'name': 'Prod', 'sort_order': 3},
+        ]
+
+        def running(tag: str) -> projects.ReleaseInfo:
+            return projects.ReleaseInfo(
+                tag=tag, committish='abc1234', deployed_at=now
+            )
+
+        current = projects.CurrentReleaseState(
+            current={
+                'p1': {
+                    'testing': running('v1.2.0'),
+                    'staging': running('v1.1.0'),
+                    'production': running('v1.0.0'),
+                }
+            },
+            latest={},
+        )
+        with (
+            mock.patch.object(
+                ticket_todo,
+                '_releases',
+                new=mock.AsyncMock(return_value=releases),
+            ),
+            mock.patch.object(
+                ticket_todo,
+                '_org_settings',
+                new=mock.AsyncMock(return_value=(models.StageTargets(), envs)),
+            ),
+            mock.patch.object(
+                projects,
+                '_fetch_current_releases',
+                new=mock.AsyncMock(return_value=current),
+            ),
+        ):
+            body = await self.todo()
+        (ticket,) = body['tickets']
+        self.assertEqual(
+            ticket['pull_requests'][0]['release_version'], 'v1.1.0'
+        )
+        self.assertEqual(
+            {e['slug']: e['has_change'] for e in ticket['track']},
+            {'testing': True, 'staging': True, 'production': False},
+        )
+
+    def test_release_rule(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        releases = [(now, 'v1'), (now + datetime.timedelta(hours=1), 'v2')]
+        self.assertEqual(ticket_todo._release_index(releases, now), 0)
+        self.assertIsNone(
+            ticket_todo._release_index(
+                releases, now + datetime.timedelta(hours=2)
+            )
+        )
+        self.assertEqual(ticket_todo._needed_release([0, 1]), 1)
+        self.assertIsNone(ticket_todo._needed_release([0, None]))
+        self.assertIsNone(ticket_todo._needed_release([]))
+
+    async def test_releases_from_the_graph(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        await self.graph.execute(
+            """
+            MATCH (p:Project {{id: {project}}})
+            CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: 'v2',
+                    committish: 'bbbbbbb', created_at: {late}}})
+            CREATE (p)-[:HAS_RELEASE]->(:Release {{tag: 'v1',
+                    committish: 'aaaaaaa', created_at: {early}}})
+            CREATE (p)-[:HAS_RELEASE]->(:Release {{
+                    committish: 'ccccccc', created_at: {late}}})
+            RETURN p.id AS id
+            """,
+            {
+                'project': self.project_id,
+                'early': (now - datetime.timedelta(days=1)).isoformat(),
+                'late': now.isoformat(),
+            },
+            ['id'],
+        )
+        found = await ticket_todo._releases(
+            self.graph, self.org, [self.project_id]
+        )
+        self.assertEqual(
+            [tag for _, tag in found[self.project_id]], ['v1', 'v2']
+        )
+        # Another org sees none.
+        self.assertEqual(
+            await ticket_todo._releases(
+                self.graph, self.other_org, [self.project_id]
+            ),
+            {},
+        )

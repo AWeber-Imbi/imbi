@@ -6195,7 +6195,9 @@ export interface paths {
          *
          *     Raises:
          *         400: The plugin of the project cannot request reviewers.
-         *         403: The App is not installed on the repository.
+         *         403: The App is not installed on the repository, or a caller
+         *             with no user has no ``integration:act-as-service``
+         *             (``service_credential_forbidden``).
          *         404: No deployment Integration for the project.
          *         409: The App does not have ``Pull requests: write``
          *             (``github_permission_missing``).
@@ -28991,6 +28993,11 @@ export interface components {
              * Format: date-time
              */
             deployed_at: string;
+            /**
+             * Has Change
+             * @default false
+             */
+            has_change: boolean;
         };
         /** TodoProject */
         TodoProject: {
@@ -29005,6 +29012,9 @@ export interface components {
          *
          *     ``state`` is ``unknown`` when the PR is not synced. ``unshipped``:
          *     merged, and not deployed to a terminal environment since.
+         *     ``release_version``: the tag of the first release of its project
+         *     made after the merge (see :func:`_release_index`); ``None`` until
+         *     there is one.
          */
         TodoPullRequest: {
             /** Url */
@@ -29025,6 +29035,10 @@ export interface components {
              * @default false
              */
             unshipped: boolean;
+            /** Project Id */
+            project_id?: string | null;
+            /** Release Version */
+            release_version?: string | null;
         };
         /** TodoResponse */
         TodoResponse: {

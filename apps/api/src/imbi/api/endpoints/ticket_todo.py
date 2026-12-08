@@ -70,6 +70,9 @@ class TodoPullRequest(pydantic.BaseModel):
 
     ``state`` is ``unknown`` when the PR is not synced. ``unshipped``:
     merged, and not deployed to a terminal environment since.
+    ``release_version``: the tag of the first release of its project
+    made after the merge (see :func:`_release_index`); ``None`` until
+    there is one.
     """
 
     url: str
@@ -78,6 +81,8 @@ class TodoPullRequest(pydantic.BaseModel):
     created_at: datetime.datetime | None = None
     merged_at: datetime.datetime | None = None
     unshipped: bool = False
+    project_id: str | None = None
+    release_version: str | None = None
 
 
 class TodoEnvironment(pydantic.BaseModel):
@@ -88,6 +93,9 @@ class TodoEnvironment(pydantic.BaseModel):
     tag: str | None = None
     committish: str | None = None
     deployed_at: datetime.datetime
+    #: The environment runs the release of each merged PR of the
+    #: ticket, or a later one.
+    has_change: bool = False
 
 
 class TodoTicket(pydantic.BaseModel):
@@ -187,6 +195,7 @@ async def _pull_requests(
             merged_projects.add(str(row['project_id']))
         found[str(row['url'])] = TodoPullRequest(
             url=str(row['url']),
+            project_id=str(row['project_id']),
             number=int(row['pr_number']),
             state='merged' if merged else row['state'],
             created_at=_utc(row['created_at']),
@@ -214,6 +223,65 @@ async def _pull_requests(
     for row in unshipped:
         found[str(row['url'])].unshipped = True
     return found
+
+
+_RELEASES: typing.LiteralString = """
+MATCH (p:Project)-[:OWNED_BY]->(:Team)
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+WHERE p.id IN {ids}
+MATCH (p)-[:HAS_RELEASE]->(r:Release)
+WHERE r.tag IS NOT NULL
+RETURN p.id AS project_id, r.tag AS tag, r.created_at AS created_at
+"""
+
+_TIMESTAMP = pydantic.TypeAdapter(datetime.datetime)
+
+#: A project's tagged releases, oldest first: (created_at, tag).
+type Releases = list[tuple[datetime.datetime, str]]
+
+
+async def _releases(
+    db: graph.Graph, org_slug: str, project_ids: list[str]
+) -> dict[str, Releases]:
+    """The tagged releases of each project of the org, oldest first."""
+    if not project_ids:
+        return {}
+    rows = await db.execute(
+        _RELEASES,
+        {'org_slug': org_slug, 'ids': project_ids},
+        ['project_id', 'tag', 'created_at'],
+    )
+    out: dict[str, Releases] = {}
+    for row in rows:
+        created = graph.parse_agtype(row['created_at'])
+        if not created:
+            continue
+        out.setdefault(str(graph.parse_agtype(row['project_id'])), []).append(
+            (
+                _TIMESTAMP.validate_python(created),
+                str(graph.parse_agtype(row['tag'])),
+            )
+        )
+    for releases in out.values():
+        releases.sort()
+    return out
+
+
+def _release_index(
+    releases: Releases, merged_at: datetime.datetime
+) -> int | None:
+    """The index of the release that shipped a merge: the first one made
+    at or after ``merged_at``; ``None`` when none is.
+
+    ponytail: time rule, assumes releases are cut from the default
+    branch head. Wrong for a release cut from an older commit after the
+    merge (a hotfix or a re-tag) and for a PR merged into another
+    branch. Upgrade: keep merge_commit_sha at PR sync and map PRs to
+    releases with one GitHub compare per release (F7 option 2).
+    """
+    return next(
+        (i for i, (at, _) in enumerate(releases) if at >= merged_at), None
+    )
 
 
 def _utc(value: typing.Any) -> datetime.datetime | None:
@@ -246,6 +314,15 @@ def _classify(
     ):
         return 'go_no_go', row['assigned_since']
     return None
+
+
+def _needed_release(indexes: list[int | None]) -> int | None:
+    """The release index that an environment needs for every merged PR
+    of a ticket: the latest one. ``None`` when there is no merged PR,
+    or one has no release yet."""
+    if not indexes or None in indexes:
+        return None
+    return max(typing.cast(list[int], indexes))
 
 
 def _order(ticket: TodoTicket) -> tuple[int, float, datetime.datetime]:
@@ -292,14 +369,24 @@ async def list_ticket_todo(
             if len(row['projects']) == 1
         }
     )
-    prs, releases = await asyncio.gather(
+    every = sorted({str(p['id']) for row in rows for p in row['projects']})
+    prs, releases, tagged = await asyncio.gather(
         _pull_requests(db, org_slug, urls),
         projects._fetch_current_releases(db, single)  # pyright: ignore[reportPrivateUsage]
         if single
         else asyncio.sleep(
             0, projects.CurrentReleaseState(current={}, latest={})
         ),
+        _releases(db, org_slug, every),
     )
+    # The release of each merged PR, by index in its project's list.
+    shipped_in: dict[str, int | None] = {}
+    for pr in prs.values():
+        if pr.state == 'merged' and pr.merged_at and pr.project_id:
+            index = _release_index(tagged.get(pr.project_id, []), pr.merged_at)
+            shipped_in[pr.url] = index
+            if index is not None:
+                pr.release_version = tagged[pr.project_id][index][1]
     target_by_stage: dict[Stage, int | None] = {
         'answer': targets.answer,
         'review': targets.review,
@@ -327,6 +414,19 @@ async def list_ticket_todo(
         ticket_projects = [TodoProject(**p) for p in row['projects']]
         current = (
             releases.current.get(ticket_projects[0].id, {})
+            if len(ticket_projects) == 1
+            else {}
+        )
+        needed = _needed_release(
+            [shipped_in[p.url] for p in linked if p.url in shipped_in]
+        )
+        order = (
+            {
+                tag: i
+                for i, (_, tag) in enumerate(
+                    tagged.get(ticket_projects[0].id, [])
+                )
+            }
             if len(ticket_projects) == 1
             else {}
         )
@@ -359,6 +459,8 @@ async def list_ticket_todo(
                         tag=release.tag,
                         committish=release.committish,
                         deployed_at=release.deployed_at,
+                        has_change=needed is not None
+                        and order.get(release.tag or '', -1) >= needed,
                     )
                     for env in envs
                     if (release := current.get(env['slug'])) is not None
