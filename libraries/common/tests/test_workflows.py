@@ -782,7 +782,7 @@ class RegistryTestCase(unittest.TestCase):
         )
         self.assertEqual(
             registry.STEP_TYPES['update_ticket'].ports_for({}),
-            ['Updated', 'Nobody', 'Not found'],
+            ['Updated', 'Nobody', 'Not found', 'Stage refused'],
         )
 
     def test_update_ticket_stage_not_in_custom_fields(self) -> None:

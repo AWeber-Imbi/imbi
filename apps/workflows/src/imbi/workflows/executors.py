@@ -748,11 +748,13 @@ class Executors:
             # Not retried: imbi-api stored this result with the key, and
             # the ticket has the changes before the refusal.
             raise StepError(str(result['error']), retry=False, detail=result)
-        return Outcome(
-            output=result,
-            port=1 if result.get('handed_off') is False else 0,
-            reached_api=True,
-        )
+        if result.get('stage_refused'):
+            port = 3
+        elif result.get('handed_off') is False:
+            port = 1
+        else:
+            port = 0
+        return Outcome(output=result, port=port, reached_api=True)
 
     async def _create_ticket(self, call: Call) -> Outcome:
         _params(create_ticket.Params, call)

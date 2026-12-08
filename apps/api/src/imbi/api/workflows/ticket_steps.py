@@ -819,6 +819,12 @@ async def update(
     if task is None:
         raise not_found(params.ticket)
     plan = await _plan(caller.db, caller.org_slug, task, params)
+    if _stage_refused(task, params):
+        # The guard holds for the whole step: a ticket in another stage
+        # gets no comment, hand-off, reopen, or field change.
+        output = _output(_Progress(task), params, None)
+        output.update(handed_off=None, stage_refused=True)
+        return output
     target = (
         await _target(
             caller.db, caller.org_slug, task, plan.roles, params.hand_off
@@ -851,6 +857,18 @@ async def update(
             raise not_found(params.ticket) from e
         raise _conflict(e.code, str(e)) from e
     return _output(progress, params, target)
+
+
+def _stage_refused(
+    task: dict[str, typing.Any], params: update_step.Params
+) -> bool:
+    """The step moves the stage, and ``stage_from`` does not allow
+    the current stage of ``task``."""
+    return (
+        params.stage is not None
+        and bool(params.stage_from)
+        and (stage_of(task) or '') not in params.stage_from
+    )
 
 
 def default_comment_key(run_id: uuid.UUID, node_key: str) -> str:

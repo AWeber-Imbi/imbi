@@ -99,8 +99,10 @@ class Params(pydantic.BaseModel):
     )
     stage_from: list[str] = pydantic.Field(
         default=[],
-        description='Set the stage only when the current stage is one of '
-        'these. "" matches a ticket with no stage. Empty means any stage.',
+        description="Make the step's changes only when the current stage "
+        'is one of these. "" matches a ticket with no stage. Empty means '
+        'any stage. Otherwise the step changes nothing and takes the '
+        'Stage refused port.',
     )
     custom_fields: dict[str, typing.Any] = pydantic.Field(
         default={},
@@ -174,6 +176,9 @@ class Output(pydantic.BaseModel):
     #: ``None`` when the step has no ``hand_off``. ``False`` when nobody
     #: matched it: the step takes the ``Nobody`` port.
     handed_off: bool | None = None
+    #: The current stage is not in ``stage_from``: the step changed
+    #: nothing and takes the ``Stage refused`` port.
+    stage_refused: bool = False
     #: The code of a write that the ticket refused after an earlier
     #: write of the step changed it. The step fails with it.
     error: str | None = None
@@ -210,7 +215,7 @@ STEP = step_type.StepType(
         'changed': True,
         'handed_off': True,
     },
-    ports=('Updated', 'Nobody', 'Not found'),
+    ports=('Updated', 'Nobody', 'Not found', 'Stage refused'),
     side_effect=True,
     timeout_seconds=60,
     required_permissions=required_permissions,
