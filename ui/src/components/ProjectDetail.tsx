@@ -63,6 +63,7 @@ import {
 } from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
+import { projectMetaLine } from '@/components/project/projectMeta'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
 import { ProjectActivityLog } from '@/components/ProjectActivityLog'
 import { ProjectAttributesSection } from '@/components/ProjectAttributesSection'
@@ -812,7 +813,7 @@ export function ProjectDetail({
     return 'the identity provider'
   })()
 
-  const { data: openPrCountData } = useQuery({
+  const { data: openPrCountData, isLoading: openPrLoading } = useQuery({
     enabled: hasLifecyclePlugin && !!orgSlug && !!project.id,
     queryFn: ({ signal }) =>
       getProjectPullRequests(
@@ -825,6 +826,12 @@ export function ProjectDetail({
     staleTime: 60_000,
   })
   const openPrCount = openPrCountData?.total ?? 0
+  // Type, team and open PRs, on the right of the Overview links row.
+  const overviewMeta = projectMetaLine(
+    (project.project_types ?? []).map((pt) => pt.name),
+    project.team.name,
+    openPrLoading ? 'loading' : hasLifecyclePlugin ? openPrCount : null,
+  )
 
   // Drift marks the tab with a rocket: something is ready to ship. The
   // verdict is the projects list's, so the tab and the list agree.
@@ -1259,56 +1266,6 @@ export function ProjectDetail({
             </IconTooltip>
           </div>
         </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-          {(project.project_types ?? []).map((pt) => (
-            <span
-              className="bg-secondary text-secondary rounded px-2 py-0.5"
-              key={pt.slug}
-            >
-              {pt.name}
-            </span>
-          ))}
-          <span className="bg-secondary text-secondary rounded px-2 py-0.5">
-            {project.team.name}
-          </span>
-        </div>
-
-        {/* External Links — reveal once link definitions land so labels and
-            icons resolve, rather than flashing raw keys first. */}
-        {externalLinks.length > 0 && (
-          <Swap
-            className="mt-3"
-            ready={!linkDefsPending && !orgIntegrationsPending}
-            skeleton={<LinksSkeleton count={externalLinks.length} />}
-          >
-            <div
-              className="flex flex-wrap items-center gap-3"
-              id="project-links"
-            >
-              {externalLinks.map(
-                ({ Icon, key, label: linkLabel, url }, index) => (
-                  <span className="flex items-center gap-1.5" key={key}>
-                    {index > 0 && (
-                      <span className="text-tertiary mr-1.5">|</span>
-                    )}
-                    <a
-                      className={
-                        'text-warning flex items-center gap-1.5 text-sm hover:underline'
-                      }
-                      href={url}
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      <Icon className="size-4" />
-                      <span>{linkLabel}</span>
-                    </a>
-                  </span>
-                ),
-              )}
-            </div>
-          </Swap>
-        )}
       </div>
 
       {/* Tabs */}
@@ -1386,6 +1343,55 @@ export function ProjectDetail({
         ) : null}
 
         <TabsContent className="space-y-6" value="overview">
+          {/* Links on the left; type, team and open PRs on the right. */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
+              {/* Reveal once link definitions land so labels and icons
+                  resolve, rather than flashing raw keys first. */}
+              {externalLinks.length > 0 && (
+                <Swap
+                  ready={!linkDefsPending && !orgIntegrationsPending}
+                  skeleton={<LinksSkeleton count={externalLinks.length} />}
+                >
+                  <nav
+                    aria-label="Project links"
+                    className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm font-medium"
+                    id="project-links"
+                  >
+                    {externalLinks.map(
+                      ({ Icon, key, label: linkLabel, url }, index) => (
+                        <span className="flex items-center gap-3.5" key={key}>
+                          {index > 0 && (
+                            <span aria-hidden="true" className="text-tertiary">
+                              |
+                            </span>
+                          )}
+                          <a
+                            className="text-warning flex items-center gap-1.5 hover:underline"
+                            href={url}
+                            rel="noopener noreferrer"
+                            target="_blank"
+                          >
+                            <Icon className="size-4" />
+                            <span>{linkLabel}</span>
+                          </a>
+                        </span>
+                      ),
+                    )}
+                  </nav>
+                </Swap>
+              )}
+            </div>
+            <span className="text-tertiary text-sm">
+              {overviewMeta}
+              {openPrLoading && (
+                <span className="ml-1 inline-block align-middle">
+                  <Sk h={13} w={72} />
+                </span>
+              )}
+            </span>
+          </div>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
             {/* Left column: Details */}
             <div className="space-y-6">
