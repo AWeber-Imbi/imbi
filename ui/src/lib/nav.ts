@@ -177,9 +177,9 @@ export const PAGES: NavPage[] = [
     icon: Bot,
     id: 'agents',
     label: 'Agents',
-    match: ['/agents/dashboard', '/agents/manage'],
-    note: 'Overview and agent definitions',
-    path: '/agents/dashboard',
+    match: ['/agents/manage'],
+    note: 'Define and configure agents',
+    path: '/agents/manage',
     zone: 'automate',
   },
   {
@@ -325,6 +325,8 @@ export const REDIRECTS: [string, string][] = [
   ['/settings/platform/secrets', '/settings/organization/secrets'],
   ['/settings/platform/egress', '/settings/organization/egress'],
   ['/agents/ai-models', '/settings/organization/ai-models'],
+  // Agents has no Overview tab: the agents list is the page.
+  ['/agents/dashboard', '/agents/manage'],
   ...SETTINGS_PAGES.filter((p) => p.scope === 'personal').map(
     (p): [string, string] => [`/settings/${p.id}`, p.path],
   ),

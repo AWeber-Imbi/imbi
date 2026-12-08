@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
+import { redirectFor } from '@/lib/nav'
 import {
   fireEvent,
   render,
@@ -138,7 +139,6 @@ describe('AgentsArea', () => {
   it('lists the pages in order for an administrator', () => {
     const { result } = renderHook(() => useAgentsNav())
     expect(result.current.map((item) => item.label)).toEqual([
-      'Dashboard',
       'Agents',
       'Egress Destinations',
       'Platform',
@@ -148,6 +148,12 @@ describe('AgentsArea', () => {
       'Swarms',
       'Workflows',
     ])
+  })
+
+  it('opens the agents list at /agents', async () => {
+    renderAt('/agents')
+    await waitFor(() => expect(window.location.pathname).toBe('/agents/manage'))
+    expect(redirectFor('/agents/dashboard')).toBe('/agents/manage')
   })
 
   it('sends an old AI Models link to Settings', async () => {
@@ -163,9 +169,8 @@ describe('AgentsArea', () => {
   it('sends a runner reader away from Egress Destinations', async () => {
     auth.user = runnerReader()
     renderAt('/agents/egress')
-    await waitFor(() =>
-      expect(window.location.pathname).toBe('/agents/dashboard'),
-    )
+    // The agents list needs agent:read, so the reader goes home.
+    await waitFor(() => expect(window.location.pathname).toBe('/dashboard'))
   })
 
   it('hides the admin pages from a runner reader', () => {
@@ -203,7 +208,7 @@ describe('AgentsArea', () => {
     renderAt('/agents/manage')
     await screen.findByText('Herald')
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
-    expect(screen.queryByText('New Agent')).not.toBeInTheDocument()
+    expect(screen.queryByText('New agent')).not.toBeInTheDocument()
   })
 
   it('shows the model from the stable prompt on the detail page', async () => {

@@ -1,7 +1,5 @@
 import { useState } from 'react'
 
-import { useNavigate } from 'react-router-dom'
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Bot } from 'lucide-react'
 import { toast } from 'sonner'
@@ -52,8 +50,6 @@ const USAGE_METRICS = {
 type UsageKey = keyof typeof USAGE_METRICS
 
 export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
-  const navigate = useNavigate()
-  const canCreate = useHasPermission('agent:create', orgSlug)
   const canWrite = useHasPermission('agent:write', orgSlug)
   const [search, setSearch] = useState('')
   const toggleEnabled = useToggleEnabled(orgSlug)
@@ -122,12 +118,8 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
 
   return (
     <AdminSection
-      createLabel="New Agent"
       error={error}
       errorTitle="Failed to load agents"
-      onCreate={
-        canCreate ? () => navigate(agentsPath('manage', 'new')) : undefined
-      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search agents, teams, authors, tags…"

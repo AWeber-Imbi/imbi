@@ -2,7 +2,6 @@ import {
   Bot,
   Boxes,
   GitBranch,
-  LayoutDashboard,
   LockKeyhole,
   type LucideIcon,
   Server,
@@ -31,7 +30,6 @@ export interface AgentsNavItem {
 }
 
 export type AgentsSection =
-  | 'dashboard'
   | 'egress'
   | 'manage'
   | 'platform'
@@ -44,13 +42,6 @@ export type AgentsSection =
 export const AGENTS_BASE_PATH = '/agents'
 
 const AGENTS_NAV: AgentsNavItem[] = [
-  {
-    group: 'Agentic platform',
-    icon: LayoutDashboard,
-    id: 'dashboard',
-    label: 'Dashboard',
-    note: 'Agent activity at a glance',
-  },
   // The Settings pages are in alphabetical order.
   {
     group: 'Settings',
