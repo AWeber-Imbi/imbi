@@ -321,12 +321,8 @@ def _project_ctx(*, connected: bool) -> base.PluginContext:
 
 
 @respx.mock
-@pytest.mark.parametrize(
-    ('connected', 'value'), [(False, 'demo-p1'), (True, 'old-p1')]
-)
-async def test_project_variable_is_the_identifier(
-    connected: bool, value: str
-) -> None:
+@pytest.mark.parametrize('connected', [False, True])
+async def test_project_variable_is_the_project_id(connected: bool) -> None:
     route = _ds_query().mock(return_value=httpx.Response(200, json=_results()))
     params = steps.GatherMetricsParams(
         datasource='prom', expr='up{app="$project"} + $projects'
@@ -335,7 +331,7 @@ async def test_project_variable_is_the_identifier(
         _project_ctx(connected=connected), CREDS, params, CALL
     )
     body = json.loads(route.calls.last.request.content)
-    assert body['queries'][0]['expr'] == f'up{{app="{value}"}} + $projects'
+    assert body['queries'][0]['expr'] == 'up{app="p1"} + $projects'
 
 
 @respx.mock

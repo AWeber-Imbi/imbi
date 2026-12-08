@@ -1,7 +1,7 @@
 # Grafana
 
 The `grafana` plugin links each project to the Grafana alert rules that
-carry its slug in a label, and receives deliveries from a Grafana
+carry its ID in a label, and receives deliveries from a Grafana
 Alerting webhook contact point. imbi-gateway finds the project by that
 label and records the delivery as an event. When the webhook has a
 secret, the gateway also verifies the signature of each delivery. A
@@ -27,7 +27,7 @@ other capabilities use no credential.
 |---|---|---|---|
 | Grafana URL (`service_url`) | Yes | | Base URL of Grafana, for example `https://grafana.example.com`. Used for the alert rules link of each project |
 | Grafana organization ID (`org_id`) | Yes | | The ID of the Grafana organization, for example `1`. The service account token must belong to it. The project links open in it, and each Grafana request sends it in `X-Grafana-Org-Id` |
-| Project label (`label`) | No | `service` | The alert rule label that names the project |
+| Project label (`label`) | No | `imbi` | The alert rule label that names the project |
 
 | Credential | Required | What it is |
 |---|---|---|
@@ -37,9 +37,8 @@ other capabilities use no credential.
 
 Grafana has no project resource. The link is a convention: every alert
 rule of a project carries the **Project label** with the project's
-identifier, which is `{slug}-{id}` (for example `webform-V1StGXR8_Z5jdHi6B-myT`;
-slugs are not unique) unless an edge already exists
-with another value. The lifecycle capability writes that identifier to
+identifier, which is the project ID (for example `V1StGXR8_Z5jdHi6B-myT`).
+The ID does not change when the project is renamed. The lifecycle capability writes that identifier to
 the project's `EXISTS_IN` edge and sets a project link to the alert
 rules list in the organization, searched by `label:<label>=<identifier>`. The key of the
 link is the integration slug, so a project with two Grafana
@@ -48,12 +47,14 @@ gateway matches the identifier against the value that the webhook's
 Identifier Selector reads from each delivery.
 
 - **Created, updated, sync**: write the edge and the link. A project
-  that already has them is left as is.
+  that already has them is left as is. An edge or link with another
+  identifier or label (for example the old `{slug}-{id}` form) is
+  rewritten.
 - **Deleted**: remove the edge and the link.
 - **Archived**: nothing. Grafana has no archive concept.
 
 In Grafana, add the label to each alert rule of the project, for
-example `service=webform-V1StGXR8_Z5jdHi6B-myT`, and group the notification policy by that
+example `imbi=V1StGXR8_Z5jdHi6B-myT`, and group the notification policy by that
 label so each delivery carries one value.
 
 ## Doctor checks
@@ -63,8 +64,6 @@ label so each delivery carries one value.
 | `exists-in` | `pass` | The edge and the link match the integration options | |
 | `exists-in` | `fail` | The project has no edge, so the gateway cannot route deliveries to it | **Link the project to Grafana** writes the edge and the link |
 | `exists-in` | `warn` | The edge is not verified, or the edge or the link does not match the options | **Link the project to Grafana** refreshes them |
-| `identifier` | `pass` | The identifier is `{slug}-{id}` | |
-| `identifier` | `warn` | The identifier differs from `{slug}-{id}`, for example after a rename or a manual edit. The old value still works | **Use the current project value as the identifier** rewrites the edge. Update the labels in Grafana first: alert rules labelled with the old value stop matching |
 
 When the integration has an `api_token`, the doctor also calls
 Grafana. Without a token, it skips these checks.
@@ -75,7 +74,7 @@ Grafana. Without a token, it skips these checks.
 | `api-token` | `fail` | Grafana refused the token (401 or 403). The other live checks do not run |
 | `api-token` | `warn` | Grafana could not be reached, or it returned a response that is not valid. The other live checks do not run |
 | `alert-rules` | `pass` / `warn` | One or more alert rules carry `<label>=<identifier>` / no alert rule carries it, so Grafana sends no alerts for the project |
-| `dashboards` | `pass` / `warn` | One or more dashboards have the tag `<label>:<identifier>` (for example `service:webform-V1StGXR8_Z5jdHi6B-myT`) / no dashboard has it |
+| `dashboards` | `pass` / `warn` | One or more dashboards have the tag `<label>:<identifier>` (for example `imbi:V1StGXR8_Z5jdHi6B-myT`) / no dashboard has it |
 
 The doctor counts only the rules that carry the label, so a Grafana
 that ignores the `rule_matcher` filter gives the correct count. No fix
@@ -151,7 +150,7 @@ To set up the webhook:
     | Field | Value |
     |---|---|
     | Secret | The secret you entered on the Grafana contact point |
-    | Identifier Selector | `/commonLabels/<label>`, for example `/commonLabels/service`. Group the notification policy by the label, so that each delivery has the alerts of one project only |
+    | Identifier Selector | `/commonLabels/<label>`, for example `/commonLabels/imbi`. Group the notification policy by the label, so that each delivery has the alerts of one project only |
     | User Subject Selector | Leave empty. Grafana sends no user |
     | Event Type Selector | `/status` |
 
@@ -187,8 +186,8 @@ The **Data source** field lists the Prometheus data sources of Grafana. A data s
 
 A query can use `$project`. When the step has a project (its optional
 **Project** field, for example `{{ trigger.project }}`), the plugin
-replaces `$project` with the project identifier, for example
-`sum(rate(http_requests_total{service="$project"}[5m]))`. The metric
+replaces `$project` with the project ID, for example
+`sum(rate(http_requests_total{imbi="$project"}[5m]))`. The metric
 label name can differ from the **Project label** of the alert rules. A
 query that uses `$project` in a step with no project fails the step.
 For the gate, reduce the query to one series, for example with `sum()`

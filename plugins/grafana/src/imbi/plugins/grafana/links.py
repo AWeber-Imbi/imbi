@@ -2,8 +2,9 @@
 
 The project's relationship with Grafana is a convention: the
 ``EXISTS_IN`` edge identifier is the value that the alert rules carry
-in one label (``service`` by default), and the gateway's Identifier
-Selector reads that label from a delivery.
+in one label (``imbi`` by default), and the gateway's Identifier
+Selector reads that label from a delivery. The identifier is the bare
+project ID: it does not change when the project is renamed.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from imbi.common.plugins.base import (
 )
 
 #: The alert rule label that names the project when ``label`` is unset.
-DEFAULT_LABEL = 'service'
+DEFAULT_LABEL = 'imbi'
 
 
 class GrafanaConfigError(Exception):
@@ -68,23 +69,9 @@ def connection(ctx: PluginContext) -> ServiceConnection | None:
     )
 
 
-def default_identifier(ctx: PluginContext) -> str:
-    """``{slug}-{id}``: readable, and unique because slugs are not."""
-    return f'{ctx.project_slug}-{ctx.project_id}'
-
-
 def identifier(ctx: PluginContext) -> str:
-    """The edge's identifier wins over the default, so a rename keeps
-    the labels that Grafana already has working."""
-    conn = connection(ctx)
-    return conn.identifier if conn else default_identifier(ctx)
-
-
-def values(ctx: PluginContext) -> list[str]:
-    """The label values that name the project: the identifier, and the
-    bare project ID, which the gateway also accepts because the
-    manifest sets ``project_id_service_identifier``."""
-    return list(dict.fromkeys([identifier(ctx), ctx.project_id]))
+    """The project ID: the value the alert rules carry in the label."""
+    return ctx.project_id
 
 
 def rules_path(name: str, value: str) -> str:
@@ -128,10 +115,11 @@ def link_key(ctx: PluginContext) -> str:
     return ctx.integration_slug or 'grafana'
 
 
-def writeback(ctx: PluginContext, value: str) -> ServiceWriteback:
+def writeback(ctx: PluginContext) -> ServiceWriteback:
     """Build the ``EXISTS_IN`` edge and the alert rules link."""
     base = base_url(ctx)
     name = label(ctx)
+    value = identifier(ctx)
     return ServiceWriteback(
         identifier=value,
         canonical_url=canonical_url(base, name, value),

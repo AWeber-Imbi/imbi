@@ -5,32 +5,31 @@ platform, distributed as a single Python package (`imbi.plugins.grafana`)
 exposing one Integration (`grafana`) with four capabilities:
 
 - **`lifecycle`** — writes the project's `EXISTS_IN` edge, whose
-  identifier (`{slug}-{id}` by default) the project's alert rules
-  carry in a label (`service` by default), and a project link to the
+  identifier (the project ID) the project's alert rules
+  carry in a label (`imbi` by default), and a project link to the
   alert rules list searched by that label. The link key is the
   integration slug. Removes both on delete.
 - **`webhook-actions`** — receives deliveries from a Grafana Alerting
   webhook contact point. imbi-gateway finds the project by the label
-  value and records each delivery as an event. The label can hold the
-  identifier or the bare project ID (for example
-  `service:V1StGXR8_Z5jdHi6B-myT`). It verifies the
+  value and records each delivery as an event. The label holds the
+  project ID (for example `imbi=V1StGXR8_Z5jdHi6B-myT`). It verifies the
   signature only when the webhook has a secret.
   The capability advertises no custom actions.
 - **`analysis`** — Project Doctor checks that the edge and link exist
   and match the integration options, with a one-click repair. With the
   `api_token`, it also checks that Grafana accepts the token, that alert
-  rules carry the label with either value, and that a dashboard has the
-  `<label>:<value>` tag (for example `service:my-api-V1StGXR8_Z5jdHi6B-myT`).
+  rules carry the label, and that a dashboard has the
+  `<label>:<value>` tag (for example `imbi:V1StGXR8_Z5jdHi6B-myT`).
 - **`workflow-steps`** — `gather_metrics` and `metric_threshold` run
   PromQL through a Prometheus data source. When the workflow gives the
-  step a project, `$project` in the query is the project identifier,
+  step a project, `$project` in the query is the project ID,
   for example `sum(rate(http_requests_total{service="$project"}[5m]))`.
   The metric label name can differ from the alert rule label.
 
 Options: `service_url` (the Grafana URL, required), `org_id` (the
 Grafana organization ID, required; the token must belong to it), and
 `label` (the alert rule label that names the project, default
-`service`).
+`imbi`).
 
 The Imbi host discovers the package by scanning `imbi.plugins.*` and
 reads the module-level `PLUGIN` attribute; there are no entry points.
