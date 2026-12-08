@@ -60,7 +60,6 @@ describe('swarm run helpers', () => {
             { type: 'shell' },
             { type: 'claude' },
             { type: 'claude' },
-            { type: 'jira' },
             {},
           ],
         },
@@ -71,7 +70,6 @@ describe('swarm run helpers', () => {
       'Runs Python callables',
       'Runs 2 Claude prompts',
       'Pushes to the default branch with no review',
-      'Creates Jira tickets',
     ])
     // No clone: no push and no pull request.
     expect(

@@ -851,6 +851,20 @@ class VersionTests(SourceTestCase):
             response.json()['detail']['error'], 'invalid_definition'
         )
 
+    async def test_an_active_version_runs_with_no_git_read(self) -> None:
+        """A run of an active version reads no git: a git outage must
+        not stop it. Activation validated the files."""
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        response = await self.activate('bump', 1)
+        self.assertEqual(response.status_code, 200, response.text)
+        with mock.patch.object(
+            sources, 'paths', side_effect=AssertionError('git read')
+        ) as paths:
+            response = await self.start()
+        paths.assert_not_called()
+        self.assertEqual(response.status_code, 201, response.text)
+
     async def test_diff_marks_new_capabilities(self) -> None:
         self.repo.commit(
             {

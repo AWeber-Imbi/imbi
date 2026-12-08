@@ -10480,8 +10480,10 @@ export interface paths {
          *             run can name the draft; no run can name a retired version);
          *             ``unsupported_driver`` or another model error (see
          *             :func:`_check_model`); or the agent is disabled.
-         *         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
-         *             the project type is not in the org.
+         *         422: ``invalid_definition``: the stored definition is not valid
+         *             now; ``too_many_projects``; ``cost_limit_too_high``; a project
+         *             or the project type is not in the org.
+         *         502: ``source_unreadable``: git cannot be read (a draft only).
          */
         post: operations["start_swarm_run_api_organizations__org_slug__swarms__slug__runs_post"];
         delete?: never;
@@ -19522,7 +19524,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "push" | "branch_delete" | "pull_request" | "github" | "imbi" | "jira" | "shell" | "callable";
+            kind: "push" | "branch_delete" | "pull_request" | "github" | "imbi" | "shell" | "callable";
             /**
              * Target
              * @description What the write changes: a branch, a URL, or a route.

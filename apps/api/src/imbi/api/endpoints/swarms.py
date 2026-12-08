@@ -40,7 +40,7 @@ from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
-from imbi.swarm.models import results
+from imbi.swarm.models import results, workflow
 
 OrgId = organizations.MemberOrgId
 Row = swarms.Row
@@ -560,6 +560,31 @@ async def _validated(
     except validation.InvalidDefinition as err:
         raise _unprocessable(
             {'error': 'invalid_definition', 'errors': err.errors}
+        ) from err
+
+
+def check_valid(definition: Row) -> None:
+    """Validate the stored definition of an active version with the
+    models of today. A version stored before a model change can fail
+    (for example, a ``jira`` action). Activation validated the files,
+    so this check reads no git: a git outage must not stop a run.
+
+    Raises:
+        422: ``invalid_definition``.
+
+    """
+    try:
+        workflow.WorkflowConfiguration.model_validate(definition)
+    except pydantic.ValidationError as err:
+        raise _unprocessable(
+            {
+                'error': 'invalid_definition',
+                'errors': [
+                    f'{".".join(str(p) for p in item["loc"]) or "<root>"}: '
+                    f'{item["msg"]}'
+                    for item in err.errors()
+                ],
+            }
         ) from err
 
 
@@ -1224,8 +1249,10 @@ async def start_swarm_run(
             run can name the draft; no run can name a retired version);
             ``unsupported_driver`` or another model error (see
             :func:`_check_model`); or the agent is disabled.
-        422: ``too_many_projects``; ``cost_limit_too_high``; a project or
-            the project type is not in the org.
+        422: ``invalid_definition``: the stored definition is not valid
+            now; ``too_many_projects``; ``cost_limit_too_high``; a project
+            or the project type is not in the org.
+        502: ``source_unreadable``: git cannot be read (a draft only).
 
     """
     # Before the gates of a draft, so that they cannot hide this error.
@@ -1255,13 +1282,15 @@ async def start_swarm_run(
             raise fastapi.HTTPException(
                 status_code=403, detail=f'Permission denied: {needed} required'
             )
-    plugins = (
-        await pinned_plugins(runners, org_id, version['definition'])
-        if active
-        else await _check_runnable(
+    if active:
+        # A version stored before a model change can fail the
+        # validation of today (for example, a ``jira`` action).
+        check_valid(version['definition'])
+        plugins = await pinned_plugins(runners, org_id, version['definition'])
+    else:
+        plugins = await _check_runnable(
             db, runners, org_id, org_slug, swarm, version, auth
         )
-    )
     return await start_run(
         db,
         store,

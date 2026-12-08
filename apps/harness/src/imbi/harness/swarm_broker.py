@@ -24,7 +24,6 @@ the scope of the task, adds the credential, and sends it:
   a ``projects/{id}`` route and each write only for the task project;
   the planner reads only. With the agent API token, which acts for the
   activator of the version.
-- ``/jira/...``: refused until the Jira plugin exists.
 - ``POST /git/push`` and ``/git/delete-branch``: the task repository,
   branch ``imbi-automations/<slug>``, not the planner, with a
   ``swarm_write`` token. A definition with ``create_pull_request =
@@ -77,7 +76,7 @@ type Reply = tuple[int, dict[str, str], bytes]
 
 #: The largest request body from the engine.
 BODY_LIMIT = 32 * 1024 * 1024
-#: The request headers that go to GitHub, Imbi, and Jira.
+#: The request headers that go to GitHub and Imbi.
 _FORWARDED = ('accept', 'content-type', 'x-github-api-version')
 #: The response headers that go back to the engine.
 _RETURNED = ('content-type', 'link', 'retry-after', 'x-ratelimit-remaining')
@@ -664,13 +663,6 @@ class Broker:
                 case 'imbi':
                     return await self.imbi(
                         method, path, split.query, headers, body
-                    )
-                case 'jira':
-                    return _refused(
-                        501,
-                        'jira_not_available',
-                        'Jira actions need the Jira plugin of Imbi, which '
-                        'is not available yet',
                     )
                 case 'git' if method == 'POST':
                     return await self.git_operation(

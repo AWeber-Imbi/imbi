@@ -483,6 +483,39 @@ class DefinitionTests(SwarmTestCase):
         response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_stored_jira_action_opens_but_is_refused(self) -> None:
+        # A version stored before swarms lost Jira access.
+        jira = {
+            **DEFINITION,
+            'actions': [{'name': 'ticket', 'type': 'jira', 'task': 'x'}],
+        }
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 201, response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_versions SET definition = %s::jsonb'
+                ' WHERE organization_id = %s',
+                (orjson.dumps(jira).decode(), self.org),
+            )
+        # The editor opens it, so a person can remove the action.
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['pushes_default_branch'], False)
+        response = await self.activate(1)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+        response = await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': jira,
+            },
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+
     async def test_needs_permission(self) -> None:
         self.permissions -= {'swarm:write'}
         self.assertEqual((await self.create_swarm()).status_code, 403)
@@ -625,6 +658,26 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'owner_team_forbidden'
         )
+
+    async def test_active_version_with_jira_action_cannot_run(self) -> None:
+        # A version activated before swarms lost Jira access.
+        await self.active_swarm()
+        jira = {
+            **DEFINITION,
+            'actions': [{'name': 'ticket', 'type': 'jira', 'task': 'x'}],
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_versions SET definition = %s::jsonb'
+                ' WHERE organization_id = %s',
+                (orjson.dumps(jira).decode(), self.org),
+            )
+        response = await self.start()
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+        response = await self.client.get(f'{self.base}/bump/runs')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [])
 
     async def test_starter_must_read_projects(self) -> None:
         """The planner acts for the starter: its agent API token has

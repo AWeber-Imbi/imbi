@@ -92,6 +92,25 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        for example `/commonLabels/imbi`.
     1. In workflow steps, `$project` is now the project ID. Update the
        PromQL queries that expect `{slug}-{id}`.
+1. Swarms: the `jira` action is removed. Swarms have no Jira access;
+   use Imbi tickets to track work. The broker refused each Jira request,
+   so a `jira` action did not work before. Imbi now refuses to save,
+   sync, or activate a definition with a `jira` action, with the error
+   `jira action not supported (<action names>)`. Before you deploy,
+   find the versions that have one:
+
+    ```sql
+    SELECT s.organization_id, s.slug, v.version, v.state
+      FROM swarms.swarm_versions AS v
+      JOIN swarms.swarms AS s
+        ON s.organization_id = v.organization_id AND s.id = v.swarm_id
+     WHERE v.definition->'actions' @> '[{"type": "jira"}]'
+       AND v.state IN ('draft', 'active');
+    ```
+
+    For each swarm, remove the `jira` actions in the editor (or in the
+    source repository of a synced swarm), then activate the new
+    version.
 
 ## 2.75.0
 

@@ -328,7 +328,6 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
     def session(self, **fields: typing.Any) -> dict[str, typing.Any]:
         return {
             'prompt': 'Fix it',
-            'role': 'agent',
             'engine_prompt': 'Engine rules.',
             'cwd': str(self.subject.home / 'tmp' / 'w' / 'repository'),
             'timeout': 60,
@@ -453,7 +452,7 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         context = typing.cast('sdk.HookContext', {'signal': None})
-        own = 'mcp__jira_tools__create_issue'
+        own = 'mcp__agent_tools__submit_agent_response'
         self.subject.own_tools = frozenset({own})
         self.subject.control = 'pause'
         wait = mock.AsyncMock(return_value=None)
@@ -631,8 +630,6 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_an_invalid_session_is_refused(self) -> None:
         self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
         for fields in (
-            {'role': 'imbi_api'},
-            {'role': None},
             {'cwd': '/etc'},
             {'cwd': str(self.subject.home / '..' / 'other')},
             {'tools': [{'name': 'a b'}]},

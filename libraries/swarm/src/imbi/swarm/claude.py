@@ -14,7 +14,6 @@ import pathlib
 import typing
 
 import anthropic
-import claude_agent_sdk
 import pydantic
 from anthropic import types as anthropic_types
 from claude_agent_sdk import types
@@ -35,17 +34,6 @@ _REQUIRED_RESPONSE_FIELD: dict[models.ClaudeAgentType | None, str] = {
     models.ClaudeAgentType.task: 'message',
     models.ClaudeAgentType.validation: 'validated',
 }
-
-
-def _tool_spec(
-    tool: claude_agent_sdk.SdkMcpTool[typing.Any],
-) -> dict[str, typing.Any]:
-    """A tool of the engine for a session of the runner."""
-    return {
-        'name': tool.name,
-        'description': tool.description,
-        'input_schema': tool.input_schema,
-    }
 
 
 def _tool_error(text: str) -> dict[str, typing.Any]:
@@ -137,7 +125,6 @@ class Claude(mixins.WorkflowLoggerMixin):
             }
         calls = await self._runner_session(
             prompt,
-            'agent',
             [
                 {
                     'name': 'submit_agent_response',
@@ -159,32 +146,6 @@ class Claude(mixins.WorkflowLoggerMixin):
                 'submit_agent_response tool'
             )
         return self._submitted_response
-
-    async def custom_tool_session(
-        self,
-        prompt: str,
-        *,
-        tools: list[claude_agent_sdk.SdkMcpTool[typing.Any]],
-        cwd: pathlib.Path | None = None,
-        timeout: str = '5m',
-    ) -> None:
-        """Run a session of the runner with ``tools`` (the Jira
-        ``create_ticket`` action). The runner checks the arguments of
-        each call against the schema of its tool and records it. The
-        handler of the tool runs here for each call, after the session,
-        so a failure of the handler (for example of the Jira request)
-        does not go back to the model in that session.
-        """
-        calls = await self._runner_session(
-            prompt,
-            'jira',
-            [_tool_spec(tool) for tool in tools],
-            cwd or self.context.working_directory,
-            utils.parse_timeout(timeout),
-        )
-        handlers = {tool.name: tool.handler for tool in tools}
-        for call in calls:
-            await handlers[call['name']](call['arguments'])
 
     async def anthropic_query(self, prompt: str) -> str:
         """Use the Anthropic API to run one-off tasks.
@@ -241,7 +202,6 @@ class Claude(mixins.WorkflowLoggerMixin):
     async def _runner_session(
         self,
         prompt: str,
-        role: str,
         tools: list[dict[str, typing.Any]],
         cwd: pathlib.Path,
         timeout: int,
@@ -250,9 +210,8 @@ class Claude(mixins.WorkflowLoggerMixin):
     ) -> list[dict[str, typing.Any]]:
         """Ask the runner to run a Claude Code session with the
         configuration of the Imbi agent (ADR 0029). The runner records
-        the calls of ``tools`` and returns them. ``role`` (``agent`` or
-        ``jira``) picks the MCP server of the tools. The runner puts the
-        system prompt of the agent between ``engine_prompt`` and
+        the calls of ``tools`` and returns them. The runner puts the system
+        prompt of the agent between ``engine_prompt`` and
         ``workflow_prompt``.
 
         Raises:
@@ -263,7 +222,6 @@ class Claude(mixins.WorkflowLoggerMixin):
         reply = await self.configuration.broker.run_session(
             {
                 'prompt': prompt,
-                'role': role,
                 'engine_prompt': engine_prompt,
                 'workflow_prompt': workflow_prompt,
                 'cwd': str(cwd),

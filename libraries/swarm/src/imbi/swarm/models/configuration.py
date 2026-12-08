@@ -73,15 +73,6 @@ class ImbiConfiguration(pydantic.BaseModel):
     sonarqube_link: str = 'sonarqube'
 
 
-class JiraConfiguration(pydantic.BaseModel):
-    """The Jira integration of the agent. The broker holds the credential.
-
-    ``domain`` is the Jira site, for the browse URL of a new ticket.
-    """
-
-    domain: str
-
-
 class Configuration(pydantic.BaseModel):
     """Root configuration of the engine.
 
@@ -98,7 +89,6 @@ class Configuration(pydantic.BaseModel):
         default_factory=GitHubConfiguration
     )
     git: GitConfiguration = pydantic.Field(default_factory=GitConfiguration)
-    jira: JiraConfiguration | None = None
     claude: ClaudeAgentConfiguration = pydantic.Field(
         default_factory=ClaudeAgentConfiguration
     )

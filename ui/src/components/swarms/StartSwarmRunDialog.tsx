@@ -259,7 +259,7 @@ export function StartSwarmRunDialog({
                 checked={options.dry_run ?? false}
                 disabled={draftOnly}
                 label="Dry run"
-                note="Nothing is written to GitHub, Imbi, or Jira. A patch is kept for each project."
+                note="Nothing is written to GitHub or Imbi. A patch is kept for each project."
                 onChange={(v) => set({ dry_run: v })}
               />
               <Check

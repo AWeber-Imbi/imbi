@@ -7,7 +7,7 @@ and pytimeparse2, so that imbi-api can import it without the engine
 dependencies.
 """
 
-from . import configuration, imbi, jira, results
+from . import configuration, imbi, results
 from .claude import (
     ClaudeAgentPlanningResult,
     ClaudeAgentResponse,
@@ -26,7 +26,6 @@ from .configuration import (
     GitConfiguration,
     GitHubConfiguration,
     ImbiConfiguration,
-    JiraConfiguration,
     ModelConfiguration,
 )
 from .git import GitCommit, GitCommitSummary, GitFileChange
@@ -57,7 +56,6 @@ from .imbi import (
     ImbiRelationships,
     ImbiTeam,
 )
-from .jira import JiraIssueCreated
 from .results import (
     ActionResult,
     NotSelected,
@@ -101,8 +99,6 @@ from .workflow import (
     WorkflowGitHubCommand,
     WorkflowImbiAction,
     WorkflowImbiActionCommand,
-    WorkflowJiraAction,
-    WorkflowJiraActionCommand,
     WorkflowShellAction,
     WorkflowTemplateAction,
 )
@@ -152,8 +148,6 @@ __all__ = [
     'ImbiRelationshipLink',
     'ImbiRelationships',
     'ImbiTeam',
-    'JiraConfiguration',
-    'JiraIssueCreated',
     'ModelConfiguration',
     'NotSelected',
     'NotSelectedReason',
@@ -192,12 +186,9 @@ __all__ = [
     'WorkflowGitHubCommand',
     'WorkflowImbiAction',
     'WorkflowImbiActionCommand',
-    'WorkflowJiraAction',
-    'WorkflowJiraActionCommand',
     'WorkflowShellAction',
     'WorkflowTemplateAction',
     'configuration',
     'imbi',
-    'jira',
     'results',
 ]

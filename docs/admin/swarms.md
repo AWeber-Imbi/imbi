@@ -145,6 +145,8 @@ changes:
 5. Remove the `mcp_servers` section; validation refuses it. Use a
    plugin that brings the MCP server. A plugin marketplace must be in
    the allowed marketplaces of the organization.
+6. Remove each `jira` action; validation refuses it. Swarms have no
+   Jira access. Use Imbi tickets to track work.
 
 Also apply the changes of the CLI 2.0 line, which the server uses too:
 `[filter] github_integration_required` (not `github_identifier_required`),
@@ -211,8 +213,7 @@ before the `prompt` of the definition. When the prompt of the agent does not
 render, the ticket fails with `prompt_render_failed`.
 
 The runner, not the engine, runs each Claude Code session of a project
-run: the `claude` actions, the AI commit messages, and the Jira
-`create_ticket` action. It runs the session as a task session of the
+run: the `claude` actions and the AI commit messages. It runs the session as a task session of the
 agent, so the session gets the whole configuration of the agent:
 
 - The allowed tools, the opt-in built-in tools, and the denied tools.
@@ -227,11 +228,10 @@ agent, so the session gets the whole configuration of the agent:
   the comments on the ticket. The conversation and each tool call, with
   its policy decision, are events of the ticket.
 
-The tools of the engine (`submit_agent_response`, and the Jira tool of
-`create_ticket`) are actions that the definition declares. The tool
-policy of the agent does not apply to them, and their events have no
-policy decision. The pause of the ticket applies to them: a call waits
-while the ticket is paused.
+The tool of the engine (`submit_agent_response`) is not a tool of the
+agent. The tool policy of the agent does not apply to it, and its events
+have no policy decision. The pause of the ticket applies to it: a call
+waits while the ticket is paused.
 
 In a dry run, the runner refuses each relayed Imbi or plugin tool that
 writes (a tool that the server does not mark as read only). In a run
