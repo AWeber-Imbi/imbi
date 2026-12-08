@@ -40,6 +40,7 @@ from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
+from imbi.swarm import validation as swarm_validation
 from imbi.swarm.models import results, workflow
 
 OrgId = organizations.MemberOrgId
@@ -637,8 +638,12 @@ async def pinned_plugins(
     marketplaces of the org, as an agent version pins its plugins. The
     claim gives them to the runner, so the engine clones no marketplace.
 
+    The allowlist of the org is checked again here, because an admin
+    can remove a marketplace after the version is activated (#1433).
+
     Raises:
-        422: A marketplace or a plugin is missing, or not synced.
+        422: A marketplace or a plugin is missing, or not synced;
+            ``invalid_definition``: a marketplace is not allowed now.
 
     """
     requested = [
@@ -648,6 +653,10 @@ async def pinned_plugins(
     if not requested:
         return []
     _, config = await platform.load(runners, org_id)
+    if errors := swarm_validation.refused_marketplaces(
+        (p.marketplace for p in requested), config.allowed_marketplaces
+    ):
+        raise _unprocessable({'error': 'invalid_definition', 'errors': errors})
     found = {row['slug']: row for row in await runners.marketplaces(org_id)}
     try:
         return platform.pin_plugins(

@@ -144,7 +144,11 @@ changes:
    say.
 5. Remove the `mcp_servers` section; validation refuses it. Use a
    plugin that brings the MCP server. A plugin marketplace must be in
-   the allowed marketplaces of the organization.
+   the allowed marketplaces of the organization. A run start checks
+   this again: when an admin removes a marketplace, an active version
+   that uses it cannot start a run (422 `invalid_definition`). A run
+   that already started gives its tickets no plugin of that
+   marketplace.
 6. Remove each `jira` action; validation refuses it. Swarms have no
    Jira access. Use Imbi tickets to track work.
 
