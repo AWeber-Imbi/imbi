@@ -4,6 +4,17 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useGraphQuery } from '@/contexts/GraphQueryContext'
 import { inspectRow } from '@/lib/graphInspection'
 import type {
@@ -63,40 +74,29 @@ export function ResultCard({ card }: ResultCardProps) {
             <ChevronDown className="size-4" />
           )}
         </Button>
-        <code
-          className="text-primary flex-1 truncate font-mono text-xs"
-          title={card.query}
-        >
-          {card.query}
-        </code>
+        <IconTooltip label={card.query}>
+          <code className="text-primary flex-1 truncate font-mono text-xs">
+            {card.query}
+          </code>
+        </IconTooltip>
       </div>
 
       {!card.collapsed && (
         <>
           {/* Tabs */}
-          <div
-            className="border-tertiary flex items-center border-b px-3"
-            style={{ borderBottomWidth: '0.5px' }}
+          <Tabs
+            className="px-3 pt-2"
+            onValueChange={(v) => setCardTab(card.id, v as GraphQueryCardTab)}
+            value={card.tab}
           >
-            {TABS.map((tab) => {
-              const isActive = card.tab === tab.id
-              return (
-                <button
-                  className={`-mb-px border-b px-3 py-2 text-xs transition-colors ${
-                    isActive
-                      ? 'border-amber-border text-amber-text font-medium'
-                      : 'text-secondary hover:text-primary border-transparent'
-                  }`}
-                  key={tab.id}
-                  onClick={() => setCardTab(card.id, tab.id)}
-                  style={isActive ? { borderBottomWidth: '1.5px' } : undefined}
-                  type="button"
-                >
+            <TabsList className="mb-2">
+              {TABS.map((tab) => (
+                <TabsTrigger key={tab.id} value={tab.id}>
                   {tab.label}
-                </button>
-              )
-            })}
-          </div>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
           {/* Body */}
           <div className="flex h-120 overflow-hidden">
@@ -165,7 +165,6 @@ function CellValue({ cell }: { cell: GraphQueryCell }) {
       <span
         className="border-tertiary text-secondary inline-block max-w-full truncate rounded border bg-transparent px-1.5 py-0.5 font-mono text-[11px]"
         style={{ borderWidth: '0.5px' }}
-        title={`(${labels} ${JSON.stringify(cell.properties)})`}
       >
         ({labels} {formatProps(cell.properties)})
       </span>
@@ -176,7 +175,6 @@ function CellValue({ cell }: { cell: GraphQueryCell }) {
       <span
         className="border-tertiary text-secondary inline-block max-w-full truncate rounded border bg-transparent px-1.5 py-0.5 font-mono text-[11px]"
         style={{ borderWidth: '0.5px' }}
-        title={`[:${cell.type} ${JSON.stringify(cell.properties)}]`}
       >
         [:{cell.type} {formatProps(cell.properties)}]
       </span>
@@ -261,6 +259,18 @@ function RawTab({ result }: { result: NonNullable<GraphQueryCard['result']> }) {
   )
 }
 
+/** A sortable value of a cell: graph objects sort by their text. */
+function sortValue(cell: GraphQueryCell): null | number | string {
+  if (cell === null || cell === undefined) return null
+  if (typeof cell === 'number') return cell
+  if (typeof cell === 'boolean') return Number(cell)
+  if (typeof cell === 'string') return cell
+  if (isNodeCell(cell))
+    return `${cell.labels.join(':')} ${formatProps(cell.properties)}`
+  if (isEdgeCell(cell)) return `${cell.type} ${formatProps(cell.properties)}`
+  return JSON.stringify(cell)
+}
+
 function TableTab({
   onInspect,
   result,
@@ -268,6 +278,15 @@ function TableTab({
   onInspect: (item: GraphQueryInspection) => void
   result: NonNullable<GraphQueryCard['result']>
 }) {
+  type Row = (typeof result.rows)[number]
+  const accessors = useMemo(
+    () =>
+      Object.fromEntries(
+        result.columns.map((col) => [col, (row: Row) => sortValue(row[col])]),
+      ),
+    [result.columns],
+  )
+  const sort = useSort<Row, string>(result.rows, accessors)
   if (result.rows.length === 0) {
     return (
       <div className="text-tertiary flex h-full items-center justify-center text-xs">
@@ -277,37 +296,34 @@ function TableTab({
   }
   return (
     <div className="h-full overflow-auto">
-      <table className="w-full border-collapse text-left">
-        <thead className="bg-secondary sticky top-0 z-10">
-          <tr>
+      <Table>
+        <TableHeader className="bg-secondary sticky top-0 z-10">
+          <TableRow>
             {result.columns.map((col) => (
-              <th
-                className="border-tertiary text-secondary border-b px-2 py-1.5 text-[11px] font-medium tracking-wide"
-                key={col}
-                style={{ borderBottomWidth: '0.5px' }}
-              >
-                {col}
-              </th>
+              <TableHead aria-sort={sort.ariaSort(col)} key={col}>
+                <SortButton column={col} sort={sort}>
+                  {col}
+                </SortButton>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {result.rows.map((row, rowIdx) => (
-            <tr
-              className="border-tertiary hover:bg-secondary cursor-pointer border-b last:border-b-0"
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sort.sorted.map((row, rowIdx) => (
+            <TableRow
+              className="cursor-pointer"
               key={rowIdx}
               onClick={() => onInspect(inspectRow(result.columns, row))}
-              style={{ borderBottomWidth: '0.5px' }}
             >
               {result.columns.map((col) => (
-                <td className="max-w-[320px] px-2 py-1.5 align-top" key={col}>
+                <TableCell className="max-w-80 align-top" key={col}>
                   <CellValue cell={row[col]} />
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }
