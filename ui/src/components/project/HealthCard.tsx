@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { ArrowDown } from 'lucide-react'
 
 import type { AttributeContribution } from '@/api/endpoints'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatFieldKey } from '@/lib/project-field-formatting'
 import type { ScoringPolicy } from '@/types'
@@ -91,7 +92,7 @@ export function HealthCard({
           </section>
         )}
         {contributions.length > 0 && (
-          <p className="text-tertiary border-tertiary border-t pt-3 text-xs">
+          <p className="border-tertiary text-tertiary border-t pt-3 text-xs">
             {contributions.length} scored{' '}
             {contributions.length === 1 ? 'policy' : 'policies'},{' '}
             {scored.filter((s) => s.atMax).length} at maximum. Points = policy
@@ -201,13 +202,13 @@ function ImproveCard({
         </span>
       </div>
       {canShow(c) && (
-        <button
-          className="text-amber-text mt-2 inline-flex items-center gap-1 text-[13px] font-medium hover:underline"
+        <Button
+          className="text-amber-text mt-2 h-auto gap-1 p-0 text-[13px] [&_svg]:size-3"
           onClick={() => onShowField(c)}
-          type="button"
+          variant="link"
         >
-          Show field <ArrowDown className="size-3" />
-        </button>
+          Show field <ArrowDown />
+        </Button>
       )}
     </div>
   )

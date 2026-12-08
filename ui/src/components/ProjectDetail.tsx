@@ -1312,16 +1312,16 @@ export function ProjectDetail({
         {activeGroup.length > 1 && (
           <nav aria-label="Section" className="mb-6 flex flex-wrap gap-1">
             {activeGroup.map((tab) => (
-              <button
+              <Button
                 aria-current={tab.id === activeTab ? 'page' : undefined}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm ${
+                className={`h-auto gap-1.5 px-2.5 py-1 font-normal [&_svg]:size-3.5 ${
                   tab.id === activeTab
-                    ? 'bg-amber-bg text-amber-text font-medium'
-                    : 'text-secondary hover:text-primary hover:bg-secondary'
+                    ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text font-medium'
+                    : ''
                 }`}
                 key={tab.id}
                 onClick={() => handleTabChange(tab.id)}
-                type="button"
+                variant="ghost"
               >
                 {tab.id === 'doctor' && (
                   <DoctorIcon className={`size-3.5 ${doctorIconClass}`} />
@@ -1333,7 +1333,7 @@ export function ProjectDetail({
                     className="text-action size-3.5"
                   />
                 ) : null}
-              </button>
+              </Button>
             ))}
           </nav>
         )}
