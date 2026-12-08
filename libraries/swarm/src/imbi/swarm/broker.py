@@ -46,7 +46,7 @@ class Broker(typing.Protocol):
     def transport(self) -> httpx.AsyncBaseTransport:
         """Return a new transport for an HTTP client of the engine.
 
-        The GitHub, Imbi, and Jira clients send their requests through
+        The GitHub and Imbi clients send their requests through
         it, below ``BASE_URL``.
         """
         ...

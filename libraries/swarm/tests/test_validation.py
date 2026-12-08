@@ -33,6 +33,19 @@ class ValidateTestCase(unittest.TestCase):
         self.assertIsInstance(result, list)
         self.assertIn('mcp_servers is not supported', '\n'.join(result))
 
+    def test_jira_action_refused(self) -> None:
+        jira = {'name': 'ticket', 'type': 'jira', 'command': 'create_ticket'}
+        result = validation.validate(
+            {'name': 't', 'actions': [jira]}, set(), ()
+        )
+        self.assertEqual(
+            result,
+            [
+                '<root>: Value error, jira action not supported (ticket): '
+                'swarms have no Jira access; remove the action'
+            ],
+        )
+
     def test_marketplace_allow_list(self) -> None:
         data = _definition(
             plugins={

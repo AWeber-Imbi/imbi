@@ -7,7 +7,6 @@ import unittest
 from unittest import mock
 
 import anthropic
-import claude_agent_sdk
 import httpx
 import jsonschema
 
@@ -343,32 +342,6 @@ class ClaudeTestCase(base.AsyncTestCase):
             broker.run_session = mock.AsyncMock(return_value=reply)
             with self.assertRaises(error):
                 await subject.agent_query('Fix it')
-
-    async def test_runner_tool_session_runs_the_handlers_after(
-        self,
-    ) -> None:
-        """The runner records the calls of the engine's tools; their
-        handlers run in the engine after the session."""
-        broker = mock.Mock()
-        broker.run_session = mock.AsyncMock(
-            return_value={
-                'calls': [{'name': 'create', 'arguments': {'summary': 's'}}]
-            }
-        )
-        self.config.broker = broker
-        handler = mock.AsyncMock(return_value={'content': []})
-        tool = claude_agent_sdk.SdkMcpTool(
-            'create', 'Create', {'required': ['summary']}, handler
-        )
-        await claude.Claude(
-            config=self.config, context=self.context
-        ).custom_tool_session('Make a ticket', tools=[tool])
-        handler.assert_awaited_once_with({'summary': 's'})
-        request = broker.run_session.await_args.args[0]
-        self.assertEqual(request['role'], 'jira')
-        self.assertEqual(
-            request['tools'][0]['input_schema'], {'required': ['summary']}
-        )
 
     def test_get_agent_prompt_returns_prompt(self) -> None:
         """Test get_agent_prompt returns the agent's prompt content."""
