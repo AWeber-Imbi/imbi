@@ -47,9 +47,10 @@ export function ViewTab({
 }
 
 /**
- * Agents > Workflows. The URL picks the view: `/agents/workflows`
- * (definitions), `/agents/workflows?view=runs` (runs of every
- * workflow), `/agents/workflows/new` (create),
+ * Automate > Workflows. The URL picks the view:
+ * `/agents/workflows?view=runs` (runs of every workflow),
+ * `/agents/workflows?view=definitions`, or `/agents/workflows` (runs,
+ * or definitions when the organization has no workflows yet), `/agents/workflows/new` (create),
  * `/agents/workflows/<slug>` (editor), and
  * `/agents/workflows/<slug>/runs/<run id>` (one run).
  */
@@ -94,7 +95,12 @@ export function WorkflowsManagement() {
     )
   }
 
-  const runsView = search.get('view') === 'runs'
+  const view = search.get('view')
+  // Runs is the default; an organization with no workflows gets the
+  // definitions, where it can create one.
+  const runsView =
+    view === 'runs' ||
+    (view !== 'definitions' && (list.isLoading || !!list.data?.length))
   return (
     <ZonePage
       actions={
@@ -113,14 +119,14 @@ export function WorkflowsManagement() {
         active={runsView ? 'runs' : 'definitions'}
         tabs={[
           {
-            id: 'definitions',
-            label: `Definitions${list.data ? ` ${list.data.length}` : ''}`,
-            path: agentsPath('workflows'),
-          },
-          {
             id: 'runs',
             label: 'Runs',
             path: `${agentsPath('workflows')}?view=runs`,
+          },
+          {
+            id: 'definitions',
+            label: `Definitions${list.data ? ` ${list.data.length}` : ''}`,
+            path: `${agentsPath('workflows')}?view=definitions`,
           },
         ]}
       />

@@ -318,7 +318,7 @@ export function WorkflowEditor({
         queryKey: queryKeys.workflows(orgSlug),
       })
       toast.success(`Deleted ${current?.name}`)
-      navigate(agentsPath('workflows'))
+      navigate(`${agentsPath('workflows')}?view=definitions`)
     },
   })
 
@@ -475,7 +475,7 @@ export function WorkflowEditor({
       <div className="border-tertiary flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
         <Link
           className="text-secondary hover:bg-secondary hover:text-primary flex h-8 items-center gap-1.5 rounded-md px-2 text-sm"
-          to={agentsPath('workflows')}
+          to={`${agentsPath('workflows')}?view=definitions`}
         >
           <ArrowLeft className="size-3.5" />
           Workflows

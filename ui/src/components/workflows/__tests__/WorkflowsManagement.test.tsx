@@ -171,7 +171,7 @@ describe('WorkflowsManagement', () => {
   })
 
   it('lists workflows with trigger, status, and empty run columns', async () => {
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     const row = (await screen.findByText('Deploy guard')).closest('tr')!
     expect(row).toHaveTextContent('Ships and checks a deploy.')
     await waitFor(() => expect(row).toHaveTextContent('Manual run'))
@@ -197,7 +197,7 @@ describe('WorkflowsManagement', () => {
     vi.mocked(endpoints.starWorkflow).mockImplementation(async () => {
       vi.mocked(endpoints.listWorkflows).mockResolvedValue(list(true))
     })
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
 
     fireEvent.click(await screen.findByRole('button', { name: 'Star Zulu' }))
     await waitFor(() =>
@@ -229,7 +229,7 @@ describe('WorkflowsManagement', () => {
       ...RUN,
       steps: [],
     })
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
 
     const draft = (await screen.findByText('Draft one')).closest('tr')!
     await waitFor(() => expect(draft).toHaveTextContent('Manual run'))
@@ -269,7 +269,7 @@ describe('WorkflowsManagement', () => {
         trigger_types: [],
       },
     ])
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
 
     const latest = (await screen.findByText('Deploy guard')).closest('tr')!
     await waitFor(() => expect(latest).toHaveTextContent('No trigger'))
@@ -297,7 +297,7 @@ describe('WorkflowsManagement', () => {
       ...RUN,
       steps: [],
     })
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
 
     const row = (await screen.findByText('Deploy guard')).closest('tr')!
     const button = await within(row).findByRole('button', {
@@ -325,7 +325,7 @@ describe('WorkflowsManagement', () => {
       runCount('model_key_unavailable', { count: 2 }),
       runCount(null, { count: 700, status: 'succeeded' }),
     ])
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     const row = (await screen.findByText('Ships and checks a deploy.')).closest(
       'tr',
     )!
@@ -559,7 +559,7 @@ describe('WorkflowsManagement', () => {
     }
     vi.mocked(endpoints.listStaleSideEffects).mockResolvedValue([effect])
     vi.mocked(endpoints.resolveSideEffect).mockResolvedValue(undefined)
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     expect(
       await screen.findByText('Calls with an unknown outcome'),
     ).toBeInTheDocument()
@@ -605,7 +605,7 @@ describe('WorkflowsManagement', () => {
       { run_id: '42', status: 'success' },
     ])
     vi.mocked(endpoints.resolveSideEffect).mockResolvedValue(undefined)
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     fireEvent.click(
       await screen.findByRole('button', { name: 'Find deployment' }),
     )
@@ -652,7 +652,7 @@ describe('WorkflowsManagement', () => {
       },
     ])
     vi.mocked(endpoints.findSideEffectDeployments).mockResolvedValue([])
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     fireEvent.click(
       await screen.findByRole('button', { name: 'Find deployment' }),
     )
@@ -669,7 +669,7 @@ describe('WorkflowsManagement', () => {
       ],
       permissions: [],
     }
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     expect(await screen.findByText('Deploy guard')).toBeInTheDocument()
     expect(endpoints.listStaleSideEffects).not.toHaveBeenCalled()
   })
@@ -1080,7 +1080,7 @@ describe('WorkflowsManagement', () => {
   })
 
   it('puts the page in the zone shell with view tabs', async () => {
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     await screen.findByText('Deploy guard')
     expect(
       screen.getByRole('heading', { level: 1, name: 'Workflows' }),
@@ -1092,6 +1092,18 @@ describe('WorkflowsManagement', () => {
     expect(screen.getByRole('tab', { name: 'Runs' })).toBeInTheDocument()
   })
 
+  it('opens on Runs when the organization has workflows', async () => {
+    renderAt('/agents/workflows')
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    )
+    const tabs = screen.getAllByRole('tab').map((t) => t.textContent)
+    expect(tabs[0]).toBe('Runs')
+  })
+
   it('hides New workflow without workflow:create', async () => {
     auth.user = {
       is_admin: false,
@@ -1100,7 +1112,7 @@ describe('WorkflowsManagement', () => {
       ],
       permissions: ['workflow:read'],
     }
-    renderAt('/agents/workflows')
+    renderAt('/agents/workflows?view=definitions')
     await screen.findByText('Deploy guard')
     expect(screen.queryByText('New workflow')).not.toBeInTheDocument()
   })
