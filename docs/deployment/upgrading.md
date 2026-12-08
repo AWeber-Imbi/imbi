@@ -75,6 +75,24 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.77.0
+
+1. Grafana plugin: the identifier of a project is now the bare project
+   ID, not `{slug}-{id}`. The default **Project label** is now `imbi`,
+   not `service`. An integration with no `label` option now uses
+   `imbi`; set `label` to `service` to keep the old label. The edge and
+   the alert rules link of each project change at its next lifecycle
+   run (a project edit, the lifecycle sync, or the doctor fix). Before
+   you deploy:
+    1. In Grafana, add the label with the project ID to the alert
+       rules, for example `imbi=V1StGXR8_Z5jdHi6B-myT`. The gateway
+       already accepts the bare ID. After the edge changes, a delivery
+       that has only `{slug}-{id}` does not match the project.
+    1. Update the webhook Identifier Selector to read the new label,
+       for example `/commonLabels/imbi`.
+    1. In workflow steps, `$project` is now the project ID. Update the
+       PromQL queries that expect `{slug}-{id}`.
+
 ## 2.75.0
 
 1. Promotes: the promote status of each tag is now kept on the

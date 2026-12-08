@@ -49,7 +49,7 @@ class GrafanaLifecycle(LifecycleCapability):
                 status='skipped', message='No Grafana link to remove'
             )
         try:
-            expected = links.writeback(ctx, links.identifier(ctx))
+            expected = links.writeback(ctx)
         except links.GrafanaConfigError as exc:
             return LifecycleResult(status='failed', message=str(exc))
         ctx.service_writeback = expected.model_copy(update={'remove': True})
@@ -62,7 +62,7 @@ class GrafanaLifecycle(LifecycleCapability):
     def _link(ctx: PluginContext) -> LifecycleResult:
         value = links.identifier(ctx)
         try:
-            expected = links.writeback(ctx, value)
+            expected = links.writeback(ctx)
         except links.GrafanaConfigError as exc:
             return LifecycleResult(status='failed', message=str(exc))
         if links.matches(ctx, expected):

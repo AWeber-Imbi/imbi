@@ -13,16 +13,16 @@ from imbi.plugins.grafana import doctor, lifecycle, links, plugin
 _BASE = 'https://grafana.example.com'
 _RULES = (
     f'{_BASE}/api/prometheus/grafana/api/v1/rules?rule_matcher=%7B%22name%22'
-    '%3A%22service%22%2C%22value%22%3A%22demo-p1%22%2C%22isRegex%22%3Afalse'
+    '%3A%22imbi%22%2C%22value%22%3A%22p1%22%2C%22isRegex%22%3Afalse'
     '%2C%22isEqual%22%3Atrue%7D'
 )
-_LIST = f'{_BASE}/alerting/list?orgId=1&search=label%3Aservice%3Ddemo-p1'
+_LIST = f'{_BASE}/alerting/list?orgId=1&search=label%3Aimbi%3Dp1'
 
 
 def _ctx(
     *,
     connected: bool = False,
-    identifier: str = 'demo-p1',
+    identifier: str = 'p1',
     verified: bool = True,
     links_: dict[str, str] | None = None,
     options: dict[str, object] | None = None,
@@ -42,9 +42,7 @@ def _ctx(
             ServiceConnection(
                 integration_slug='grafana',
                 identifier=identifier,
-                canonical_url=links.canonical_url(
-                    _BASE, 'service', identifier
-                ),
+                canonical_url=links.canonical_url(_BASE, 'imbi', identifier),
                 verified_identifier=identifier if verified else None,
             )
         ]
@@ -54,11 +52,7 @@ def _ctx(
             links_
             if links_ is not None
             else (
-                {
-                    'grafana': links.dashboard_url(
-                        _BASE, 1, 'service', identifier
-                    )
-                }
+                {'grafana': links.dashboard_url(_BASE, 1, 'imbi', identifier)}
                 if connected
                 else {}
             )
@@ -132,16 +126,16 @@ class WebhookActionsTestCase(unittest.TestCase):
 
 class LinksTestCase(unittest.TestCase):
     def test_writeback(self) -> None:
-        wb = links.writeback(_ctx(), 'demo-p1')
-        self.assertEqual('demo-p1', wb.identifier)
+        wb = links.writeback(_ctx())
+        self.assertEqual('p1', wb.identifier)
         self.assertEqual(_RULES, wb.canonical_url)
         self.assertEqual({'grafana': _LIST}, wb.dashboard_links)
 
     def test_custom_label(self) -> None:
         ctx = _ctx(options={'service_url': _BASE, 'org_id': 1, 'label': 'app'})
-        wb = links.writeback(ctx, 'demo-p1')
+        wb = links.writeback(ctx)
         self.assertIn('%22name%22%3A%22app%22', wb.canonical_url)
-        self.assertIn('label%3Aapp%3Ddemo-p1', wb.dashboard_links['grafana'])
+        self.assertIn('label%3Aapp%3Dp1', wb.dashboard_links['grafana'])
 
     def test_whitespace_identifier_is_quoted(self) -> None:
         self.assertEqual(
@@ -167,7 +161,7 @@ class LinksTestCase(unittest.TestCase):
 
     def test_two_integrations_keep_their_own_links(self) -> None:
         eu_base = 'https://grafana-eu.example.com'
-        eu_list = links.dashboard_url(eu_base, 2, 'service', 'demo-p1')
+        eu_list = links.dashboard_url(eu_base, 2, 'imbi', 'p1')
         both = {'grafana': _LIST, 'grafana-eu': eu_list}
         us = _ctx(connected=True, links_=both)
         eu = us.model_copy(
@@ -180,28 +174,31 @@ class LinksTestCase(unittest.TestCase):
                 'service_connections': [
                     ServiceConnection(
                         integration_slug='grafana-eu',
-                        identifier='demo-p1',
+                        identifier='p1',
                         canonical_url=links.canonical_url(
-                            eu_base, 'service', 'demo-p1'
+                            eu_base, 'imbi', 'p1'
                         ),
-                        verified_identifier='demo-p1',
+                        verified_identifier='p1',
                     )
                 ],
             }
         )
-        us_wb = links.writeback(us, 'demo-p1')
-        eu_wb = links.writeback(eu, 'demo-p1')
+        us_wb = links.writeback(us)
+        eu_wb = links.writeback(eu)
         self.assertEqual({'grafana': _LIST}, us_wb.dashboard_links)
         self.assertEqual({'grafana-eu': eu_list}, eu_wb.dashboard_links)
         self.assertTrue(links.matches(us, us_wb))
         self.assertTrue(links.matches(eu, eu_wb))
 
-    def test_identifier_prefers_edge(self) -> None:
-        self.assertEqual('demo-p1', links.identifier(_ctx()))
+    def test_identifier_is_project_id(self) -> None:
+        self.assertEqual('p1', links.identifier(_ctx()))
         self.assertEqual(
-            'legacy',
-            links.identifier(_ctx(connected=True, identifier='legacy')),
+            'p1',
+            links.identifier(_ctx(connected=True, identifier='demo-p1')),
         )
+
+    def test_default_label_is_imbi(self) -> None:
+        self.assertEqual('imbi', links.label(_ctx()))
 
 
 class LifecycleTestCase(unittest.IsolatedAsyncioTestCase):
@@ -210,7 +207,7 @@ class LifecycleTestCase(unittest.IsolatedAsyncioTestCase):
         result = await lifecycle.GrafanaLifecycle().on_project_created(ctx, {})
         self.assertEqual('ok', result.status)
         assert ctx.service_writeback is not None
-        self.assertEqual('demo-p1', ctx.service_writeback.identifier)
+        self.assertEqual('p1', ctx.service_writeback.identifier)
         self.assertEqual(_RULES, ctx.service_writeback.canonical_url)
         self.assertEqual(
             {'grafana': _LIST}, ctx.service_writeback.dashboard_links
@@ -223,12 +220,15 @@ class LifecycleTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('skipped', result.status)
         self.assertIsNone(ctx.service_writeback)
 
-    async def test_updated_keeps_existing_identifier(self) -> None:
-        ctx = _ctx(connected=True, identifier='legacy', links_={})
+    async def test_updated_replaces_slug_identifier(self) -> None:
+        ctx = _ctx(connected=True, identifier='demo-p1')
         result = await lifecycle.GrafanaLifecycle().on_project_updated(ctx, {})
         self.assertEqual('ok', result.status)
         assert ctx.service_writeback is not None
-        self.assertEqual('legacy', ctx.service_writeback.identifier)
+        self.assertEqual('p1', ctx.service_writeback.identifier)
+        self.assertEqual(
+            {'grafana': _LIST}, ctx.service_writeback.dashboard_links
+        )
 
     async def test_deleted_removes_edge(self) -> None:
         ctx = _ctx(connected=True)
@@ -236,7 +236,7 @@ class LifecycleTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('ok', result.status)
         assert ctx.service_writeback is not None
         self.assertTrue(ctx.service_writeback.remove)
-        self.assertEqual('demo-p1', ctx.service_writeback.identifier)
+        self.assertEqual('p1', ctx.service_writeback.identifier)
 
     async def test_deleted_without_edge_skips(self) -> None:
         ctx = _ctx()
@@ -281,7 +281,6 @@ class DoctorTestCase(unittest.IsolatedAsyncioTestCase):
             )
         }
         self.assertEqual('pass', items['exists-in'].status)
-        self.assertEqual('pass', items['identifier'].status)
 
     async def test_unlinked_fails_with_offer(self) -> None:
         items = {
@@ -306,20 +305,6 @@ class DoctorTestCase(unittest.IsolatedAsyncioTestCase):
             assert items['exists-in'].remediation is not None
             self.assertEqual('link-project', items['exists-in'].remediation.id)
 
-    async def test_identifier_differs_from_default(self) -> None:
-        items = {
-            i.slug: i
-            for i in await doctor.GrafanaDoctor().analyze(
-                _ctx(connected=True, identifier='legacy'), {}
-            )
-        }
-        self.assertEqual('pass', items['exists-in'].status)
-        self.assertEqual('warn', items['identifier'].status)
-        assert items['identifier'].remediation is not None
-        self.assertEqual(
-            'use-project-value', items['identifier'].remediation.id
-        )
-
     async def test_remediate_link(self) -> None:
         ctx = _ctx()
         result = await doctor.GrafanaDoctor().remediate(
@@ -327,7 +312,7 @@ class DoctorTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual('fixed', result.status)
         assert ctx.service_writeback is not None
-        self.assertEqual('demo-p1', ctx.service_writeback.identifier)
+        self.assertEqual('p1', ctx.service_writeback.identifier)
 
     async def test_remediate_link_noop(self) -> None:
         ctx = _ctx(connected=True)
@@ -336,15 +321,6 @@ class DoctorTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual('noop', result.status)
         self.assertIsNone(ctx.service_writeback)
-
-    async def test_remediate_use_default(self) -> None:
-        ctx = _ctx(connected=True, identifier='legacy')
-        result = await doctor.GrafanaDoctor().remediate(
-            ctx, {}, 'use-project-value'
-        )
-        self.assertEqual('fixed', result.status)
-        assert ctx.service_writeback is not None
-        self.assertEqual('demo-p1', ctx.service_writeback.identifier)
 
     async def test_remediate_missing_url_fails(self) -> None:
         result = await doctor.GrafanaDoctor().remediate(
@@ -385,7 +361,7 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
         rules = respx.get(url__startswith=_RULES_ANY).mock(
             return_value=httpx.Response(
                 200,
-                json=_rules({'service': 'demo-p1'}, {'service': 'other'}),
+                json=_rules({'imbi': 'p1'}, {'imbi': 'other'}),
             )
         )
         search = respx.get(_SEARCH).mock(
@@ -396,7 +372,6 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
             {k: i.status for k, i in items.items()},
             {
                 'exists-in': 'pass',
-                'identifier': 'pass',
                 'api-token': 'pass',
                 'alert-rules': 'pass',
                 'dashboards': 'pass',
@@ -410,24 +385,14 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
             rules.calls.last.request.headers['Authorization'],
         )
         self.assertEqual(
-            ['service:demo-p1', 'service:p1'],
+            ['imbi:p1'],
             [c.request.url.params['tag'] for c in search.calls],
         )
 
     @respx.mock
-    async def test_bare_project_id_label_passes(self) -> None:
-        respx.get(url__startswith=_RULES_ANY).mock(
-            return_value=httpx.Response(200, json=_rules({'service': 'p1'}))
-        )
-        respx.get(_SEARCH).mock(return_value=httpx.Response(200, json=[]))
-        items = await self._analyze()
-        self.assertEqual('pass', items['alert-rules'].status)
-        self.assertIn('1 alert rule', items['alert-rules'].description)
-
-    @respx.mock
     async def test_none_found_warns(self) -> None:
         respx.get(url__startswith=_RULES_ANY).mock(
-            return_value=httpx.Response(200, json=_rules({'service': 'x'}))
+            return_value=httpx.Response(200, json=_rules({'imbi': 'x'}))
         )
         respx.get(_SEARCH).mock(return_value=httpx.Response(200, json=[]))
         items = await self._analyze()
@@ -463,7 +428,7 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
     @respx.mock
     async def test_search_that_is_not_a_list_warns(self) -> None:
         respx.get(url__startswith=_RULES_ANY).mock(
-            return_value=httpx.Response(200, json=_rules({'service': 'x'}))
+            return_value=httpx.Response(200, json=_rules({'imbi': 'x'}))
         )
         respx.get(_SEARCH).mock(
             return_value=httpx.Response(200, json={'message': 'unexpected'})
@@ -477,4 +442,4 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
         items = await doctor.GrafanaDoctor().analyze(
             _ctx(connected=True), {'api_token': ' '}
         )
-        self.assertEqual(['exists-in', 'identifier'], [i.slug for i in items])
+        self.assertEqual(['exists-in'], [i.slug for i in items])

@@ -11,7 +11,7 @@ notification group. The default body carries ``receiver``, ``status``
 The gateway's built-in event recording captures each delivery, driven by
 the Webhook's selectors (identifier, event type, user subject), so this
 plugin declares an empty action catalog. The lifecycle capability writes
-the ``EXISTS_IN`` edge whose identifier (`{slug}-{id}` by default)
+the ``EXISTS_IN`` edge whose identifier (the project ID)
 the alert rules carry in one label, so the gateway can route a delivery
 to its project; the analysis capability repairs that edge. The webhook
 capability lets a Grafana webhook be bound to an Integration and its
@@ -76,7 +76,7 @@ class GrafanaPlugin(plugins.Plugin):
         icon='si-grafana',
         description=(
             'Link each project to the Grafana alert rules that carry its '
-            'slug in a label, receive Grafana Alerting webhook deliveries, '
+            'ID in a label, receive Grafana Alerting webhook deliveries, '
             'verify their HMAC signature, and record each notification '
             'against its project.'
         ),
@@ -114,10 +114,8 @@ class GrafanaPlugin(plugins.Plugin):
                 description=(
                     'The alert rule label that names the project. Each '
                     'alert rule must carry this label with the project '
-                    'identifier (`{slug}-{id}` by default) or the bare '
-                    'project ID, and the '
-                    'webhook Identifier Selector must read it, for example '
-                    '`/commonLabels/service`.'
+                    'ID, and the webhook Identifier Selector must read it, '
+                    'for example `/commonLabels/imbi`.'
                 ),
                 type='string',
                 default=links.DEFAULT_LABEL,
@@ -177,7 +175,7 @@ class GrafanaPlugin(plugins.Plugin):
                 description=(
                     'Workflow steps that read Prometheus metrics: gather '
                     'metrics, and a metric threshold gate. A query can use '
-                    '$project for the project identifier.'
+                    '$project for the project ID.'
                 ),
                 project_scoped=False,
                 handler=GrafanaSteps,

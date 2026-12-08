@@ -5,9 +5,8 @@ source query API (``POST /api/ds/query``). The Grafana URL comes from
 the Integration ``service_url`` option only, never from the step params.
 
 A query can use ``$project``. When the workflow gives the step a
-project, the plugin replaces it with the project's Grafana identifier
-(the ``EXISTS_IN`` edge value, ``{slug}-{id}`` by default), for example
-``rate(http_requests_total{service="$project"}[5m])``.
+project, the plugin replaces it with the project ID, for example
+``rate(http_requests_total{imbi="$project"}[5m])``.
 """
 
 import math
@@ -32,7 +31,7 @@ MAX_BYTES = 1000 * 1024
 
 _TIMEOUT = 30.0
 
-#: The query variable for the project identifier.
+#: The query variable for the project ID.
 _PROJECT = re.compile(r'\$project\b')
 
 
@@ -47,7 +46,7 @@ class GatherMetricsParams(pydantic.BaseModel):
     datasource: str = _datasource_field()
     expr: str = pydantic.Field(
         min_length=1,
-        description='A PromQL query. $project is the project identifier.',
+        description='A PromQL query. $project is the project ID.',
     )
     start: str = pydantic.Field(
         default='now-1h', description='Epoch ms or a time like now-1h.'
@@ -86,7 +85,7 @@ class ThresholdParams(pydantic.BaseModel):
         min_length=1,
         description=(
             'A PromQL query that gives one value, e.g. sum(...). '
-            '$project is the project identifier.'
+            '$project is the project ID.'
         ),
     )
     operator: typing.Literal['lt', 'lte', 'gt', 'gte']
@@ -241,7 +240,7 @@ async def _query(
 
 
 def _expand(ctx: base.PluginContext, expr: str) -> str:
-    """Replace ``$project`` with the project's Grafana identifier."""
+    """Replace ``$project`` with the project ID."""
     if not _PROJECT.search(expr):
         return expr
     if not ctx.project_id:
