@@ -168,7 +168,6 @@ describe('ScheduledJobsManagement list', () => {
     )
     // The paused job shows Paused in the next-run and last-run columns.
     expect(screen.getAllByText('Paused').length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: /new job/i })).toBeInTheDocument()
   })
 })
 

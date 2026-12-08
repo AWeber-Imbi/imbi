@@ -25,7 +25,6 @@ import { Switch } from '@/components/ui/switch'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
@@ -77,11 +76,10 @@ export function ScheduledJobsManagement() {
 }
 
 function ScheduledJobsList() {
-  const { detailPath, goToCreate } = useAdminNav('/schedules')
+  const { detailPath } = useAdminNav('/schedules')
   const { user } = useAuth()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const queryClient = useQueryClient()
-  const canCreate = useHasPermission('scheduled_task:create')
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
 
@@ -146,7 +144,6 @@ function ScheduledJobsList() {
 
   return (
     <AdminSection
-      createLabel="New job"
       error={tasksQuery.error}
       errorTitle="Failed to load scheduled jobs"
       headerExtras={
@@ -165,7 +162,6 @@ function ScheduledJobsList() {
           ))}
         </SegmentedControl>
       }
-      onCreate={canCreate ? goToCreate : undefined}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search jobs"
