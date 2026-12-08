@@ -221,7 +221,7 @@ export function WorkflowList({
     <AdminSection
       error={error}
       errorTitle="Failed to load workflows"
-      headerExtras={
+      headerActions={
         <ColumnPicker
           columns={OPTIONAL_COLUMNS}
           hidden={hidden}
