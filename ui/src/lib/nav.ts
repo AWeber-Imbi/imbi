@@ -85,12 +85,13 @@ export type SettingsScope = 'organization' | 'personal' | 'platform'
 
 export type ZoneId = 'automate' | 'catalog' | 'home' | 'reports' | 'work'
 
+// Home first, then A-Z.
 export const ZONES: NavZone[] = [
   { icon: House, id: 'home', label: 'Home', menu: false },
-  { icon: FolderKanban, id: 'catalog', label: 'Catalog', menu: true },
-  { icon: Inbox, id: 'work', label: 'Work', menu: true },
   { icon: Bot, id: 'automate', label: 'Automate', menu: true },
+  { icon: FolderKanban, id: 'catalog', label: 'Catalog', menu: true },
   { icon: BarChart3, id: 'reports', label: 'Reports', menu: false },
+  { icon: Inbox, id: 'work', label: 'Work', menu: true },
 ]
 
 const ADMIN: NavGate = { admin: true }

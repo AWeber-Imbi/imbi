@@ -1086,8 +1086,19 @@ export function ProjectDetail({
     id: g.id,
     label:
       g.id === 'documents' ? (visible.get('documents')?.label ?? '') : g.label,
-    tabs: g.tabs.flatMap((id) => visible.get(id) ?? []),
-  })).filter((g) => g.tabs.length > 0)
+    tabs: g.tabs
+      .flatMap((id) => visible.get(id) ?? [])
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  }))
+    .filter((g) => g.tabs.length > 0)
+    // Overview first, then A-Z.
+    .sort((a, b) =>
+      a.id === 'overview'
+        ? -1
+        : b.id === 'overview'
+          ? 1
+          : a.label.localeCompare(b.label),
+    )
   const activeGroup =
     tabGroups.find((g) => g.tabs.some((t) => t.id === activeTab))?.tabs ?? []
 

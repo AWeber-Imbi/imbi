@@ -37,7 +37,9 @@ const IDLE_CLASS = 'text-secondary hover:bg-secondary hover:text-primary'
 export function useVisibleZones(): VisibleZone[] {
   const access = useNavAccess()
   return ZONES.map((zone) => ({
-    pages: PAGES.filter((p) => p.zone === zone.id && canSee(p.gate, access)),
+    pages: PAGES.filter(
+      (p) => p.zone === zone.id && canSee(p.gate, access),
+    ).sort((a, b) => a.label.localeCompare(b.label)),
     zone,
   })).filter(({ pages }) => pages.length > 0)
 }
