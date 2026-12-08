@@ -108,6 +108,7 @@ import type {
   DashboardStatus,
   DefaultAIModel,
   DeploymentCompareResult,
+  DeploymentMetrics,
   DeploymentPromoteRequest,
   DeploymentRun,
   DeploymentTriggerRequest,
@@ -841,6 +842,18 @@ export const getOperationsLogEntry = (
   apiClient.get<OperationsLogRecord>(
     `/organizations/${encodeURIComponent(orgSlug)}/operations-log/${encodeURIComponent(entryId)}`,
     undefined,
+    signal,
+  )
+
+/** Deploys per day and environment over the last `days` days in `tz`. */
+export const getDeploymentMetrics = (
+  orgSlug: string,
+  params: { days?: number; tz: string },
+  signal?: AbortSignal,
+) =>
+  apiClient.get<DeploymentMetrics>(
+    `/organizations/${encodeURIComponent(orgSlug)}/operations-log/deployment-metrics`,
+    params,
     signal,
   )
 

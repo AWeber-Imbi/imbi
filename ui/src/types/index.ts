@@ -1016,6 +1016,9 @@ export interface DeploymentCompareResult {
   pr_numbers: number[]
 }
 
+// Per-day deploy counts of an org, by environment, most deploys first.
+export type DeploymentMetrics = Schemas['DeploymentMetrics']
+
 export interface DeploymentPromoteRequest {
   /** See {@link CutReleaseRequest.acknowledge_ci_failure}. */
   acknowledge_ci_failure?: boolean

@@ -1,0 +1,175 @@
+import type { MonthlyImprovementRow, ScoreRollupRow } from '@/api/endpoints'
+import type { Team } from '@/types'
+
+/** Pure helpers of the Home › Overview tab: the summary and the charts. */
+
+const DAY_MS = 86_400_000
+const WEEK_MS = 7 * DAY_MS
+
+export const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+
+export interface HealthChange {
+  points: number
+  team: string
+}
+
+/**
+ * The figures of the summary. A figure the user cannot read is
+ * undefined, and its sentence is left out.
+ */
+export interface SummaryFigures {
+  health?: { fell?: HealthChange; month: string; rose?: HealthChange }
+  releases?: { top?: { name: string; total: number }; total: number }
+  running?: number
+  runs?: number
+  unshipped?: { oldestDays: null | number; total: number }
+  waiting?: number
+}
+
+const count = (n: number) => n.toLocaleString('en-US')
+const plural = (n: number, one: string, many: string) =>
+  `${count(n)} ${n === 1 ? one : many}`
+
+export interface TeamHealthRow {
+  count: null | number
+  cur: null | number
+  key: string
+  last: null | string
+  name: string
+  now: number
+  prev: null | number
+}
+
+/** The summary paragraph of the Overview tab, from its figures. */
+export function buildSummary(f: SummaryFigures): string {
+  const out: string[] = []
+  if (f.runs != null)
+    out.push(`Agents ran ${plural(f.runs, 'ticket', 'tickets')} in 30 days.`)
+  if (f.running != null && f.waiting != null)
+    out.push(
+      `${plural(f.running, 'agent is', 'agents are')} running and ` +
+        `${plural(f.waiting, 'ticket waits', 'tickets wait')} on people.`,
+    )
+  if (f.unshipped) {
+    const { oldestDays, total } = f.unshipped
+    out.push(
+      total === 0
+        ? 'Every merged agent PR is in production.'
+        : `${plural(total, 'merged agent PR is', 'merged agent PRs are')} ` +
+            `not in production` +
+            (oldestDays == null
+              ? '.'
+              : `, the oldest for ${plural(oldestDays, 'day', 'days')}.`),
+    )
+  }
+  if (f.releases) {
+    const { top, total } = f.releases
+    out.push(
+      total === 0 || !top
+        ? 'Nothing was released this week.'
+        : `${top.name} took ${count(top.total)} of the week's ` +
+            `${plural(total, 'release', 'releases')}.`,
+    )
+  }
+  const h = f.health
+  if (h?.fell || h?.rose) {
+    const fell = h.fell && `fell ${points(h.fell.points)} for ${h.fell.team}`
+    // After "fell N points", the second clause drops the noun.
+    const rose =
+      h.rose &&
+      `rose ${fell ? Math.round(Math.abs(h.rose.points)) : points(h.rose.points)} for ${h.rose.team}`
+    out.push(
+      fell && rose
+        ? `Stack health ${fell} in ${h.month} and ${rose}.`
+        : `Stack health ${fell ?? rose} in ${h.month}.`,
+    )
+  }
+  return out.join(' ')
+}
+
+/** Whole days from `at` to `now`. */
+export function daysSince(at: string, now: number): number {
+  return Math.max(0, Math.floor((now - Date.parse(at)) / DAY_MS))
+}
+
+/**
+ * An SVG line path through `values` in a `w` × `h` box, scaled to `max`
+ * (default: the largest value), and the position of the last point.
+ */
+export function linePath(
+  values: number[],
+  w: number,
+  h: number,
+  max?: number,
+): { cx: number; cy: number; d: string } {
+  const top = max || Math.max(0, ...values) || 1
+  const n = values.length
+  const pts = values.map((v, i) => [
+    n > 1 ? 2 + (i * (w - 4)) / (n - 1) : w / 2,
+    h - 2 - (v / top) * (h - 4),
+  ])
+  const f = (x: number) => Math.round(x * 10) / 10
+  const d = 'M' + pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(' L')
+  const [cx, cy] = pts[n - 1] ?? [0, 0]
+  return { cx: f(cx), cy: f(cy), d }
+}
+
+/** The calendar month before the one of `now` (local time). */
+export function previousMonth(now: Date): { month: number; year: number } {
+  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  return { month: d.getMonth() + 1, year: d.getFullYear() }
+}
+
+/** One row per scored team, best score now first. */
+export function teamHealthRows(
+  rollup: ScoreRollupRow[],
+  monthly: MonthlyImprovementRow[],
+  teams: Team[],
+): TeamHealthRow[] {
+  const names = new Map(teams.map((t) => [t.slug, t.name]))
+  const month = new Map(monthly.map((m) => [m.key, m]))
+  return rollup
+    .map((r) => {
+      const m = month.get(r.key)
+      return {
+        count: m?.project_count ?? null,
+        cur: m?.current_avg_score ?? null,
+        key: r.key,
+        last: r.last_updated,
+        name: names.get(r.key) ?? r.key,
+        now: r.avg_score,
+        prev: m?.previous_avg_score ?? null,
+      }
+    })
+    .sort((a, b) => b.now - a.now)
+}
+
+/**
+ * Counts of `mergedAt` times by whole weeks since the merge: 0, 1, 2,
+ * 3, 4, and 5 or more.
+ */
+export function weekBuckets(mergedAt: string[], now: number): number[] {
+  const buckets = [0, 0, 0, 0, 0, 0]
+  for (const at of mergedAt) {
+    const weeks = Math.floor((now - Date.parse(at)) / WEEK_MS)
+    buckets[Math.min(5, Math.max(0, weeks))] += 1
+  }
+  return buckets
+}
+
+function points(p: number): string {
+  return plural(Math.round(Math.abs(p)), 'point', 'points')
+}

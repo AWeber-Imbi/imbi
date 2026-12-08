@@ -1,0 +1,35 @@
+import { useDeploymentMetrics, useEnvironmentName } from './queries'
+import { DayBars, Empty, Panel } from './ui'
+
+/** `Deployed` rows per day and environment, 7 days, most first. */
+export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
+  const { data } = useDeploymentMetrics(orgSlug, true)
+  const nameOf = useEnvironmentName(orgSlug)
+  if (!data) return null
+  const max = Math.max(0, ...data.environments.flatMap((e) => e.daily))
+  return (
+    <Panel note="7 days by environment, one scale" title="Releases">
+      {data.environments.length === 0 ? (
+        <Empty>No releases in the last 7 days.</Empty>
+      ) : (
+        <table className="w-full border-collapse text-sm">
+          <tbody>
+            {data.environments.map((e) => (
+              <tr key={e.slug}>
+                <td className="text-secondary py-1">{nameOf(e.slug)}</td>
+                <td className="w-10 py-1 text-right tabular-nums">{e.total}</td>
+                <td className="w-[120px] py-1 pl-2">
+                  <DayBars
+                    label={`${nameOf(e.slug)}, releases per day: ${e.daily.join(', ')}`}
+                    max={max}
+                    values={e.daily}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Panel>
+  )
+}
