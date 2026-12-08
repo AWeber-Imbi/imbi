@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_PREFS,
-  externalUrl,
   fitCount,
   MAX_SHORTCUTS,
   moveItem,
@@ -30,20 +29,25 @@ describe('parsePrefs', () => {
     (raw) => expect(parsePrefs(raw)).toBeUndefined(),
   )
 
-  it('drops items that are not safe shortcuts', () => {
+  it('keeps only in-app paths: no URL, scheme or //host', () => {
     const parsed = parsePrefs({
       items: [
         item('ok'),
-        item('scheme', { href: 'javascript:alert(1)', kind: 'link' }),
+        item('scheme', { href: 'javascript:alert(1)' }),
         item('host', { href: '//evil.example/x' }),
+        item('backslash', { href: '/\\evil.example/x' }),
+        item('relative', { href: 'projects' }),
         item('kind', { kind: 'other' as Shortcut['kind'] }),
         { id: 'partial' },
-        item('web', { href: 'https://example.com/', kind: 'link' }),
+        item('http', { href: 'http://example.com/' }),
+        item('https', { href: 'https://example.com/' }),
+        { ...item('link'), kind: 'link' },
+        item('view', { href: '/projects?team=platform', kind: 'view' }),
       ],
       mode: 'label',
       visible: true,
     })
-    expect(parsed?.items.map((s) => s.id)).toEqual(['ok', 'web'])
+    expect(parsed?.items.map((s) => s.id)).toEqual(['ok', 'view'])
   })
 
   it('keeps at most the cap', () => {
@@ -78,15 +82,6 @@ describe('pin, unpin and reorder helpers', () => {
     expect(ids(moveItem(prefs, 'a', 1))).toEqual(['b', 'a', 'c'])
     expect(moveItem(prefs, 'a', -1)).toBe(prefs)
     expect(moveItem(prefs, 'c', 1)).toBe(prefs)
-  })
-})
-
-describe('externalUrl', () => {
-  it('accepts http(s) only', () => {
-    expect(externalUrl(' https://example.com/a ')).toBe('https://example.com/a')
-    expect(externalUrl('ftp://example.com')).toBeNull()
-    expect(externalUrl('javascript:alert(1)')).toBeNull()
-    expect(externalUrl('example.com')).toBeNull()
   })
 })
 

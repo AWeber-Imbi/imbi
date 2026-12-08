@@ -2,14 +2,14 @@
 // only, one set per organization; there is no API for them yet.
 
 export interface Shortcut {
-  /** An app path (`/projects?x=1`) or, for a link, an http(s) URL. */
+  /** An app path, such as `/projects?team=platform`. */
   href: string
   id: string
   kind: ShortcutKind
   label: string
 }
 
-export type ShortcutKind = 'link' | 'page' | 'project' | 'view'
+export type ShortcutKind = 'page' | 'project' | 'view'
 
 export interface ShortcutPrefs {
   items: Shortcut[]
@@ -25,22 +25,10 @@ export const DEFAULT_PREFS: ShortcutPrefs = {
   visible: true,
 }
 
-const KINDS: ShortcutKind[] = ['link', 'page', 'project', 'view']
-
-/** `url` when it is an absolute http(s) URL, otherwise null. */
-export function externalUrl(url: string): null | string {
-  try {
-    const parsed = new URL(url.trim())
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      ? parsed.href
-      : null
-  } catch {
-    return null
-  }
-}
+const KINDS: ShortcutKind[] = ['page', 'project', 'view']
 
 /** An app path: one leading slash, so never `//host` or a scheme. */
-const isAppPath = (href: string) => /^\/(?!\/)/.test(href)
+export const isAppPath = (href: string) => /^\/(?![/\\])/.test(href)
 
 /** `list` with the entry at `from` moved to `to`. */
 export function moveIndex<T>(list: T[], from: number, to: number): T[] {
@@ -85,7 +73,8 @@ export function parsePrefs(raw: unknown): ShortcutPrefs | undefined {
       !KINDS.includes(kind as ShortcutKind)
     )
       return false
-    return kind === 'link' ? externalUrl(href) === href : isAppPath(href)
+    // In-app paths only: never another site.
+    return isAppPath(href)
   })
   return { items: valid.slice(0, MAX_SHORTCUTS), mode, visible }
 }
@@ -104,7 +93,6 @@ export function pinItem(
 }
 
 export const KIND_LABEL: Record<ShortcutKind, string> = {
-  link: 'Link',
   page: 'Page',
   project: 'Project',
   view: 'Saved view',

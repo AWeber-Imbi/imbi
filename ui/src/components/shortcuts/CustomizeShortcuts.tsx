@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react'
+import { useState } from 'react'
 
 import {
   closestCenter,
@@ -43,7 +43,6 @@ import { canSee, PAGES, ZONES } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import {
-  externalUrl,
   KIND_LABEL,
   MAX_SHORTCUTS,
   type Shortcut,
@@ -61,7 +60,7 @@ interface Candidate {
   label: string
 }
 
-type Tab = 'all' | 'link' | 'page' | 'project'
+type Tab = 'all' | 'page' | 'project'
 
 const RESULT_LIMIT = 8
 
@@ -75,8 +74,8 @@ export function CustomizeShortcuts() {
         <DialogHeader className="border-tertiary border-b px-6 py-5">
           <DialogTitle>Customize shortcut bar</DialogTitle>
           <DialogDescription>
-            Pin pages, projects, saved views and links. Changes apply to the bar
-            as you make them. Only you see your shortcuts, in this browser.
+            Pin pages, projects and saved views. Changes apply to the bar as you
+            make them. Only you see your shortcuts, in this browser.
           </DialogDescription>
         </DialogHeader>
         <Controls shortcuts={shortcuts} />
@@ -96,72 +95,6 @@ export function CustomizeShortcuts() {
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function AddLink({
-  disabled,
-  onAdd,
-}: {
-  disabled: boolean
-  onAdd: Shortcuts['pin']
-}) {
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
-  const [error, setError] = useState('')
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const href = externalUrl(url)
-    if (!href) {
-      setError('Enter a full http:// or https:// URL.')
-      return
-    }
-    onAdd({ href, kind: 'link', label: name.trim() || new URL(href).host })
-    setName('')
-    setUrl('')
-    setError('')
-  }
-  return (
-    <form
-      className="border-secondary flex flex-col gap-2 rounded-lg border border-dashed p-3"
-      onSubmit={submit}
-    >
-      <span className="text-xs font-semibold">Add an external link</span>
-      <div className="flex gap-2">
-        <Input
-          aria-label="Link name"
-          className="h-8 w-32 text-[13px]"
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Name"
-          value={name}
-        />
-        <Input
-          aria-invalid={!!error}
-          aria-label="URL"
-          className="h-8 min-w-0 flex-1 text-[13px]"
-          onChange={(e) => {
-            setUrl(e.target.value)
-            setError('')
-          }}
-          placeholder="https://"
-          value={url}
-        />
-        <Button
-          className="h-8"
-          disabled={disabled || !url.trim()}
-          size="sm"
-          type="submit"
-          variant="outline"
-        >
-          Add
-        </Button>
-      </div>
-      {error && (
-        <p className="text-danger text-xs" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
   )
 }
 
@@ -192,15 +125,6 @@ function AddShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
         kind: 'project' as const,
         label: p.name,
       })),
-    // Links have no catalog: the ones pinned are the ones to find.
-    ...shortcuts.prefs.items
-      .filter((s) => s.kind === 'link')
-      .map((s) => ({
-        context: s.href,
-        href: s.href,
-        kind: s.kind,
-        label: s.label,
-      })),
   ]
   const q = search.trim().toLowerCase()
   const results = candidates
@@ -217,10 +141,10 @@ function AddShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
       <div className="relative">
         <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
         <Input
-          aria-label="Search pages, projects and links"
+          aria-label="Search pages and projects"
           className="pl-9"
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search pages, projects and links"
+          placeholder="Search pages and projects"
           value={search}
         />
       </div>
@@ -229,7 +153,6 @@ function AddShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
           <TabsTrigger value="all">All</TabsTrigger>
           <TabsTrigger value="page">Pages</TabsTrigger>
           <TabsTrigger value="project">Projects</TabsTrigger>
-          <TabsTrigger value="link">Links</TabsTrigger>
         </TabsList>
       </Tabs>
       <div className="flex flex-col">
@@ -281,7 +204,6 @@ function AddShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
           )
         })}
       </div>
-      <AddLink disabled={full} onAdd={shortcuts.pin} />
     </div>
   )
 }

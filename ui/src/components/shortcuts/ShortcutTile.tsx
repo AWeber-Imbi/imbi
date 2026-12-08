@@ -1,11 +1,10 @@
-import { Box, ExternalLink, Filter, LayoutGrid } from 'lucide-react'
+import { Box, Filter, LayoutGrid } from 'lucide-react'
 
 import { pageForPath } from '@/lib/nav'
 import type { Shortcut, ShortcutKind } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
 const TONE: Record<ShortcutKind, string> = {
-  link: 'bg-secondary text-secondary',
   page: 'bg-amber-bg text-amber-text',
   project: 'bg-info text-info',
   view: 'bg-success text-success',
@@ -24,9 +23,7 @@ export function ShortcutTile({
       ? Box
       : shortcut.kind === 'view'
         ? Filter
-        : shortcut.kind === 'link'
-          ? ExternalLink
-          : (pageForPath(shortcut.href.split('?')[0])?.icon ?? LayoutGrid)
+        : (pageForPath(shortcut.href.split('?')[0])?.icon ?? LayoutGrid)
   return (
     <span
       aria-hidden

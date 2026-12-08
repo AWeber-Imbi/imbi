@@ -9,6 +9,7 @@ import {
 import { useStoredState } from '@/components/agents/useStoredState'
 import {
   DEFAULT_PREFS,
+  MAX_SHORTCUTS,
   moveIndex,
   moveItem,
   parsePrefs,
@@ -42,6 +43,15 @@ function useShortcutState(orgSlug: string) {
       reorder: (from: number, to: number) =>
         setPrefs((p) => ({ ...p, items: moveIndex(p.items, from, to) })),
       reset: () => setPrefs(DEFAULT_PREFS),
+      /** Put `item` back at `index`, as Undo after an unpin. */
+      restore: (item: Shortcut, index: number) =>
+        setPrefs((p) => {
+          if (p.items.some((s) => s.href === item.href)) return p
+          if (p.items.length >= MAX_SHORTCUTS) return p
+          const items = [...p.items]
+          items.splice(index, 0, item)
+          return { ...p, items }
+        }),
       setMode: (mode: ShortcutPrefs['mode']) =>
         setPrefs((p) => ({ ...p, mode })),
       setVisible: (visible: boolean) => setPrefs((p) => ({ ...p, visible })),

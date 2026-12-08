@@ -315,7 +315,7 @@ function RenameForm({
   )
 }
 
-/** An app link, or a link to another site in a new tab. */
+/** The router link of a shortcut. */
 function ShortcutAnchor({
   children,
   className,
@@ -326,18 +326,6 @@ function ShortcutAnchor({
   className?: string
   shortcut: Shortcut
 }) {
-  if (shortcut.kind === 'link')
-    return (
-      <a
-        className={className}
-        href={shortcut.href}
-        rel="noopener noreferrer"
-        target="_blank"
-        {...props}
-      >
-        {children}
-      </a>
-    )
   return (
     <Link className={className} to={shortcut.href} {...props}>
       {children}

@@ -28,16 +28,12 @@ export function PinButton({
   const full = shortcuts.prefs.items.length >= MAX_SHORTCUTS
   const toggle = () => {
     if (pinned) {
+      const index = shortcuts.prefs.items.indexOf(pinned)
       shortcuts.unpin(pinned.id)
       toast.success(`Unpinned ${pinned.label}`, {
         action: {
           label: 'Undo',
-          onClick: () =>
-            shortcuts.pin({
-              href: pinned.href,
-              kind: pinned.kind,
-              label: pinned.label,
-            }),
+          onClick: () => shortcuts.restore(pinned, index),
         },
       })
       return

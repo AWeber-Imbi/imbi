@@ -1,8 +1,9 @@
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getProjectsSlim } from '@/api/endpoints'
 import type { Shortcut, ShortcutPrefs } from '@/lib/shortcuts'
-import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 
 import { PinButton } from '../PinButton'
 import { ShortcutBar } from '../ShortcutBar'
@@ -89,21 +90,13 @@ describe('ShortcutBar', () => {
   })
 
   it('shows icon and label links', () => {
-    stored({
-      items: [
-        item('imbi-api'),
-        item('docs', { href: 'https://example.com/', kind: 'link' }),
-      ],
-    })
+    stored({ items: [item('imbi-api')] })
     renderBar()
     const bar = screen.getByRole('navigation', { name: 'Shortcuts' })
     expect(within(bar).getByRole('link', { name: 'imbi-api' })).toHaveAttribute(
       'href',
       '/projects/imbi-api/imbi-api',
     )
-    const external = within(bar).getByRole('link', { name: 'docs' })
-    expect(external).toHaveAttribute('target', '_blank')
-    expect(external).toHaveAttribute('rel', 'noopener noreferrer')
     expect(
       within(bar).getByRole('button', { name: 'Customize shortcut bar' }),
     ).toBeInTheDocument()
@@ -178,29 +171,6 @@ describe('Customize shortcut bar', () => {
       expect(saved().items.map((s) => s.label)).toEqual(['Teams', 'a']),
     )
   })
-
-  it('adds an external link and refuses another scheme', async () => {
-    renderBar()
-    fireEvent.click(screen.getByRole('button', { name: 'Set up shortcut bar' }))
-    const url = await screen.findByRole('textbox', { name: 'URL' })
-    fireEvent.change(url, { target: { value: 'javascript:alert(1)' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('http')
-    fireEvent.change(screen.getByRole('textbox', { name: 'Link name' }), {
-      target: { value: 'Runbooks' },
-    })
-    fireEvent.change(url, { target: { value: 'https://example.com/run' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    await waitFor(() =>
-      expect(saved().items).toEqual([
-        expect.objectContaining({
-          href: 'https://example.com/run',
-          kind: 'link',
-          label: 'Runbooks',
-        }),
-      ]),
-    )
-  })
 })
 
 describe('PinButton', () => {
@@ -221,6 +191,26 @@ describe('PinButton', () => {
     expect(screen.getByRole('button', { name: 'Pinned' })).toHaveAttribute(
       'aria-pressed',
       'true',
+    )
+  })
+
+  it('puts an unpinned shortcut back in its place on Undo', async () => {
+    stored({
+      items: [
+        item('a'),
+        item('here', { href: '/teams', kind: 'page' }),
+        item('c'),
+      ],
+    })
+    renderBar('/teams', <PinButton label="Teams" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
+    await waitFor(() =>
+      expect(saved().items.map((s) => s.id)).toEqual(['a', 'c']),
+    )
+    const [, options] = vi.mocked(toast.success).mock.calls.at(-1)!
+    act(() => (options!.action as { onClick: () => void }).onClick())
+    await waitFor(() =>
+      expect(saved().items.map((s) => s.id)).toEqual(['a', 'here', 'c']),
     )
   })
 })
