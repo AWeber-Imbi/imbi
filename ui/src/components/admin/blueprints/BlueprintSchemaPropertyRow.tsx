@@ -17,6 +17,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import type { SchemaProperty } from '@/types'
 
 import {
@@ -271,6 +272,11 @@ export function BlueprintSchemaPropertyRow({
               />
             </div>
           </div>
+
+          <FieldGroupInputs
+            onChange={(xUiExtra) => updateProperty(prop.id, { xUiExtra })}
+            xUiExtra={prop.xUiExtra}
+          />
 
           {prop.type === 'string' && (
             <div className="grid grid-cols-4 gap-3">
@@ -694,6 +700,74 @@ function PatternInput({
         placeholder={placeholder}
         value={value ?? ''}
       />
+    </div>
+  )
+}
+
+const NO_GROUP = '__none__'
+
+/**
+ * The x-ui group (an organization field group slug) and order of a
+ * property. The project page shows fields by group, then by order.
+ */
+function FieldGroupInputs({
+  onChange,
+  xUiExtra = {},
+}: {
+  onChange: (xUiExtra: Record<string, unknown>) => void
+  xUiExtra?: Record<string, unknown>
+}) {
+  const { selectedOrganization } = useOrganization()
+  const groups = selectedOrganization?.field_groups ?? []
+  const group = typeof xUiExtra.group === 'string' ? xUiExtra.group : ''
+  const order = typeof xUiExtra.order === 'number' ? xUiExtra.order : ''
+  const set = (key: string, value: unknown) => {
+    const next = { ...xUiExtra }
+    if (value === undefined) delete next[key]
+    else next[key] = value
+    onChange(next)
+  }
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div>
+        <Label className="text-secondary mb-1 block text-xs">Field group</Label>
+        <Select
+          onValueChange={(v) => set('group', v === NO_GROUP ? undefined : v)}
+          value={group || NO_GROUP}
+        >
+          <SelectTrigger aria-label="Field group" className="text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_GROUP}>None (Other)</SelectItem>
+            {groups.map((g) => (
+              <SelectItem key={g.slug} value={g.slug}>
+                {g.label}
+              </SelectItem>
+            ))}
+            {group && !groups.some((g) => g.slug === group) && (
+              <SelectItem value={group}>{group} (not defined)</SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      </div>
+      <div>
+        <Label className="text-secondary mb-1 block text-xs">
+          Order in group
+        </Label>
+        <Input
+          className="text-sm"
+          onChange={(e) =>
+            set(
+              'order',
+              e.target.value === '' ? undefined : Number(e.target.value),
+            )
+          }
+          placeholder="A to Z"
+          type="number"
+          value={order}
+        />
+      </div>
     </div>
   )
 }

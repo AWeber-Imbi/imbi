@@ -1502,6 +1502,7 @@ export type Organization = Schemas['OrganizationBlueprintResponse']
 // present (nullable), which the UI create form doesn't send.
 export interface OrganizationCreate {
   description?: null | string
+  field_groups?: Schemas['FieldGroup'][]
   icon?: null | string
   name: string
   slack_team_id?: null | string

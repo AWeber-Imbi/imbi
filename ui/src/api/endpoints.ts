@@ -545,9 +545,13 @@ export interface ProjectSchemaSectionProperty {
     'color-map'?: Record<string, string>
     'color-range'?: Record<string, string>
     editable?: boolean
+    /** The slug of an organization field group. */
+    group?: string
     'icon-age'?: Record<string, string>
     'icon-map'?: Record<string, string>
     'icon-range'?: Record<string, string>
+    /** The position of the field in its group; A to Z after these. */
+    order?: number
   }
 }
 

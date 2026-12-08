@@ -1,10 +1,14 @@
-import { memo, useCallback, useMemo } from 'react'
+import { memo, type ReactNode, useCallback, useMemo } from 'react'
 
 import type {
   ProjectSchemaResponse,
   ProjectSchemaSection,
   ProjectSchemaSectionProperty,
 } from '@/api/endpoints'
+import {
+  fmtPts,
+  type ScoredContribution,
+} from '@/components/project/HealthCard'
 import { AttributeValue } from '@/components/ui/attribute-value'
 import {
   HoverCard,
@@ -30,12 +34,23 @@ interface AttributeField {
 }
 
 interface BlueprintFieldsProps {
+  /** Organization field groups, in order. None: one A to Z list. */
+  groups?: FieldGroup[]
+  /** Rows that go first, in the first group (the core project fields). */
+  leading?: ReactNode
   patch: (path: string, value: unknown) => Promise<void>
   pendingPaths: ReadonlySet<string>
   /** Show the values with no inline edit. */
   readOnly?: boolean
+  /** Score contributions by attribute name, for the point badges. */
+  scores?: Map<string, ScoredContribution>
   sections: ProjectSchemaSection[]
   valueOf: (key: string, section: ProjectSchemaSection) => unknown
+}
+
+interface FieldGroup {
+  label: string
+  slug: string
 }
 
 interface ProjectAttributeRowProps {
@@ -43,13 +58,17 @@ interface ProjectAttributeRowProps {
   patch: (path: string, value: unknown) => Promise<void>
   pending: boolean
   readOnly?: boolean
+  score?: ScoredContribution
 }
 
 interface ProjectAttributesSectionProps {
+  groups?: FieldGroup[]
+  leading?: ReactNode
   patch: (path: string, value: unknown) => Promise<void>
   pendingPaths: ReadonlySet<string>
   project: Project
   projectSchema: ProjectSchemaResponse | undefined
+  scores?: Map<string, ScoredContribution>
 }
 
 const LABEL_CLASS = 'text-tertiary'
@@ -61,6 +80,7 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
   patch,
   pending,
   readOnly = false,
+  score,
 }: ProjectAttributeRowProps) {
   const {
     def,
@@ -102,22 +122,39 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
 
   return (
     <div
-      className={`flex scroll-mt-24 items-center justify-between border-b py-1.5 ${DIVIDER_CLASS} last:border-0`}
+      className={`scroll-mt-24 border-b py-1.5 ${DIVIDER_CLASS} last:border-0`}
       id={`field-${field.key}`}
     >
-      {labelNode}
-      {editable ? (
-        <InlineField
-          def={def}
-          display={richDisplay}
-          onCommit={handleCommit}
-          pending={pending}
-          raw={rawValue}
-        />
-      ) : richDisplay !== null ? (
-        richDisplay
-      ) : (
-        <span className={`text-sm italic ${MUTED_CLASS}`}>Not set</span>
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-1.5">
+          {labelNode}
+          {score && (
+            <span
+              className={`font-mono text-[11px] tabular-nums ${score.gain > 0 ? 'text-danger' : 'text-tertiary'}`}
+              title="Points this field gives to the score, of the most it can give"
+            >
+              {fmtPts(score.earned)}/{fmtPts(score.earned + score.gain)} pts
+            </span>
+          )}
+        </span>
+        {editable ? (
+          <InlineField
+            def={def}
+            display={richDisplay}
+            onCommit={handleCommit}
+            pending={pending}
+            raw={rawValue}
+          />
+        ) : richDisplay !== null ? (
+          richDisplay
+        ) : (
+          <span className={`text-sm italic ${MUTED_CLASS}`}>Not set</span>
+        )}
+      </div>
+      {score && score.gain > 0 && (
+        <p className="text-danger mt-0.5 text-xs">
+          Losing {fmtPts(score.gain)} pts
+        </p>
       )}
     </div>
   )
@@ -130,9 +167,12 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
  * `/<field>`.
  */
 export function BlueprintFields({
+  groups,
+  leading,
   patch,
   pendingPaths,
   readOnly,
+  scores,
   sections,
   valueOf,
 }: BlueprintFieldsProps) {
@@ -154,26 +194,83 @@ export function BlueprintFields({
     return [...fields.values()].sort((a, b) => a.label.localeCompare(b.label))
   }, [sections, valueOf])
 
+  const row = (field: AttributeField) => (
+    <ProjectAttributeRow
+      field={field}
+      key={field.key}
+      patch={patch}
+      pending={pendingPaths.has(`/${field.key}`)}
+      readOnly={readOnly}
+      score={scores?.get(field.key)}
+    />
+  )
+  if (!groups?.length) {
+    return (
+      <>
+        {leading}
+        {attributeFields.map(row)}
+      </>
+    )
+  }
   return (
     <>
-      {attributeFields.map((field) => (
-        <ProjectAttributeRow
-          field={field}
-          key={field.key}
-          patch={patch}
-          pending={pendingPaths.has(`/${field.key}`)}
-          readOnly={readOnly}
-        />
+      {groupFields(attributeFields, groups).map(([label, fields], i) => (
+        <section className={i > 0 ? 'mt-4' : ''} key={label}>
+          <h3 className="text-tertiary mb-1 text-[11px] font-semibold tracking-wider uppercase">
+            {label}
+          </h3>
+          {i === 0 && leading}
+          {fields.map(row)}
+        </section>
       ))}
     </>
   )
 }
 
+/**
+ * Fields by group, in the order of `groups`, each group by x-ui order
+ * then A to Z. Fields with no group or an unknown one go in Other, last.
+ * The first group is always kept, for the core project fields.
+ */
+export function groupFields(
+  fields: AttributeField[],
+  groups: FieldGroup[],
+): [string, AttributeField[]][] {
+  const byGroup = new Map<string, AttributeField[]>(
+    groups.map((g) => [g.slug, []]),
+  )
+  const other: AttributeField[] = []
+  for (const f of fields) {
+    const slug = f.def['x-ui']?.group
+    const list = slug ? byGroup.get(slug) : undefined
+    ;(list ?? other).push(f)
+  }
+  const order = (f: AttributeField) =>
+    f.def['x-ui']?.order ?? Number.POSITIVE_INFINITY
+  const sorted = (list: AttributeField[]) =>
+    [...list].sort(
+      (a, b) => order(a) - order(b) || a.label.localeCompare(b.label),
+    )
+  const out: [string, AttributeField[]][] = groups
+    .map((g, i): [string, AttributeField[], number] => [
+      g.label,
+      sorted(byGroup.get(g.slug) ?? []),
+      i,
+    ])
+    .filter(([, list, i]) => i === 0 || list.length > 0)
+    .map(([label, list]) => [label, list])
+  if (other.length > 0) out.push(['Other', sorted(other)])
+  return out
+}
+
 export function ProjectAttributesSection({
+  groups,
+  leading,
   patch,
   pendingPaths,
   project,
   projectSchema,
+  scores,
 }: ProjectAttributesSectionProps) {
   // Environment-scoped (relationship-blueprint) attributes are rendered
   // per-environment in the Environments card, not as project attributes.
@@ -197,8 +294,11 @@ export function ProjectAttributesSection({
   )
   return (
     <BlueprintFields
+      groups={groups}
+      leading={leading}
       patch={patch}
       pendingPaths={pendingPaths}
+      scores={scores}
       sections={sections}
       valueOf={valueOf}
     />

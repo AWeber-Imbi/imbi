@@ -55,7 +55,7 @@ import { DeploymentsTab } from '@/components/deployments/DeploymentsTab'
 import { ProjectDocumentsTab } from '@/components/documents/ProjectDocumentsTab'
 import { OperationsLog } from '@/components/OperationsLog'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
-import { HealthCard } from '@/components/project/HealthCard'
+import { HealthCard, scoreContributions } from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
@@ -358,6 +358,15 @@ export function ProjectDetail({
   const policyBySlug = useMemo(
     () => new Map((scoringPolicies ?? []).map((p) => [p.slug, p])),
     [scoringPolicies],
+  )
+  const fieldScores = useMemo(
+    () =>
+      new Map(
+        scoreContributions(scoreBreakdown?.attribute_contributions ?? [])
+          .filter((sc) => sc.contribution.attribute_name)
+          .map((sc) => [sc.contribution.attribute_name, sc]),
+      ),
+    [scoreBreakdown],
   )
   const showScoredField = (c: AttributeContribution) => {
     const id = c.link_slug ? 'project-links' : `field-${c.attribute_name}`
@@ -1066,6 +1075,71 @@ export function ProjectDetail({
     { id: 'settings', label: '' },
   ]
 
+  // Team, Slug, Project types and Created: first in the first group.
+  const coreRows = (
+    <>
+      <div
+        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+      >
+        <span className={`text-sm ${label}`}>Team</span>
+        <InlineSelect
+          onCommit={handleCommitTeamSlug}
+          options={teamOptions}
+          pending={pendingPaths.has('/team_slug')}
+          value={project.team.slug}
+        />
+      </div>
+
+      <div
+        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+      >
+        <span className={`text-sm ${label}`}>Slug</span>
+        <InlineText
+          onCommit={handleCommitSlug}
+          pending={pendingPaths.has('/slug')}
+          renderValue={renderSlugValue}
+          value={project.slug}
+        />
+      </div>
+
+      <div
+        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+      >
+        <span className={`text-sm ${label}`}>Project Types</span>
+        <InlineMultiSelect
+          onCommit={handleCommitProjectTypeSlugs}
+          options={projectTypeOptions}
+          pending={pendingPaths.has('/project_type_slugs')}
+          values={(project.project_types || []).map((pt) => pt.slug)}
+        />
+      </div>
+
+      {project.created_at && (
+        <div
+          className={`flex items-center justify-between border-b py-1.5 ${divider}`}
+        >
+          <span className={`text-sm ${label}`}>Created</span>
+          <TooltipProvider delayDuration={200}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  className={`text-sm ${value} cursor-help underline decoration-dotted`}
+                >
+                  {formatDistanceToNow(new Date(project.created_at), {
+                    addSuffix: true,
+                  })}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>{formatDateTime(project.created_at)}</p>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </div>
+      )}
+    </>
+  )
+
   const content = (
     <div className="max-w-project-detail mx-auto px-6 py-8">
       {/* Project Header */}
@@ -1265,78 +1339,23 @@ export function ProjectDetail({
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-0">
-                    <div
-                      className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                    >
-                      <span className={`text-sm ${label}`}>Team</span>
-                      <InlineSelect
-                        onCommit={handleCommitTeamSlug}
-                        options={teamOptions}
-                        pending={pendingPaths.has('/team_slug')}
-                        value={project.team.slug}
-                      />
-                    </div>
-
-                    <div
-                      className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                    >
-                      <span className={`text-sm ${label}`}>Slug</span>
-                      <InlineText
-                        onCommit={handleCommitSlug}
-                        pending={pendingPaths.has('/slug')}
-                        renderValue={renderSlugValue}
-                        value={project.slug}
-                      />
-                    </div>
-
-                    <div
-                      className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                    >
-                      <span className={`text-sm ${label}`}>Project Types</span>
-                      <InlineMultiSelect
-                        onCommit={handleCommitProjectTypeSlugs}
-                        options={projectTypeOptions}
-                        pending={pendingPaths.has('/project_type_slugs')}
-                        values={(project.project_types || []).map(
-                          (pt) => pt.slug,
-                        )}
-                      />
-                    </div>
-
-                    {project.created_at && (
-                      <div
-                        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                      >
-                        <span className={`text-sm ${label}`}>Created</span>
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span
-                                className={`text-sm ${value} cursor-help underline decoration-dotted`}
-                              >
-                                {formatDistanceToNow(
-                                  new Date(project.created_at),
-                                  { addSuffix: true },
-                                )}
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <p>{formatDateTime(project.created_at)}</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </div>
-                    )}
-
                     <Swap
                       ready={!projectSchemaPending}
-                      skeleton={<AttributesSkeleton />}
+                      skeleton={
+                        <>
+                          {coreRows}
+                          <AttributesSkeleton />
+                        </>
+                      }
                     >
                       <ProjectAttributesSection
+                        groups={selectedOrganization?.field_groups}
+                        leading={coreRows}
                         patch={patch}
                         pendingPaths={pendingPaths}
                         project={project}
                         projectSchema={projectSchema}
+                        scores={fieldScores}
                       />
                     </Swap>
                   </div>
