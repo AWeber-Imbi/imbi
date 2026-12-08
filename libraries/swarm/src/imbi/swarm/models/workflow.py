@@ -922,11 +922,13 @@ class WorkflowConfiguration(pydantic.BaseModel):
     def _refuse_jira_actions(cls, data: typing.Any) -> typing.Any:
         """Refuse a ``jira`` action. Swarms have no Jira access."""
         # Delete this when no stored definition has a ``jira`` action.
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not isinstance(
+            data.get('actions'), list
+        ):
             return data
         names = [
             str(action.get('name'))
-            for action in data.get('actions') or []
+            for action in data['actions']
             if isinstance(action, dict) and action.get('type') == 'jira'
         ]
         if names:
