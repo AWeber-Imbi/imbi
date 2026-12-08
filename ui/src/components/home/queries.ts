@@ -157,9 +157,10 @@ export function useWaitingTickets(orgSlug: string, enabled: boolean) {
   })
 }
 
-// ponytail: the caller's newest 200 owned tickets, and the first 200 of
-// the org backlog; a server filter if a backlog grows past that.
-const LIST_LIMIT = 200
+// ponytail: the caller's newest 100 owned tickets, and the first 100 of
+// the org backlog (100 is the API maximum); a server filter if a
+// backlog grows past that.
+const LIST_LIMIT = 100
 
 /** The org backlog (the queued inbox group), for the Rank panel. */
 export function useBacklog(orgSlug: string, enabled: boolean) {
