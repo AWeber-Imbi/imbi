@@ -1150,6 +1150,53 @@ class RunTests(SwarmTestCase):
         self.assertEqual(finished['run_id'], run['id'])
         self.assertEqual(finished['counts'], {'succeeded': 2})
 
+    async def _notices(self, **body: typing.Any) -> list[dict[str, str]]:
+        """Run the swarm, created with ``body``, to its end; return the
+        notices that the run sends."""
+        client = mock.AsyncMock()
+        patcher = mock.patch.object(
+            service.valkey, 'get_client', return_value=client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        response = await self.create_swarm(**body)
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.activate(1)
+        self.assertEqual(response.status_code, 200, response.text)
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        await self.client.post(f'{self.base}/bump/runs/{run["id"]}/pause')
+        await self.client.post(f'{self.base}/bump/runs/{run["id"]}/resume')
+        for project_run in await self.project_runs(run['id']):
+            await self.close(project_run['short_id'])
+        return [
+            orjson.loads(call.args[1]['request'])
+            for call in client.xadd.await_args_list
+        ]
+
+    async def test_swarm_slack_channel_replaces_the_team_channel(
+        self,
+    ) -> None:
+        entries = await self._notices(slack_channel='#bump-runs')
+        self.assertEqual(
+            [(e['state'], e['slack_channel']) for e in entries],
+            [('paused', '#bump-runs'), ('finished', '#bump-runs')],
+        )
+        swarm = (await self.client.get(f'{self.base}/bump')).json()
+        self.assertEqual(
+            (swarm['slack_notify'], swarm['slack_channel']),
+            (True, '#bump-runs'),
+        )
+
+    async def test_swarm_with_slack_notify_off_sends_no_notice(
+        self,
+    ) -> None:
+        self.assertEqual(await self._notices(slack_notify=False), [])
+        swarm = (await self.client.get(f'{self.base}/bump')).json()
+        self.assertEqual(
+            (swarm['slack_notify'], swarm['slack_channel']), (False, None)
+        )
+
     async def test_retry_failed_keeps_branch_heads(self) -> None:
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()

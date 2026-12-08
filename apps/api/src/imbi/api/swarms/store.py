@@ -86,6 +86,8 @@ class Fields:
     description: str
     owner_team_id: str
     agent_id: str
+    slack_notify: bool = True
+    slack_channel: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -177,8 +179,9 @@ class SwarmStore:
             await relational.lock_organization_shared(conn, organization_id)
             await conn.execute(
                 'INSERT INTO swarms.swarms (id, organization_id, slug,'
-                ' name, description, owner_team_id, agent_id, created_by)'
-                ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+                ' name, description, owner_team_id, agent_id,'
+                ' slack_notify, slack_channel, created_by)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
                 (
                     swarm_id,
                     organization_id,
@@ -187,6 +190,8 @@ class SwarmStore:
                     fields.description,
                     fields.owner_team_id,
                     fields.agent_id,
+                    fields.slack_notify,
+                    fields.slack_channel,
                     version.author,
                 ),
             )
@@ -209,7 +214,8 @@ class SwarmStore:
             updated = await _one(
                 conn,
                 'UPDATE swarms.swarms SET name = %s, description = %s,'
-                ' owner_team_id = %s, agent_id = %s, updated_at = NOW()'
+                ' owner_team_id = %s, agent_id = %s, slack_notify = %s,'
+                ' slack_channel = %s, updated_at = NOW()'
                 ' WHERE organization_id = %s AND id = %s'
                 ' AND owner_team_id = %s RETURNING id',
                 (
@@ -217,6 +223,8 @@ class SwarmStore:
                     fields.description,
                     fields.owner_team_id,
                     fields.agent_id,
+                    fields.slack_notify,
+                    fields.slack_channel,
                     organization_id,
                     swarm['id'],
                     swarm['owner_team_id'],

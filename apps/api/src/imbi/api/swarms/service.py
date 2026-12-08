@@ -391,11 +391,13 @@ async def notify(
     """Tell the owner team of the swarm, in its Slack channel, that
     ``run`` finished or paused (ADR 0029). The slackbot posts the entry.
     Only the change of state calls this, so each change sends one
-    notice. Never raises: the run is in the UI."""
+    notice. The ``slack_channel`` of the swarm replaces the channel of
+    the team; a swarm with ``slack_notify`` off sends no notice. Never
+    raises: the run is in the UI."""
     org_id = run['organization_id']
     try:
         swarm = await store.swarm(org_id, run['swarm_id'])
-        if swarm is None:
+        if swarm is None or not swarm['slack_notify']:
             return
         records = await db.execute(
             _TEAM_CHANNEL_QUERY,
@@ -418,7 +420,8 @@ async def notify(
         {
             'swarm_run': True,
             'org_slug': graph.parse_agtype(records[0]['org_slug']),
-            'slack_channel': graph.parse_agtype(records[0]['channel']),
+            'slack_channel': swarm['slack_channel']
+            or graph.parse_agtype(records[0]['channel']),
             'swarm_slug': swarm['slug'],
             'swarm_name': swarm['name'],
             'run_id': str(run['id']),
