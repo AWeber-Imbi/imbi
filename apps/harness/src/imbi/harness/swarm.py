@@ -24,13 +24,16 @@ Two kinds of ticket have the origin kind ``swarm_run``:
 
 import asyncio
 import collections
+import dataclasses
 import datetime
 import logging
 import pathlib
+import re
 import shlex
 import sys
 import typing
 
+import claude_agent_sdk as sdk
 import httpx
 
 import imbi.swarm
@@ -42,6 +45,8 @@ from imbi.harness import (
     outbound,
     privilege,
     proxy,
+    relay,
+    safeguards,
     swarm_broker,
     swarm_engine,
     task,
@@ -74,6 +79,8 @@ _POSSIBLE_WRITES = frozenset({'shell', 'callable'})
 #: starts from, and the archive of a failed run.
 RESUME_ARCHIVE = 'resume.tar.gz'
 KEPT_ARCHIVE = 'kept.tar.gz'
+#: The name of the MCP server of the engine's own tools in a session.
+_SERVER = re.compile(r'[a-z][a-z0-9_]{0,63}')
 
 
 def is_swarm(claim: Body) -> bool:
@@ -271,6 +278,15 @@ class SwarmRun(task.TaskRun):
             tuple[str, str | None], asyncio.Lock
         ] = collections.defaultdict(asyncio.Lock)
         self.cancel_timer: asyncio.TimerHandle | None = None
+        self.proxy_url = ''
+        #: One Claude Code session of the engine at a time.
+        self.session_lock = asyncio.Lock()
+        #: The request of the session that runs (``POST /swarm/session``).
+        self.session: Body = {}
+        #: The CLI names of the engine's own tools in that session.
+        self.own_tools: frozenset[str] = frozenset()
+        #: The calls of the engine's own tools in that session.
+        self.captured: list[Body] = []
 
     @property
     def planner(self) -> bool:
@@ -287,6 +303,12 @@ class SwarmRun(task.TaskRun):
         """None: the harness rules name tools of the task session, and
         the engine has its own tools and instructions."""
         return ''
+
+    def tools(self) -> tuple[list[str], list[str]]:
+        """The tools of the task session less the harness tools
+        (``mcp__imbi__*``): the engine decides the outcome itself."""
+        allowed, denied = super().tools()
+        return [t for t in allowed if t not in task.IMBI_TOOLS], denied
 
     async def _run_engine(self) -> tuple[str, str | None]:
         definition: Body = self.ticket.get('definition') or {}
@@ -331,7 +353,11 @@ class SwarmRun(task.TaskRun):
         if project_run.get('mode') == 'resume':
             archive = home / 'tmp' / RESUME_ARCHIVE
             await self._download(project_run, archive)
-        proxy_url = await self.start_model_proxy()
+        proxy_url = self.proxy_url = await self.start_model_proxy()
+        if not self.planner:
+            # The planner runs no Claude Code session.
+            await self.start_relay()
+            await self.start_plugin_relays()
         host = self._github_host(repository)
         scope = swarm_broker.Scope(
             organization=str(self.claim['organization_slug']),
@@ -554,6 +580,7 @@ class SwarmRun(task.TaskRun):
                 'workspace_dir': str(tmp),
                 'dry_run': bool(options.get('dry_run')),
                 'claude': {
+                    'runner': True,
                     'system_prompt': self.system_prompt(),
                     'plugins': {
                         'local_plugins': [
@@ -644,7 +671,10 @@ class SwarmRun(task.TaskRun):
     def stop(self) -> None:
         """Stop the engine at once when imbi-api closed the task; after
         :data:`CANCEL_GRACE` on a cancel, which the engine sees at its
-        next cancel check first."""
+        next cancel check first. A close or a cancel also interrupts the
+        Claude Code session, and no other session starts."""
+        if self.closed or self.control == 'cancel':
+            super().stop()
         if self.engine is None or self.engine.done() or self.loop is None:
             return
         if self.closed:
@@ -653,6 +683,131 @@ class SwarmRun(task.TaskRun):
             self.cancel_timer = self.loop.call_later(
                 CANCEL_GRACE, self.engine.cancel
             )
+
+    # --- Claude Code sessions of the engine -----------------------------
+
+    async def run_session(self, request: Body) -> Body:
+        """Run a Claude Code session for the engine with the whole
+        configuration of the agent, as a task session (#1419): the same
+        options, policy hooks, relays, and events. The engine's own tools
+        (``request['tools']`` of the MCP server ``request['server']``)
+        only record their calls, which the reply gives back.
+
+        The model of the session can send this request too. That gives
+        it nothing more: the runner makes each tool decision.
+        """
+        server = str(request.get('server'))
+        tools: list[Body] = api.items(request, 'tools')
+        cwd = pathlib.Path(str(request.get('cwd')))
+        if (
+            not _SERVER.fullmatch(server)
+            or server in {'imbi', relay.SERVER}
+            or not all(
+                safeguards.TOOL_NAME.fullmatch(str(tool.get('name')))
+                for tool in tools
+            )
+            or not cwd.is_absolute()
+            or '..' in cwd.parts
+            or not cwd.is_relative_to(self.home)
+        ):
+            return {'error': 'invalid_session'}
+        async with self.session_lock:
+            self.session, self.cwd = request, cwd
+            self.own_tools = frozenset(
+                f'mcp__{server}__{tool["name"]}' for tool in tools
+            )
+            self.captured, self.result = [], None
+            try:
+                await asyncio.wait_for(
+                    self.run_sdk(self.proxy_url),
+                    float(request.get('timeout') or 3600),
+                )
+            except TimeoutError:
+                return {'timed_out': True}
+            finally:
+                self.client, self.own_tools = None, frozenset()
+            result = self.result
+            if result is None:
+                return {'error': 'stopped'}
+            if result.is_error:
+                return {'error': result.result or result.subtype}
+            return {'calls': self.captured}
+
+    def _capture(self, spec: Body) -> sdk.SdkMcpTool[typing.Any]:
+        """An own tool of the engine: it records the call. A call with
+        no value for a required field gets an error, so the model can
+        call again."""
+        name = str(spec['name'])
+        required: list[str] = [str(f) for f in api.items(spec, 'required')]
+
+        async def capture(args: Body) -> Body:
+            if missing := [f for f in required if args.get(f) is None]:
+                text = f'Error: set {", ".join(missing)}'
+                return {
+                    'content': [{'type': 'text', 'text': text}],
+                    'is_error': True,
+                }
+            self.captured.append({'name': name, 'arguments': args})
+            return {'content': [{'type': 'text', 'text': 'Submitted.'}]}
+
+        return sdk.SdkMcpTool(
+            name,
+            str(spec.get('description') or name),
+            spec.get('input_schema') or {'type': 'object'},
+            capture,
+        )
+
+    def options(self, proxy_url: str) -> sdk.ClaudeAgentOptions:
+        """The options of a task session for the session that runs: the
+        system prompt of the engine, no harness tools, and the engine's
+        own tools."""
+        options = super().options(proxy_url)
+        servers = {
+            name: config
+            for name, config in typing.cast(
+                'dict[str, sdk.McpServerConfig]', options.mcp_servers
+            ).items()
+            if name != 'imbi'
+        }
+        server = str(self.session['server'])
+        servers[server] = sdk.create_sdk_mcp_server(
+            server,
+            tools=[self._capture(t) for t in api.items(self.session, 'tools')],
+        )
+        return dataclasses.replace(
+            options,
+            system_prompt={
+                'type': 'preset',
+                'preset': 'claude_code',
+                'append': str(self.session.get('system_prompt') or ''),
+            },
+            mcp_servers=servers,
+            allowed_tools=[*options.allowed_tools, *sorted(self.own_tools)],
+            output_format=None,
+        )
+
+    def instruction(self) -> str:
+        return str(self.session['prompt'])
+
+    async def _ask_for_outcome(
+        self,
+        client: sdk.ClaudeSDKClient,  # noqa: ARG002
+        result: sdk.ResultMessage,  # noqa: ARG002
+    ) -> bool:
+        """None: the engine decides the outcome."""
+        return False
+
+    async def pre_tool_use(
+        self,
+        data: sdk.HookInput,
+        tool_use_id: str | None,
+        context: sdk.HookContext,
+    ) -> sdk.HookJSONOutput:
+        """The policy of a task session; the engine's own tools of the
+        session always run."""
+        if typing.cast('Body', data).get('tool_name') in self.own_tools:
+            return {}
+        return await super().pre_tool_use(data, tool_use_id, context)
 
     # --- The broker's owner -------------------------------------------
 

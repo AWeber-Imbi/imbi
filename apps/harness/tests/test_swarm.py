@@ -12,6 +12,7 @@ import typing
 import unittest
 from unittest import mock
 
+import claude_agent_sdk as sdk
 import httpx
 
 import imbi.swarm
@@ -330,6 +331,145 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(prompt.endswith(task.UNTRUSTED_RULE))
         # The harness rules name tools that the engine does not have.
         self.assertNotIn('report_outcome', prompt)
+
+    def session(self, **fields: typing.Any) -> dict[str, typing.Any]:
+        return {
+            'prompt': 'Fix it',
+            'system_prompt': 'Engine rules.',
+            'cwd': str(self.subject.home / 'tmp' / 'w' / 'repository'),
+            'timeout': 60,
+            'server': 'agent_tools',
+            'tools': [
+                {
+                    'name': 'submit_agent_response',
+                    'description': 'Submit',
+                    'input_schema': {'type': 'object'},
+                    'required': ['message'],
+                }
+            ],
+            **fields,
+        }
+
+    def test_spec_runs_the_sessions_in_the_runner(self) -> None:
+        self.subject.ticket = {'kind': 'swarm', 'swarm_slug': 'fix-ci'}
+        self.subject.bundle = {'model': {'model_id': 'claude-x'}}
+        spec = self.subject._spec(
+            self.tmp / 'home',
+            'http://proxy',
+            'github.com',
+            {},
+            None,
+            'p1',
+            None,
+        )
+        claude = models.Configuration.model_validate(
+            spec['configuration']
+        ).claude
+        self.assertTrue(claude.runner)
+        # No relay, tool, or hook data goes to the engine.
+        self.assertNotIn('mcp', json.dumps(spec))
+
+    async def test_a_denied_tool_is_refused_in_a_session(self) -> None:
+        self.subject.config = {'denied_tools': ['Bash']}
+        self.subject.session = self.session()
+        self.subject.own_tools = frozenset(
+            {'mcp__agent_tools__submit_agent_response'}
+        )
+        options = self.subject.options('http://proxy')
+        self.assertIn('Bash', options.disallowed_tools)
+        self.assertNotIn('Bash', options.allowed_tools)
+        self.assertIn(
+            'mcp__agent_tools__submit_agent_response', options.allowed_tools
+        )
+        self.assertFalse(set(options.allowed_tools) & set(task.IMBI_TOOLS))
+        assert isinstance(options.mcp_servers, dict)
+        self.assertNotIn('imbi', options.mcp_servers)
+        self.assertIn('agent_tools', options.mcp_servers)
+        self.assertEqual(options.permission_mode, 'dontAsk')
+        assert isinstance(options.system_prompt, dict)
+        self.assertEqual(options.system_prompt['append'], 'Engine rules.')
+        self.assertIsNone(options.output_format)
+        context = typing.cast('sdk.HookContext', {'signal': None})
+
+        def hook(name: str) -> sdk.HookInput:
+            return typing.cast(
+                'sdk.HookInput',
+                {
+                    'hook_event_name': 'PreToolUse',
+                    'tool_name': name,
+                    'tool_input': {},
+                },
+            )
+
+        refused = await self.subject.pre_tool_use(hook('Bash'), 'u1', context)
+        self.assertEqual(
+            refused.get('hookSpecificOutput', {}).get('permissionDecision'),
+            'deny',
+        )
+        own = 'mcp__agent_tools__submit_agent_response'
+        self.assertEqual(
+            await self.subject.pre_tool_use(hook(own), 'u2', context), {}
+        )
+
+    async def test_a_session_gives_back_the_calls_of_the_own_tools(
+        self,
+    ) -> None:
+        async def run_sdk(proxy_url: str) -> None:
+            self.assertEqual(proxy_url, 'http://proxy')
+            self.assertEqual(str(self.subject.cwd), self.session()['cwd'])
+            self.assertEqual(self.subject.instruction(), 'Fix it')
+            server = self.subject.options(proxy_url).mcp_servers
+            assert isinstance(server, dict)
+            submit = self.subject._capture(self.session()['tools'][0])
+            missing = await submit.handler({})
+            self.assertTrue(missing['is_error'])
+            await submit.handler({'message': 'done'})
+            self.subject.result = mock.Mock(is_error=False)
+
+        self.subject.proxy_url = 'http://proxy'
+        self.subject.run_sdk = run_sdk  # type: ignore[method-assign]
+        reply = await self.subject.run_session(self.session())
+        self.assertEqual(
+            reply,
+            {
+                'calls': [
+                    {
+                        'name': 'submit_agent_response',
+                        'arguments': {'message': 'done'},
+                    }
+                ]
+            },
+        )
+        self.assertEqual(self.subject.own_tools, frozenset())
+
+    async def test_a_session_times_out_or_stops(self) -> None:
+        async def slow(_proxy_url: str) -> None:
+            await asyncio.sleep(10)
+
+        self.subject.run_sdk = slow  # type: ignore[method-assign]
+        reply = await self.subject.run_session(self.session(timeout=0.01))
+        self.assertEqual(reply, {'timed_out': True})
+
+        async def stopped(_proxy_url: str) -> None:
+            return None
+
+        self.subject.run_sdk = stopped  # type: ignore[method-assign]
+        reply = await self.subject.run_session(self.session())
+        self.assertEqual(reply, {'error': 'stopped'})
+
+    async def test_an_invalid_session_is_refused(self) -> None:
+        self.subject.run_sdk = mock.AsyncMock()  # type: ignore[method-assign]
+        for fields in (
+            {'server': 'imbi_api'},
+            {'server': 'imbi'},
+            {'server': 'plugin:x:y'},
+            {'cwd': '/etc'},
+            {'cwd': str(self.subject.home / '..' / 'other')},
+            {'tools': [{'name': 'a b'}]},
+        ):
+            reply = await self.subject.run_session(self.session(**fields))
+            self.assertEqual(reply, {'error': 'invalid_session'}, fields)
+        self.subject.run_sdk.assert_not_awaited()
 
     async def test_outcome_fails_when_the_prompt_did_not_render(self) -> None:
         self.subject.bundle = {'prompt_error': 'undefined variable'}

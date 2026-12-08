@@ -228,6 +228,11 @@ class Owner:
     def set_result(self, body: dict[str, typing.Any]) -> None:
         self.result = body
 
+    async def run_session(
+        self, request: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        return {'session': request}
+
 
 class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -442,6 +447,18 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.owner.candidates, ['1', '2'])
         await subject.reply('POST', '/swarm/result', {}, b'{"selection": {}}')
         self.assertEqual(self.owner.result, {'selection': {}})
+        _, _, body = await self.broker().reply(
+            'POST', '/swarm/session', {}, b'{"prompt": "p"}'
+        )
+        self.assertEqual(json.loads(body), {'session': {'prompt': 'p'}})
+        # The engine (and the model of a session) cannot make a tool
+        # decision or a relayed call: the runner makes each one in the
+        # session. The planner runs no session.
+        for path in ('/swarm/hook', '/swarm/tool', '/swarm/permit'):
+            status, _, _ = await self.broker().reply('POST', path, {}, b'{}')
+            self.assertEqual(status, 404, path)
+        status, _, _ = await subject.reply('POST', '/swarm/session', {}, b'{}')
+        self.assertEqual(status, 404)
         status, _, _ = await self.broker().reply(
             'POST', '/swarm/candidates', {}, b'{"project_ids": []}'
         )
