@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -58,25 +59,21 @@ export function DocumentsIndexPage() {
   }>()
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug || ''
-  const orgName = selectedOrganization?.name || orgSlug
 
+  // The list renders its own ZonePage (its New document menu needs the
+  // list context). The reader, editor and skeletons get the same
+  // padding here; the padding goes away when a ZonePage is inside.
   return (
-    <main className="px-6 pt-20 pb-12">
-      {/* The reader lays out its own rail / content / margin columns and
-            wants the whole viewport for them, so the content column can grow;
-            every other view stays measured. */}
-      <div className="mx-auto max-w-7xl has-[[data-documents-reader]]:max-w-none">
-        {!orgSlug && <DocumentsIndexSkeleton />}
-        {orgSlug && (
-          <DocumentsIndexBody
-            initialAction={subAction}
-            initialDocumentId={subId}
-            orgName={orgName}
-            orgSlug={orgSlug}
-          />
-        )}
-      </div>
-    </main>
+    <div className="p-8 pt-24 has-[main]:p-0">
+      {!orgSlug && <DocumentsIndexSkeleton />}
+      {orgSlug && (
+        <DocumentsIndexBody
+          initialAction={subAction}
+          initialDocumentId={subId}
+          orgSlug={orgSlug}
+        />
+      )}
+    </div>
   )
 }
 
@@ -114,12 +111,10 @@ function AttachToPicker({
 function DocumentsIndexBody({
   initialAction,
   initialDocumentId,
-  orgName,
   orgSlug,
 }: {
   initialAction?: string
   initialDocumentId?: string
-  orgName: string
   orgSlug: string
 }) {
   const [tab, setTab] = useState<'feed' | 'index'>('feed')
@@ -171,7 +166,6 @@ function DocumentsIndexBody({
         presetAttachment(template)
         ctx.onCreate(template)
       }}
-      orgName={orgName}
       orgSlug={orgSlug}
       search={search}
       setSearch={setSearch}
@@ -202,7 +196,6 @@ function DocumentsIndexBody({
 function DocumentsIndexList({
   ctx,
   onCreate,
-  orgName,
   orgSlug,
   search,
   setSearch,
@@ -211,7 +204,6 @@ function DocumentsIndexList({
 }: {
   ctx: DocumentsListContext
   onCreate: (template?: DocumentTemplate) => void
-  orgName: string
   orgSlug: string
   search: string
   setSearch: (value: string) => void
@@ -224,40 +216,14 @@ function DocumentsIndexList({
   )
 
   return (
-    <>
-      {/* Header */}
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-primary m-0 text-2xl font-semibold tracking-[-0.02em]">
-            Documents
-          </h1>
-          <div className="text-tertiary mt-1 text-sm">
-            All documents across the {orgName} organization ·{' '}
-            {ctx.documents.length}{' '}
-            {ctx.documents.length === 1 ? 'document' : 'documents'}
-          </div>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <div className="relative w-70">
-            <Search className="text-tertiary absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-            <Input
-              className="h-8 pl-8"
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search all documents…"
-              value={search}
-            />
-          </div>
-          <NewDocumentMenu
-            context="org"
-            onCreate={onCreate}
-            orgSlug={orgSlug}
-          />
-        </div>
-      </div>
-
+    <ZonePage
+      actions={
+        <NewDocumentMenu context="org" onCreate={onCreate} orgSlug={orgSlug} />
+      }
+    >
       {/* Feed | Index tabs */}
       <Tabs onValueChange={(v) => setTab(v as 'feed' | 'index')} value={tab}>
-        <TabsList className="mb-5">
+        <TabsList className="mb-6">
           <TabsTrigger className="gap-1.5" value="feed">
             <Rss className="size-3.5" />
             Activity feed
@@ -268,6 +234,17 @@ function DocumentsIndexList({
           </TabsTrigger>
         </TabsList>
       </Tabs>
+
+      <div className="relative mb-6 max-w-md">
+        <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+        <Input
+          aria-label="Search all documents"
+          className="pl-10"
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search all documents"
+          value={search}
+        />
+      </div>
 
       {tab === 'feed' && (
         <DocumentsFeed
@@ -284,7 +261,7 @@ function DocumentsIndexList({
           onTogglePin={ctx.onTogglePin}
         />
       )}
-    </>
+    </ZonePage>
   )
 }
 
