@@ -21,6 +21,7 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -38,6 +39,7 @@ import {
   jobKey,
   ownOrg,
   parseJobKey,
+  STATE_LABELS,
   targetSummary,
   taskPermissions,
   triggerSummary,
@@ -54,6 +56,8 @@ const FILTERS: [Filter, string][] = [
 ]
 
 const RECENT_RUNS = 8
+
+type SortKey = 'calls' | 'enabled' | 'job' | 'last' | 'next'
 
 // Automate › Schedules. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
@@ -141,6 +145,28 @@ function ScheduledJobsList() {
     (t) =>
       matches[filter](t) && `${t.name} ${t.slug}`.toLowerCase().includes(query),
   )
+  // ponytail: the accessors change every render (the last state reads the
+  // runs), so useSort re-sorts each render; fine for a page of jobs.
+  const sort = useSort<ScheduledTask, SortKey>(rows, {
+    calls: targetSummary,
+    enabled: (t) => Number(t.enabled),
+    job: (t) => t.name,
+    last: (t) => {
+      const state = stateOf(t)
+      return state && STATE_LABELS[state]
+    },
+    next: (t) =>
+      t.enabled && t.next_run_at ? Date.parse(t.next_run_at) : null,
+  })
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
 
   return (
     <AdminSection
@@ -169,8 +195,7 @@ function ScheduledJobsList() {
       <AdminTable
         columns={[
           {
-            header: 'Job',
-            key: 'job',
+            ...header('job', 'Job'),
             render: (t) => (
               <div>
                 <div className="text-primary flex items-center gap-2 font-medium">
@@ -194,15 +219,13 @@ function ScheduledJobsList() {
             ),
           },
           {
-            header: 'Calls',
-            key: 'calls',
+            ...header('calls', 'Calls'),
             render: (t) => (
               <span className="font-mono text-xs">{targetSummary(t)}</span>
             ),
           },
           {
-            header: 'Next run',
-            key: 'next',
+            ...header('next', 'Next run'),
             render: (t) =>
               t.enabled ? (
                 formatDateTime(t.next_run_at)
@@ -211,8 +234,7 @@ function ScheduledJobsList() {
               ),
           },
           {
-            header: 'Last run',
-            key: 'last',
+            ...header('last', 'Last run'),
             render: (t) => {
               const state = stateOf(t)
               return state ? <StatePill state={state} /> : '—'
@@ -224,9 +246,8 @@ function ScheduledJobsList() {
             render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
           },
           {
-            header: 'On',
+            ...header('enabled', 'On'),
             interactive: true,
-            key: 'enabled',
             render: (t) => (
               <Switch
                 aria-label={`Enable ${t.name}`}
@@ -242,7 +263,7 @@ function ScheduledJobsList() {
         getRowKey={(t) => t.id}
         getRowLabel={(t) => t.name}
         loading={tasksQuery.isLoading}
-        rows={rows}
+        rows={sort.sorted}
       />
     </AdminSection>
   )

@@ -168,6 +168,16 @@ describe('ScheduledJobsManagement list', () => {
     )
     // The paused job shows Paused in the next-run and last-run columns.
     expect(screen.getAllByText('Paused').length).toBeGreaterThan(0)
+
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.textContent ?? '')
+    fireEvent.click(screen.getByRole('button', { name: 'Job' }))
+    expect(names()[0]).toContain('Sync agent marketplaces')
+    fireEvent.click(screen.getByRole('button', { name: 'Job' }))
+    expect(names()[0]).toContain('Weekly scoring webhook')
   })
 })
 
