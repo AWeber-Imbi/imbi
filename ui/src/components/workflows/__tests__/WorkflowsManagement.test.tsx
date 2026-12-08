@@ -412,6 +412,27 @@ describe('WorkflowsManagement', () => {
     expect(order()).toEqual(['run-new', 'run-old'])
   })
 
+  it('sends the workflow picked in the Run header filter to the API', async () => {
+    renderAt('/agents/workflows?view=runs')
+    await waitFor(() =>
+      expect(endpoints.listWorkflowOrgRuns).toHaveBeenCalled(),
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Filter by Workflow' }),
+    )
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByText('Dependency sweep'),
+    )
+    await waitFor(() =>
+      expect(endpoints.listWorkflowOrgRuns).toHaveBeenLastCalledWith(
+        'acme',
+        7,
+        'sweep',
+        expect.anything(),
+      ),
+    )
+  })
+
   it('counts a search on the server, past the listed runs (#1336)', async () => {
     vi.mocked(endpoints.listWorkflowOrgRuns).mockResolvedValue([
       orgRun('marketplace_fetch_failed', { id: 'run-bbbb-1' }),

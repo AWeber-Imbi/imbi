@@ -209,6 +209,28 @@ describe('SwarmsManagement', () => {
     expect(names()[0]).toContain('Add a linter')
   })
 
+  it('narrows the rows by the Owner team header filter', async () => {
+    vi.mocked(endpoints.listSwarms).mockResolvedValue([
+      SWARM,
+      {
+        ...SWARM,
+        name: 'Add a linter',
+        owner_team: { id: 'u', name: 'Web', slug: 'web' },
+        slug: 'linter',
+      },
+    ])
+    renderAt('/agents/swarms')
+    await screen.findByText('Add a linter')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Filter by Owner team' }),
+    )
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText('Web'))
+    await waitFor(() =>
+      expect(screen.queryByText('Python 3.12 upgrade')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Add a linter')).toBeInTheDocument()
+  })
+
   it('puts the list in the zone shell', async () => {
     renderAt('/agents/swarms')
     await screen.findByText('Python 3.12 upgrade')
