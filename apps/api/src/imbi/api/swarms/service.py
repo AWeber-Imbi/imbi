@@ -211,13 +211,16 @@ async def dispatch(
     if swarm is None:
         return
     for project_run in unticketed:
+        # A resume can replace the planner after the caller read the
+        # run: link the ticket to the planner that is current now.
+        current = await store.run(run['organization_id'], run['id'])
         try:
             ticket = await make_ticket(
                 db,
                 tasks,
                 org_slug,
                 swarm,
-                run,
+                current or run,
                 kind=PROJECT_RUN_KIND,
                 title=f'{swarm["name"]}: {project_run["project_slug"]}',
                 key=str(project_run['id']),

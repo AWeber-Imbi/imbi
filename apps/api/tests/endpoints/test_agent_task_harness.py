@@ -602,6 +602,28 @@ class ConcurrencyTests(HarnessTestCase):
             response.json()['detail']['error'], 'concurrency_limit'
         )
 
+    async def test_a_swarm_project_run_under_its_planner_counts_it(
+        self,
+    ) -> None:
+        # A swarm planner does not wait for its project runs: the
+        # planner's open session holds its place.
+        self.act_as_user()
+        await self.create_task()
+        await self.create_task()
+        self.act_as(self.account)
+        await self.open_session()
+        await self.make_child('T-2', 'T-1')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET origin_kind = 'swarm_run'"
+                " WHERE short_id = 'T-2'"
+            )
+        response = await self.post('sessions', {'session_key': 'b'}, 'T-2')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'concurrency_limit'
+        )
+
     async def test_siblings_of_one_chain_count(self) -> None:
         # Ancestors hold no place, but siblings and their descendants
         # do: one chain cannot pass max_concurrent_tasks.

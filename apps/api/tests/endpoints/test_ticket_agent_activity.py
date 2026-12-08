@@ -60,6 +60,13 @@ class AgentActivityTests(test_agent_tasks.AgentTaskTestCase):
         )
         self.assertEqual(await self.activity(), ('subagent', 'subagent'))
 
+        # A swarm planner does not wait for its project runs.
+        await self.sql(
+            "UPDATE tickets.tickets SET origin_kind = 'swarm_run'"
+            " WHERE organization_id = %(org)s AND short_id = 'T-2'"
+        )
+        self.assertEqual(await self.activity(), ('working', 'working'))
+
         await self.sql(
             "UPDATE tickets.tickets SET status = 'closed'"
             " WHERE organization_id = %(org)s AND short_id = 'T-2'"
