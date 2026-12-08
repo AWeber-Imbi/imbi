@@ -233,7 +233,7 @@ describe('AgentsArea', () => {
       },
     ] as unknown as Awaited<ReturnType<typeof endpoints.listTickets>>)
     renderAt('/agents/manage/mender')
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'History' }))
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Run history' }))
     const link = await screen.findByRole('link', { name: 'TKT-42' })
     expect(link).toHaveAttribute('href', '/tickets/acme/TKT-42')
     expect(endpoints.listTickets).toHaveBeenCalledWith(
