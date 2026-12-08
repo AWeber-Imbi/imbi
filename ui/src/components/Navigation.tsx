@@ -1,20 +1,16 @@
-import { useMemo, useRef, useState } from 'react'
+import { useState } from 'react'
 
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import {
   Activity,
-  BarChart3,
-  Bot,
   Building2,
   ChevronDown,
-  FileText,
   FolderKanban,
   Inbox,
   LogOut,
   Moon,
   Plus,
-  ScrollText,
   Settings,
   Sparkles,
   Sun,
@@ -28,14 +24,12 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
-import { useLogSources } from '@/hooks/useOrgResources'
 import { useIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 import type { Organization } from '@/types'
 import { UserResponse } from '@/types'
 
-import { agentsPath, useAgentsNav } from './agents/agentsNav'
 import { NewTaskDialog } from './agents/NewTaskDialog'
 import { useWaitingTaskCount } from './agents/taskQueries'
 import { AssistantPanel } from './assistant/AssistantPanel'
@@ -51,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { UserIdentity } from './ui/user-identity'
+import { ZoneNav } from './ZoneNav'
 
 export function Navigation() {
   const { isDarkMode, toggleTheme } = useTheme()
@@ -58,7 +53,6 @@ export function Navigation() {
   const { organizations, selectedOrganization, setSelectedOrganization } =
     useOrganization()
   const navigate = useNavigate()
-  const location = useLocation()
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [newOpsEntryOpen, setNewOpsEntryOpen] = useState(false)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -67,70 +61,19 @@ export function Navigation() {
 
   // Check if user is admin (safely cast to UserResponse to access is_admin)
   const isAdmin = (user as null | UserResponse)?.is_admin === true
+  // One Settings area replaces both in plan slice E2.
+  const settingsPath = isAdmin ? '/admin' : '/settings'
+  const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
+  // The dialog lists agents, so it needs agent:read too.
+  const canCreateTicket = useHasPermission(
+    'ticket:create',
+    selectedOrganization?.slug,
+  )
   const canReadAgents = useHasPermission(
     'agent:read',
     selectedOrganization?.slug,
   )
-  const canReadRunners = useHasPermission(
-    'harness_pool:read',
-    selectedOrganization?.slug,
-  )
-  const canReadTickets = useHasPermission(
-    'ticket:read',
-    selectedOrganization?.slug,
-  )
-  const canReadLogs = useHasPermission('logs:read', selectedOrganization?.slug)
-  const { data: logSources } = useLogSources(selectedOrganization?.slug ?? '', {
-    enabled: canReadLogs,
-  })
-  // A disabled query keeps its cached data, so check the permission too.
-  const showLogs = canReadLogs && !!logSources?.length
-  const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
-  // The dialog lists agents, so it needs agent:read too.
-  const canCreateTask =
-    useHasPermission('ticket:create', selectedOrganization?.slug) &&
-    canReadAgents
-
-  // Memoize navItems to avoid array mutation on every render
-  const navItems = useMemo(() => {
-    const items = [
-      {
-        icon: FolderKanban,
-        id: 'projects',
-        label: 'Projects',
-        path: '/projects',
-      },
-      ...(canReadTickets
-        ? [{ icon: Inbox, id: 'tickets', label: 'Tickets', path: '/tickets' }]
-        : []),
-      {
-        icon: FileText,
-        id: 'documents',
-        label: 'Documents',
-        path: '/documents',
-      },
-      ...(showLogs
-        ? [{ icon: ScrollText, id: 'logs', label: 'Logs', path: '/logs' }]
-        : []),
-      { icon: BarChart3, id: 'reports', label: 'Reports', path: '/reports' },
-    ]
-
-    // Add Admin nav item if user is admin
-    if (isAdmin) {
-      items.push({
-        icon: Settings,
-        id: 'admin',
-        label: 'Admin',
-        path: '/admin',
-      })
-    }
-
-    return items
-  }, [canReadTickets, isAdmin, showLogs])
-
-  // The active item is the first segment of the path: /tickets/waiting
-  // is in Tickets, /agents/runners is in Agents.
-  const activeView = location.pathname.split('/')[1] || 'dashboard'
+  const canCreateTask = canCreateTicket && canReadAgents
 
   return (
     <>
@@ -155,43 +98,7 @@ export function Navigation() {
               </Link>
             </Button>
 
-            {/* Navigation Items */}
-            <div className="hidden items-center gap-1 md:flex">
-              {/* Admins reach Egress Destinations without membership.
-                  Runner readers reach Runners without agent:read. */}
-              {(canReadAgents || canReadRunners || isAdmin) && (
-                <AgentsMenu isActive={activeView === 'agents'} />
-              )}
-              {navItems.map((item) => {
-                const Icon = item.icon
-                const isActive = activeView === item.id
-                return (
-                  <Button
-                    asChild
-                    className={`h-auto rounded-lg px-4 py-2 transition-colors ${
-                      isActive
-                        ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
-                        : 'text-secondary hover:bg-secondary hover:text-primary'
-                    }`}
-                    key={item.id}
-                    variant="ghost"
-                  >
-                    <Link to={item.path}>
-                      <Icon className="size-4" />
-                      <span>{item.label}</span>
-                      {item.id === 'tickets' && waiting ? (
-                        <span
-                          className="font-mono text-xs tabular-nums opacity-70"
-                          title={`${waiting} waiting on you`}
-                        >
-                          {waiting}
-                        </span>
-                      ) : null}
-                    </Link>
-                  </Button>
-                )
-              })}
-            </div>
+            <ZoneNav waiting={waiting} />
           </div>
 
           {/* Right Side Actions */}
@@ -306,6 +213,17 @@ export function Navigation() {
               )}
             </Button>
 
+            <Button
+              asChild
+              className="text-secondary hover:bg-secondary rounded-full"
+              size="icon"
+              variant="ghost"
+            >
+              <Link aria-label="Settings" title="Settings" to={settingsPath}>
+                <Settings className="size-4" />
+              </Link>
+            </Button>
+
             {/* User Profile Dropdown */}
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
@@ -373,113 +291,6 @@ export function Navigation() {
         onClose={() => setNewTaskOpen(false)}
       />
     </>
-  )
-}
-
-/** The Agents entry: links to the dashboard; hover shows the other pages. */
-function AgentsMenu({ isActive }: { isActive: boolean }) {
-  const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const hoverOpened = useRef(false)
-  const agentsNav = useAgentsNav().filter((item) => item.id !== 'dashboard')
-  const contentRef = useRef<HTMLDivElement>(null)
-  // Keep the menu open without changing how it was opened.
-  const keepOpen = () => {
-    clearTimeout(closeTimer.current)
-    setOpen(true)
-  }
-  const show = () => {
-    if (!open) hoverOpened.current = true
-    keepOpen()
-  }
-  // Pointer leave closes only a menu that hover opened.
-  const hide = () => {
-    clearTimeout(closeTimer.current)
-    if (!hoverOpened.current) return
-    closeTimer.current = setTimeout(() => setOpen(false), 100)
-  }
-  // A hover open must not move focus into the menu, or back to the trigger.
-  const skipFocusOnHover = (e: Event) => {
-    if (hoverOpened.current) e.preventDefault()
-  }
-  return (
-    <DropdownMenu
-      modal={false}
-      onOpenChange={(next) => {
-        // A Radix open or close replaces any pending hover close.
-        clearTimeout(closeTimer.current)
-        if (next) hoverOpened.current = false
-        setOpen(next)
-      }}
-      open={open}
-    >
-      <DropdownMenuTrigger
-        asChild
-        onClick={() => setOpen(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            navigate(agentsPath('dashboard'))
-          } else if (open && e.key === 'ArrowDown') {
-            // A hover open left focus on the trigger; move it into the menu.
-            e.preventDefault()
-            clearTimeout(closeTimer.current)
-            hoverOpened.current = false
-            contentRef.current
-              ?.querySelector<HTMLElement>('[role="menuitem"]')
-              ?.focus()
-          }
-        }}
-        onPointerEnter={show}
-        onPointerLeave={hide}
-      >
-        <Button
-          asChild
-          className={`h-auto rounded-lg px-4 py-2 transition-colors ${
-            isActive
-              ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
-              : 'text-secondary hover:bg-secondary hover:text-primary'
-          }`}
-          variant="ghost"
-        >
-          <Link to={agentsPath('dashboard')}>
-            <Bot className="size-4" />
-            <span>Agents</span>
-            <ChevronDown className="size-3" />
-          </Link>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="w-64"
-        onCloseAutoFocus={skipFocusOnHover}
-        onPointerEnter={keepOpen}
-        onPointerLeave={hide}
-        ref={contentRef}
-        // Radix omits onOpenAutoFocus from the public type, but forwards it.
-        {...{ onOpenAutoFocus: skipFocusOnHover }}
-      >
-        {agentsNav.map((item, i) => {
-          const Icon = item.icon
-          const newGroup = i > 0 && agentsNav[i - 1].group !== item.group
-          return (
-            <div key={item.id}>
-              {newGroup && <DropdownMenuSeparator />}
-              <DropdownMenuItem asChild className="gap-3 py-2">
-                <Link to={agentsPath(item.id)}>
-                  <Icon className="text-tertiary size-4" />
-                  <span className="flex flex-col">
-                    <span className="text-sm font-medium">{item.label}</span>
-                    <span className="text-tertiary text-xs">{item.note}</span>
-                  </span>
-                </Link>
-              </DropdownMenuItem>
-            </div>
-          )
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

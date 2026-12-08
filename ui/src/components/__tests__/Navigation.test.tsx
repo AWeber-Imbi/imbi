@@ -1,7 +1,7 @@
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { render, screen, waitFor } from '@/test/utils'
+import { render, screen } from '@/test/utils'
 
 const auth = vi.hoisted(() => ({
   user: {
@@ -36,102 +36,57 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ logout: vi.fn(), user: auth.user }),
 }))
 
+const ADMIN = auth.user
+
 describe('Navigation', () => {
-  it('has no Prompts item; prompts live in Admin and the Assistant', async () => {
+  it('shows the zones and links Settings to Admin for an admin', async () => {
+    auth.user = ADMIN
     const { Navigation } = await import('../Navigation')
     render(<Navigation />)
-    expect(screen.getByText('Projects')).toBeInTheDocument()
-    expect(screen.getByText('Admin')).toBeInTheDocument()
-    expect(screen.queryByText('Prompts')).not.toBeInTheDocument()
+    for (const zone of ['Home', 'Catalog', 'Work', 'Automate', 'Reports']) {
+      expect(screen.getAllByText(zone).length).toBeGreaterThan(0)
+    }
+    expect(screen.queryByText('Admin')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/admin',
+    )
   })
 
   it('hides the organization picker when there is only one org', async () => {
+    auth.user = ADMIN
     const { Navigation } = await import('../Navigation')
     render(<Navigation />)
     expect(screen.queryByText('Acme')).not.toBeInTheDocument()
   })
 
-  it('shows the Agents menu to a runner reader without agent:read', async () => {
+  it('opens a zone menu on click', async () => {
+    auth.user = ADMIN
+    const { Navigation } = await import('../Navigation')
+    render(<Navigation />)
+    const [catalog] = screen.getAllByRole('button', { name: /Catalog/ })
+    await userEvent.click(catalog)
+    expect(
+      await screen.findByRole('menuitem', { name: /Projects/ }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Graph/ })).toBeInTheDocument()
+  })
+
+  it('hides a zone with no page the user can open', async () => {
     auth.user = {
-      ...auth.user,
+      ...ADMIN,
       is_admin: false,
       organizations: [
-        { organization_slug: 'acme', permissions: ['harness_pool:read'] },
+        { organization_slug: 'acme', permissions: ['ticket:read'] },
       ],
-      permissions: ['harness_pool:read'],
     }
     const { Navigation } = await import('../Navigation')
     render(<Navigation />)
-    expect(screen.queryByText('Admin')).not.toBeInTheDocument()
-    const agents = screen.getByRole('link', { name: /Agents/ })
-    expect(agents).toHaveAttribute('href', '/agents/dashboard')
-    await userEvent.hover(agents)
-    expect(
-      await screen.findByRole('menuitem', { name: /Runners/ }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('menuitem', { name: /Dashboard/ }),
-    ).not.toBeInTheDocument()
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem')).not.toBeInTheDocument(),
+    expect(screen.queryByText('Automate')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Work/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/settings',
     )
-    agents.focus()
-    await userEvent.keyboard('{ArrowDown}')
-    expect(
-      await screen.findByRole('menuitem', { name: /Runners/ }),
-    ).toBeInTheDocument()
-  })
-
-  it('keeps focus where it is when hover opens the Agents menu', async () => {
-    const { Navigation } = await import('../Navigation')
-    render(
-      <>
-        <input aria-label="Scratch input" />
-        <Navigation />
-      </>,
-    )
-    const input = screen.getByRole('textbox', { name: 'Scratch input' })
-    input.focus()
-    await userEvent.hover(screen.getByRole('link', { name: /Agents/ }))
-    await screen.findByRole('menuitem', { name: /Runners/ })
-    expect(input).toHaveFocus()
-  })
-
-  it('moves focus into a hover-opened Agents menu on ArrowDown', async () => {
-    const { Navigation } = await import('../Navigation')
-    render(<Navigation />)
-    const agents = screen.getByRole('link', { name: /Agents/ })
-    await userEvent.hover(agents)
-    await screen.findByRole('menuitem', { name: /Runners/ })
-    agents.focus()
-    await userEvent.keyboard('{ArrowDown}')
-    expect(screen.getAllByRole('menuitem')[0]).toHaveFocus()
-  })
-
-  it('keeps the Agents menu open on ArrowDown after the pointer leaves', async () => {
-    const { Navigation } = await import('../Navigation')
-    render(<Navigation />)
-    const agents = screen.getByRole('link', { name: /Agents/ })
-    await userEvent.hover(agents)
-    await screen.findByRole('menuitem', { name: /Runners/ })
-    await userEvent.unhover(agents)
-    agents.focus()
-    await userEvent.keyboard('{ArrowDown}')
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    expect(screen.getAllByRole('menuitem')[0]).toHaveFocus()
-  })
-
-  it('keeps a keyboard-opened Agents menu open when the pointer leaves', async () => {
-    const { Navigation } = await import('../Navigation')
-    render(<Navigation />)
-    const agents = screen.getByRole('link', { name: /Agents/ })
-    agents.focus()
-    await userEvent.keyboard('{ArrowDown}')
-    await screen.findByRole('menuitem', { name: /Runners/ })
-    await userEvent.hover(agents)
-    await userEvent.unhover(agents)
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    expect(screen.getAllByRole('menuitem')[0]).toHaveFocus()
   })
 })
