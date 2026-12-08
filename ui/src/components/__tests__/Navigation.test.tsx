@@ -43,9 +43,14 @@ describe('Navigation', () => {
     auth.user = ADMIN
     const { Navigation } = await import('../Navigation')
     render(<Navigation />)
-    for (const zone of ['Home', 'Catalog', 'Work', 'Automate', 'Reports']) {
+    for (const zone of ['Catalog', 'Work', 'Automate', 'Reports']) {
       expect(screen.getAllByText(zone).length).toBeGreaterThan(0)
     }
+    // The logo is the Home link.
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
+      'href',
+      '/dashboard',
+    )
     expect(screen.queryByText('Admin')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
       'href',

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import {
   Activity,
@@ -52,6 +52,7 @@ export function Navigation() {
   const { organizations, selectedOrganization, setSelectedOrganization } =
     useOrganization()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [newOpsEntryOpen, setNewOpsEntryOpen] = useState(false)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -83,19 +84,34 @@ export function Navigation() {
               className="hover:bg-secondary h-auto shrink-0 rounded-lg px-2 py-1.5 transition-all"
               variant="ghost"
             >
-              <Link to="/dashboard">
-                <img
-                  alt="Imbi"
-                  className="size-8"
-                  src={isDarkMode ? logoDark : logoLight}
-                />
+              {/* The logo is the Home link; its badge counts what waits on you. */}
+              <Link
+                aria-current={pathname === '/dashboard' ? 'page' : undefined}
+                aria-label={
+                  waiting ? `Home, ${waiting} waiting on you` : 'Home'
+                }
+                title="Home"
+                to="/dashboard"
+              >
+                <span className="relative">
+                  <img
+                    alt=""
+                    className="size-8"
+                    src={isDarkMode ? logoDark : logoLight}
+                  />
+                  {waiting ? (
+                    <span className="bg-amber-bg border-amber-border text-amber-text absolute -top-1 -right-1.5 min-w-4 rounded-full border px-1 text-center font-mono text-[10px] leading-4 tabular-nums">
+                      {waiting}
+                    </span>
+                  ) : null}
+                </span>
                 <span className="text-primary" style={{ fontWeight: 800 }}>
                   Imbi
                 </span>
               </Link>
             </Button>
 
-            <ZoneNav waiting={waiting} />
+            <ZoneNav />
           </div>
 
           {/* Right Side Actions */}

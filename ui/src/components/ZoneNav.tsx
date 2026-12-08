@@ -49,56 +49,56 @@ export function useVisibleZones(): VisibleZone[] {
  * with one page is a link. Below the md breakpoint one Menu button lists
  * every zone.
  */
-export function ZoneNav({ waiting }: { waiting?: number }) {
+export function ZoneNav() {
   const zones = useVisibleZones()
   const { pathname } = useLocation()
   const activeZone = pageForPath(pathname)?.zone
   return (
     <>
       <div className="hidden items-center gap-1 md:flex">
-        {zones.map(({ pages, zone }) => {
-          const active = zone.id === activeZone
-          const className = cn(ITEM_CLASS, active ? ACTIVE_CLASS : IDLE_CLASS)
-          if (!zone.menu) {
-            return (
-              <Button
-                asChild
-                className={className}
-                key={zone.id}
-                variant="ghost"
-              >
-                <Link
-                  aria-current={active ? 'page' : undefined}
-                  to={pages[0].path}
-                >
-                  <span>{zone.label}</span>
-                  {zone.id === 'home' && waiting ? (
-                    <WaitingCount count={waiting} />
-                  ) : null}
-                </Link>
-              </Button>
-            )
-          }
-          return (
-            <DropdownMenu key={zone.id} modal={false}>
-              <DropdownMenuTrigger asChild>
+        {/* The logo is the Home link on wide screens. */}
+        {zones
+          .filter(({ zone }) => zone.id !== 'home')
+          .map(({ pages, zone }) => {
+            const active = zone.id === activeZone
+            const className = cn(ITEM_CLASS, active ? ACTIVE_CLASS : IDLE_CLASS)
+            if (!zone.menu) {
+              return (
                 <Button
-                  aria-current={active ? 'true' : undefined}
+                  asChild
                   className={className}
+                  key={zone.id}
                   variant="ghost"
                 >
-                  <span>{zone.label}</span>
-                  <ChevronDown className="size-3" />
+                  <Link
+                    aria-current={active ? 'page' : undefined}
+                    to={pages[0].path}
+                  >
+                    <span>{zone.label}</span>
+                  </Link>
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-72">
-                {pages.map((page) => (
-                  <PageItem key={page.id} page={page} />
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )
-        })}
+              )
+            }
+            return (
+              <DropdownMenu key={zone.id} modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-current={active ? 'true' : undefined}
+                    className={className}
+                    variant="ghost"
+                  >
+                    <span>{zone.label}</span>
+                    <ChevronDown className="size-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-72">
+                  {pages.map((page) => (
+                    <PageItem key={page.id} page={page} />
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )
+          })}
       </div>
       <div className="md:hidden">
         <DropdownMenu modal={false}>
@@ -143,16 +143,5 @@ function PageItem({ page }: { page: NavPage }) {
         </span>
       </Link>
     </DropdownMenuItem>
-  )
-}
-
-function WaitingCount({ count }: { count: number }) {
-  return (
-    <span
-      className="font-mono text-xs tabular-nums opacity-70"
-      title={`${count} waiting on you`}
-    >
-      {count}
-    </span>
   )
 }
