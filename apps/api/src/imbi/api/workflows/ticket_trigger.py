@@ -37,12 +37,17 @@ Each ticket changes state many times, so each level can start several
 runs, and the depth alone does not bound the work. The run origin also
 records the lineage: the id of the first ticket, which no run started.
 :data:`MAX_LINEAGE_RUNS` caps the runs of one lineage that workflows
-cause. The runs of a person's comment or change record ``by_person``
-in their origin: they neither count nor stop at the cap, since people,
-not workflows, bound them.
+cause in an hour (:data:`imbi.api.workflows.runs.LINEAGE_WINDOW`): a
+rate limit, so a long-lived ticket keeps working while a loop of
+workflows that start each other stops. The runs of a person's comment
+or change record ``by_person`` in their origin: they neither count nor
+stop at the cap, since people, not workflows, bound them. A change
+that the cap stops gets one comment on its ticket per lineage and hour
+(:meth:`TaskTrigger._comment_capped`).
 """
 
 import dataclasses
+import datetime
 import logging
 import typing
 import uuid
@@ -85,13 +90,18 @@ CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND, task_store.SWARM_RUN_ORIGIN}
 #: The most runs in one chain of ticket -> run -> ticket -> run.
 MAX_DEPTH = 5
 
-#: The most runs of one lineage, at all depths: the runs that its
-#: tickets start, and the child runs and swarm runs of its steps. The
-#: runs of a person's comment or change do not count
+#: The most runs of one lineage in an hour
+#: (:data:`imbi.api.workflows.runs.LINEAGE_WINDOW`), at all depths: the
+#: runs that its tickets start, and the child runs and swarm runs of its
+#: steps. The runs of a person's comment or change do not count
 #: (:func:`imbi.api.workflows.runs.lineage_runs`). Each write counts the
 #: lineage under its lock, so calls of one lineage at the same time
 #: cannot go past it.
 MAX_LINEAGE_RUNS = 25
+
+#: Who writes the comment of a change that the lineage cap stops. A
+#: system comment starts no ``ticket_commented`` run.
+_ACTOR = task_store.Actor('system', 'imbi-workflows', 'api')
 
 
 async def has_bindings(conn: task_store.Conn, organization_id: str) -> bool:
@@ -435,12 +445,42 @@ class TaskTrigger:
     def _warn_capped(task: store.Row, lineage: str) -> None:
         LOGGER.warning(
             'Ticket %s starts no more workflow runs: its chain is past %d'
-            ' deep or its lineage %s started %d runs',
+            ' deep or its lineage %s started %d runs in the last hour',
             task['id'],
             MAX_DEPTH,
             lineage,
             MAX_LINEAGE_RUNS,
         )
+
+    async def _comment_capped(self, task: store.Row, lineage: str) -> None:
+        """Tell the people of ``task`` that the lineage cap stopped its
+        runs: one comment per lineage and hour, by :data:`_ACTOR`. A
+        failure is logged: the comment must not stop the trigger."""
+        hour = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H')
+        body = (
+            'Imbi stopped starting workflow runs for this ticket for now:'
+            f' {MAX_LINEAGE_RUNS} workflow runs started for it and its'
+            ' related tickets in the last hour. That usually means two'
+            ' workflows are triggering each other. Changes start runs'
+            ' again after an hour.'
+        )
+        try:
+            await self._tasks.reply(
+                task['organization_id'],
+                task['short_id'],
+                body,
+                _ACTOR,
+                comment_key=f'lineage-cap-{lineage}-{hour}',
+            )
+        except task_store.TaskClosed:
+            # A closed ticket takes no new comment.
+            LOGGER.debug(
+                'Ticket %s is closed: no lineage cap comment', task['id']
+            )
+        except Exception:  # the comment must not stop the trigger
+            LOGGER.exception(
+                'Ticket %s got no lineage cap comment', task['id']
+            )
 
     async def _start(
         self,
@@ -660,6 +700,7 @@ class TaskTrigger:
             )
         except runs_module.LineageLimitReached:
             self._warn_capped(task, chain.lineage)
+            await self._comment_capped(task, chain.lineage)
         except Exception as error:  # one workflow must not stop the rest
             LOGGER.exception(
                 'Ticket %s did not start workflow %s',

@@ -31,10 +31,12 @@ CREATE INDEX project_runs_workspace_idx ON swarms.project_runs (id)
   WHERE workspace IS NOT NULL
 """
 
-# The lineage cap counts the swarm runs of `run_swarm` steps
-# (imbi.api.workflows.runs). Built CONCURRENTLY, as the lineage indexes
-# of workflow_runtime.runs are: run writes do not wait for it, and a
-# failed build leaves an INVALID index that the next start drops.
+# The lineage cap counts the swarm runs of `run_swarm` steps made in the
+# last hour (imbi.api.workflows.runs), so the index ends in
+# `created_at`. Built CONCURRENTLY, as the lineage indexes of
+# workflow_runtime.runs are: run writes do not wait for it, and a failed
+# build, or an older index without `created_at`, is dropped and built
+# again at the next start.
 [[steps]]
 name = "runs-lineage-index"
 after_tables = true
@@ -43,13 +45,14 @@ when = """
 SELECT NOT EXISTS (
   SELECT 1 FROM pg_index
    WHERE indexrelid = to_regclass('swarms.runs_lineage_idx')
-     AND indisvalid)
+     AND indisvalid
+     AND pg_get_indexdef(indexrelid) LIKE '%created_at%')
 """
 sql = [
   "DROP INDEX CONCURRENTLY IF EXISTS swarms.runs_lineage_idx",
   """
 CREATE INDEX CONCURRENTLY runs_lineage_idx
-  ON swarms.runs (organization_id, (origin->>'lineage'))
+  ON swarms.runs (organization_id, (origin->>'lineage'), created_at)
   WHERE origin IS NOT NULL
 """,
 ]

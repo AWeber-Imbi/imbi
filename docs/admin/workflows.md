@@ -291,11 +291,15 @@ tickets, described below.
 A run that a ticket change starts can make tickets with an Agent task
 step, and those tickets change too. Imbi stops such a chain after five
 levels of runs. The tickets that come from one first ticket start at
-most 25 runs in total, with the child runs and swarm runs that their
-steps start. Imbi checks this limit for one change of the lineage at a
-time, so changes that occur at the same time cannot start more runs.
+most 25 runs per hour, with the child runs and swarm runs that their
+steps start. Imbi counts the runs of the last hour, so a ticket that
+lives for days and goes through many reworks keeps working, while two
+workflows that trigger each other stop within the hour. Imbi checks this
+limit for one change of the lineage at a time, so changes that occur at
+the same time cannot start more runs.
 
-The 25-run limit counts only the runs that workflows cause: a change
+The 25-runs-per-hour limit counts only the runs that workflows cause: a
+change
 that an Update ticket or Create ticket step, an agent, or the system
 makes. A person's comment and a person's own change of the status,
 custom fields, or labels of a ticket always start their runs, and those
@@ -304,8 +308,14 @@ ticket keeps working however much people comment on it. The child runs
 and the tickets of a run that a person started do count, and so does a
 ticket that a person's close of its prerequisite releases. When a change
 reaches the limit, Imbi starts no run for it and logs a warning
-(`starts no more workflow runs`) with the ticket and its lineage. The
-run history shows no run for that change.
+(`starts no more workflow runs`) with the ticket and its lineage. Imbi
+also comments on the ticket, at most once per hour for the lineage,
+that it stopped starting workflow runs for the ticket because 25
+workflow runs started in the last hour, which usually means two
+workflows trigger each other. The comment comes from the system, so it
+starts no `Ticket commented` run. The run history shows no run for that
+change, and Imbi does not start it later: the changes after the hour
+start runs again.
 
 Activate a workflow with this trigger only after every imbi-api pod runs
 the release that adds it. During a rolling deploy, the workflow sweep of
@@ -357,7 +367,7 @@ the system start no run. The trigger has no agent filter; use the
 
 Runs that comments start stop at the same five levels as `Ticket state
 changed` runs. Only people's comments start runs, so they do not count
-toward the 25-run limit, and the limit does not stop them.
+toward the 25-runs-per-hour limit, and the limit does not stop them.
 
 **Output:** the comment and the attributes of the ticket. Use
 `{{ trigger.<field> }}`.
@@ -407,10 +417,10 @@ change of each field from `null`, so a ticket that a person or a
 ["analysis"]`.
 
 Runs that field changes start count in the same chain limits as `Ticket
-state changed` runs: five levels, and 25 runs for the tickets of one
-first ticket. A person's own field change does not count. A workflow that triggers on a field and sets that field
+state changed` runs: five levels, and 25 runs per hour for the tickets
+of one first ticket. A person's own field change does not count. A workflow that triggers on a field and sets that field
 on the same ticket starts a run for each change, until the ticket's
-runs reach 25. Use `stage_from` on the Update ticket step, or `to_values`
+runs reach 25 in an hour. Use `stage_from` on the Update ticket step, or `to_values`
 on the trigger, so that a run does not move the ticket back to a value
 that starts it again.
 
@@ -491,9 +501,9 @@ the labels as it does on tickets, so `Ticket Flow` matches
 One write starts one run of each trigger that it matches, also when it
 adds or removes several labels. Runs that label changes start count in
 the same chain limits as `Ticket state changed` runs: five levels, and
-25 runs for the tickets of one first ticket. A person's own label
+25 runs per hour for the tickets of one first ticket. A person's own label
 change does not count. A workflow that triggers on a label and adds that label again after removing it starts a run for
-each add, until the ticket's runs reach 25.
+each add, until the ticket's runs reach 25 in an hour.
 
 During a rolling deploy, a label change can start no run: a pod of the
 previous release records none, and its sweep can clear one that a pod
@@ -1820,9 +1830,10 @@ run. Runs that start each other form a lineage, which also counts the
 runs that ticket triggers start and the swarm runs of `run_swarm` steps.
 The runs of a person's comment or own ticket change do not count. The
 step fails with `lineage_limit_reached` when the child run would be
-more than 5 runs deep, or when the lineage already has 25 runs. Runs of
-one lineage that start at the same time are counted one at a time, so a
-lineage never has more than 25 counted runs.
+more than 5 runs deep, or when the lineage already started 25 runs in
+the last hour. Runs of one lineage that start at the same time are
+counted one at a time, so a lineage never starts more than 25 counted
+runs in an hour.
 
 **Cancellation.** When the step waits on a child run and ends before the
 child run closes, Imbi cancels the child run. This happens when this run
@@ -1901,7 +1912,7 @@ permissions of that person. Activation refuses (`422`) a step
 whose swarm does not exist or has no active version.
 
 **Depth and lineage.** The swarm run counts as one run of the lineage
-depth of this run, and as one of the 25 runs of the lineage. The tickets of the swarm run carry the depth and the
+depth of this run, and as one of the 25 runs per hour of the lineage. The tickets of the swarm run carry the depth and the
 lineage, so a ticket trigger that a project run starts counts on from
 there. The limits are those of [Run workflow](#run-workflow).
 

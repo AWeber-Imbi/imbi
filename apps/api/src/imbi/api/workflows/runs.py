@@ -25,6 +25,12 @@ from imbi.common.workflows import history, runtime, walk
 #: started. Its origin id is the id of that run.
 CHILD_KIND = 'workflow'
 
+#: The lineage limit counts the runs of a lineage made in this window
+#: before now (:func:`lineage_runs`): a rate limit, so a long-lived
+#: ticket keeps working while a loop of workflows that start each
+#: other stops.
+LINEAGE_WINDOW = datetime.timedelta(hours=1)
+
 #: A side effect with no response for this long is stale: its call has
 #: stopped (ADR 0021, unknown-outcome reconciliation).
 STALE_AFTER = '15 minutes'
@@ -951,7 +957,8 @@ async def _xact_lock(
 
 
 class LineageLimitReached(Exception):
-    """The lineage of a new child run holds the most runs it can."""
+    """The lineage of a new run made the most runs it can in the last
+    :data:`LINEAGE_WINDOW`."""
 
 
 async def check_lineage(
@@ -960,11 +967,11 @@ async def check_lineage(
     lineage: str,
     max_lineage_runs: int,
 ) -> None:
-    """Raise :class:`LineageLimitReached` when ``lineage`` holds
-    ``max_lineage_runs`` runs. The count holds the lock of
-    :meth:`RunStore.lineage_lock` until the transaction of ``conn``
-    ends: write the new run in it, so that two writers cannot both pass
-    the count."""
+    """Raise :class:`LineageLimitReached` when ``lineage`` made
+    ``max_lineage_runs`` runs in the last :data:`LINEAGE_WINDOW`. The
+    count holds the lock of :meth:`RunStore.lineage_lock` until the
+    transaction of ``conn`` ends: write the new run in it, so that two
+    writers cannot both pass the count."""
     await _xact_lock(conn, 'workflow-lineage', organization_id, lineage)
     if await lineage_runs(conn, organization_id, lineage) >= max_lineage_runs:
         raise LineageLimitReached(lineage)
@@ -978,6 +985,7 @@ async def lineage_runs(
     """Return how many ``ticket_state_changed``,
     ``ticket_fields_changed``, ``ticket_labels_changed``, and
     ``workflow`` runs, and swarm runs, have ``lineage`` in their origin
+    and were made in the last :data:`LINEAGE_WINDOW`
     (:mod:`imbi.api.workflows.ticket_trigger`). A ticket run whose
     origin has ``by_person`` does not count: a person's change started
     it, not a workflow. No ``ticket_commented`` run counts: only a
@@ -985,30 +993,35 @@ async def lineage_runs(
     cur = await conn.execute(
         'SELECT count(*) FROM workflow_runtime.runs'
         # A literal kind per branch, so the planner uses the partial
-        # index of each kind; by_person filters the rows it finds.
+        # index of each kind, which ends in created_at; by_person
+        # filters the rows it finds.
         " WHERE origin_kind = 'ticket_state_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' AND created_at > NOW() - %s'
         " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_fields_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' AND created_at > NOW() - %s'
         " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_labels_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' AND created_at > NOW() - %s'
         " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' AND created_at > NOW() - %s'
         ' UNION ALL'
         # The swarm runs of run_swarm steps.
         ' SELECT count(*) FROM swarms.runs'
         ' WHERE origin IS NOT NULL AND organization_id = %s'
-        " AND origin->>'lineage' = %s",
-        (organization_id, lineage) * 5,
+        " AND origin->>'lineage' = %s AND created_at > NOW() - %s",
+        (organization_id, lineage, LINEAGE_WINDOW) * 5,
     )
     return sum(int(row[0]) for row in await cur.fetchall())
 
