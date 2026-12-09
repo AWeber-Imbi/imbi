@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
@@ -13,24 +13,23 @@ import {
   type ReleasePeriod,
   revokeReleaseApproval,
 } from '@/api/releasePeriods'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
+import { AuthorCell, imbiAuthor } from '@/components/ui/author-cell'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
-import { ErrorBanner } from '@/components/ui/error-banner'
-import { Input } from '@/components/ui/input'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { SortButton, type SortState, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
+import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import { settingsPath } from '@/lib/nav'
@@ -41,20 +40,30 @@ import {
   todayIn,
 } from '@/lib/releasePeriodDates'
 
+import { AdminSection } from '../AdminSection'
+import { ColumnPicker, useHiddenColumns } from '../ColumnPicker'
 import { ApproveDialog } from './ApproveDialog'
 
-const ALL = 'all'
 const rowKey = (r: PendingReleaseApproval) =>
   `${r.project.id}:${r.environment.slug}`
 const version = (v: { committish?: null | string; tag?: null | string }) =>
   v.tag || v.committish?.slice(0, 7) || 'nothing'
 
-interface Filters {
-  environment: string
-  period: string
-  search: string
-  team: string
-}
+const PENDING_COLUMNS: [string, string][] = [
+  ['team', 'Team'],
+  ['environment', 'Environment'],
+  ['change', 'Change'],
+  ['drift', 'Drift'],
+  ['period', 'Period'],
+]
+
+const APPROVED_COLUMNS: [string, string][] = [
+  ['environment', 'Environment'],
+  ['change', 'Change'],
+  ['approved_by', 'Approved by'],
+  ['approved', 'Approved'],
+  ['reason', 'Reason'],
+]
 
 /** The approval queue: what waits for approval, and what was approved. */
 export function ApprovalsTab({
@@ -87,30 +96,32 @@ export function ApprovalsTab({
   timezone: string
 }) {
   const [view, setView] = useState('pending')
-  const [filters, setFilters] = useState<Filters>({
-    environment: ALL,
-    period: ALL,
-    search: '',
-    team: ALL,
-  })
+  const [search, setSearch] = useState('')
+  const [hiddenPending, setHiddenPending] = useHiddenColumns(
+    'release-approvals-pending',
+  )
+  const [hiddenApproved, setHiddenApproved] = useHiddenColumns(
+    'release-approvals-approved',
+  )
   const active = periods.filter((p) => p.state === 'active')
+  const q = search.toLowerCase()
   const scopedPending = pending.filter(
     (r) => !projectId || r.project.id === projectId,
   )
   const scopedApproved = approved.filter(
     (a) => !projectId || a.project?.id === projectId,
   )
-  const rows = scopedPending.filter((r) => matches(r, filters))
 
   const upcoming = periods.some((p) => p.state === 'upcoming')
 
-  if (error) {
-    return <ErrorBanner error={error} title="Failed to load approvals" />
-  }
-  if (loading) {
-    return <p className="text-tertiary py-8 text-center">Loading...</p>
-  }
-  if (!active.length && !upcoming && !includeUpcoming && !pending.length) {
+  if (
+    !error &&
+    !loading &&
+    !active.length &&
+    !upcoming &&
+    !includeUpcoming &&
+    !pending.length
+  ) {
     return (
       <Alert title="No active release periods" variant="info">
         Deploys are not held. Create a period on the{' '}
@@ -128,44 +139,78 @@ export function ApprovalsTab({
   return (
     <div className="space-y-4">
       <ActiveStrip counts={counts} periods={active} timezone={timezone} />
-      <FilterBar
-        filters={filters}
-        includeUpcoming={includeUpcoming}
-        onChange={setFilters}
-        onIncludeUpcoming={onIncludeUpcoming}
-        pending={pending}
-      />
-      <SegmentedControl
-        ariaLabel="Approval status"
-        onValueChange={setView}
-        value={view}
+      <AdminSection
+        error={error}
+        errorTitle="Failed to load approvals"
+        headerActions={
+          <>
+            <label className="text-secondary flex items-center gap-2 text-sm">
+              <Switch
+                checked={includeUpcoming}
+                onCheckedChange={onIncludeUpcoming}
+              />
+              Include upcoming
+            </label>
+            {view === 'pending' ? (
+              <ColumnPicker
+                columns={PENDING_COLUMNS}
+                hidden={hiddenPending}
+                onChange={setHiddenPending}
+              />
+            ) : (
+              <ColumnPicker
+                columns={APPROVED_COLUMNS}
+                hidden={hiddenApproved}
+                onChange={setHiddenApproved}
+              />
+            )}
+          </>
+        }
+        headerExtras={
+          <SegmentedControl
+            ariaLabel="Approval status"
+            onValueChange={setView}
+            value={view}
+          >
+            <SegmentedControlItem value="pending">
+              Pending {scopedPending.length}
+            </SegmentedControlItem>
+            <SegmentedControlItem value="approved">
+              Approved {scopedApproved.length}
+            </SegmentedControlItem>
+          </SegmentedControl>
+        }
+        onSearchChange={setSearch}
+        search={search}
+        searchPlaceholder="Search projects..."
       >
-        <SegmentedControlItem value="pending">
-          Pending {scopedPending.length}
-        </SegmentedControlItem>
-        <SegmentedControlItem value="approved">
-          Approved {scopedApproved.length}
-        </SegmentedControlItem>
-      </SegmentedControl>
-      {view === 'pending' ? (
-        <PendingTable
-          canWrite={canWrite}
-          invalidate={invalidate}
-          orgSlug={orgSlug}
-          rows={rows}
-        />
-      ) : (
-        <ApprovedTable
-          approved={scopedApproved}
-          canWrite={canWrite}
-          invalidate={invalidate}
-          orgSlug={orgSlug}
-        />
-      )}
-      <p className="text-tertiary text-xs">
-        Dates are inclusive in {timezone}. Unverified commits have no CI drift
-        verdict and count as needing action.
-      </p>
+        {view === 'pending' ? (
+          <PendingTable
+            canWrite={canWrite}
+            hidden={hiddenPending}
+            invalidate={invalidate}
+            loading={loading}
+            orgSlug={orgSlug}
+            rows={scopedPending.filter((r) =>
+              r.project.name.toLowerCase().includes(q),
+            )}
+          />
+        ) : (
+          <ApprovedTable
+            approved={scopedApproved.filter((a) =>
+              (a.project?.name ?? '').toLowerCase().includes(q),
+            )}
+            canWrite={canWrite}
+            hidden={hiddenApproved}
+            invalidate={invalidate}
+            orgSlug={orgSlug}
+          />
+        )}
+        <p className="text-tertiary text-xs">
+          Dates are inclusive in {timezone}. Unverified commits have no CI drift
+          verdict and count as needing action.
+        </p>
+      </AdminSection>
     </div>
   )
 }
@@ -200,66 +245,116 @@ function ActiveStrip({
 function ApprovedTable({
   approved,
   canWrite,
+  hidden,
   invalidate,
   orgSlug,
 }: {
   approved: ReleaseApproval[]
   canWrite: boolean
+  hidden: string[]
   invalidate: () => void
   orgSlug: string
 }) {
+  const { displayNames } = useUserDisplayNames()
+  const nameOf = (email: string) => displayNames.get(email) ?? email
   const revoke = useMutation({
     mutationFn: (id: string) => revokeReleaseApproval(orgSlug, id),
     onError: (e: Error) => toast.error(extractApiErrorDetail(e)),
     onSuccess: invalidate,
   })
-  if (!approved.length) {
-    return (
-      <p className="text-tertiary py-8 text-center">No active approvals.</p>
-    )
-  }
+  const { facet, matches } = useTableFacets(
+    ['approved_by', 'environment'] as const,
+    (a, key) => [key === 'environment' ? a.environment : a.approved_by],
+    approved,
+  )
+  const sort = useSort(approved.filter(matches), {
+    approved: (a: ReleaseApproval) => Date.parse(a.created_at),
+    approved_by: (a: ReleaseApproval) => nameOf(a.approved_by),
+    change: (a: ReleaseApproval) => version(a),
+    environment: (a: ReleaseApproval) => a.environment,
+    project: (a: ReleaseApproval) => a.project?.name ?? '',
+    reason: (a: ReleaseApproval) => a.reason,
+  })
+  const header = (
+    key: Parameters<typeof sort.toggle>[0],
+    label: string,
+    filter?: ReactNode,
+  ) => sortHeader(sort, key, label, filter)
   return (
-    <div className="border-secondary overflow-x-auto rounded-lg border">
-      <table className="w-full min-w-215 text-sm">
-        <thead className="bg-tertiary text-tertiary text-left text-xs">
-          <tr>
-            <th className="px-3 py-2">Project</th>
-            <th className="px-3 py-2">Environment</th>
-            <th className="px-3 py-2">Change</th>
-            <th className="px-3 py-2">Approved</th>
-            <th className="px-3 py-2">Reason</th>
-            {canWrite && <th className="px-3 py-2" />}
-          </tr>
-        </thead>
-        <tbody>
-          {approved.map((a) => (
-            <tr className="border-tertiary border-t" key={a.id}>
-              <td className="px-3 py-2 font-medium">
-                {a.project?.name ?? '—'}
-              </td>
-              <td className="px-3 py-2">{a.environment}</td>
-              <td className="px-3 py-2 font-mono text-xs">{version(a)}</td>
-              <td className="text-secondary px-3 py-2">
-                {a.approved_by}, {formatDateTime(a.created_at)}
-              </td>
-              <td className="text-secondary px-3 py-2">{a.reason}</td>
-              {canWrite && (
-                <td className="px-3 py-2 text-right">
-                  <Button
-                    disabled={revoke.isPending}
-                    onClick={() => revoke.mutate(a.id)}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    Revoke
-                  </Button>
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <AdminTable
+      actions={(a) =>
+        canWrite && (
+          <Button
+            disabled={revoke.isPending}
+            onClick={() => revoke.mutate(a.id)}
+            size="sm"
+            variant="ghost"
+          >
+            Revoke
+          </Button>
+        )
+      }
+      columns={(
+        [
+          {
+            ...header('project', 'Project'),
+            render: (a) => (
+              <span className="font-medium">{a.project?.name ?? '—'}</span>
+            ),
+          },
+          {
+            ...header(
+              'environment',
+              'Environment',
+              facet('environment', 'Environment', (v) => v),
+            ),
+            render: (a) => a.environment,
+          },
+          {
+            ...header('change', 'Change'),
+            render: (a) => (
+              <span className="font-mono text-xs">{version(a)}</span>
+            ),
+          },
+          {
+            ...header(
+              'approved_by',
+              'Approved by',
+              facet('approved_by', 'Approved by', nameOf),
+            ),
+            cellAlign: 'center',
+            headerAlign: 'center',
+            // The profile link stacks above the row link.
+            interactive: true,
+            render: (a) => (
+              <AuthorCell
+                info={imbiAuthor(
+                  a.approved_by,
+                  displayNames,
+                  nameOf(a.approved_by),
+                )}
+              />
+            ),
+          },
+          {
+            ...header('approved', 'Approved'),
+            render: (a) => (
+              <span className="text-secondary">
+                {formatDateTime(a.created_at)}
+              </span>
+            ),
+          },
+          {
+            ...header('reason', 'Reason'),
+            render: (a) => <span className="text-secondary">{a.reason}</span>,
+          },
+        ] satisfies AdminTableColumn<ReleaseApproval>[]
+      ).filter((c) => !hidden.includes(c.key))}
+      emptyMessage="No active approvals."
+      getRowHref={(a) => (a.project ? `/projects/${a.project.id}` : undefined)}
+      getRowKey={(a) => a.id}
+      rows={sort.sorted}
+    />
   )
 }
 
@@ -277,93 +372,18 @@ function DriftCell({ row }: { row: PendingReleaseApproval }) {
   )
 }
 
-function FilterBar({
-  filters,
-  includeUpcoming,
-  onChange,
-  onIncludeUpcoming,
-  pending,
-}: {
-  filters: Filters
-  includeUpcoming: boolean
-  onChange: (f: Filters) => void
-  onIncludeUpcoming: (value: boolean) => void
-  pending: PendingReleaseApproval[]
-}) {
-  const options = (pairs: [string, string][]) => [...new Map(pairs)]
-  const choices = {
-    environment: options(
-      pending.map((r) => [r.environment.slug, r.environment.name]),
-    ),
-    period: options(
-      pending.flatMap((r) =>
-        r.periods.map((p): [string, string] => [p.slug, p.name]),
-      ),
-    ),
-    team: options(
-      pending.flatMap((r): [string, string][] =>
-        r.team ? [[r.team.slug, r.team.name]] : [],
-      ),
-    ),
-  }
-  const labels = {
-    environment: 'All environments',
-    period: 'All periods',
-    team: 'All teams',
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Input
-        aria-label="Search projects"
-        className="max-w-xs"
-        onChange={(e) => onChange({ ...filters, search: e.target.value })}
-        placeholder="Search projects..."
-        value={filters.search}
-      />
-      {(['period', 'environment', 'team'] as const).map((key) => (
-        <Select
-          key={key}
-          onValueChange={(value) => onChange({ ...filters, [key]: value })}
-          value={filters[key]}
-        >
-          <SelectTrigger aria-label={labels[key]} className="w-44">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>{labels[key]}</SelectItem>
-            {choices[key].map(([slug, name]) => (
-              <SelectItem key={slug} value={slug}>
-                {name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ))}
-      <label className="text-secondary ml-auto flex items-center gap-2 text-sm">
-        <Switch checked={includeUpcoming} onCheckedChange={onIncludeUpcoming} />
-        Include upcoming
-      </label>
-    </div>
-  )
-}
-
-function matches(r: PendingReleaseApproval, f: Filters): boolean {
-  return (
-    (f.environment === ALL || r.environment.slug === f.environment) &&
-    (f.period === ALL || r.periods.some((p) => p.slug === f.period)) &&
-    (f.team === ALL || r.team?.slug === f.team) &&
-    r.project.name.toLowerCase().includes(f.search.toLowerCase())
-  )
-}
-
 function PendingTable({
   canWrite,
+  hidden,
   invalidate,
+  loading,
   orgSlug,
   rows,
 }: {
   canWrite: boolean
+  hidden: string[]
   invalidate: () => void
+  loading: boolean
   orgSlug: string
   rows: PendingReleaseApproval[]
 }) {
@@ -396,8 +416,43 @@ function PendingTable({
       invalidate()
     },
   })
+  const names = new Map(
+    rows.flatMap((r) => [
+      [r.environment.slug, r.environment.name],
+      ...r.periods.map((p): [string, string] => [p.slug, p.name]),
+      ...(r.team ? [[r.team.slug, r.team.name] as [string, string]] : []),
+    ]),
+  )
+  const nameOf = (slug: string) => names.get(slug) ?? slug
+  const { facet, matches } = useTableFacets(
+    ['environment', 'period', 'team'] as const,
+    (r, key) =>
+      key === 'environment'
+        ? [r.environment.slug]
+        : key === 'period'
+          ? r.periods.map((p) => p.slug)
+          : r.team
+            ? [r.team.slug]
+            : [],
+    rows,
+  )
+  const visible = rows.filter(matches)
+  const sort = useSort(visible, {
+    change: (r: PendingReleaseApproval) => version(r.from),
+    drift: (r: PendingReleaseApproval) => r.ahead ?? -1,
+    environment: (r: PendingReleaseApproval) => r.environment.name,
+    period: (r: PendingReleaseApproval) =>
+      r.periods.map((p) => p.name).join(', '),
+    project: (r: PendingReleaseApproval) => r.project.name,
+    team: (r: PendingReleaseApproval) => r.team?.name ?? '',
+  })
+  const header = (
+    key: Parameters<typeof sort.toggle>[0],
+    label: string,
+    filter?: ReactNode,
+  ) => sortHeader(sort, key, label, filter)
   // Only the visible rows: a filter can hide a selected one.
-  const selectedRows = rows.filter((r) => selected.has(rowKey(r)))
+  const selectedRows = visible.filter((r) => selected.has(rowKey(r)))
   const toggle = (key: string, on: boolean) =>
     setSelected((s) => {
       const next = new Set(s)
@@ -406,11 +461,6 @@ function PendingTable({
       return next
     })
 
-  if (!rows.length) {
-    return (
-      <p className="text-tertiary py-8 text-center">No pending approvals.</p>
-    )
-  }
   return (
     <div className="space-y-2">
       {canWrite && selectedRows.length > 0 && (
@@ -418,74 +468,90 @@ function PendingTable({
           Approve selected ({selectedRows.length})
         </Button>
       )}
-      <div className="border-secondary overflow-x-auto rounded-lg border">
-        <table className="w-full min-w-215 text-sm">
-          <thead className="bg-tertiary text-tertiary text-left text-xs">
-            <tr>
-              {canWrite && <th className="w-10 px-3 py-2" />}
-              <th className="px-3 py-2">Project</th>
-              <th className="px-3 py-2">Environment</th>
-              <th className="px-3 py-2">Change</th>
-              <th className="px-3 py-2">Drift</th>
-              <th className="px-3 py-2">Period</th>
-              {canWrite && <th className="px-3 py-2" />}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr className="border-tertiary border-t" key={rowKey(r)}>
-                {canWrite && (
-                  <td className="px-3 py-2">
-                    <Checkbox
-                      aria-label={`Select ${r.project.name}`}
-                      checked={selected.has(rowKey(r))}
-                      onCheckedChange={(on) => toggle(rowKey(r), on === true)}
-                    />
-                  </td>
-                )}
-                <td className="px-3 py-2">
-                  <Link
-                    className="font-medium hover:underline"
-                    to={`/projects/${r.project.id}`}
-                  >
-                    {r.project.name}
-                  </Link>
-                  {r.team && (
-                    <div className="text-tertiary text-xs">{r.team.name}</div>
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  <span className="flex items-center gap-1.5">
-                    <EnvironmentBadge {...r.from_environment} />
-                    <ArrowRight className="text-tertiary size-3.5" />
-                    <EnvironmentBadge {...r.environment} />
-                  </span>
-                </td>
-                <td className="px-3 py-2 font-mono text-xs">
+      <AdminTable
+        actions={(r) =>
+          canWrite && (
+            <Button
+              onClick={() => setApproving([r])}
+              size="sm"
+              variant="outline"
+            >
+              Approve
+            </Button>
+          )
+        }
+        columns={(
+          [
+            ...(canWrite
+              ? [
+                  {
+                    header: '',
+                    interactive: true,
+                    key: 'select',
+                    render: (r: PendingReleaseApproval) => (
+                      <Checkbox
+                        aria-label={`Select ${r.project.name}`}
+                        checked={selected.has(rowKey(r))}
+                        onCheckedChange={(on) => toggle(rowKey(r), on === true)}
+                      />
+                    ),
+                  },
+                ]
+              : []),
+            {
+              ...header('project', 'Project'),
+              render: (r) => (
+                <span className="font-medium">{r.project.name}</span>
+              ),
+            },
+            {
+              ...header('team', 'Team', facet('team', 'Team', nameOf)),
+              render: (r) => (
+                <span className="text-secondary">{r.team?.name ?? '—'}</span>
+              ),
+            },
+            {
+              ...header(
+                'environment',
+                'Environment',
+                facet('environment', 'Environment', nameOf),
+              ),
+              render: (r) => (
+                <span className="flex items-center gap-1.5">
+                  <EnvironmentBadge {...r.from_environment} />
+                  <ArrowRight className="text-tertiary size-3.5" />
+                  <EnvironmentBadge {...r.environment} />
+                </span>
+              ),
+            },
+            {
+              ...header('change', 'Change'),
+              render: (r) => (
+                <span className="font-mono text-xs">
                   {version(r.current)} → {version(r.from)}
-                </td>
-                <td className="px-3 py-2">
-                  <DriftCell row={r} />
-                </td>
-                <td className="text-secondary px-3 py-2">
+                </span>
+              ),
+            },
+            {
+              ...header('drift', 'Drift'),
+              render: (r) => <DriftCell row={r} />,
+            },
+            {
+              ...header('period', 'Period', facet('period', 'Period', nameOf)),
+              render: (r) => (
+                <span className="text-secondary">
                   {r.periods.map((p) => p.name).join(', ')}
-                </td>
-                {canWrite && (
-                  <td className="px-3 py-2 text-right">
-                    <Button
-                      onClick={() => setApproving([r])}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Approve
-                    </Button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </span>
+              ),
+            },
+          ] satisfies AdminTableColumn<PendingReleaseApproval>[]
+        ).filter((c) => !hidden.includes(c.key))}
+        emptyMessage="No pending approvals."
+        getRowHref={(r) => `/projects/${r.project.id}`}
+        getRowKey={rowKey}
+        loading={loading}
+        rows={sort.sorted}
+      />
       {approving && (
         <ApproveDialog
           count={approving.length}
@@ -496,4 +562,23 @@ function PendingTable({
       )}
     </div>
   )
+}
+
+/** A sort button header, with an optional facet control. */
+function sortHeader<K extends string>(
+  sort: SortState<K>,
+  key: K,
+  label: string,
+  filter?: ReactNode,
+) {
+  const button = (
+    <SortButton column={key} sort={sort}>
+      {label}
+    </SortButton>
+  )
+  return {
+    ariaSort: sort.ariaSort(key),
+    header: filter ? headerWithFilter(button, filter) : button,
+    key,
+  }
 }
