@@ -68,6 +68,10 @@ export function InlineSwitch({
           edit.cancel()
         }
       }}
+      // Safari never focuses a <button> on click: mousedown moves focus to
+      // <body>, firing onBlur and unmounting the switch before its click
+      // lands. Keeping focus where autoFocus put it lets the click through.
+      onMouseDown={(e) => e.preventDefault()}
     />
   )
 }
