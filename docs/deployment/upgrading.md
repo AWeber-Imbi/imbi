@@ -91,25 +91,29 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        internal egress: fail closed). A destination for one organization
        goes to that organization. A global destination, or one for all
        or for several organizations, is copied to each of them, with the
-       same slug, so the agents keep working. The first organization (by
-       ID) keeps the original row and its network policies. A CIDR copy
-       in each other organization gets a new policy: it is pending until
-       the next round of `egress-sync`. For each destination that it moves, the
-       change history in the organization starts at the move: the older
-       changes stay in the database but are not shown. A
+       same slug, so the agents keep working. The first organization by
+       ID that has no conflict (step 3) keeps the original row and its
+       network policies. A CIDR copy in each other organization gets a
+       new policy: it is pending until the next round of `egress-sync`.
+       A host name copy works at once. For each destination that it
+       moves, the change history in the organization starts at the move:
+       the older changes stay in the database but are not shown. A
        destination for no existing organization stays and is logged.
     3. Read the result of the operation. If someone made a destination
        in an organization after the deploy and before the copy, with the
        slug of an old destination, that organization does not get the
        old one. The result lists each such conflict as
        `<slug>/<organization id>`, and imbi-api logs a warning for each.
-       The other destinations are copied. There are two cases:
+       The other destinations are copied. The organization keeps its
+       own destination with that slug, and its agents use it. There are
+       two cases:
         - The old destination went to other organizations, and only some
           conflicted. A later run does not show these conflicts again and
           does not copy them, also after you delete the conflicting
           destination. Keep the list. Compare the two destinations in
-          **Settings > Organization > Egress destinations**, and change or
-          create the destination in that organization by hand.
+          **Settings > Organization > Egress destinations**. If the
+          organization needs what the old destination had, change its
+          destination by hand (its slug cannot change).
         - Every organization of the old destination conflicted. The old
           destination keeps no organization, and no claim gives it. A
           later run shows the conflicts again. Delete the conflicting
@@ -117,6 +121,17 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
           copies the old destination. If you delete it in only some of
           them, the first case applies to the others.
 
+       A delete fails with `409 egress_destination_in_use` when agents
+       name the destination. The error lists them. Then:
+        1. Write down the agents that the error lists.
+        2. Remove the destination from each of them in the agent editor.
+           Until you add it again, their chains do not get it.
+        3. Delete the destination, and run the copy.
+        4. Add the destination to the agents again. If the old
+           destination is global, do not: every chain of the organization
+           gets it, and the agent editor refuses a global destination.
+
+       When no agent names the destination, the delete works at once.
        Run the copy right after the deploy, before people create
        destinations, to prevent conflicts.
 1. Behavior change: the routes moved from `/harness/egress-destinations`
