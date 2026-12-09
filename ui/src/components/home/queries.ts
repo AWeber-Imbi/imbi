@@ -25,16 +25,16 @@ const POLL_MS = 60_000
 const PENDING_LIMIT = 1
 
 /**
- * Releases, events, ops log entries and pull requests per day, 7 days,
- * over all of the user's organizations. The route is for platform
- * administrators (`admin:dashboard:read`).
+ * Releases, events, ops log entries and pull requests per day of the
+ * organization, 7 days.
  */
 export function useActivityMetrics(orgSlug: string, enabled: boolean) {
   return useQuery({
     enabled,
     queryFn: ({ signal }) => getDashboardMetrics(orgSlug, signal),
     queryKey: ['activityMetrics', orgSlug],
-    refetchInterval: POLL_MS,
+    // The series count whole days, so they change slowly.
+    refetchInterval: 5 * POLL_MS,
   })
 }
 
@@ -61,8 +61,6 @@ export function useEnvironmentName(orgSlug: string) {
 export function useOverviewAccess(orgSlug: string) {
   return {
     deploys: useHasPermission('operations_log:read', orgSlug),
-    // A platform permission, so no organization.
-    platform: useHasPermission('admin:dashboard:read'),
     projects: useHasPermission('project:read', orgSlug),
     tickets: useHasPermission('ticket:read', orgSlug),
   }

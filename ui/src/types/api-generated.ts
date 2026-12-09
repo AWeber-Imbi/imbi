@@ -940,31 +940,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/dashboard/metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Dashboard Metrics
-         * @description Return 7-day activity metrics with per-day counts for the tiles.
-         *
-         *     The days are calendar days in the requester's ``tz``.  The pull
-         *     request series skips drafts and archived projects.  ``org`` limits
-         *     the per-environment rollup to one of the caller's organizations;
-         *     the series always cover all of them.
-         */
-        get: operations["get_dashboard_metrics_api_admin_dashboard_metrics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/events/": {
         parameters: {
             query?: never;
@@ -6717,6 +6692,29 @@ export interface paths {
          *     organization.
          */
         patch: operations["patch_operation_log_api_organizations__org_slug__operations_log__entry_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/dashboard/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Dashboard Metrics
+         * @description Return 7-day activity metrics of one organization for the tiles.
+         *
+         *     The days are calendar days in the requester's ``tz``.  The pull
+         *     request series skips drafts and archived projects.
+         */
+        get: operations["get_org_dashboard_metrics_api_organizations__org_slug__dashboard_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/organizations/{org_slug}/tags/": {
@@ -18396,13 +18394,10 @@ export interface components {
              * Format: date-time
              */
             since: string;
-            deployments: components["schemas"]["MetricSeries"];
             releases: components["schemas"]["MetricSeries"];
             events: components["schemas"]["MetricSeries"];
             ops_log: components["schemas"]["MetricSeries"];
             pull_requests: components["schemas"]["MetricSeries"];
-            /** Deployments By Environment */
-            deployments_by_environment: components["schemas"]["EnvironmentCount"][];
         };
         /**
          * DashboardStatus
@@ -19542,16 +19537,6 @@ export interface components {
              * Count
              * @default 0
              */
-            count: number;
-        };
-        /**
-         * EnvironmentCount
-         * @description Deployment count for one environment over the window.
-         */
-        EnvironmentCount: {
-            /** Slug */
-            slug: string;
-            /** Count */
             count: number;
         };
         /**
@@ -32561,39 +32546,6 @@ export interface operations {
             };
         };
     };
-    get_dashboard_metrics_api_admin_dashboard_metrics_get: {
-        parameters: {
-            query?: {
-                org?: string | null;
-                /** @description IANA time zone of the requester; dates use the date in this zone. */
-                tz?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DashboardMetrics"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
     list_events_api_events__get: {
         parameters: {
             query?: {
@@ -41522,6 +41474,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperationLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_org_dashboard_metrics_api_organizations__org_slug__dashboard_metrics_get: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the requester; dates use the date in this zone. */
+                tz?: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardMetrics"];
                 };
             };
             /** @description Validation Error */

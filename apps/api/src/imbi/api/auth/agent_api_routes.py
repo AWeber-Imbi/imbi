@@ -80,6 +80,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/component-releases/{component_release_id}/advisories',
         'GET /organizations/{org_slug}/components/',
         'GET /organizations/{org_slug}/components/{component_id}/usage',
+        'GET /organizations/{org_slug}/dashboard/metrics',
         'GET /organizations/{org_slug}/default-ai-model',
         'GET /organizations/{org_slug}/document-analytics',
         'GET /organizations/{org_slug}/document-templates/',
@@ -475,7 +476,6 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'GET /users/{email}/stats',
         # Platform administration reads: platform-wide, not data of one organization.
         'GET /admin/dashboard/iggy',
-        'GET /admin/dashboard/metrics',
         'GET /admin/dashboard/status',
         'GET /admin/graph/schema',
         'GET /admin/plugins/{slug}/entities/{label}',

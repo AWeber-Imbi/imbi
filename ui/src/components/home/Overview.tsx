@@ -248,7 +248,7 @@ function useAgentsGroup(orgSlug: string, canRead: boolean) {
   return { group, loading, summary }
 }
 
-/** The organization-wide activity figures; platform admins only. */
+/** The activity figures of the organization. */
 function useCatalogGroup(orgSlug: string, canRead: boolean): Group {
   const metrics = useActivityMetrics(orgSlug, canRead)
   // Deployments are the Releases figure of Delivery, from the same rows.
@@ -267,7 +267,7 @@ function useCatalogGroup(orgSlug: string, canRead: boolean): Group {
           value: valueOf(metrics, (d) => formatCount(d[key].total)),
         }))
       : [],
-    note: '7 days · your organizations',
+    note: '7 days',
     title: CATALOG,
   }
 }
@@ -355,7 +355,7 @@ function useFigures(orgSlug: string) {
   const access = useOverviewAccess(orgSlug)
   const agents = useAgentsGroup(orgSlug, access.tickets)
   const delivery = useDeliveryGroup(orgSlug, access)
-  const catalog = useCatalogGroup(orgSlug, access.platform)
+  const catalog = useCatalogGroup(orgSlug, access.deploys)
   const health = useHealthSummary(orgSlug, access.projects)
   const summary: SummaryFigures = { ...agents.summary, ...delivery.summary }
   if (health.health) summary.health = health.health

@@ -45,8 +45,6 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
 const series = (total: number) => ({ daily: [total, 0, 0, 0, 0, 0, 0], total })
 
 const METRICS = {
-  deployments: series(9),
-  deployments_by_environment: [],
   events: series(12),
   ops_log: series(40),
   pull_requests: series(7),
@@ -75,8 +73,8 @@ describe('Home Overview', () => {
     ] as unknown as Awaited<ReturnType<typeof endpoints.getProjectsSlim>>)
   })
 
-  it('shows the activity tiles, project health and resources to an admin', async () => {
-    member(true, [])
+  it('shows the activity tiles, project health and resources to a reader', async () => {
+    member(false, ['project:read', 'operations_log:read'])
     render(<Overview orgSlug="acme" />)
     const catalog = await screen.findByRole('region', {
       name: 'Catalog activity',
@@ -98,11 +96,11 @@ describe('Home Overview', () => {
     )
   })
 
-  it('shows project health but no activity tiles to a project reader', async () => {
-    member(false, ['project:read'])
+  it('shows no activity tiles to a member who cannot read the ops log', async () => {
+    member(false, ['ticket:read', 'project:read'])
     render(<Overview orgSlug="acme" />)
     expect(
-      await screen.findByRole('region', { name: 'Project health' }),
+      await screen.findByRole('region', { name: 'Agents' }),
     ).toBeInTheDocument()
     expect(endpoints.getDashboardMetrics).not.toHaveBeenCalled()
     expect(
