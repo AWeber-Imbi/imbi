@@ -1,7 +1,13 @@
 import { MemoryRouter } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getOrgPullRequests, type ProjectListItem } from '@/api/endpoints'
@@ -33,12 +39,24 @@ const PROJECT = {
   team: { name: 'Platform', slug: 'platform' },
 } as unknown as ProjectListItem
 
+const OTHER = {
+  archived: false,
+  id: 'p2',
+  name: 'Finder',
+  project_types: [{ name: 'Library', slug: 'library' }],
+  slug: 'finder',
+  team: { name: 'Search', slug: 'search' },
+} as unknown as ProjectListItem
+
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useProjectsSlimMap', () => ({
   useProjectsSlimMap: () => ({
     isError: false,
     isFetching: false,
-    projectsById: new Map([['p1', PROJECT]]),
+    projectsById: new Map([
+      ['p1', PROJECT],
+      ['p2', OTHER],
+    ]),
     refetch: vi.fn(),
   }),
 }))
@@ -87,9 +105,16 @@ beforeEach(() => {
         ],
       }),
       makePr({ pr_id: 'PR_2', pr_number: 2, title: 'No reviewers' }),
+      makePr({
+        author: 'ana',
+        pr_id: 'PR_3',
+        pr_number: 3,
+        project_id: 'p2',
+        title: 'Elsewhere',
+      }),
     ],
-    project_count: 1,
-    total: 2,
+    project_count: 2,
+    total: 3,
   })
 })
 
@@ -118,5 +143,42 @@ describe('OpenPullRequestsReport', () => {
     renderReport()
     const row = (await screen.findByText('No reviewers')).closest('tr')!
     expect(within(row).getByText('—')).toBeTruthy()
+  })
+
+  it.each([
+    ['Team', 'Search'],
+    ['Project type', 'Library'],
+    ['Project', 'Finder'],
+    ['Author', 'ana'],
+  ])('filters by %s from the header', async (label, option) => {
+    renderReport()
+    await screen.findByText('Elsewhere')
+    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText(option))
+    await waitFor(() =>
+      expect(screen.queryByText('Open PR')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Elsewhere')).toBeInTheDocument()
+  })
+
+  it('hides a column from the column picker', async () => {
+    renderReport()
+    await screen.findByText('Open PR')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Reviewers' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('columnheader', { name: /Reviewers/ }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.open-pull-requests',
+      '["reviewers"]',
+    )
   })
 })
