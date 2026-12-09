@@ -74,6 +74,11 @@ interface AdminTableProps<T> {
   actions?: (row: T) => ReactNode
   canDelete?: (row: T) => CanDeleteResult
   columns: AdminTableColumn<T>[]
+  /**
+   * Render the table flush inside its container (a titled section
+   * card), with no card border, radius or margin of its own.
+   */
+  embedded?: boolean
   emptyMessage?: string
   /** The delete confirmation text. Defaults to "cannot be undone". */
   getDeleteDescription?: (row: T) => string
@@ -160,6 +165,7 @@ export function AdminTable<T>({
   actions,
   canDelete,
   columns,
+  embedded = false,
   emptyMessage = 'No items found.',
   getDeleteDescription,
   getDeleteLabel,
@@ -327,92 +333,90 @@ export function AdminTable<T>({
         </AlertDialogContent>
       </AlertDialog>
 
-      <Card>
-        <CardContent className="p-0">
-          {/* One provider, so moving between rows skips the delay. */}
-          <TooltipProvider delayDuration={400}>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {columns.map((col) => (
-                    <TableHead
-                      aria-sort={col.ariaSort}
-                      className={HEADER_ALIGN[col.headerAlign ?? 'left']}
-                      key={col.key}
-                    >
-                      {col.header}
-                    </TableHead>
-                  ))}
-                  {showActions && (
-                    <TableHead className="text-right">Actions</TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody aria-busy={loading || undefined}>
-                {loading ? (
-                  Array.from({ length: skeletonRows }).map((_, i) => (
-                    <TableRow key={`skeleton-${i}`}>
-                      {columns.map((col) => (
-                        <TableCell
-                          className={CELL_ALIGN[col.cellAlign ?? 'left']}
-                          key={col.key}
-                        >
-                          <div
-                            className={cn(
-                              'flex',
-                              CELL_JUSTIFY[col.cellAlign ?? 'left'],
-                            )}
-                          >
-                            <Sk
-                              line
-                              w={SKELETON_WIDTH[col.cellAlign ?? 'left']}
-                            />
-                          </div>
-                        </TableCell>
-                      ))}
-                      {showActions && (
-                        <TableCell className="text-right">
-                          <div className="flex justify-end">
-                            <Sk h={20} r={4} w={20} />
-                          </div>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  ))
-                ) : rows.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      className="text-muted-foreground py-12 text-center"
-                      colSpan={columns.length + (showActions ? 1 : 0)}
-                    >
-                      {emptyMessage}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  rows.map((row) => (
-                    <AdminTableRow
-                      actions={actions}
-                      canDelete={canDelete}
-                      columns={columns}
-                      getDeleteLabel={getDeleteLabel}
-                      getRowHref={getRowHref}
-                      getRowLabel={getRowLabel}
-                      getRowTooltip={getRowTooltip}
-                      isDeleting={isDeleting}
-                      isRowClickable={isRowClickable}
-                      key={getRowKey(row)}
-                      onDelete={onDelete}
-                      onDeleteClick={handleDeleteClick}
-                      row={row}
-                      showActions={showActions}
-                    />
-                  ))
+      <TableFrame embedded={embedded}>
+        {/* One provider, so moving between rows skips the delay. */}
+        <TooltipProvider delayDuration={400}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {columns.map((col) => (
+                  <TableHead
+                    aria-sort={col.ariaSort}
+                    className={HEADER_ALIGN[col.headerAlign ?? 'left']}
+                    key={col.key}
+                  >
+                    {col.header}
+                  </TableHead>
+                ))}
+                {showActions && (
+                  <TableHead className="text-right">Actions</TableHead>
                 )}
-              </TableBody>
-            </Table>
-          </TooltipProvider>
-        </CardContent>
-      </Card>
+              </TableRow>
+            </TableHeader>
+            <TableBody aria-busy={loading || undefined}>
+              {loading ? (
+                Array.from({ length: skeletonRows }).map((_, i) => (
+                  <TableRow key={`skeleton-${i}`}>
+                    {columns.map((col) => (
+                      <TableCell
+                        className={CELL_ALIGN[col.cellAlign ?? 'left']}
+                        key={col.key}
+                      >
+                        <div
+                          className={cn(
+                            'flex',
+                            CELL_JUSTIFY[col.cellAlign ?? 'left'],
+                          )}
+                        >
+                          <Sk
+                            line
+                            w={SKELETON_WIDTH[col.cellAlign ?? 'left']}
+                          />
+                        </div>
+                      </TableCell>
+                    ))}
+                    {showActions && (
+                      <TableCell className="text-right">
+                        <div className="flex justify-end">
+                          <Sk h={20} r={4} w={20} />
+                        </div>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))
+              ) : rows.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    className="text-muted-foreground py-12 text-center"
+                    colSpan={columns.length + (showActions ? 1 : 0)}
+                  >
+                    {emptyMessage}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rows.map((row) => (
+                  <AdminTableRow
+                    actions={actions}
+                    canDelete={canDelete}
+                    columns={columns}
+                    getDeleteLabel={getDeleteLabel}
+                    getRowHref={getRowHref}
+                    getRowLabel={getRowLabel}
+                    getRowTooltip={getRowTooltip}
+                    isDeleting={isDeleting}
+                    isRowClickable={isRowClickable}
+                    key={getRowKey(row)}
+                    onDelete={onDelete}
+                    onDeleteClick={handleDeleteClick}
+                    row={row}
+                    showActions={showActions}
+                  />
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </TooltipProvider>
+      </TableFrame>
     </>
   )
 }
@@ -545,4 +549,20 @@ function resolveLabel<T>(
   if (getRowLabel) return getRowLabel(row)
   if (getDeleteLabel) return getDeleteLabel(row)
   return ''
+}
+
+/** The card around the table, or nothing for an embedded table. */
+function TableFrame({
+  children,
+  embedded,
+}: {
+  children: ReactNode
+  embedded: boolean
+}) {
+  if (embedded) return <>{children}</>
+  return (
+    <Card>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
+  )
 }

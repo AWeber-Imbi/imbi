@@ -31,6 +31,8 @@ vi.mock('@/components/agents/agentQueries', () => ({
   useAgentUsage: () => ({ data: { agents: [] } }),
 }))
 
+const state = vi.hoisted(() => ({ loading: false }))
+
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/components/teams/teamData', () => ({
   useTeamMembers: () => ({
@@ -57,7 +59,7 @@ vi.mock('@/components/teams/teamData', () => ({
       },
     ],
     error: null,
-    isLoading: false,
+    isLoading: state.loading,
     prCounts: undefined,
     stats: new Map(),
     teams: [{ name: 'DBA', slug: 'dba' }],
@@ -154,4 +156,18 @@ describe('TeamPage lists', () => {
       )
     },
   )
+
+  it('shows skeletons, not the slug, while the team loads', () => {
+    state.loading = true
+    try {
+      renderAt('/teams/dba')
+      expect(
+        screen.queryByRole('heading', { level: 1 }),
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('dba')).not.toBeInTheDocument()
+      expect(document.querySelector('[aria-busy]')).not.toBeNull()
+    } finally {
+      state.loading = false
+    }
+  })
 })

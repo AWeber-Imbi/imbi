@@ -7,6 +7,7 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { canSee, type NavGate, pageForPath } from '@/lib/nav'
 
 import { Breadcrumb } from './Breadcrumb'
+import { Sk } from './ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 
 export interface PageTab {
@@ -62,11 +63,14 @@ export function ZonePage({
   actions,
   children,
   entity,
+  loading = false,
   note,
 }: {
   actions?: ReactNode
   children: ReactNode
   entity?: string
+  /** The entity is loading: a skeleton in place of its title and note. */
+  loading?: boolean
   note?: string
 }) {
   const { pathname } = useLocation()
@@ -81,12 +85,18 @@ export function ZonePage({
       <div className="p-8">
         <Breadcrumb entity={entity} />
         <div className="mb-5 flex items-baseline gap-3">
-          <h1 className="text-primary text-2xl font-semibold">
-            {entity ?? page?.label}
-          </h1>
-          <span className="text-tertiary text-sm">
-            {entity === undefined ? page?.note : note}
-          </span>
+          {loading ? (
+            <Sk className="self-center" h={32} r={6} w={240} />
+          ) : (
+            <>
+              <h1 className="text-primary text-2xl font-semibold">
+                {entity ?? page?.label}
+              </h1>
+              <span className="text-tertiary text-sm">
+                {entity === undefined ? page?.note : note}
+              </span>
+            </>
+          )}
           <div className="ml-auto flex gap-2">{actions}</div>
         </div>
         {children}

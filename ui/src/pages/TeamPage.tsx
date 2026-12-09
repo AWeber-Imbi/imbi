@@ -110,10 +110,11 @@ export function TeamPage() {
         </>
       }
       entity={team?.name ?? slug}
+      loading={isLoading || !team}
       note={team?.description ?? undefined}
     >
       {isLoading || !team ? (
-        <Sk h={96} r={8} />
+        <TeamPageSkeleton />
       ) : (
         <>
           <Stats stats={s} />
@@ -304,6 +305,7 @@ function AgentsList({
             },
           ] satisfies AdminTableColumn<Agent>[]
         ).filter((c) => !hidden.includes(c.key))}
+        embedded={!full}
         emptyMessage={
           agents.length === 0
             ? 'No agents belong to this team.'
@@ -370,6 +372,7 @@ function MembersList({
             },
           ] satisfies AdminTableColumn<Member>[]
         ).filter((c) => !hidden.includes(c.key))}
+        embedded={!full}
         emptyMessage={
           members?.length === 0
             ? 'This team has no members.'
@@ -438,7 +441,7 @@ function ProjectsTable({
   const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
   return (
     <Frame
-      count={projects.length}
+      count={loading ? undefined : projects.length}
       full={full}
       hidden={hidden}
       name="Projects"
@@ -493,6 +496,7 @@ function ProjectsTable({
             },
           ] satisfies AdminTableColumn<Project>[]
         ).filter((c) => !hidden.includes(c.key))}
+        embedded={!full}
         emptyMessage={
           projects.length === 0
             ? 'This team owns no projects.'
@@ -519,7 +523,7 @@ function Section({
 }) {
   return (
     <section className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-      <h2 className="text-primary px-4 py-3 text-sm font-medium">
+      <h2 className="border-tertiary text-primary border-b px-4 py-3 text-sm font-medium">
         {title}
         {count !== undefined && (
           <span className="text-tertiary ml-2 font-normal">{count}</span>
@@ -573,6 +577,28 @@ function Stats({ stats: s }: { stats: TeamStats | undefined }) {
       />
       <Stat label="Open pull requests" value={s?.openPrs} />
       <Stat label="Unshipped merges" value={s?.unshipped} />
+    </div>
+  )
+}
+
+/** The stat cards, the tabs and the Projects card, while the team loads. */
+function TeamPageSkeleton() {
+  return (
+    <div aria-busy>
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div
+            className="border-tertiary bg-primary rounded-lg border p-4"
+            key={i}
+          >
+            <Sk line w="50%" />
+            <Sk className="mt-3" h={28} r={4} w={56} />
+            <Sk className="mt-2" line w="70%" />
+          </div>
+        ))}
+      </div>
+      <Sk className="mb-6" h={36} r={8} w={420} />
+      <Sk h={240} r={8} />
     </div>
   )
 }
