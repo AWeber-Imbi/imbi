@@ -737,9 +737,7 @@ class GatingTests(RelationTestCase):
             {'from': 'held', 'to': 'queued', 'reason': 'released'},
         )
 
-    async def test_release_by_a_person_counts_in_the_lineage_cap(
-        self,
-    ) -> None:
+    async def test_release_by_a_person_is_not_by_person(self) -> None:
         """A person's close is their own change of the prerequisite, not
         of the dependent that it releases."""
         await self.gate('T-1', 'T-2')
