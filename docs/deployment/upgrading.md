@@ -75,6 +75,33 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. Egress destinations are per organization (#1436). After you deploy
+   imbi-api:
+    1. Run `imbi-api setup-permissions`. It adds `egress_destination:read`
+       (given to the Developer, Default, and Read Only roles, so the agent
+       editor can list destinations) and `egress_destination:write` (only
+       Administrator). Give `egress_destination:write` to the roles of the
+       people who manage destinations.
+    2. Run the maintenance operation **Copy Egress Destinations to Each
+       Organization** (`egress-destination-org-copy`) right away. Until it
+       runs, no claim gives a destination that was made before the
+       upgrade, and the agent editor shows none (runner pods get no
+       internal egress: fail closed). A destination for one organization
+       goes to that organization. A global destination, or one for all
+       or for several organizations, is copied to each of them, with the
+       same slug, so the agents keep working. The first organization (by
+       ID) keeps the original row and its network policies. A CIDR copy
+       in each other organization gets a new policy: it is pending until
+       the next round of `egress-sync`. A destination for no existing
+       organization stays and is logged.
+1. Behavior change: the routes moved from `/harness/egress-destinations`
+   to `/organizations/{org_slug}/egress-destinations/`. The `organizations`
+   field is gone, and `agents` is now a list of agent slugs of the
+   organization. `/harness/egress-sync` and `/harness/egress-sync/status`
+   do not change.
+
 ## 2.78.0
 
 1. GitHub plugin, GitHub App installs: Home's To do list can request

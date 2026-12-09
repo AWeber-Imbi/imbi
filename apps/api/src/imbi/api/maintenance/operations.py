@@ -1493,6 +1493,41 @@ async def execute_component_governance_org_copy(
     return 'succeeded'
 
 
+async def execute_egress_destination_org_copy(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Give each egress destination that has no organization to the
+    organizations that may use it."""
+    from imbi.api import clickhouse_orgs, harness
+
+    org_ids = [org_id for _, org_id in await clickhouse_orgs.org_slug_ids(db)]
+    (
+        changed,
+        unplaced,
+    ) = await harness.get_store().copy_egress_destinations_to_organizations(
+        org_ids, 'egress-destination-org-copy'
+    )
+    for slug in unplaced:
+        LOGGER.warning(
+            'Egress destination %r is for no existing organization: '
+            'no claim gives it',
+            slug,
+        )
+    ctx.log.record(
+        'succeeded',
+        'egress-destination-org-copy',
+        f'Gave {changed} egress destinations to an organization; '
+        f'{len(unplaced)} are for no existing organization',
+        changed=changed,
+        unplaced=len(unplaced),
+    )
+    return 'succeeded'
+
+
 async def enumerate_ai_model_calls_prune(db: graph.Graph) -> list[str]:
     """One item per run: the delete of the old AI model call rows."""
     return ['older-than-retention']

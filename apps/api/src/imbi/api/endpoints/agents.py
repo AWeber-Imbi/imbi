@@ -1039,8 +1039,8 @@ async def _check_platform(
             org, the settings widen the organization's agent
             platform configuration, a plugin cannot be pinned or maps
             an MCP header variable that the runner cannot relay, or a
-            new egress destination is unknown, global, or not for
-            the org.
+            new egress destination is not one of the org, or is
+            global.
 
     """
     try:
@@ -1095,8 +1095,9 @@ async def _check_egress(
     later change to it does not block an unrelated save.
 
     Raises:
-        422: A new destination is not live, is global (every chain
-            has it), or is not for the organization.
+        422: A new destination is not a live destination of the
+            organization, or is global (every chain of the
+            organization has it).
 
     """
     added = set(settings.egress_destinations) - set(
@@ -1104,7 +1105,10 @@ async def _check_egress(
     )
     if not added:
         return
-    rows = {row['slug']: row for row in await store.egress_destinations()}
+    rows = {
+        row['local_slug']: row
+        for row in await store.egress_destinations(org_id)
+    }
     problems: list[str] = []
     for slug in sorted(added):
         row = rows.get(slug)
@@ -1112,8 +1116,6 @@ async def _check_egress(
             problems.append(f'{slug!r} not found')
         elif row['is_global']:
             problems.append(f'{slug!r} is global')
-        elif row['organization_ids'] and org_id not in row['organization_ids']:
-            problems.append(f'{slug!r} is not for this organization')
     if problems:
         raise _unprocessable('Egress destinations: ' + '; '.join(problems))
 

@@ -14,8 +14,10 @@ describe('SettingsTab egress destinations', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(endpoints.listEgressDestinations).mockResolvedValue([
-      { name: 'Main Postgres', slug: 'pg-main' } as EgressDestination,
-    ])
+      { global: false, name: 'Main Postgres', slug: 'pg-main' },
+      // A global destination goes to every chain: no agent selects it.
+      { global: true, name: 'DNS', slug: 'dns' },
+    ] as EgressDestination[])
   })
 
   it('selects the destinations of the organization', async () => {
@@ -29,6 +31,7 @@ describe('SettingsTab egress destinations', () => {
       />,
     )
     fireEvent.click(await screen.findByRole('checkbox'))
+    expect(screen.queryByText('DNS')).not.toBeInTheDocument()
     expect(endpoints.listEgressDestinations).toHaveBeenCalledWith(
       'acme',
       expect.anything(),

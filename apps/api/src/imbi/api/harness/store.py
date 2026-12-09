@@ -12,6 +12,7 @@ fencers succeed and the grace period passes (see
 """
 
 import datetime
+import secrets
 import typing
 import uuid
 
@@ -861,31 +862,43 @@ class HarnessStore:
 
     # --- Egress destinations -------------------------------------------
 
-    async def egress_destinations(self, *, deleted: bool = False) -> list[Row]:
-        """Return the live egress destinations by slug; with
-        ``deleted``, the deleted ones too."""
+    async def egress_destinations(
+        self, organization_id: str | None = None, *, deleted: bool = False
+    ) -> list[Row]:
+        """Return the live egress destinations of an organization by
+        slug; with no ``organization_id``, those of all organizations
+        (for the egress sync); with ``deleted``, the deleted ones too."""
         return await self._fetch_all(
             'SELECT * FROM harness.egress_destinations'
-            ' WHERE %s OR deleted_at IS NULL ORDER BY slug',
-            (deleted,),
+            ' WHERE (%s OR deleted_at IS NULL)'
+            ' AND (%s::text IS NULL OR organization_id = %s)'
+            ' ORDER BY local_slug, slug',
+            (deleted, organization_id, organization_id),
         )
 
-    async def egress_destination(self, slug: str) -> Row | None:
-        """Return the live egress destination ``slug``."""
+    async def egress_destination(
+        self, organization_id: str, local_slug: str
+    ) -> Row | None:
+        """Return the live egress destination ``local_slug`` of an
+        organization."""
         return await self._fetch_one(
             'SELECT * FROM harness.egress_destinations'
-            ' WHERE slug = %s AND deleted_at IS NULL',
-            (slug,),
+            ' WHERE organization_id = %s AND local_slug = %s'
+            ' AND deleted_at IS NULL',
+            (organization_id, local_slug),
         )
 
     async def create_egress_destination(self, values: Row, actor: str) -> Row:
-        """Insert an egress destination.
+        """Insert an egress destination of ``values['organization_id']``
+        with the slug ``values['local_slug']``.
 
-        A deleted destination with the slug comes back with the next
-        generation, so no pod label of the old one is reused.
+        A deleted destination with the slug in the organization comes
+        back with the next generation, so no pod label of the old one
+        is reused.
 
         Raises:
-            EgressDestinationExists: A live destination has the slug.
+            EgressDestinationExists: A live destination of the
+                organization has the slug.
             EgressPortLimit: A CIDR gets too many port pairs.
 
         """
@@ -894,41 +907,24 @@ class HarnessStore:
             old = await _fetch_one(
                 conn,
                 'SELECT * FROM harness.egress_destinations'
-                ' WHERE slug = %s FOR UPDATE',
-                (values['slug'],),
+                ' WHERE organization_id = %s AND local_slug = %s',
+                (values['organization_id'], values['local_slug']),
             )
             if old is not None and old['deleted_at'] is None:
-                raise EgressDestinationExists(values['slug'])
-            await _check_port_pairs(conn, values)
-            params = _egress_params(values)
-            row = await _fetch_one(
-                conn,
-                'INSERT INTO harness.egress_destinations (slug, name,'
-                ' description, cidrs, hostnames, ports, is_global,'
-                ' organization_ids, applied_generation)'
-                ' VALUES (%(slug)s, %(name)s, %(description)s, %(cidrs)s,'
-                ' %(hostnames)s, %(ports)s, %(is_global)s,'
-                ' %(organization_ids)s, CASE WHEN %(proxied)s THEN 1 END)'
-                ' ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name,'
-                ' description = EXCLUDED.description,'
-                ' cidrs = EXCLUDED.cidrs, hostnames = EXCLUDED.hostnames,'
-                ' ports = EXCLUDED.ports,'
-                ' is_global = EXCLUDED.is_global,'
-                ' organization_ids = EXCLUDED.organization_ids,'
-                ' generation = egress_destinations.generation + 1,'
-                ' applied_generation = CASE WHEN %(proxied)s'
-                ' THEN egress_destinations.generation + 1 END,'
-                ' deleted_at = NULL, created_at = NOW(), updated_at = NOW()'
-                ' RETURNING *',
-                {**params, 'proxied': bool(values['hostnames'])},
+                raise EgressDestinationExists(values['local_slug'])
+            slug = (
+                old['slug']
+                if old is not None
+                else await _free_slug(conn, values['local_slug'])
             )
-            if row is None:  # pragma: no cover - RETURNING yields a row
-                raise RuntimeError('egress destination insert returned no row')
+            values = {**values, 'slug': slug}
+            await _check_port_pairs(conn, values)
+            row = await _insert_egress(conn, values)
             await _egress_change(conn, 'created', actor, None, row)
         return row
 
     async def update_egress_destination(
-        self, slug: str, changes: Row, actor: str
+        self, organization_id: str, local_slug: str, changes: Row, actor: str
     ) -> Row | None:
         """Change a live egress destination; ``None`` when not found.
 
@@ -945,12 +941,7 @@ class HarnessStore:
         """
         async with self._pool.connection() as conn, conn.transaction():
             await _lock_egress(conn)
-            old = await _fetch_one(
-                conn,
-                'SELECT * FROM harness.egress_destinations'
-                ' WHERE slug = %s AND deleted_at IS NULL FOR UPDATE',
-                (slug,),
-            )
+            old = await _live_egress(conn, organization_id, local_slug)
             if old is None:
                 return None
             merged = {**old, **changes}
@@ -981,39 +972,106 @@ class HarnessStore:
                 bump=sql.Literal(1 if network else 0),
                 proxied=sql.Literal(bool(merged['hostnames'])),
             )
-            row = await _fetch_one(conn, statement, (*changed.values(), slug))
+            row = await _fetch_one(
+                conn, statement, (*changed.values(), old['slug'])
+            )
             await _egress_change(conn, 'updated', actor, old, row)
         return row
 
-    async def delete_egress_destination(self, slug: str, actor: str) -> bool:
+    async def delete_egress_destination(
+        self, organization_id: str, local_slug: str, actor: str
+    ) -> bool:
         """Delete a live egress destination: claims stop giving it at
         once. The sync removes its policies when no pod holds them."""
         async with self._pool.connection() as conn, conn.transaction():
             await _lock_egress(conn)
-            old = await _fetch_one(
-                conn,
-                'SELECT * FROM harness.egress_destinations'
-                ' WHERE slug = %s AND deleted_at IS NULL FOR UPDATE',
-                (slug,),
-            )
+            old = await _live_egress(conn, organization_id, local_slug)
             if old is None:
                 return False
             row = await _fetch_one(
                 conn,
                 'UPDATE harness.egress_destinations SET deleted_at = NOW(),'
                 ' updated_at = NOW() WHERE slug = %s RETURNING *',
-                (slug,),
+                (old['slug'],),
             )
             await _egress_change(conn, 'deleted', actor, old, row)
         return True
 
-    async def egress_changes(self, slug: str, limit: int = 100) -> list[Row]:
-        """Return the audit trail of a destination, the newest first."""
+    async def egress_changes(
+        self, organization_id: str, local_slug: str, limit: int = 100
+    ) -> list[Row]:
+        """Return the audit trail of a destination of an organization,
+        the newest first."""
         return await self._fetch_all(
-            'SELECT * FROM harness.egress_destination_changes'
-            ' WHERE slug = %s ORDER BY created_at DESC, id LIMIT %s',
-            (slug, limit),
+            'SELECT c.* FROM harness.egress_destination_changes AS c'
+            ' JOIN harness.egress_destinations AS d ON d.slug = c.slug'
+            ' WHERE d.organization_id = %s AND d.local_slug = %s'
+            ' ORDER BY c.created_at DESC, c.id LIMIT %s',
+            (organization_id, local_slug, limit),
         )
+
+    async def copy_egress_destinations_to_organizations(
+        self, organizations: list[str], actor: str
+    ) -> tuple[int, list[str]]:
+        """Give each live destination that has no organization to the
+        organizations that may use it (``egress-destination-org-copy``).
+
+        A destination that is global, or has no ``organization_ids``,
+        goes to each of ``organizations`` (the IDs of every
+        organization); another one goes to each of its
+        ``organization_ids`` that is in ``organizations``. The first of
+        these organizations (in sorted order) gets the row itself, so
+        its policies and pod labels stay valid. Each other one gets a
+        copy with a new ``slug``, in generation 1: a CIDR copy is not
+        given until the egress sync makes its policy. Agents keep the
+        slug that they name.
+
+        Returns:
+            The count of rows changed or added, and the slugs of the
+            destinations that no organization can get (left as they
+            are).
+
+        """
+        changed = 0
+        unplaced: list[str] = []
+        known = set(organizations)
+        async with self._pool.connection() as conn, conn.transaction():
+            await _lock_egress(conn)
+            rows = await _fetch_all(
+                conn,
+                'SELECT * FROM harness.egress_destinations'
+                ' WHERE organization_id IS NULL AND deleted_at IS NULL'
+                ' ORDER BY slug FOR UPDATE',
+                (),
+            )
+            for row in rows:
+                if row['is_global'] or not row['organization_ids']:
+                    targets = sorted(known)
+                else:
+                    targets = sorted(known & set(row['organization_ids']))
+                if not targets:
+                    unplaced.append(row['slug'])
+                    continue
+                await conn.execute(
+                    'UPDATE harness.egress_destinations'
+                    ' SET organization_id = %s, local_slug = slug,'
+                    ' updated_at = NOW() WHERE slug = %s',
+                    (targets[0], row['slug']),
+                )
+                for organization_id in targets[1:]:
+                    copy = await _insert_egress(
+                        conn,
+                        {
+                            **row,
+                            'slug': await _free_slug(conn, row['slug']),
+                            'local_slug': row['slug'],
+                            'organization_id': organization_id,
+                            'organization_ids': [organization_id],
+                        },
+                    )
+                    await _egress_change(conn, 'created', actor, None, copy)
+                changed += len(targets)
+        return changed, unplaced
 
     async def report_egress_sync(
         self, applied: dict[str, int], synced_by: str
@@ -1268,6 +1326,65 @@ async def _lock_egress(conn: Conn) -> None:
     await conn.execute(
         'SELECT pg_advisory_xact_lock(hashtext(%s))', (_EGRESS_LOCK,)
     )
+
+
+async def _live_egress(
+    conn: Conn, organization_id: str, local_slug: str
+) -> Row | None:
+    return await _fetch_one(
+        conn,
+        'SELECT * FROM harness.egress_destinations'
+        ' WHERE organization_id = %s AND local_slug = %s'
+        ' AND deleted_at IS NULL FOR UPDATE',
+        (organization_id, local_slug),
+    )
+
+
+async def _free_slug(conn: Conn, local_slug: str) -> str:
+    """A ``slug`` that no destination of any organization has, live or
+    deleted: ``local_slug``, or else it with a random suffix. It stays
+    a DNS label (:data:`imbi.common.models.EgressDestinationSlug`)."""
+    slug = local_slug
+    while await _fetch_one(
+        conn,
+        'SELECT 1 AS found FROM harness.egress_destinations WHERE slug = %s',
+        (slug,),
+    ):
+        slug = f'{local_slug[:54]}-{secrets.token_hex(4)}'
+    return slug
+
+
+async def _insert_egress(conn: Conn, values: Row) -> Row:
+    """Insert the destination ``values``, or bring back the deleted
+    row with its ``slug`` in the next generation."""
+    row = await _fetch_one(
+        conn,
+        'INSERT INTO harness.egress_destinations (slug, local_slug,'
+        ' organization_id, name, description, cidrs, hostnames, ports,'
+        ' is_global, organization_ids, applied_generation)'
+        ' VALUES (%(slug)s, %(local_slug)s, %(organization_id)s, %(name)s,'
+        ' %(description)s, %(cidrs)s, %(hostnames)s, %(ports)s,'
+        ' %(is_global)s, %(organization_ids)s,'
+        ' CASE WHEN %(proxied)s THEN 1 END)'
+        ' ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name,'
+        ' description = EXCLUDED.description,'
+        ' cidrs = EXCLUDED.cidrs, hostnames = EXCLUDED.hostnames,'
+        ' ports = EXCLUDED.ports,'
+        ' is_global = EXCLUDED.is_global,'
+        ' generation = egress_destinations.generation + 1,'
+        ' applied_generation = CASE WHEN %(proxied)s'
+        ' THEN egress_destinations.generation + 1 END,'
+        ' deleted_at = NULL, created_at = NOW(), updated_at = NOW()'
+        ' RETURNING *',
+        {
+            'organization_ids': [],
+            **_egress_params(values),
+            'proxied': bool(values['hostnames']),
+        },
+    )
+    if row is None:  # pragma: no cover - RETURNING yields a row
+        raise RuntimeError('egress destination insert returned no row')
+    return row
 
 
 def _egress_params(values: Row) -> Row:

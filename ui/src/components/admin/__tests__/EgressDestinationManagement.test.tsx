@@ -28,6 +28,21 @@ vi.mock('@/contexts/OrganizationContext', () => ({
   }),
 }))
 
+const auth = vi.hoisted(() => ({
+  user: {
+    is_admin: false,
+    organizations: [
+      {
+        organization_slug: 'acme',
+        permissions: ['egress_destination:read', 'egress_destination:write'],
+      },
+    ],
+    permissions: [],
+  },
+}))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
+
 const NOW = new Date().toISOString()
 
 function destination(
@@ -43,7 +58,6 @@ function destination(
     global: false,
     hostnames: [],
     name: 'Main Postgres',
-    organizations: ['acme'],
     pending: false,
     ports: [{ port: 5432, protocol: 'TCP' }],
     slug: 'pg-main',
@@ -67,6 +81,11 @@ const mountAt = (path: string) => {
 describe('EgressDestinationManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    auth.user.is_admin = false
+    auth.user.organizations[0].permissions = [
+      'egress_destination:read',
+      'egress_destination:write',
+    ]
     vi.mocked(endpoints.getEgressSyncStatus).mockResolvedValue({
       synced_at: NOW,
       synced_by: 'pool-general',
@@ -75,6 +94,7 @@ describe('EgressDestinationManagement', () => {
   })
 
   it('lists destinations with the pending state', async () => {
+    auth.user.is_admin = true
     vi.mocked(endpoints.listEgressDestinations).mockResolvedValue([
       destination(),
       destination({
@@ -90,7 +110,7 @@ describe('EgressDestinationManagement', () => {
     mountAt('/agents/egress')
     expect(await screen.findByText('Main Postgres')).toBeInTheDocument()
     expect(endpoints.listEgressDestinations).toHaveBeenCalledWith(
-      undefined,
+      'acme',
       expect.anything(),
     )
     expect(screen.getByText('pending')).not.toHaveAttribute('title')
@@ -98,6 +118,20 @@ describe('EgressDestinationManagement', () => {
     expect(screen.getByText('53/UDP')).toBeInTheDocument()
     expect(screen.getByText('global')).toBeInTheDocument()
     expect(await screen.findByText(/Last sync:/)).not.toHaveTextContent('never')
+  })
+
+  it('hides the sync time and the create button from a reader', async () => {
+    auth.user.organizations[0].permissions = ['egress_destination:read']
+    vi.mocked(endpoints.listEgressDestinations).mockResolvedValue([
+      destination(),
+    ])
+    mountAt('/agents/egress')
+    expect(await screen.findByText('Main Postgres')).toBeInTheDocument()
+    expect(screen.queryByText(/Last sync:/)).not.toBeInTheDocument()
+    expect(endpoints.getEgressSyncStatus).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole('button', { name: /New destination/ }),
+    ).not.toBeInTheDocument()
   })
 
   describe('the table', () => {
@@ -178,16 +212,14 @@ describe('EgressDestinationManagement', () => {
     fireEvent.change(screen.getByLabelText(/^Ports/), {
       target: { value: '5432, 53/udp' },
     })
-    fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: /Create Destination/ }))
     await waitFor(() =>
-      expect(endpoints.createEgressDestination).toHaveBeenCalledWith({
+      expect(endpoints.createEgressDestination).toHaveBeenCalledWith('acme', {
         cidrs: ['10.20.0.0/16', '10.30.0.0/24'],
         description: null,
         global: false,
         hostnames: [],
         name: 'Main Postgres',
-        organizations: ['acme'],
         ports: [
           { port: 5432, protocol: 'TCP' },
           { port: 53, protocol: 'UDP' },
@@ -230,13 +262,12 @@ describe('EgressDestinationManagement', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /Create Destination/ }))
     await waitFor(() =>
-      expect(endpoints.createEgressDestination).toHaveBeenCalledWith({
+      expect(endpoints.createEgressDestination).toHaveBeenCalledWith('acme', {
         cidrs: [],
         description: null,
         global: false,
         hostnames: ['git.example.com', 'zoekt.example.com'],
         name: 'Git',
-        organizations: [],
         ports: [{ port: 443, protocol: 'TCP' }],
         slug: 'git',
       }),
@@ -319,6 +350,7 @@ describe('EgressDestinationManagement', () => {
       await screen.findByText('Failed to save the destination'),
     ).toBeInTheDocument()
     expect(endpoints.updateEgressDestination).toHaveBeenCalledWith(
+      'acme',
       'pg-main',
       expect.objectContaining({ cidrs: ['10.20.0.0/16'] }),
     )

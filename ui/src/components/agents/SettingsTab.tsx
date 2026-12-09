@@ -145,7 +145,8 @@ function EgressField({
     queryFn: ({ signal }) => listEgressDestinations(orgSlug, signal),
     queryKey: queryKeys.egressDestinations(orgSlug),
   })
-  const known = destinations.data ?? []
+  // A global destination goes to every chain; an agent cannot select it.
+  const known = (destinations.data ?? []).filter((d) => !d.global)
   // Only a loaded list shows that a selected slug is not available.
   const unknownName = (slug: string) => {
     if (destinations.isSuccess) return 'Not available'

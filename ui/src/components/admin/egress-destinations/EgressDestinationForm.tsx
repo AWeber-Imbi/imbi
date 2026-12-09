@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query'
 
 import { listEgressDestinationChanges } from '@/api/endpoints'
 import { Card, CardContent } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -15,7 +14,6 @@ import {
 } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { useOrganization } from '@/contexts/OrganizationContext'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
 import { slugify } from '@/lib/utils'
@@ -30,6 +28,7 @@ interface EgressDestinationFormProps {
   isLoading: boolean
   onCancel: () => void
   onSave: (body: EgressDestinationCreate) => void
+  orgSlug: string
 }
 
 /** A DNS label, as the API accepts it. */
@@ -55,9 +54,9 @@ export function EgressDestinationForm({
   isLoading,
   onCancel,
   onSave,
+  orgSlug,
 }: EgressDestinationFormProps) {
   const isEditing = !!destination
-  const { organizations } = useOrganization()
   const [name, setName] = useState(destination?.name ?? '')
   const [slug, setSlug] = useState(destination?.slug ?? '')
   const [description, setDescription] = useState(destination?.description ?? '')
@@ -70,7 +69,6 @@ export function EgressDestinationForm({
   )
   const [ports, setPorts] = useState(formatPorts(destination?.ports ?? []))
   const [global, setGlobal] = useState(destination?.global ?? false)
-  const [orgs, setOrgs] = useState<string[]>(destination?.organizations ?? [])
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   const isHosts = kind === 'hostnames'
@@ -117,7 +115,6 @@ export function EgressDestinationForm({
       global,
       hostnames: isHosts ? hosts : [],
       name: name.trim(),
-      organizations: global ? [] : orgs,
       ports: parsedPorts,
       slug,
     })
@@ -247,7 +244,8 @@ export function EgressDestinationForm({
                 Global
               </Label>
               <p className="text-tertiary text-xs">
-                Every chain gets this destination. Agents cannot select it.
+                Every chain of the organization gets this destination. Agents
+                cannot select it.
               </p>
             </div>
             <Switch
@@ -256,48 +254,20 @@ export function EgressDestinationForm({
               onCheckedChange={setGlobal}
             />
           </div>
-          {!global && (
-            <fieldset>
-              <legend className="text-secondary mb-1.5 text-sm">
-                Organizations
-              </legend>
-              <p className="text-tertiary mb-2 text-xs">
-                The organizations whose agents may select it. None selected
-                means all.
-              </p>
-              <div className="flex flex-wrap gap-x-6 gap-y-2">
-                {organizations.map((org) => (
-                  <label
-                    className="flex items-center gap-2 text-sm"
-                    key={org.slug}
-                  >
-                    <Checkbox
-                      checked={orgs.includes(org.slug)}
-                      onCheckedChange={(on) =>
-                        setOrgs(
-                          on
-                            ? [...orgs, org.slug]
-                            : orgs.filter((o) => o !== org.slug),
-                        )
-                      }
-                    />
-                    {org.name}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          )}
         </CardContent>
       </Card>
-      {destination && <ChangeHistory slug={destination.slug} />}
+      {destination && (
+        <ChangeHistory orgSlug={orgSlug} slug={destination.slug} />
+      )}
     </div>
   )
 }
 
-function ChangeHistory({ slug }: { slug: string }) {
+function ChangeHistory({ orgSlug, slug }: { orgSlug: string; slug: string }) {
   const changes = useQuery({
-    queryFn: ({ signal }) => listEgressDestinationChanges(slug, signal),
-    queryKey: queryKeys.egressDestinationChanges(slug),
+    queryFn: ({ signal }) =>
+      listEgressDestinationChanges(orgSlug, slug, signal),
+    queryKey: queryKeys.egressDestinationChanges(orgSlug, slug),
   })
   return (
     <Card>

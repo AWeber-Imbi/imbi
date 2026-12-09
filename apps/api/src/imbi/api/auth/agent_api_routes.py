@@ -58,6 +58,9 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/swarms/{slug}/versions/{version}/export',
         'GET /organizations/{org_slug}/swarm-sources/',
         'GET /organizations/{org_slug}/swarm-sources/{slug}',
+        'GET /organizations/{org_slug}/egress-destinations/',
+        'GET /organizations/{org_slug}/egress-destinations/{slug}',
+        'GET /organizations/{org_slug}/egress-destinations/{slug}/changes',
         'GET /organizations/{org_slug}/tickets/',
         'GET /organizations/{org_slug}/tickets/counts',
         'GET /organizations/{org_slug}/tickets/labels',
@@ -440,6 +443,10 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/swarm-sources/',
         'POST /organizations/{org_slug}/swarm-sources/test',
         'POST /organizations/{org_slug}/swarm-sources/{slug}/sync',
+        # Egress destinations open the internal network to runner pods.
+        'DELETE /organizations/{org_slug}/egress-destinations/{slug}',
+        'PATCH /organizations/{org_slug}/egress-destinations/{slug}',
+        'POST /organizations/{org_slug}/egress-destinations/',
         # Calls the plugin with the Integration credentials (ADR 0032).
         'POST /organizations/{org_slug}/integrations/{integration_slug}/workflow-steps/{step_type}/choices',
         # Runs code in a sandbox inside imbi-api (ADR 0027).

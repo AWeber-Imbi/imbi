@@ -422,16 +422,19 @@ generation. Public egress does not change.
 
 ### Destinations
 
-Open **Admin > Global Admin > Egress Destinations** (platform administrators only).
+Each organization has its own destinations. Open **Settings >
+Organization > Egress destinations**. To read them you need
+`egress_destination:read`; to change them you need
+`egress_destination:write`. No default role other than Administrator has
+`egress_destination:write`.
 
 | Field | What it does |
 |---|---|
-| Slug | Part of a pod label key and a policy name. Lower case letters, digits, and `-`, at most 63 characters |
+| Slug | Unique in the organization; agents name the destination by it. Lower case letters, digits, and `-`, at most 63 characters. The pod label key and the policy name use the slug, or the slug with a random suffix when another organization has that slug |
 | CIDRs | 1 to 25 IPv4 CIDRs inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, or `100.64.0.0/10`. No loopback or link-local |
 | Host names | Instead of CIDRs: 1 to 25 DNS names, for example `zoekt.example.internal`. No wildcards and no IP addresses. Imbi stores each in lower case IDNA form |
-| Ports | Port and protocol (TCP or UDP). One CIDR can have at most 24 port/protocol pairs across all destinations. Always `443/TCP` for host names |
-| Global | Every chain gets the destination |
-| Organizations | The organizations whose agents may get it. Empty means all. Not used for a global destination |
+| Ports | Port and protocol (TCP or UDP). One CIDR can have at most 24 port/protocol pairs across all destinations of all organizations, because the VPC CNI counts them in the cluster. Always `443/TCP` for host names |
+| Global | Every chain of the organization gets the destination |
 
 Assign a destination that is not global to an agent in the agent editor,
 in **Egress destinations**. Anyone who can edit the agent can assign the
@@ -443,8 +446,8 @@ its current generation. A claim gives only applied generations, so a new
 or narrowed destination never gives more access than its policy. A
 running chain keeps the generation that it got at its claim.
 
-The pod of a chain has the global destinations and the destinations of the
-chain's root agent. A child task whose agent has a destination that the
+The pod of a chain has the global destinations of the task's organization
+and the destinations of the chain's root agent. A child task whose agent has a destination that the
 pod does not have is refused with `egress_destination_missing`.
 
 A destination that agents still have cannot be deleted. Remove it from the
@@ -736,9 +739,10 @@ Find the error code first:
 
 A task event `egress.destination_pending` means that the claim left out a
 destination: `not_applied` (the sync has not made the policy of its
-current generation; check that `egress-sync` runs), `organization_not_allowed`
-(the destination is not for the task's organization), or `unknown` (the
-destination was deleted). The task runs without it.
+current generation; check that `egress-sync` runs) or `unknown` (the
+task's organization has no such destination, for example because it was
+deleted). Events from before destinations were per organization can also
+have `organization_not_allowed`. The task runs without it.
 
 A task with the outcome `unhandled_no_actor` and the reason
 `service_account_missing` has an agent with no service account. Imbi does

@@ -54,6 +54,7 @@ MaintenanceSlug = typing.Literal[
     'scheduler-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
+    'egress-destination-org-copy',
     'deployment-array-drop',
 ]
 
@@ -649,6 +650,27 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_component_governance_org_copy,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='egress-destination-org-copy',
+            label='Copy Egress Destinations to Each Organization',
+            description=(
+                'Give each egress destination that has no organization '
+                '(one made before destinations were per organization) to '
+                'the organizations that may use it. A destination for one '
+                'organization goes to it. A global destination, or one '
+                'for all or several organizations, is copied to each of '
+                'them; the agents keep the slug that they name. A CIDR '
+                'copy waits for the egress sync to make its network '
+                'policy. Until it runs, no claim gives a destination '
+                'from before the upgrade. One that is for no existing '
+                'organization stays and is logged. Run it one time right '
+                'after the upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_egress_destination_org_copy,
             items_are_projects=False,
         ),
         OperationDefinition(
