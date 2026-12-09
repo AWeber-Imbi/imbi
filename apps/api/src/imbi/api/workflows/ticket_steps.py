@@ -55,8 +55,8 @@ RETURN p.id AS id
 _LabelList: pydantic.TypeAdapter[list[str]] = pydantic.TypeAdapter(
     ticket_routes.Labels
 )
-_RoleMap: pydantic.TypeAdapter[dict[str, str]] = pydantic.TypeAdapter(
-    ticket_routes.Roles
+_RoleChanges: pydantic.TypeAdapter[dict[str, str | None]] = (
+    pydantic.TypeAdapter(ticket_routes.RoleChanges)
 )
 
 
@@ -354,14 +354,16 @@ async def _plan(
     roles_read: dict[str, str] | None = None
     if params.roles:
         try:
-            sent: dict[str, str] = _RoleMap.validate_python(params.roles)
+            sent = _RoleChanges.validate_python(params.roles)
         except pydantic.ValidationError as e:
             raise _unprocessable('invalid_roles', str(e)) from e
+        people = {r: e for r, e in sent.items() if e is not None}
         try:
-            await ticket_routes.role_members(db, org_slug, sent, known)
+            await ticket_routes.role_members(db, org_slug, people, known)
         except fastapi.HTTPException as e:
             raise _unprocessable('role_not_member', str(e.detail)) from e
-        roles = {**known, **sent}
+        # None clears a role.
+        roles = {r: e for r, e in {**known, **sent}.items() if e is not None}
         changes['roles'] = roles
         roles_read = known
     if params.due_date is not None:

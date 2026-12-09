@@ -796,6 +796,15 @@ class RegistryTestCase(unittest.TestCase):
                 {'ticket': 'T-1', 'custom_fields': {'stage': 'done'}}
             )
 
+    def test_update_ticket_null_role(self) -> None:
+        params = registry.STEP_TYPES['update_ticket'].params
+        step = params.model_validate(
+            {'ticket': 'T-1', 'roles': {'tester': None, 'qa': 'a@b.example'}}
+        )
+        self.assertEqual(
+            step.model_dump()['roles'], {'tester': None, 'qa': 'a@b.example'}
+        )
+
     def test_create_ticket_step(self) -> None:
         step = registry.STEP_TYPES['create_ticket']
         self.assertEqual(
