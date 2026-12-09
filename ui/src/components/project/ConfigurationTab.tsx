@@ -61,6 +61,7 @@ import { apiErrorDetail, extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { parseServerTs } from '@/lib/formatDate'
 import { containsCredentials, maskSecret } from '@/lib/maskSecret'
+import { settingsPath } from '@/lib/nav'
 import { storage } from '@/lib/storage'
 import { cn, sortEnvironments } from '@/lib/utils'
 import type { ConfigKeyResponse, Environment } from '@/types'
@@ -926,8 +927,8 @@ function ConfigLoadError({ error }: { error: unknown }) {
           className="text-amber-text inline-flex items-center text-xs font-medium hover:underline"
           to={
             pluginId
-              ? `/settings/connections?connect=${encodeURIComponent(pluginId)}`
-              : '/settings/connections'
+              ? `${settingsPath('connections')}?connect=${encodeURIComponent(pluginId)}`
+              : settingsPath('connections')
           }
         >
           Connect now →

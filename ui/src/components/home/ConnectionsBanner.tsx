@@ -8,6 +8,7 @@ import { getMyIdentities } from '@/api/endpoints'
 import { pluginWidgetText } from '@/components/plugin-packages'
 import { Button } from '@/components/ui/button'
 import { useConnectableIdentities } from '@/hooks/useConnectableIdentities'
+import { settingsPath } from '@/lib/nav'
 import { storage } from '@/lib/storage'
 import type { IdentityConnectionResponse } from '@/types'
 
@@ -67,7 +68,7 @@ export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
             className="h-7.5 rounded-lg px-3 text-[13px]"
             onClick={() =>
               navigate(
-                `/settings/connections?connect=${encodeURIComponent(id)}`,
+                `${settingsPath('connections')}?connect=${encodeURIComponent(id)}`,
               )
             }
             type="button"

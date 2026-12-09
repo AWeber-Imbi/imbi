@@ -117,6 +117,7 @@ import { resolveDelivery } from '@/lib/delivery'
 import { formatDateTime } from '@/lib/formatDate'
 import { projectRepoUrl } from '@/lib/github-refs'
 import { getIcon, useIconRegistryVersion } from '@/lib/icons'
+import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { treatNotFoundAsNull } from '@/lib/queryHelpers'
 import { sanitizeHttpUrl, sortEnvironments } from '@/lib/utils'
@@ -394,7 +395,7 @@ export function ProjectDetail({
     staleTime: 5 * 60 * 1000,
   })
   const policiesHref = canReadPolicies
-    ? '/settings/organization/scoring-policies'
+    ? settingsPath('scoring-policies')
     : undefined
   const policyBySlug = useMemo(
     () => new Map((scoringPolicies ?? []).map((p) => [p.slug, p])),
@@ -1641,10 +1642,10 @@ export function ProjectDetail({
                     label={deploymentConnectLabel}
                     onConnect={() =>
                       navigate(
-                        `/settings/connections?connect=${encodeURIComponent(resolvedIdentityPlugin.plugin_slug)}`,
+                        `${settingsPath('connections')}?connect=${encodeURIComponent(resolvedIdentityPlugin.plugin_slug)}`,
                       )
                     }
-                    onManage={() => navigate('/settings/connections')}
+                    onManage={() => navigate(settingsPath('connections'))}
                     serviceIcon={deploymentPlugin?.service_icon ?? null}
                   />
                 </div>
