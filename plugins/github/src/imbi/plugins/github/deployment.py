@@ -1648,9 +1648,16 @@ class GitHubDeployment(DeploymentCapability):
         except httpx.HTTPStatusError as exc:
             # An App installation without the permission: GitHub refuses
             # the scoped token (422 on access_tokens) or the request
-            # (403).
-            status = exc.response.status_code
-            if status == http.HTTPStatus.FORBIDDEN or (
+            # (403). A rate limit is also a 403, but it is not a missing
+            # permission.
+            response = exc.response
+            status = response.status_code
+            rate_limited = (
+                response.headers.get('x-ratelimit-remaining') == '0'
+                or 'retry-after' in response.headers
+                or 'rate limit' in response.text.lower()
+            )
+            if (status == http.HTTPStatus.FORBIDDEN and not rate_limited) or (
                 status == http.HTTPStatus.UNPROCESSABLE_ENTITY
                 and exc.request.url.path.endswith('/access_tokens')
             ):

@@ -887,6 +887,35 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         )
         self.assertEqual(response.status_code, 400, response.text)
 
+    async def test_patch_keeps_field_groups_written_after_read(self) -> None:
+        """A patch that does not change the field groups keeps the
+        groups that another request wrote after the patch read the
+        organization."""
+        groups = [{'slug': 'runtime', 'label': 'Runtime'}]
+        real_match = self.graph.match
+
+        async def match_then_change(*args: typing.Any, **kwargs: typing.Any):
+            result = await real_match(*args, **kwargs)
+            await self.graph.execute(
+                'MATCH (o:Organization {{id: {org}}})'
+                ' SET o.field_groups = {groups} RETURN o.id AS id',
+                {'org': self.org, 'groups': groups},
+                ['id'],
+            )
+            return result
+
+        with mock.patch.object(
+            self.graph, 'match', side_effect=match_then_change
+        ):
+            response = await self.client.patch(
+                f'/organizations/{self.org}',
+                json=[{'op': 'replace', 'path': '/description', 'value': 'x'}],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['field_groups'], groups)
+        response = await self.client.get(f'/organizations/{self.org}')
+        self.assertEqual(response.json()['field_groups'], groups)
+
     async def test_org_admin_patch_keeps_stored_slack_team_id(self) -> None:
         """An org admin's patch keeps the stored team id, in both the plain
         and the rename update, and returns it. An install admin changes

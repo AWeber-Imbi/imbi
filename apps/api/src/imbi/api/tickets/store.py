@@ -4935,8 +4935,12 @@ async def _return_to_owner(
     """Give a person ticket back to its owner as ``open`` for its
     ``return_step``, with ``assignee.changed`` (reason ``returned``,
     ``reason`` as the note), so the owner gets a handoff message. The
-    step stays until the owner closes the ticket."""
+    step stays until the owner closes the ticket. A ``held`` ticket
+    stays ``held``: its gate is still open. Each open request is
+    withdrawn, so the owner sees the ``return_step``."""
     task = write.task
+    status: Status = 'held' if task['status'] == 'held' else 'open'
+    await _withdraw_requests(write, actor)
     await write.event(
         'assignee.changed',
         {
@@ -4947,14 +4951,14 @@ async def _return_to_owner(
         },
         actor,
     )
-    if task['status'] != 'open':
+    if task['status'] != status:
         await write.event(
             'state.changed',
-            {'from': task['status'], 'to': 'open', 'reason': 'returned'},
+            {'from': task['status'], 'to': status, 'reason': 'returned'},
             actor,
         )
     await write.update(
-        {'assignee': task['owner'], 'status': 'open', 'progress_note': None}
+        {'assignee': task['owner'], 'status': status, 'progress_note': None}
     )
 
 

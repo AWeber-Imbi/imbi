@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime
+import json
 import logging
 import typing
 from collections import abc
@@ -577,7 +578,11 @@ async def create_organization(
 def _default_settings(org_data: dict[str, typing.Any]) -> None:
     """Fill the settings that a stored organization can lack, and parse
     the ones that the graph stores as JSON strings."""
-    org_data.setdefault('field_groups', [])
+    field_groups: typing.Any = org_data.get('field_groups') or []
+    if isinstance(field_groups, str):
+        # AGE can return a nested list as a JSON string.
+        field_groups = json.loads(field_groups)
+    org_data['field_groups'] = field_groups
     org_data['stage_targets'] = models.StageTargets.model_validate(
         org_data.get('stage_targets') or {}
     ).model_dump()
@@ -758,6 +763,21 @@ async def _rename_history(
     return prior
 
 
+def _keep_stored(
+    org_dict: dict[str, typing.Any],
+    node: dict[str, typing.Any],
+    keep: dict[str, bool],
+) -> None:
+    """Put the stored value of each setting that ``keep`` marks in
+    ``org_dict``, in place of the value of the caller's read."""
+    _default_settings(node)
+    node['timezone'] = node.get('timezone') or 'UTC'
+    node['swarm'] = node.get('swarm') or org_dict['swarm']
+    for key, kept in keep.items():
+        if kept:
+            org_dict[key] = node.get(key)
+
+
 async def _persist_organization(
     original_slug: str,
     org_id: str,
@@ -768,6 +788,8 @@ async def _persist_organization(
     keep_team_id: bool,
     keep_timezone: bool = False,
     keep_swarm: bool = False,
+    keep_field_groups: bool = False,
+    keep_stage_targets: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -785,6 +807,10 @@ async def _persist_organization(
             does not change it, so a write from an older read cannot
             restore a time zone that another request changed.
         keep_swarm: Keep the stored ``swarm`` settings, as
+            ``keep_timezone`` does.
+        keep_field_groups: Keep the stored ``field_groups``, as
+            ``keep_timezone`` does.
+        keep_stage_targets: Keep the stored ``stage_targets``, as
             ``keep_timezone`` does.
 
     Returns:
@@ -815,8 +841,10 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.field_groups = {field_groups},'
-            ' n.stage_targets = {stage_targets},'
+            ' n.field_groups = CASE WHEN {keep_field_groups}'
+            ' THEN n.field_groups ELSE {field_groups} END,'
+            ' n.stage_targets = CASE WHEN {keep_stage_targets}'
+            ' THEN n.stage_targets ELSE {stage_targets} END,'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -835,8 +863,10 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.field_groups = {field_groups},'
-            ' n.stage_targets = {stage_targets},'
+            ' n.field_groups = CASE WHEN {keep_field_groups}'
+            ' THEN n.field_groups ELSE {field_groups} END,'
+            ' n.stage_targets = CASE WHEN {keep_stage_targets}'
+            ' THEN n.stage_targets ELSE {stage_targets} END,'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -861,6 +891,8 @@ async def _persist_organization(
         'timezone': props['timezone'],
         'keep_timezone': keep_timezone,
         'keep_swarm': keep_swarm,
+        'keep_field_groups': keep_field_groups,
+        'keep_stage_targets': keep_stage_targets,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -952,17 +984,20 @@ async def _persist_organization(
             f'/organizations/{original_slug}/uploads/',
             f'/organizations/{org.slug}/uploads/',
         )
-    if keep_team_id or keep_timezone or keep_swarm:
-        # The stored values, which can differ from the caller's read.
-        stored = graph.parse_agtype(records[0]['n'])
-        if isinstance(stored, dict):
-            node = typing.cast('dict[str, typing.Any]', stored)
-            if keep_team_id:
-                org_dict['slack_team_id'] = node.get('slack_team_id')
-            if keep_timezone:
-                org_dict['timezone'] = node.get('timezone') or 'UTC'
-            if keep_swarm:
-                org_dict['swarm'] = node.get('swarm') or org_dict['swarm']
+    # The stored values, which can differ from the caller's read.
+    stored = graph.parse_agtype(records[0]['n'])
+    if isinstance(stored, dict):
+        _keep_stored(
+            org_dict,
+            typing.cast('dict[str, typing.Any]', stored),
+            {
+                'slack_team_id': keep_team_id,
+                'timezone': keep_timezone,
+                'swarm': keep_swarm,
+                'field_groups': keep_field_groups,
+                'stage_targets': keep_stage_targets,
+            },
+        )
     org_dict['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=org.slug),
         {
@@ -1070,6 +1105,8 @@ async def patch_organization(
         keep_team_id=not auth.is_admin,
         keep_timezone=keep_timezone,
         keep_swarm=keep_swarm,
+        keep_field_groups=org.field_groups == existing.field_groups,
+        keep_stage_targets=org.stage_targets == existing.stage_targets,
     )
 
 

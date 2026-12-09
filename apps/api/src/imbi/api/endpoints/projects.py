@@ -1101,15 +1101,25 @@ async def _held_inputs(
 ]:
     """The ``blocked`` and ``approved`` arguments of :func:`held_pairs`.
 
-    Reads no approvals when no release period is active.
+    Reads no approvals when no release period is active. A failure
+    gives no held environments: they are a display hint only, so they
+    must not fail the projects list.
     """
-    org = await periods_core.load(db, org_slug)
-    blocked = periods_core.blocked_until(org)
-    if not blocked:
+    try:
+        org = await periods_core.load(db, org_slug)
+        blocked = periods_core.blocked_until(org)
+        if not blocked:
+            return {}, {}
+        return blocked, periods_core.approved_until(
+            await periods_core.approvals(db, org.org_id)
+        )
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            'Failed to read the held environments for %s',
+            org_slug,
+            exc_info=True,
+        )
         return {}, {}
-    return blocked, periods_core.approved_until(
-        await periods_core.approvals(db, org.org_id)
-    )
 
 
 def _apply_drift_verdict(

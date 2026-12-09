@@ -3002,6 +3002,14 @@ class TagAndReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         route.mock(return_value=httpx.Response(403))
         with self.assertRaises(PluginPermissionMissing):
             await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
+        # A rate limit is not a missing permission.
+        route.mock(
+            return_value=httpx.Response(
+                403, headers={'x-ratelimit-remaining': '0'}
+            )
+        )
+        with self.assertRaises(httpx.HTTPStatusError):
+            await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
         # Not a collaborator: passed through.
         route.mock(return_value=httpx.Response(422))
         with self.assertRaises(httpx.HTTPStatusError):

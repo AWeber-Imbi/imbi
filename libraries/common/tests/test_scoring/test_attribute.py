@@ -595,6 +595,23 @@ class MaxScoreTests(unittest.TestCase):
         )
         self.assertEqual(60.0, self._max(policy))
 
+    def test_age_skips_unreachable_entries(self) -> None:
+        """An entry that an earlier entry covers is never the score."""
+        for age_score_map, expected in (
+            ({'>0s': 20, '>=1d': 100}, 20.0),
+            ({'<1d': 20, '>=1d': 100}, 100.0),
+            ({'>=1d': 100, '>0s': 20}, 100.0),
+        ):
+            policy = models.AgePolicy(
+                name='a',
+                slug='a',
+                attribute_name='updated',
+                weight=1,
+                age_score_map=age_score_map,
+            )
+            with self.subTest(age_score_map=age_score_map):
+                self.assertEqual(expected, self._max(policy))
+
     def test_status_maps(self) -> None:
         analysis = models.AnalysisResultPolicy(
             name='a',

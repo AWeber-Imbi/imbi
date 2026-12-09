@@ -3438,7 +3438,15 @@ async def nudge_ticket(
             )
         await handoffs.nudge(task, event)
     except Exception:
-        await handoffs.release_nudge(ticket_id)
+        # A failed release must not hide the original error.
+        try:
+            await handoffs.release_nudge(ticket_id)
+        except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                'Failed to release the nudge claim of %s',
+                short_id,
+                exc_info=True,
+            )
         raise
     return fastapi.Response(status_code=204)
 

@@ -431,8 +431,17 @@ async def list_ticket_todo(
             if len(ticket_projects) == 1
             else {}
         )
+        # A release index counts in the list of the PR's own project,
+        # so only the PRs of the track's project can compare to it.
+        track_id = (
+            str(ticket_projects[0].id) if len(ticket_projects) == 1 else None
+        )
         needed = _needed_release(
-            [shipped_in[p.url] for p in linked if p.url in shipped_in]
+            [
+                shipped_in[p.url]
+                for p in linked
+                if p.url in shipped_in and str(p.project_id) == track_id
+            ]
         )
         order = (
             {

@@ -289,6 +289,25 @@ class HandOffTests(HandOffTestCase):
         self.assertEqual(task['status'], 'closed')
         self.assertIsNone(task['return_step'])
 
+    async def test_held_return_to_the_owner_stays_held(self) -> None:
+        self.act_as_user()
+        await self.create_task()
+        response = await self.client.put(
+            self.url('T-1/requires/T-2'), json={'gates': True}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.to_person(return_step='verify')
+        self.assertEqual(response.json()['status'], 'held')
+        task = await self.store.set_person_status(
+            self.org,
+            'T-1',
+            'closed',
+            tickets.Actor('human', self.member, 'web'),
+            outcome='done_acted',
+        )
+        self.assertEqual(task['status'], 'held')
+        self.assertEqual(task['assignee'], self.email)
+
     async def test_return_step_is_for_a_person(self) -> None:
         response = await self.hand_off(
             assignee_kind='agent', agent_slug='triage', return_step='merge'

@@ -685,14 +685,17 @@ async def get_deployment_metrics(
     for row in rows:
         by_day = counts.setdefault(str(row['slug']), {})
         by_day[str(row['day'])[:10]] = int(row.get('c') or 0)
-    series = [
-        EnvironmentDeploySeries(
-            slug=slug,
-            total=sum(by_day.values()),
-            daily=[by_day.get(day.isoformat(), 0) for day in grid],
-        )
-        for slug, by_day in counts.items()
-    ]
+    # The total counts only the days of the grid: a row dated after
+    # today is not in a bar, so it is not in the total either.
+    series: list[EnvironmentDeploySeries] = []
+    for slug, by_day in counts.items():
+        daily = [by_day.get(day.isoformat(), 0) for day in grid]
+        if any(daily):
+            series.append(
+                EnvironmentDeploySeries(
+                    slug=slug, total=sum(daily), daily=daily
+                )
+            )
     series.sort(key=lambda item: item.total, reverse=True)
     return DeploymentMetrics(since=since, days=grid, environments=series)
 

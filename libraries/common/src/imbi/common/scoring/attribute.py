@@ -129,7 +129,7 @@ def max_score(policy: Policy) -> float:
     elif isinstance(policy, (PresencePolicy, LinkPresencePolicy)):
         scores = [policy.present_score, policy.missing_score]
     elif isinstance(policy, AgePolicy):
-        scores = list(policy.age_score_map.values())
+        scores = policy.reachable_scores()
     else:
         scores = list(policy.status_score_map.values())
     return float(max(scores, default=0))
