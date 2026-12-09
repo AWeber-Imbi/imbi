@@ -33,7 +33,8 @@ export function useActivityMetrics(orgSlug: string, enabled: boolean) {
     enabled,
     queryFn: ({ signal }) => getDashboardMetrics(orgSlug, signal),
     queryKey: ['activityMetrics', orgSlug],
-    refetchInterval: POLL_MS,
+    // The series count whole days, so they change slowly.
+    refetchInterval: 5 * POLL_MS,
   })
 }
 

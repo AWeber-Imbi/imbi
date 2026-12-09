@@ -45,8 +45,6 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
 const series = (total: number) => ({ daily: [total, 0, 0, 0, 0, 0, 0], total })
 
 const METRICS = {
-  deployments: series(9),
-  deployments_by_environment: [],
   events: series(12),
   ops_log: series(40),
   pull_requests: series(7),

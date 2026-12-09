@@ -1,5 +1,5 @@
-"""Dashboard counts against a live ClickHouse: rows of an organization
-that is not the caller's do not count (#1162)."""
+"""Dashboard counts against a live ClickHouse: rows of another
+organization do not count (#1162, #1443)."""
 
 import datetime
 import uuid
@@ -12,7 +12,7 @@ from imbi.common import graph, iggy
 
 
 class DashboardOrgReadsTestCase(support.LiveClickhouseTestCase):
-    async def test_counts_only_the_caller_orgs(self) -> None:
+    async def test_counts_only_the_path_org(self) -> None:
         suffix = uuid.uuid4().hex
         own_org, other_org = f'org-{suffix}', f'other-{suffix}'
         own, other = f'project-{suffix}', f'other-project-{suffix}'
@@ -62,17 +62,6 @@ class DashboardOrgReadsTestCase(support.LiveClickhouseTestCase):
         # keeps the other row out.
         db = mock.AsyncMock(spec=graph.Graph)
         db.execute.return_value = [{'id': f'"{own}"'}, {'id': f'"{other}"'}]
-        with mock.patch.object(
-            dashboard.permissions,
-            'member_organizations',
-            mock.AsyncMock(return_value={'own': own_org}),
-        ):
-            metrics = await dashboard.get_dashboard_metrics(
-                db, mock.Mock(), zoneinfo.ZoneInfo('UTC')
-            )
-        self.assertEqual(1, metrics.events.total)
-        self.assertEqual(1, metrics.pull_requests.total)
-        # The organization route counts only the organization in the path.
         metrics = await dashboard.get_org_dashboard_metrics(
             db, own_org, mock.Mock(), zoneinfo.ZoneInfo('UTC')
         )

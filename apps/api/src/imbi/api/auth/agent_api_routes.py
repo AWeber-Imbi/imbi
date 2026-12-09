@@ -476,7 +476,6 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'GET /users/{email}/stats',
         # Platform administration reads: platform-wide, not data of one organization.
         'GET /admin/dashboard/iggy',
-        'GET /admin/dashboard/metrics',
         'GET /admin/dashboard/status',
         'GET /admin/graph/schema',
         'GET /admin/plugins/{slug}/entities/{label}',
