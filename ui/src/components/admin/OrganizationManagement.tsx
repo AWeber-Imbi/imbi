@@ -8,9 +8,13 @@ import {
   listOrganizations,
   updateOrganization,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
-import type { CanDeleteResult } from '@/components/ui/admin-table'
+import {
+  AdminTable,
+  type AdminTableColumn,
+  type CanDeleteResult,
+} from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -19,12 +23,32 @@ import { settingsPath } from '@/lib/nav'
 import type { Organization, OrganizationCreate, PatchOperation } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { OrganizationDetail } from './organizations/OrganizationDetail'
 import { OrganizationForm } from './organizations/OrganizationForm'
 
+const SORT = {
+  members: (o: Organization) => o.relationships?.members?.count ?? 0,
+  name: (o: Organization) => o.name,
+  projects: (o: Organization) => o.relationships?.projects?.count ?? 0,
+  slug: (o: Organization) => o.slug,
+  teams: (o: Organization) => o.relationships?.teams?.count ?? 0,
+  updated: (o: Organization) => Date.parse(o.updated_at ?? o.created_at ?? ''),
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['teams', 'Teams'],
+  ['members', 'Members'],
+  ['projects', 'Projects'],
+  ['updated', 'Last updated'],
+]
+
 export function OrganizationManagement() {
   const {
-    editPath,
+    detailPath,
     goToCreate,
     goToEdit,
     goToList,
@@ -32,6 +56,7 @@ export function OrganizationManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-organizations')
 
   const {
     createMutation,
@@ -81,6 +106,17 @@ export function OrganizationManagement() {
       )
     }
     return true
+  })
+
+  const sort = useSort(filteredOrgs, SORT)
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
   })
 
   const selectedOrg = useMemo(
@@ -155,6 +191,13 @@ export function OrganizationManagement() {
       createLabel="New Organization"
       error={error}
       errorTitle="Failed to load organizations"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
@@ -162,123 +205,88 @@ export function OrganizationManagement() {
     >
       <AdminTable
         canDelete={canDeleteOrganization}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Organization',
-            headerAlign: 'left',
-            key: 'name',
-            render: (org) => (
-              <div className="flex items-center gap-3">
-                <div
-                  className={
-                    'bg-info flex size-8 shrink-0 items-center justify-center rounded-lg'
-                  }
-                >
-                  {org.icon ? (
-                    <EntityIcon
-                      className="size-5 rounded object-cover"
-                      icon={org.icon}
-                    />
-                  ) : (
-                    <Building2 className="text-info size-4" />
-                  )}
+        columns={(
+          [
+            {
+              ...header('name', 'Organization'),
+              render: (org) => (
+                <div className="flex items-center gap-3">
+                  <div className="bg-info flex size-8 shrink-0 items-center justify-center rounded-lg">
+                    {org.icon ? (
+                      <EntityIcon
+                        className="size-5 rounded object-cover"
+                        icon={org.icon}
+                      />
+                    ) : (
+                      <Building2 className="text-info size-4" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-primary font-medium">{org.name}</div>
+                    {org.description && (
+                      <div className="text-tertiary text-sm">
+                        {org.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-primary">{org.name}</div>
-                  {org.description && (
-                    <div className="text-tertiary text-sm">
-                      {org.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Slug',
-            headerAlign: 'center',
-            key: 'slug',
-            render: (org) => (
-              <code className="bg-secondary text-primary rounded px-2 py-1">
-                {org.slug}
-              </code>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Teams',
-            headerAlign: 'right',
-            key: 'teams',
-            render: (org) => (
-              <span
-                className={
-                  (org.relationships?.teams?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {org.relationships?.teams?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Members',
-            headerAlign: 'right',
-            key: 'members',
-            render: (org) => (
-              <span
-                className={
-                  (org.relationships?.members?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {org.relationships?.members?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Projects',
-            headerAlign: 'right',
-            key: 'projects',
-            render: (org) => (
-              <span
-                className={
-                  (org.relationships?.projects?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {org.relationships?.projects?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Last Updated',
-            headerAlign: 'center',
-            key: 'updated',
-            render: (org) =>
-              formatRelativeDate(org.updated_at ?? org.created_at),
-          },
-        ]}
+              ),
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (org) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {org.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('teams', 'Teams'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (org) => <Count value={SORT.teams(org)} />,
+            },
+            {
+              ...header('members', 'Members'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (org) => <Count value={SORT.members(org)} />,
+            },
+            {
+              ...header('projects', 'Projects'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (org) => <Count value={SORT.projects(org)} />,
+            },
+            {
+              ...header('updated', 'Last updated'),
+              render: (org) =>
+                formatRelativeDate(org.updated_at ?? org.created_at),
+            },
+          ] satisfies AdminTableColumn<Organization>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
           searchQuery
             ? 'No organizations match your search.'
             : 'No organizations created yet.'
         }
         getDeleteLabel={(org) => org.name}
-        getRowHref={(org) => editPath(org.slug)}
+        getRowHref={(org) => detailPath(org.slug)}
         getRowKey={(org) => org.slug}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredOrgs}
+        rows={sort.sorted}
       />
     </AdminSection>
+  )
+}
+
+/** A count, muted at zero. */
+function Count({ value }: { value: number }) {
+  return (
+    <span className={value === 0 ? 'text-tertiary' : 'text-secondary'}>
+      {value}
+    </span>
   )
 }
