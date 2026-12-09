@@ -11,6 +11,7 @@ import {
 import { Link, Outlet, useLocation } from 'react-router-dom'
 
 import { Menu } from 'lucide-react'
+import { flushSync } from 'react-dom'
 
 import { AppSidebar, LAST_PAGE_KEY } from '@/components/AppSidebar'
 import { Navigation } from '@/components/Navigation'
@@ -38,7 +39,9 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const menuRef = useRef<HTMLButtonElement>(null)
   const closeDrawer = () => {
-    setDrawerOpen(false)
+    // Commit now: Menu is inert until the drawer closes, and an inert
+    // button takes no focus.
+    flushSync(() => setDrawerOpen(false))
     menuRef.current?.focus()
   }
   // Below md only: Cmd/Ctrl+K shows the drawer for its search box.

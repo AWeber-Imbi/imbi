@@ -109,16 +109,25 @@ export function usePreference<T>(
       edits.set(namespace, (edits.get(namespace) ?? 0) + 1)
       // Before the first read there is no base: a reload then reads the
       // server value, and does not write over changes from elsewhere.
+      // The base gets the same shape (defaults) as the change, so the
+      // defaults do not look like changes to `rebase`.
       const base = confirmed.get(namespace)
       if (base && storage.getItem(pendingKey(namespace)) === null)
-        storage.setItem(pendingKey(namespace), JSON.stringify(base.value))
+        storage.setItem(
+          pendingKey(namespace),
+          JSON.stringify(parse(base.value)),
+        )
       const run: Promise<void> = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
         .then(() => save(namespace, (raw) => apply(parse(raw))))
         .then(
           (body) => {
             // A newer change is queued: its save shows the final value.
-            if (queues.get(namespace) !== run) return
+            // Until then it stays pending on the value saved now.
+            if (queues.get(namespace) !== run) {
+              storage.setItem(pendingKey(namespace), JSON.stringify(body.value))
+              return
+            }
             keep(namespace, body)
             client.setQueryData<Stored>(key, body)
           },

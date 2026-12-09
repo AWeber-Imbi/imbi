@@ -181,6 +181,44 @@ describe('usePreference', () => {
     await act(() => second)
     server.put = async (value) => ({ value, version: 1 })
   })
+
+  it('keeps a queued change pending on the value saved before it', async () => {
+    const calls: {
+      resolve: (body: unknown) => void
+      value: unknown
+    }[] = []
+    server.put = (value) =>
+      new Promise((resolve) => calls.push({ resolve, value }))
+    client.clear()
+    const { result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    vi.mocked(localStorage.setItem).mockClear()
+    let first!: Promise<void>
+    let second!: Promise<void>
+    act(() => {
+      first = result.current.update(() => ({ rail: true }))
+      second = result.current.update(() => ({ rail: false }))
+    })
+    // The base has the shape of the change (parsed), not the raw {}.
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'preferences.ui.pending',
+      JSON.stringify({ rail: false }),
+    )
+    await waitFor(() => expect(calls).toHaveLength(1))
+    calls[0].resolve({ value: calls[0].value, version: 1 })
+    await act(() => first)
+    // The second change is pending on the value the first one saved.
+    expect(localStorage.setItem).toHaveBeenLastCalledWith(
+      'preferences.ui.pending',
+      JSON.stringify({ rail: true }),
+    )
+    await waitFor(() => expect(calls).toHaveLength(2))
+    calls[1].resolve({ value: calls[1].value, version: 2 })
+    await act(() => second)
+    server.put = async (value) => ({ value, version: 1 })
+  })
 })
 
 describe('rebase', () => {
