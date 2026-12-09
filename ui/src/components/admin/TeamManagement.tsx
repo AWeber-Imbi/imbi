@@ -8,6 +8,7 @@ import {
   AdminTable,
   type AdminTableColumn,
   type CanDeleteResult,
+  Count,
 } from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { sortHeader, useSort } from '@/components/ui/sortable'
@@ -261,14 +262,5 @@ export function TeamManagement() {
         rows={sort.sorted}
       />
     </AdminSection>
-  )
-}
-
-/** A count, muted at zero. */
-function Count({ value }: { value: number }) {
-  return (
-    <span className={value === 0 ? 'text-tertiary' : 'text-secondary'}>
-      {value}
-    </span>
   )
 }

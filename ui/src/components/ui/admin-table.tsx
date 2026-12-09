@@ -421,6 +421,15 @@ export function AdminTable<T>({
   )
 }
 
+/** A count, muted at zero. */
+export function Count({ value }: { value: number }) {
+  return (
+    <span className={value === 0 ? 'text-tertiary' : 'text-secondary'}>
+      {value}
+    </span>
+  )
+}
+
 function AdminRowActions<T>({
   actions,
   deleteCheck,
