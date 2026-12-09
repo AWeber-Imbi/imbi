@@ -88,6 +88,7 @@ import { ReleasesTab } from '@/components/releases/ReleasesTab'
 import { useReleaseBlockMutation } from '@/components/releases/useReleaseBlockMutation'
 import { RelocatePreviewDialog } from '@/components/RelocatePreviewDialog'
 import { ScoreHistoryTab } from '@/components/ScoreHistoryTab'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { InlineMultiSelect } from '@/components/ui/inline-edit/InlineMultiSelect'
@@ -1354,6 +1355,17 @@ export function ProjectDetail({
                 ) : null}
               </Button>
             ))}
+            {/* Errors is coming: shown disabled to signal it. */}
+            {activeGroup.some((t) => t.id === 'operations-log') && (
+              <Button
+                className="h-auto gap-1.5 px-2.5 py-1 font-normal"
+                disabled
+                variant="ghost"
+              >
+                Errors
+                <Badge variant="secondary">Soon</Badge>
+              </Button>
+            )}
           </nav>
         )}
 
