@@ -94,6 +94,8 @@ function renderReport() {
 }
 
 beforeEach(() => {
+  // A saved choice that shows every column; the default test clears it.
+  vi.mocked(localStorage.getItem).mockReturnValue('[]')
   vi.mocked(getOrgPullRequests).mockResolvedValue({
     data: [
       makePr({
@@ -189,5 +191,15 @@ describe('OpenPullRequestsReport', () => {
     const type = within(row).getByText('Library')
     expect(type).not.toHaveClass('rounded')
     expect(within(row).queryByText('library')).toBeNull()
+  })
+
+  it('hides Reviewers, Files and Opened until the user picks', async () => {
+    vi.mocked(localStorage.getItem).mockReturnValue(null)
+    renderReport()
+    await screen.findByText('Open PR')
+    for (const name of [/Reviewers/, /Files/, /Opened/]) {
+      expect(screen.queryByRole('columnheader', { name })).toBeNull()
+    }
+    expect(screen.getByRole('columnheader', { name: /Updated/ })).toBeTruthy()
   })
 })

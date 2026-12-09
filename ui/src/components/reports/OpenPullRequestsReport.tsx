@@ -122,11 +122,17 @@ const OPTIONAL_COLUMNS: [string, string][] = [
   ['updated', 'Updated'],
 ]
 
+// Off until the user turns them on in the column picker.
+const DEFAULT_HIDDEN = ['reviewers', 'files', 'opened']
+
 export function OpenPullRequestsReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
   const [search, setSearch] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('open-pull-requests')
+  const [hidden, setHidden] = useHiddenColumns(
+    'open-pull-requests',
+    DEFAULT_HIDDEN,
+  )
   const data = useOpenPrReportData(orgSlug)
   const { displayNames, loginToEmail } = useLoginToEmail()
   const q = search.trim().toLowerCase()
@@ -166,10 +172,10 @@ export function OpenPullRequestsReport() {
         'Project type',
         facet('project_type', 'Project type', labelOf('project_type')),
       ),
-      // A min width (twice the old column at a 1176px window) so the
-      // names fit on one line; the column still takes extra space.
+      // A min width: twice the 157px the column had at a 1176px window
+      // with the default columns. It still takes extra space.
       render: (pr) => (
-        <span className="text-secondary block min-w-56 text-sm">
+        <span className="text-secondary block min-w-70 text-sm">
           {pr.project_types.map((pt) => pt.name).join(', ')}
         </span>
       ),
