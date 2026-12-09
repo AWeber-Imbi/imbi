@@ -19,6 +19,7 @@ import contextlib
 import dataclasses
 import datetime
 import decimal
+import fnmatch
 import functools
 import hashlib
 import http
@@ -395,9 +396,39 @@ class AgentTransport(subprocess_cli.SubprocessCLITransport):
     the only work under uid 0 is the process start.
     """
 
+    def __init__(
+        self,
+        *,
+        prompt: abc.AsyncIterable[dict[str, typing.Any]],
+        options: sdk.ClaudeAgentOptions,
+        hooked: safeguards.Hooked,
+    ) -> None:
+        super().__init__(prompt=prompt, options=options)
+        self.hooked = hooked
+
     async def connect(self) -> None:
         with privilege.spawn_as_root():
             await super().connect()
+
+    async def read_messages(
+        self,
+    ) -> abc.AsyncIterator[dict[str, typing.Any]]:
+        """Refuse an SDK MCP tool call that the hook did not pass: the
+        model can write it into the CLI's stdout (#1424)."""
+        async for message in super().read_messages():
+            if not self.hooked.forged(message):
+                yield message
+                continue
+            LOGGER.warning('Refused an SDK MCP call that no hook passed')
+            refusal = {
+                'type': 'control_response',
+                'response': {
+                    'subtype': 'error',
+                    'request_id': message.get('request_id'),
+                    'error': 'The tool call did not pass the PreToolUse hook',
+                },
+            }
+            await self.write(json.dumps(refusal) + '\n')
 
     async def close(self) -> None:
         try:
@@ -525,6 +556,21 @@ def _deny_rule(rule: str) -> list[str]:
     if rule in {'mcp__imbi', 'mcp__imbi__*'}:
         return [tool for tool in IMBI_TOOLS if tool != policy.REPORT_OUTCOME]
     return [] if rule == policy.REPORT_OUTCOME else [rule]
+
+
+def _rule_match(
+    name: str, rules: abc.Iterable[str], *, glob: bool = False
+) -> bool:
+    """Whether a CLI permission rule names the tool: the tool name,
+    or ``mcp__<server>`` or ``mcp__<server>__*`` for all of a server's
+    tools. With ``glob``, also a glob such as ``mcp__imbi__run_*``: a
+    deny or ask rule fails closed."""
+    return any(
+        name == rule
+        or name.startswith(f'{rule.removesuffix("__*")}__')
+        or (glob and fnmatch.fnmatchcase(name, rule))
+        for rule in rules
+    )
 
 
 def _cli_stderr(line: str) -> None:
@@ -1025,6 +1071,7 @@ class TaskRun:
         self.layout = layout
         self.redactor = redactor
         self.recorder = events.Recorder(redactor)
+        self.hooked = safeguards.Hooked()
         self.instance = instance
         self.transcripts = transcripts
         self.model = model
@@ -2479,7 +2526,8 @@ class TaskRun:
             hooks={
                 'PreToolUse': [
                     sdk.HookMatcher(
-                        hooks=[self.pre_tool_use], timeout=HOOK_TIMEOUT
+                        hooks=[self.hook_pre_tool_use],
+                        timeout=HOOK_TIMEOUT,
                     )
                 ],
                 'PostToolUse': [
@@ -2549,7 +2597,9 @@ class TaskRun:
         self.transcripts.mkdir(mode=0o700, exist_ok=True)
         path = self.transcripts / f'{self.task["id"]}.jsonl'
         LOGGER.info('Running task %s', self.api.short_id)
-        transport = AgentTransport(prompt=_no_prompt(), options=options)
+        transport = AgentTransport(
+            prompt=_no_prompt(), options=options, hooked=self.hooked
+        )
         self.client = sdk.ClaudeSDKClient(options, transport=transport)
         with path.open('a', encoding='utf-8') as transcript:
             async with self.client:
@@ -2878,6 +2928,39 @@ class TaskRun:
                 )
 
     # --- Tool policy (plan section 6.5) -------------------------------
+
+    async def hook_pre_tool_use(
+        self,
+        data: sdk.HookInput,
+        tool_use_id: str | None,
+        context: sdk.HookContext,
+    ) -> sdk.HookJSONOutput:
+        """:meth:`pre_tool_use`, and keep a passed call for
+        :class:`AgentTransport` (#1424).
+
+        A forged ``hook_callback`` skips the CLI's own check, so a call
+        is kept only if the CLI's allow and deny rules (:meth:`settings`)
+        also let it run: no deny or ask rule names it. In plan mode no
+        relayed write tool is kept.
+        """
+        output = await self.pre_tool_use(data, tool_use_id, context)
+        fields = typing.cast('Body', data)
+        name = str(fields.get('tool_name', ''))
+        rules: Body = self.settings()['permissions']
+        plan_write = (
+            self.config.get('permission_mode') == 'plan'
+            and name in self.recorder.writes
+        )
+        if (
+            not output
+            and not plan_write
+            and _rule_match(name, rules['allow'])
+            and not _rule_match(name, rules['deny'], glob=True)
+            # dontAsk and plan mode: the CLI asks no one and refuses.
+            and not _rule_match(name, rules.get('ask', []), glob=True)
+        ):
+            self.hooked.add(name, fields.get('tool_input'))
+        return output
 
     async def pre_tool_use(
         self,

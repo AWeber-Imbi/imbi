@@ -23,7 +23,6 @@ import contextlib
 import dataclasses
 import json
 import logging
-import re
 import time
 import typing
 
@@ -50,7 +49,6 @@ LIST_TIMEOUT = 30.0
 CLOSE_TIMEOUT = 10.0
 #: The server types that the relay can connect to.
 TYPES = frozenset({'http', 'sse'})
-_NOT_NAME = re.compile(r'[^A-Za-z0-9_-]')
 #: The SDK's message for a 404 on a session, and the message of an SDK
 #: server's own 404 body, which the SDK client forwards in its place.
 _SESSION_GONE = frozenset({'Session terminated', 'Session not found'})
@@ -64,7 +62,7 @@ def cli_name(plugin: str, server: str) -> str:
     """``mcp__plugin_<plugin>_<server>``: the CLI's name of a plugin
     server in its tool names, with each character outside
     ``[A-Za-z0-9_-]`` as ``_``."""
-    return _NOT_NAME.sub('_', f'mcp__plugin_{plugin}_{server}')
+    return safeguards.NOT_NAME.sub('_', f'mcp__plugin_{plugin}_{server}')
 
 
 def problem(config: Body, origin: str | None) -> str | None:
