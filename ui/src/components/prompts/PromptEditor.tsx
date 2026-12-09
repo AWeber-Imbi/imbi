@@ -479,31 +479,30 @@ function PromptView({
         </>
       )}
 
-      {shows('versions') && (
-        <div className="flex items-start gap-3.5">
-          <VersionList
-            onSelect={setSelectedN}
-            selectedN={version?.n}
-            versions={versions}
+      {/* Hidden, not unmounted, so an unsaved draft survives a tab switch. */}
+      <div className="flex items-start gap-3.5" hidden={!shows('versions')}>
+        <VersionList
+          onSelect={setSelectedN}
+          selectedN={version?.n}
+          versions={versions}
+        />
+        {version ? (
+          <VersionWorkspace
+            canEdit={canUpdate}
+            key={`${prompt.id}@${version.n}`}
+            onSaved={setSelectedN}
+            prompt={prompt}
+            version={version}
           />
-          {version ? (
-            <VersionWorkspace
-              canEdit={canUpdate}
-              key={`${prompt.id}@${version.n}`}
-              onSaved={setSelectedN}
-              prompt={prompt}
-              version={version}
+        ) : (
+          versionsQuery.error != null && (
+            <ErrorBanner
+              error={versionsQuery.error}
+              title="Failed to load versions"
             />
-          ) : (
-            versionsQuery.error != null && (
-              <ErrorBanner
-                error={versionsQuery.error}
-                title="Failed to load versions"
-              />
-            )
-          )}
-        </div>
-      )}
+          )
+        )}
+      </div>
 
       {promoting && version && (
         <PromoteDialog

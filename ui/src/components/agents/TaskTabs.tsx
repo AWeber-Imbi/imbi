@@ -106,9 +106,11 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
               key={e.event_id}
             >
               <Activity className="text-tertiary size-4 shrink-0" />
-              <div className="min-w-0">
+              <div className="min-w-0 whitespace-normal">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{label(p.name)}</span>
+                  <span className="text-sm font-medium wrap-break-word">
+                    {label(p.name)}
+                  </span>
                   <Badge variant={verdict?.variant ?? 'neutral'}>
                     {verdict?.label ?? label(p.verdict ?? 'No verdict')}
                   </Badge>

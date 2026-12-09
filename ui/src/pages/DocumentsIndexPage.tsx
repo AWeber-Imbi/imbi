@@ -142,14 +142,16 @@ function DocumentsIndexBody({
     () => filterDocuments(sortByUpdated(documents ?? []), search),
     [documents, search],
   )
-  // One tab bar for the list and the reader.
-  const tabBar = (
+  // One tab bar for the list and the reader; `content` is its panel.
+  const tabFrame = (content: ReactNode) => (
     <DocumentTabs
       {...tabs}
       indexCount={searched.length}
       listTab={tab}
       onListTab={setTab}
-    />
+    >
+      {content}
+    </DocumentTabs>
   )
 
   const { displayNames } = useUserDisplayNames()
@@ -196,7 +198,7 @@ function DocumentsIndexBody({
       searched={searched}
       setSearch={setSearch}
       tab={tab}
-      tabBar={tabBar}
+      tabFrame={tabFrame}
     />
   )
 
@@ -215,8 +217,7 @@ function DocumentsIndexBody({
       orgSlug={orgSlug}
       readerFrame={(document, actions, body) => (
         <ZonePage actions={actions} entity={documentTitle(document)}>
-          {tabBar}
-          {body}
+          {tabFrame(body)}
         </ZonePage>
       )}
       renderList={renderList}
@@ -233,7 +234,7 @@ function DocumentsIndexList({
   searched,
   setSearch,
   tab,
-  tabBar,
+  tabFrame,
 }: {
   ctx: DocumentsListContext
   onCreate: (template?: DocumentTemplate) => void
@@ -242,7 +243,7 @@ function DocumentsIndexList({
   searched: Document[]
   setSearch: (value: string) => void
   tab: ListTab
-  tabBar: ReactNode
+  tabFrame: (content: ReactNode) => ReactNode
 }) {
   const [hidden, setHidden] = useHiddenColumns('documents')
   return (
@@ -251,44 +252,46 @@ function DocumentsIndexList({
         <NewDocumentMenu context="org" onCreate={onCreate} orgSlug={orgSlug} />
       }
     >
-      {tabBar}
-
-      <div className="mb-6 flex items-center gap-3">
-        <div className="relative max-w-md flex-1">
-          <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-          <Input
-            aria-label="Search all documents"
-            className="pl-10"
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search all documents"
-            value={search}
-          />
-        </div>
-        {tab === 'index' && (
-          <div className="ml-auto">
-            <ColumnPicker
-              columns={OPTIONAL_DOCUMENT_COLUMNS}
-              hidden={hidden}
-              onChange={setHidden}
-            />
+      {tabFrame(
+        <>
+          <div className="mb-6 flex items-center gap-3">
+            <div className="relative max-w-md flex-1">
+              <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+              <Input
+                aria-label="Search all documents"
+                className="pl-10"
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search all documents"
+                value={search}
+              />
+            </div>
+            {tab === 'index' && (
+              <div className="ml-auto">
+                <ColumnPicker
+                  columns={OPTIONAL_DOCUMENT_COLUMNS}
+                  hidden={hidden}
+                  onChange={setHidden}
+                />
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {tab === 'feed' && (
-        <DocumentsFeed
-          displayNames={ctx.displayNames}
-          documents={searched}
-          onOpen={ctx.onOpen}
-        />
-      )}
-      {tab === 'index' && (
-        <DocumentsIndexTable
-          displayNames={ctx.displayNames}
-          documents={searched}
-          hidden={hidden}
-          onTogglePin={ctx.onTogglePin}
-        />
+          {tab === 'feed' && (
+            <DocumentsFeed
+              displayNames={ctx.displayNames}
+              documents={searched}
+              onOpen={ctx.onOpen}
+            />
+          )}
+          {tab === 'index' && (
+            <DocumentsIndexTable
+              displayNames={ctx.displayNames}
+              documents={searched}
+              hidden={hidden}
+              onTogglePin={ctx.onTogglePin}
+            />
+          )}
+        </>,
       )}
     </ZonePage>
   )

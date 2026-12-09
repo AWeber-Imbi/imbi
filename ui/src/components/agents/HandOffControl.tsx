@@ -46,6 +46,12 @@ export function HandOffControl({
   >
 }) {
   const allowed = useCanChangeTicket(orgSlug, task)
+  const { user } = useAuth()
+  // The server returns the ticket to its owner, not to the caller.
+  const returnLabel =
+    user?.email && user.email.toLowerCase() === task.owner?.toLowerCase()
+      ? 'Comes back to you to'
+      : 'Comes back to the owner to'
   const [open, setOpen] = useState(false)
   const [kind, setKind] = useState<'agent' | 'person'>('person')
   const [assignee, setAssignee] = useState('')
@@ -155,9 +161,9 @@ export function HandOffControl({
           )}
           {!toAgent && (
             <label className="text-secondary flex items-center justify-between gap-2 text-xs">
-              Comes back to you to
+              {returnLabel}
               <select
-                aria-label="Comes back to you to"
+                aria-label={returnLabel}
                 className="border-secondary bg-primary h-8 rounded-md border px-2 text-sm"
                 onChange={(e) =>
                   setReturnStep(e.target.value as '' | 'merge' | 'verify')

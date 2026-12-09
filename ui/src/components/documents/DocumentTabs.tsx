@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react'
+
 import { Rss, Table, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { IconTooltip } from '@/components/ui/tooltip'
 
 import type { DocumentTabsState } from './useDocumentTabs'
@@ -11,10 +13,11 @@ export type ListTab = 'feed' | 'index'
 /**
  * The one tab bar of the Documents page, like editor tabs: Activity
  * feed and Index first and fixed, then one closable tab per open
- * document.
+ * document. `children` is the panel of the selected tab.
  */
 export function DocumentTabs({
   activeId,
+  children,
   close,
   ids,
   indexCount,
@@ -23,10 +26,12 @@ export function DocumentTabs({
   select,
   titles,
 }: DocumentTabsState & {
+  children: ReactNode
   indexCount: number
   listTab: ListTab
   onListTab: (tab: ListTab) => void
 }) {
+  const value = activeId && ids.includes(activeId) ? activeId : listTab
   return (
     <Tabs
       onValueChange={(v) => {
@@ -37,7 +42,7 @@ export function DocumentTabs({
           select(v)
         }
       }}
-      value={activeId && ids.includes(activeId) ? activeId : listTab}
+      value={value}
     >
       <TabsList className="mb-6 overflow-x-auto">
         <TabsTrigger className="gap-1.5" value="feed">
@@ -76,6 +81,7 @@ export function DocumentTabs({
           )
         })}
       </TabsList>
+      <TabsContent value={value}>{children}</TabsContent>
     </Tabs>
   )
 }

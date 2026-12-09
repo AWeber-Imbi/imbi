@@ -687,11 +687,13 @@ function OverviewTab({
             {todos.map((todo, i) => (
               <ListRow className="flex items-center gap-2 text-sm" key={i}>
                 {todo.done ? (
-                  <Check className="text-success size-3.5" />
+                  <Check className="text-success size-3.5 shrink-0" />
                 ) : (
-                  <Circle className="text-tertiary size-3.5" />
+                  <Circle className="text-tertiary size-3.5 shrink-0" />
                 )}
-                <span className={todo.done ? 'text-secondary' : ''}>
+                <span
+                  className={`min-w-0 wrap-break-word whitespace-normal ${todo.done ? 'text-secondary' : ''}`}
+                >
                   {todo.title}
                 </span>
               </ListRow>

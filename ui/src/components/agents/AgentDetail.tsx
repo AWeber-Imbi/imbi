@@ -61,7 +61,7 @@ import {
   statusVariant,
   TRIGGERS,
 } from './taskEvents'
-import { useTickets } from './taskQueries'
+import { errorMessage, useTickets } from './taskQueries'
 import { UsageBars } from './UsageBars'
 import { useNow } from './useNow'
 
@@ -96,9 +96,11 @@ export function AgentDetail({ agent }: { agent: Agent }) {
   const prompt = usePromptResolution(agent.prompt_ref, agent.organization.slug)
   const version = prompt.data ?? null
   const settings: Partial<AgentSettings> = agent.settings ?? {}
-  const { data: usage } = useAgentUsage(agent.organization.slug, {
+  const canReadUsage = useHasPermission('ticket:read', agent.organization.slug)
+  const usageQuery = useAgentUsage(agent.organization.slug, {
     agent_id: agent.id,
   })
+  const usage = usageQuery.data
   const { displayNames } = useUserDisplayNames()
 
   const model = prompt.isLoading
@@ -282,7 +284,19 @@ export function AgentDetail({ agent }: { agent: Agent }) {
         </TabsContent>
 
         <TabsContent value="cost">
-          {usage && <CostOverTime usage={usage} />}
+          {usage ? (
+            <CostOverTime usage={usage} />
+          ) : !canReadUsage ? (
+            <p className="text-tertiary text-sm">
+              You need permission to read tickets to see agent cost.
+            </p>
+          ) : usageQuery.error ? (
+            <p className="text-danger text-sm" role="alert">
+              {errorMessage(usageQuery.error)}
+            </p>
+          ) : (
+            <p className="text-tertiary text-sm">Loading…</p>
+          )}
         </TabsContent>
 
         <TabsContent value="subagents">
