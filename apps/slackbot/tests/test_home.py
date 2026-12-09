@@ -425,7 +425,7 @@ class BlockBudgetTests(helpers.TestCase):
             TZ,
         )
         self.assertIn(
-            '+1 more · <https://imbi.example/reports/merged-not-deployed'
+            '+1 more · <https://imbi.example/deployments'
             '?author=@me|View all 3 in Imbi>',
             json.dumps(view, ensure_ascii=False),
         )
@@ -443,7 +443,7 @@ class BlockBudgetTests(helpers.TestCase):
         text = json.dumps(view, ensure_ascii=False)
         self.assertIn('Merged, not deployed (250)', text)
         self.assertIn(
-            '+248 more · <https://imbi.example/reports/merged-not-deployed'
+            '+248 more · <https://imbi.example/deployments'
             '?author=@me|View all 250 in Imbi>',
             text,
         )
