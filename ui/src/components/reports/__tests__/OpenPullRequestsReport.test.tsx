@@ -184,13 +184,15 @@ describe('OpenPullRequestsReport', () => {
     )
   })
 
-  it('shows project and project type names as plain text', async () => {
+  it('shows team, project and project type names as plain text', async () => {
     renderReport()
     const row = (await screen.findByText('Elsewhere')).closest('tr')!
     expect(within(row).getByText('Finder')).toBeTruthy()
     const type = within(row).getByText('Library')
     expect(type).not.toHaveClass('rounded')
     expect(within(row).queryByText('library')).toBeNull()
+    expect(within(row).getByText('Search')).toBeTruthy()
+    expect(within(row).queryByText('search')).toBeNull()
   })
 
   it('hides Reviewers, Files and Opened until the user picks', async () => {

@@ -96,7 +96,7 @@ const PR_SORT = {
   project: (pr) => pr.project_name,
   project_type: (pr) => pr.project_types[0]?.name,
   reviewers: (pr) => (pr.reviewers ?? []).length,
-  team: (pr) => pr.team_slug,
+  team: (pr) => pr.team_name,
   title: (pr) => pr.title,
   updated: (pr) => Date.parse(pr.updated_at),
 } satisfies Record<
@@ -163,7 +163,7 @@ export function OpenPullRequestsReport() {
     {
       ...header('team', 'Team', facet('team', 'Team', labelOf('team'))),
       render: (pr) => (
-        <span className="text-secondary font-mono text-xs">{pr.team_slug}</span>
+        <span className="text-secondary text-sm">{pr.team_name}</span>
       ),
     },
     {
