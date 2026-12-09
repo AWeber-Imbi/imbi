@@ -2780,6 +2780,92 @@ async def count_projects(
     return ProjectCount(count=len(projects))
 
 
+class ProjectGraphType(pydantic.BaseModel):
+    """The project type of a node in the project graph."""
+
+    slug: str
+    icon: str | None = None
+
+
+class ProjectGraphNode(pydantic.BaseModel):
+    """A project in the project graph."""
+
+    id: str
+    name: str
+    project_types: list[ProjectGraphType] = []
+
+
+class ProjectGraphEdge(pydantic.BaseModel):
+    """A DEPENDS_ON edge: ``source`` depends on ``target``."""
+
+    source: str
+    target: str
+
+
+class ProjectGraphResponse(pydantic.BaseModel):
+    """The dependency graph of the organization's projects."""
+
+    nodes: list[ProjectGraphNode]
+    edges: list[ProjectGraphEdge]
+
+
+# The DEPENDS_ON targets are not filtered here: the endpoint drops
+# each edge whose target is not a node (archived or another org).
+_PROJECT_GRAPH_QUERY: typing.LiteralString = """
+    MATCH (p:Project)-[:OWNED_BY]->(:Team)
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    WHERE coalesce(p.archived, false) = false
+    WITH DISTINCT p
+    OPTIONAL MATCH (p)-[:TYPE]->(pt:ProjectType)
+    WITH p, collect(CASE WHEN pt IS NOT NULL
+                         THEN pt{{.slug, .icon}} END) AS project_types
+    OPTIONAL MATCH (p)-[:DEPENDS_ON]->(dep:Project)
+    RETURN p{{.id, .name, project_types: project_types}} AS node,
+           collect(DISTINCT dep.id) AS depends_on
+"""
+
+
+@projects_router.get('/graph', name='get_projects_graph')
+async def get_projects_graph(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('project:read'),
+        ),
+    ],
+) -> ProjectGraphResponse:
+    """Return the DEPENDS_ON graph of the organization's projects.
+
+    ``nodes`` are the projects that are not archived. ``edges`` are
+    the DEPENDS_ON edges between two of these projects. Use this
+    instead of one ``relationships`` call per project.
+    """
+    records = await db.execute(
+        _PROJECT_GRAPH_QUERY, {'org_slug': org_slug}, ['node', 'depends_on']
+    )
+    nodes: list[ProjectGraphNode] = []
+    depends_on: list[tuple[str, list[str]]] = []
+    for record in records:
+        node = graph.parse_agtype(record['node'])
+        # AGE can put null maps in ``collect`` when nothing matched.
+        types: list[typing.Any] = node.get('project_types') or []
+        node['project_types'] = [t for t in types if t]
+        nodes.append(ProjectGraphNode.model_validate(node))
+        depends_on.append(
+            (node['id'], graph.parse_agtype(record['depends_on']) or [])
+        )
+    node_ids = {n.id for n in nodes}
+    edges = [
+        ProjectGraphEdge(source=source, target=target)
+        for source, targets in depends_on
+        for target in targets
+        if target in node_ids
+    ]
+    return ProjectGraphResponse(nodes=nodes, edges=edges)
+
+
 @projects_router.get(
     '/{project_id}/schema', dependencies=organizations.PROJECT_MEMBER
 )
