@@ -778,30 +778,35 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
             )
         self.assertEqual(response.status_code, 422)
 
-    def test_empty_tag_is_rejected_at_cut_and_promote(self) -> None:
-        """A Release claims the tag, and '' is no tag (#1402).
+    def test_blank_tag_is_rejected_at_cut_and_promote(self) -> None:
+        """A Release claims the tag, and a blank tag is no tag (#1402).
 
         Claimed, '' was written over an untagged Release, and the build
-        was dispatched with an empty version.
+        was dispatched with an empty version.  Whitespace alone is the
+        same.
         """
         base = '/organizations/myorg/projects/proj1/deployments'
-        with testclient.TestClient(self.test_app) as client:
-            promote = client.post(
-                base,
-                json={
-                    'action': 'promote',
-                    'from_environment': 'testing',
-                    'to_environment': 'production',
-                    'from_committish': 'abc1234',
-                    'tag': '',
-                },
-            )
-            cut = client.post(
-                f'{base}/releases/cut',
-                json={'committish': 'abc1234', 'tag': ''},
-            )
-        self.assertEqual(promote.status_code, 422, promote.text)
-        self.assertEqual(cut.status_code, 422, cut.text)
+        for tag in ('', '   ', '\t'):
+            with (
+                self.subTest(tag=tag),
+                testclient.TestClient(self.test_app) as client,
+            ):
+                promote = client.post(
+                    base,
+                    json={
+                        'action': 'promote',
+                        'from_environment': 'testing',
+                        'to_environment': 'production',
+                        'from_committish': 'abc1234',
+                        'tag': tag,
+                    },
+                )
+                cut = client.post(
+                    f'{base}/releases/cut',
+                    json={'committish': 'abc1234', 'tag': tag},
+                )
+                self.assertEqual(promote.status_code, 422, promote.text)
+                self.assertEqual(cut.status_code, 422, cut.text)
 
     def test_no_credentials_returns_503(self) -> None:
         self.mocks['decrypt_integration_credentials'].return_value = {}
@@ -8626,6 +8631,17 @@ class AdoptUntaggedReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             any('Not adopting' in line for line in logs.output),
         )
+
+
+class ClaimReleaseTagTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_a_blank_tag(self) -> None:
+        execute = mock.AsyncMock()
+        for tag in ('', '   '):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                await releases.claim_release_tag(
+                    execute, project_id='pid', tag=tag, committish='1a9c610'
+                )
+        execute.assert_not_awaited()
 
 
 class AdoptUntaggedReleaseConcurrencyTestCase(

@@ -139,6 +139,11 @@ class DeployActionRequest(pydantic.BaseModel):
     acknowledge_ci_failure: bool = False
 
 
+#: A tag that a Release can claim: not empty and not only whitespace,
+#: which both count as no tag.  The value is not changed.
+ReleaseTag = typing.Annotated[str, pydantic.StringConstraints(pattern=r'\S')]
+
+
 class PromoteActionRequest(pydantic.BaseModel):
     """Body for ``POST /deployments`` with ``action='promote'``.
 
@@ -154,8 +159,7 @@ class PromoteActionRequest(pydantic.BaseModel):
     from_environment: str
     to_environment: str
     from_committish: str
-    #: Never empty: a Release claims the tag, and '' is no tag.
-    tag: typing.Annotated[str, pydantic.Field(min_length=1)]
+    tag: ReleaseTag
     release_name: str | None = None
     release_notes_markdown: str = ''
     prerelease: bool = False
@@ -546,8 +550,7 @@ class ReleaseCutRequest(pydantic.BaseModel):
     """
 
     committish: str
-    #: Never empty; see :attr:`PromoteActionRequest.tag`.
-    tag: typing.Annotated[str, pydantic.Field(min_length=1)]
+    tag: ReleaseTag
     release_name: str | None = None
     release_notes_markdown: str = ''
     prerelease: bool = False

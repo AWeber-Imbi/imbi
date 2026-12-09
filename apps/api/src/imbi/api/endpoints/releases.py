@@ -449,11 +449,11 @@ async def claim_release_tag(
     The caller then creates the tagged node.
 
     Raises:
-        ValueError: *tag* is empty.  An empty tag counts as untagged, so
-            claiming it would write '' over an untagged Release.
+        ValueError: *tag* is empty or only whitespace.  That counts as no
+            tag, so claiming it would write it over an untagged Release.
     """
-    if not tag:
-        raise ValueError('claim_release_tag needs a tag that is not empty')
+    if not tag.strip():
+        raise ValueError('claim_release_tag needs a tag that is not blank')
     rows = await execute(
         _RELEASE_TAG_PROBE,
         {'project_id': project_id, 'tag': tag, 'committish': committish},
