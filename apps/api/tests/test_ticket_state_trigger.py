@@ -67,6 +67,34 @@ class FakeTasks:
         self.comments_done: list[uuid.UUID] = []
         self.pending_fields: dict[uuid.UUID, list[dict[str, typing.Any]]] = {}
         self.fields_done: list[uuid.UUID] = []
+        #: The comments written by ``reply``, one per comment key.
+        self.replies: list[dict[str, typing.Any]] = []
+        self.reply_error: Exception | None = None
+
+    async def reply(
+        self,
+        organization_id: str,
+        short_id: str,
+        body: str,
+        actor: typing.Any,
+        *,
+        comment_key: str | None = None,
+    ) -> dict[str, typing.Any]:
+        """Write a comment once per ``comment_key``, as the store
+        does."""
+        if self.reply_error is not None:
+            raise self.reply_error
+        if not any(r['comment_key'] == comment_key for r in self.replies):
+            self.replies.append(
+                {
+                    'organization_id': organization_id,
+                    'short_id': short_id,
+                    'body': body,
+                    'actor': actor,
+                    'comment_key': comment_key,
+                }
+            )
+        return {}
 
     def fields(
         self,
@@ -732,6 +760,132 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(found), 2)
         self.assertTrue(all('by_person' not in r['origin'] for r in found))
         self.assertEqual(await self._lineage_runs(str(task['id'])), 2)
+
+    async def _seed(
+        self,
+        lineage: str,
+        count: int,
+        age: datetime.timedelta = datetime.timedelta(0),
+        kind: str = ticket_trigger.KIND,
+    ) -> None:
+        workflow = await self.definitions.get(self.org, self.slug)
+        assert workflow is not None
+        await support.seed_lineage(
+            self.pool,
+            self.org,
+            workflow['id'],
+            'ops@example.com',
+            count,
+            kind,
+            lineage,
+            age,
+        )
+
+    async def test_runs_older_than_the_window_do_not_count(self) -> None:
+        """The cap counts the runs of the last hour only, so a lineage
+        with many older runs still starts runs."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        lineage = str(task['id'])
+        old = runs_module.LINEAGE_WINDOW + datetime.timedelta(minutes=1)
+        cap = ticket_trigger.MAX_LINEAGE_RUNS
+        await self._seed(lineage, cap, old)
+        await self._seed(lineage, cap, old, runs_module.CHILD_KIND)
+        self.assertEqual(await self._lineage_runs(lineage), 0)
+        await self._trigger(task)
+        self.assertEqual(await self._lineage_runs(lineage), 1)
+        self.assertEqual(self.tasks.replies, [])
+
+    async def test_cap_within_the_window_stops_runs(self) -> None:
+        """25 runs in the last hour stop the next change, which gets a
+        comment on its ticket."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        lineage = str(task['id'])
+        cap = ticket_trigger.MAX_LINEAGE_RUNS
+        await self._seed(lineage, cap - 1, datetime.timedelta(minutes=59))
+        await self._trigger(task)
+        self.assertEqual(await self._lineage_runs(lineage), cap)
+        self.assertEqual(self.tasks.replies, [])
+        change = await self._trigger(task)
+        self.assertEqual(await self._lineage_runs(lineage), cap)
+        self.assertIn(change['id'], self.tasks.started)
+        [reply] = self.tasks.replies
+        self.assertEqual(reply['short_id'], 'T-7')
+        self.assertEqual(reply['actor'].kind, 'system')
+        self.assertIn(f'{cap} workflow runs', reply['body'])
+        self.assertIn('last hour', reply['body'])
+
+    async def test_cap_comment_is_written_once_per_window(self) -> None:
+        """Each stopped change asks for the comment with the key of the
+        lineage and hour, so the ticket gets one comment."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        lineage = str(task['id'])
+        await self._seed(lineage, ticket_trigger.MAX_LINEAGE_RUNS)
+        for _ in range(3):
+            self.tasks.change(task)
+        # A fixed hour, so the calls cannot cross an hour boundary.
+        with mock.patch.object(
+            ticket_trigger, '_hour', return_value='2026-01-02T03'
+        ):
+            await self.trigger(task)
+            await self._trigger(task)
+        [reply] = self.tasks.replies
+        self.assertEqual(
+            reply['comment_key'], f'lineage-cap-{lineage}-2026-01-02T03'
+        )
+        self.assertEqual(len(self.tasks.started), 4)  # every row cleared
+
+    async def test_cap_comment_key_changes_with_the_hour(self) -> None:
+        """The next hour has a new key, so a lineage that is still
+        capped gets a new comment."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        lineage = str(task['id'])
+        await self._seed(lineage, ticket_trigger.MAX_LINEAGE_RUNS)
+        for hour in ('2026-01-02T03', '2026-01-02T03', '2026-01-02T04'):
+            with mock.patch.object(ticket_trigger, '_hour', return_value=hour):
+                await self._trigger(task)
+        self.assertEqual(
+            [r['comment_key'] for r in self.tasks.replies],
+            [
+                f'lineage-cap-{lineage}-2026-01-02T03',
+                f'lineage-cap-{lineage}-2026-01-02T04',
+            ],
+        )
+
+    async def test_cap_comment_failure_does_not_stop_the_trigger(
+        self,
+    ) -> None:
+        await self._activate()
+        task = _task(organization_id=self.org)
+        await self._seed(str(task['id']), ticket_trigger.MAX_LINEAGE_RUNS)
+        self.tasks.reply_error = RuntimeError('down')
+        for _ in range(2):
+            self.tasks.change(task)
+        with self.assertLogs(ticket_trigger.LOGGER, 'ERROR'):
+            await self.trigger(task)
+        self.assertEqual(len(self.tasks.started), 2)  # every row cleared
+        self.assertEqual(self.tasks.replies, [])
+
+    async def test_person_runs_in_the_window_do_not_count(self) -> None:
+        """A person's changes in the last hour neither count nor stop at
+        the cap, and get no cap comment."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        lineage = str(task['id'])
+        cap = ticket_trigger.MAX_LINEAGE_RUNS
+        await self._seed(lineage, cap)
+        for _ in range(2):
+            self.tasks.change(task, by_person=True)
+        await self.trigger(task)
+        found = [
+            r for r in await self._runs() if r['trigger_node_id'] == 'done'
+        ]
+        self.assertEqual(len(found), 2)
+        self.assertEqual(await self._lineage_runs(lineage), cap)
+        self.assertEqual(self.tasks.replies, [])
 
     async def test_mixed_lineage_counts_only_workflow_runs(self) -> None:
         """In a lineage of person and workflow runs, only the workflow

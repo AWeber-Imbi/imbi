@@ -27,6 +27,7 @@ organization, which would be none.
 import asyncio
 import collections.abc
 import contextlib
+import datetime
 import functools
 import typing
 import unittest
@@ -180,21 +181,25 @@ async def seed_lineage(
     count: int,
     kind: str = 'workflow',
     lineage: str = 'L',
+    age: datetime.timedelta = datetime.timedelta(0),
 ) -> None:
-    """Write ``count`` closed runs of origin ``kind`` in ``lineage``."""
+    """Write ``count`` closed runs of origin ``kind`` in ``lineage``,
+    made ``age`` before now."""
     async with pool.connection() as conn:
         await conn.execute(
             'INSERT INTO workflow_runtime.runs (id, organization_id,'
             ' workflow_id, version, trigger_node_id, origin_kind, origin_id,'
-            ' origin, activated_by, status) SELECT gen_random_uuid(), %s,'
-            " %s, 1, 'start', %s, gen_random_uuid()::text, %s, %s,"
-            " 'succeeded' FROM generate_series(1, %s)",
+            ' origin, activated_by, status, created_at) SELECT'
+            " gen_random_uuid(), %s, %s, 1, 'start', %s,"
+            " gen_random_uuid()::text, %s, %s, 'succeeded', NOW() - %s"
+            ' FROM generate_series(1, %s)',
             (
                 organization_id,
                 workflow_id,
                 kind,
                 pg_json.Jsonb({'kind': kind, 'lineage': lineage}),
                 activated_by,
+                age,
                 count,
             ),
         )

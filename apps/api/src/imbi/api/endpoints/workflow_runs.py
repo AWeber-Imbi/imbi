@@ -3095,7 +3095,8 @@ def _lineage_limit_reached() -> fastapi.HTTPException:
     return _child_refused(
         'lineage_limit_reached',
         f'A lineage is at most {ticket_trigger.MAX_DEPTH} runs deep '
-        f'and holds {ticket_trigger.MAX_LINEAGE_RUNS} runs',
+        f'and starts at most {ticket_trigger.MAX_LINEAGE_RUNS} runs '
+        'an hour',
     )
 
 

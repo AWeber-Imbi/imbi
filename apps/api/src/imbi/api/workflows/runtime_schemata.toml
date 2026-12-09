@@ -17,10 +17,13 @@ when = "SELECT to_regclass('workflow_runtime.runs_closed_ticket_idempotency_key'
 sql = "DROP INDEX workflow_runtime.runs_closed_ticket_idempotency_key"
 
 # The lineage cap of `ticket_state_changed` runs counts the runs of a
-# lineage (imbi.api.workflows.ticket_trigger). The build is CONCURRENTLY,
-# so run writes do not wait for it. A failed CONCURRENTLY build leaves an
-# INVALID index, so `when` is true until a valid index exists, and the
-# step drops a leftover index before it builds again.
+# lineage made in the last hour (imbi.api.workflows.ticket_trigger), so
+# each lineage index ends in `created_at`: the count reads only the
+# runs of the hour, however many older runs the lineage has. The build
+# is CONCURRENTLY, so run writes do not wait for it. A failed
+# CONCURRENTLY build leaves an INVALID index, so `when` is true until a
+# valid index with `created_at` exists, and the step drops a leftover
+# or an older index (without `created_at`) before it builds again.
 [[steps]]
 name = "runs-lineage-index"
 after_tables = true
@@ -29,13 +32,14 @@ when = """
 SELECT NOT EXISTS (
   SELECT 1 FROM pg_index
    WHERE indexrelid = to_regclass('workflow_runtime.runs_lineage_idx')
-     AND indisvalid)
+     AND indisvalid
+     AND pg_get_indexdef(indexrelid) LIKE '%created_at%')
 """
 sql = [
   "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_lineage_idx",
   """
 CREATE INDEX CONCURRENTLY runs_lineage_idx
-  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'), created_at)
   WHERE origin_kind = 'ticket_state_changed'
 """,
 ]
@@ -60,13 +64,14 @@ when = """
 SELECT NOT EXISTS (
   SELECT 1 FROM pg_index
    WHERE indexrelid = to_regclass('workflow_runtime.runs_fields_lineage_idx')
-     AND indisvalid)
+     AND indisvalid
+     AND pg_get_indexdef(indexrelid) LIKE '%created_at%')
 """
 sql = [
   "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_fields_lineage_idx",
   """
 CREATE INDEX CONCURRENTLY runs_fields_lineage_idx
-  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'), created_at)
   WHERE origin_kind = 'ticket_fields_changed'
 """,
 ]
@@ -80,13 +85,14 @@ when = """
 SELECT NOT EXISTS (
   SELECT 1 FROM pg_index
    WHERE indexrelid = to_regclass('workflow_runtime.runs_labels_lineage_idx')
-     AND indisvalid)
+     AND indisvalid
+     AND pg_get_indexdef(indexrelid) LIKE '%created_at%')
 """
 sql = [
   "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_labels_lineage_idx",
   """
 CREATE INDEX CONCURRENTLY runs_labels_lineage_idx
-  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'), created_at)
   WHERE origin_kind = 'ticket_labels_changed'
 """,
 ]
@@ -99,13 +105,14 @@ when = """
 SELECT NOT EXISTS (
   SELECT 1 FROM pg_index
    WHERE indexrelid = to_regclass('workflow_runtime.runs_workflow_lineage_idx')
-     AND indisvalid)
+     AND indisvalid
+     AND pg_get_indexdef(indexrelid) LIKE '%created_at%')
 """
 sql = [
   "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_workflow_lineage_idx",
   """
 CREATE INDEX CONCURRENTLY runs_workflow_lineage_idx
-  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'), created_at)
   WHERE origin_kind = 'workflow'
 """,
 ]

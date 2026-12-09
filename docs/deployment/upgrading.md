@@ -134,6 +134,16 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        When no agent names the destination, the delete works at once.
        Run the copy right after the deploy, before people create
        destinations, to prevent conflicts.
+1. Workflows: the lineage limit is now 25 runs per hour instead of 25
+   runs over the life of a lineage, so long-lived tickets keep starting
+   runs. A change that the limit stops now also gets a comment on its
+   ticket, at most once per UTC clock hour. At startup, imbi-api rebuilds the five
+   lineage indexes (`workflow_runtime.runs_lineage_idx`,
+   `runs_fields_lineage_idx`, `runs_labels_lineage_idx`,
+   `runs_workflow_lineage_idx`, and `swarms.runs_lineage_idx`) with
+   `created_at` as their last column. Each is dropped and built again
+   `CONCURRENTLY`, so run writes do not wait, but lineage counts are
+   slower until its build ends. No manual step.
 1. Behavior change: the routes moved from `/harness/egress-destinations`
    to `/organizations/{org_slug}/egress-destinations/`. The `organizations`
    field is gone, and `agents` is now a list of agent slugs of the
