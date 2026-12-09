@@ -261,8 +261,10 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
            the `prompt_ref` (`stable`) is not on version N, use
            **Promote** to move it to version N. **Promote** needs
            `prompt:promote` in the organization. Right before you
-           promote, reload the **Version history** tab: if the current
-           version no longer shows `prompt v<N>`, skip this agent.
+           promote, reload the **Version history** tab and read
+           `prompt_ref` again: if the current version no longer shows
+           `prompt v<N>`, or `prompt_ref` no longer ends in `@stable`,
+           skip this agent.
 
 ## 2.78.0
 
