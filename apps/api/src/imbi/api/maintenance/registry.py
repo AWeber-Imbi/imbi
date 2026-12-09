@@ -35,6 +35,8 @@ MaintenanceSlug = typing.Literal[
     'opslog-released-backfill',
     'orphan-release-check',
     'orphan-release-purge',
+    'release-duplicate-check',
+    'release-duplicate-merge',
     'commit-sync',
     'pr-sync',
     'search-reindex',
@@ -295,6 +297,35 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_all_projects,
             execute=operations.execute_orphan_release_purge,
+        ),
+        OperationDefinition(
+            slug='release-duplicate-check',
+            label='Report Duplicate Releases (dry run)',
+            description=(
+                'Report tags that more than one release of a project '
+                'carries, and which release each would keep, without '
+                'changing anything.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_all_projects,
+            execute=operations.execute_release_duplicate_check,
+        ),
+        OperationDefinition(
+            slug='release-duplicate-merge',
+            label='Merge Duplicate Releases',
+            description=(
+                'Merge the releases of a project that share one tag. The '
+                'release whose promote is building or deploying is kept, '
+                'else the oldest. Its deployments, blockers and '
+                'environment links move to the kept release, and the '
+                'others are deleted. The kept release keeps its own '
+                'notes and links. A tag with more than one promote in '
+                'flight is left alone. Run Report Duplicate Releases '
+                'first and review the logs.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_all_projects,
+            execute=operations.execute_release_duplicate_merge,
         ),
         OperationDefinition(
             slug='commit-sync',

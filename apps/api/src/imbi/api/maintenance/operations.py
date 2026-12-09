@@ -1032,6 +1032,78 @@ async def execute_orphan_release_purge(
     return await _orphan_release_check(db, project_id, ctx=ctx, dry_run=False)
 
 
+async def _release_duplicate_check(
+    db: graph.Graph,
+    project_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+    dry_run: bool,
+) -> ExecuteOutcome:
+    from imbi.api import duplicate_releases
+
+    action = (
+        'release-duplicate-check' if dry_run else 'release-duplicate-merge'
+    )
+    summary = await duplicate_releases.merge_duplicate_releases(
+        db, project_id, dry_run=dry_run
+    )
+    if not summary.tags:
+        return _skip(ctx, action, 'No tag is on more than one release.')
+    ctx.log.record(
+        'succeeded',
+        action,
+        f'{summary.tags} tag(s) on more than one release, '
+        f'{summary.duplicates} duplicate(s)'
+        + (' found (dry run).' if dry_run else f'; {summary.merged} merged.')
+        + (
+            f' {summary.skipped} tag(s) with more than one promote in '
+            'flight left alone.'
+            if summary.skipped
+            else ''
+        ),
+        tags=summary.tags,
+        duplicates=summary.duplicates,
+        merged=summary.merged,
+        skipped=summary.skipped,
+        dry_run=dry_run,
+    )
+    return 'succeeded'
+
+
+async def execute_release_duplicate_check(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    project_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Report tags that more than one Release of a project carries.
+
+    Writes nothing.  Skipped means the project has no duplicate.
+    """
+    del client
+    return await _release_duplicate_check(
+        db, project_id, ctx=ctx, dry_run=True
+    )
+
+
+async def execute_release_duplicate_merge(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    project_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Fold the Releases that share a tag into one each.
+
+    See :func:`imbi.api.duplicate_releases.merge_duplicate_releases`.
+    """
+    del client
+    return await _release_duplicate_check(
+        db, project_id, ctx=ctx, dry_run=False
+    )
+
+
 #: Reindex work items are ``Label:node_id`` -- the maintenance framework
 #: distributes opaque item id strings, and a reindex spans every model
 #: that declares ``Embeddable`` fields, not one node type.

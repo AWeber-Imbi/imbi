@@ -43,9 +43,11 @@ from imbi.api.endpoints._helpers import (
     persist_link_writeback,
 )
 from imbi.api.endpoints.releases import (
+    CLEAR_PROMOTE_OF_R,
     AppendOutcome,
     ReleaseEnvironmentEdgeResponse,
     append_deployment_event,
+    claim_release_tag,
     release_lock_key,
 )
 from imbi.api.identity import attribution
@@ -1365,8 +1367,9 @@ async def _release_id_for(
     """
     # Fetch all matching ids so a duplicate ``(project, tag)`` row is
     # visible in the logs instead of being silently masked by
-    # ``LIMIT 1`` — AGE has no composite unique constraint to enforce
-    # the pair, so duplicates remain possible.
+    # ``LIMIT 1``.  Every tag write now takes ``release_lock_key``, so
+    # only duplicates written before that remain, until
+    # ``release-duplicate-merge`` runs.
     query: typing.LiteralString = """
     MATCH (:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
     WHERE (COALESCE({tag}, '') <> '' AND r.tag = {tag})
@@ -1455,18 +1458,6 @@ async def _existing_tag_for_committish(
     return None
 
 
-# Cypher SET items: clear the promote claim and record on Release ``r``.
-# A Release that gets or loses a tag must not keep the owner or the state
-# of an earlier promote into a new claim.
-_CLEAR_PROMOTE_OF_R: typing.LiteralString = (
-    'r.promote_owner = NULL, r.promote_status = NULL,'
-    ' r.promote_at = NULL, r.promote_by = NULL, r.promote_tag = NULL,'
-    ' r.promote_committish = NULL, r.promote_environment = NULL,'
-    ' r.promote_from_environment = NULL, r.promote_run_id = NULL,'
-    ' r.promote_run_url = NULL, r.promote_error = NULL'
-)
-
-
 async def _adopt_untagged_release(
     db: graph.Graph,
     *,
@@ -1491,85 +1482,25 @@ async def _adopt_untagged_release(
 
     Returns the adopted ``Release.id``, or ``None`` when there is nothing
     to adopt: a Release already carries the tag (the upsert matches it),
-    no untagged node holds this commit, more than one does -- tagging
+    no untagged node holds this commit, or more than one does -- tagging
     every match would put the same tag on several nodes, which is the
-    duplicate this exists to avoid -- or a concurrent promote of another
-    tag adopted the node first.  In every one of those the caller's
+    duplicate this exists to avoid.  In every one of those the caller's
     upsert goes on to create the tagged node, as it did before adoption
     existed.
+
+    The probe and the write are :func:`claim_release_tag`, the
+    same claim a tagged create makes, in one transaction under
+    :func:`release_lock_key`.
     """
     committish = versioning.short_committish(committish)
-    existing = await _release_id_for(
-        db, project_id=project_id, committish=committish, tag=tag
-    )
-    if existing is not None:
-        return None
-    probe: typing.LiteralString = """
-    MATCH (:Project {{id: {project_id}}})
-        -[:HAS_RELEASE]->(r:Release {{committish: {committish}}})
-    WHERE r.tag IS NULL
-    RETURN r.id AS rid
-    """
-    rows = await db.execute(
-        probe, {'project_id': project_id, 'committish': committish}, ['rid']
-    )
-    ids = [
-        str(rid)
-        for row in rows
-        if (rid := graph.parse_agtype(row.get('rid'))) is not None
-    ]
-    if len(ids) != 1:
-        if ids:
-            LOGGER.warning(
-                'Not adopting a Release for tag %s on project %s: %d '
-                'untagged nodes carry commit %s',
-                tag,
-                project_id,
-                len(ids),
-                committish,
-            )
-        return None
-    # ``r.tag IS NULL`` again, on the write itself.  The probe above ran as
-    # its own statement, so a concurrent promote of a *different* tag on
-    # the same commit can have adopted this node in between.  Restating the
-    # condition makes the second writer match nothing instead of
-    # overwriting the first one's tag, and the returned row is what tells
-    # the two apart.  Standing down is safe: the caller's upsert then
-    # creates the tagged node, which is what happened before adoption
-    # existed at all.
-    adopt: typing.LiteralString = (
-        'MATCH (r:Release {{id: {release_id}}})'
-        ' WHERE r.tag IS NULL'
-        ' SET r.tag = {tag}, r.updated_at = {now}, '
-        + _CLEAR_PROMOTE_OF_R
-        + ' RETURN r.id AS rid'
-    )
-    adopted = await db.execute(
-        adopt,
-        {
-            'release_id': ids[0],
-            'tag': tag,
-            'now': datetime.datetime.now(datetime.UTC).isoformat(),
-        },
-        ['rid'],
-    )
-    if not adopted:
-        LOGGER.warning(
-            'Not adopting Release %s for tag %s on project %s: it was '
-            'tagged between the probe and the write',
-            ids[0],
-            tag,
-            project_id,
+
+    async def work(execute: graph.CypherExecute) -> str | None:
+        claim = await claim_release_tag(
+            execute, project_id=project_id, tag=tag, committish=committish
         )
-        return None
-    LOGGER.info(
-        'Adopted untagged Release %s on commit %s for project %s as tag %s',
-        ids[0],
-        committish,
-        project_id,
-        tag,
-    )
-    return ids[0]
+        return claim.id if claim is not None and claim.adopted else None
+
+    return await db.locked(release_lock_key(project_id), work)
 
 
 async def _best_effort[T](
@@ -4202,7 +4133,7 @@ async def _untag_release_node(
         'MATCH (:Project {{id: {project_id}}})'
         '-[:HAS_RELEASE]->(r:Release {{id: {release_id}}})'
         ' WHERE COALESCE(r.promote_owner, {owner}) = {owner}'
-        ' SET r.tag = NULL, r.updated_at = {now}, ' + _CLEAR_PROMOTE_OF_R
+        ' SET r.tag = NULL, r.updated_at = {now}, ' + CLEAR_PROMOTE_OF_R
     )
     try:
         await db.execute(
@@ -4934,12 +4865,12 @@ async def _handle_promote(
 
 # The upsert below is one statement so concurrent writers (promote,
 # webhook, resync) cannot interleave a check with an act -- that race is
-# how duplicate Release nodes accumulated.  It narrows that window
-# rather than closing it: AGE has no unique constraint to fall back on,
-# so two transactions that cannot yet see each other's row can still
-# both MERGE-create the same ``(project, tag)``.  Surfacing that
-# residual duplicate is what the multi-node warning in
-# ``_release_id_for`` is for.
+# how duplicate Release nodes accumulated.  AGE has no unique constraint
+# to fall back on, so the statement runs under ``release_lock_key``, the
+# lock every Release create and tag write of the project takes.  The
+# multi-node warning in ``_release_id_for`` surfaces duplicates written
+# before that; the ``release-duplicate-merge`` maintenance operation
+# removes them.
 #
 # AGE also has no ``ON CREATE SET``
 # / ``ON MATCH SET``, so create-only properties go through ``coalesce``.

@@ -212,6 +212,21 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     1. On the current release, fix each row.
     1. Run the query right before the deploy. When it returns no rows,
        deploy.
+1. One tag is on one release of a project (#1402). Every write that
+   creates a release or sets its tag now takes the project's release
+   lock. A race before this release can have put one tag on two
+   releases. After you deploy imbi-api:
+    1. Run the maintenance operation **Report Duplicate Releases (dry
+       run)** (`release-duplicate-check`). Read the logs: for each tag on
+       more than one release, they show the release that is kept and the
+       releases that are merged into it.
+    2. Run **Merge Duplicate Releases** (`release-duplicate-merge`). The
+       kept release gets the deployments, blockers and environment links
+       of the others, and the others are deleted. The kept release keeps
+       its own notes and links. The SBOM of a deleted release is not
+       moved: upload it to the kept release again if you need it. A tag
+       with more than one promote in flight is left alone; run the merge
+       again when the promotes finish.
 
 ## 2.78.0
 
