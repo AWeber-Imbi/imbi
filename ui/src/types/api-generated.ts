@@ -23114,6 +23114,19 @@ export interface components {
             lifecycle_results: components["schemas"]["LifecycleInvocation"][];
         };
         /**
+         * ProjectEnvironment
+         * @description An environment of the project of a pull request.
+         */
+        ProjectEnvironment: {
+            /** Slug */
+            slug: string;
+            /**
+             * Terminal
+             * @default false
+             */
+            terminal: boolean;
+        };
+        /**
          * ProjectGraphEdge
          * @description A DEPENDS_ON edge: ``source`` depends on ``target``.
          */
@@ -24186,6 +24199,8 @@ export interface components {
             merge_sha?: string | null;
             /** Environments */
             environments?: string[];
+            /** Project Environments */
+            project_environments?: components["schemas"]["ProjectEnvironment"][];
         };
         /**
          * PullRequestCountsResponse

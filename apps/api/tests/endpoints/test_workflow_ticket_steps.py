@@ -88,6 +88,45 @@ class TicketStepTestCase(test_workflow_runs.WorkflowRunTestCase):
         self.nodes: list[str] = list(self.people)
         self.addAsyncCleanup(self._cleanup_people)
 
+    async def deployed_in(
+        self, project: str, envs: list[tuple[str, int, bool]]
+    ) -> list[str]:
+        """Deploy ``project`` to new environments of
+        ``(name, sort_order, terminal)``, creating the project when it
+        does not exist. Return the environment slugs, made unique per
+        test.
+        """
+        suffix = uuid.uuid4().hex[:6]
+        await self.graph.execute(
+            'MERGE (p:Project {{id: {project}}})'
+            ' SET p.slug = {project}, p.name = {project}'
+            ' RETURN p.id AS id',
+            {'project': project},
+            ['id'],
+        )
+        self.nodes.append(project)
+        slugs: list[str] = []
+        for name, sort_order, terminal in envs:
+            slug = f'{name}-{suffix}'
+            await self.graph.execute(
+                'MATCH (p:Project {{id: {project}}})'
+                ' CREATE (e:Environment {{id: {slug}, slug: {slug},'
+                ' name: {slug}, sort_order: {sort_order},'
+                ' terminal: {terminal}}})'
+                ' CREATE (p)-[:DEPLOYED_IN]->(e)'
+                ' RETURN e.id AS id',
+                {
+                    'project': project,
+                    'slug': slug,
+                    'sort_order': sort_order,
+                    'terminal': terminal,
+                },
+                ['id'],
+            )
+            self.nodes.append(slug)
+            slugs.append(slug)
+        return slugs
+
     async def _cleanup_people(self) -> None:
         await self.graph.execute(
             'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
@@ -300,6 +339,7 @@ class GetTicketTestCase(TicketStepTestCase):
                     'merged_at': MERGED_AT.isoformat(),
                     'merge_sha': None,
                     'environments': ['testing'],
+                    'project_environments': [],
                 },
                 {
                     'url': 'https://github.com/other/lib/pull/5',
@@ -309,6 +349,7 @@ class GetTicketTestCase(TicketStepTestCase):
                     'merged_at': None,
                     'merge_sha': None,
                     'environments': [],
+                    'project_environments': [],
                 },
                 *(
                     {
@@ -319,6 +360,7 @@ class GetTicketTestCase(TicketStepTestCase):
                         'merged_at': None,
                         'merge_sha': None,
                         'environments': [],
+                        'project_environments': [],
                     }
                     for n, state in ((2, 'draft'), (3, 'closed'))
                 ),
@@ -337,6 +379,33 @@ class GetTicketTestCase(TicketStepTestCase):
         self.assertEqual(params['pattern'], ticket_steps.key_pattern(short_id))
         self.assertEqual(
             self.query.call_args.kwargs['project_ids'], [(self.project,)]
+        )
+
+    async def test_pull_request_has_its_project_environment_chain(
+        self,
+    ) -> None:
+        # Created out of order: the chain follows sort_order.
+        production, testing, staging = await self.deployed_in(
+            self.project,
+            [
+                ('production', 30, True),
+                ('testing', 10, False),
+                ('staging', 20, False),
+            ],
+        )
+        task = await self.ticket()
+        self.rows = [_pr(1, project_id=self.project, state='open')]
+        await self.step({'ticket': task['short_id']})
+        response = await self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        [pr] = response.json()['pull_requests']
+        self.assertEqual(
+            pr['project_environments'],
+            [
+                {'slug': testing, 'terminal': False},
+                {'slug': staging, 'terminal': False},
+                {'slug': production, 'terminal': True},
+            ],
         )
 
     async def test_queries_only_the_links_it_returns(self) -> None:
@@ -561,6 +630,65 @@ class KeyPatternTestCase(TicketStepTestCase):
         )
         _, projects = load.await_args.args
         self.assertEqual(projects, ['p1', 'p2'])
+
+    async def test_project_environments_union_of_projects(self) -> None:
+        suffix = uuid.uuid4().hex[:6]
+        apis, config = f'apis-{suffix}', f'config-{suffix}'
+        testing, production = await self.deployed_in(
+            apis, [('testing', 10, False), ('production', 30, True)]
+        )
+        infrastructure, shared = await self.deployed_in(
+            config, [('infrastructure', 20, True), ('shared', 30, True)]
+        )
+        # Both projects deploy to the shared environment: it is listed
+        # once.
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {project}}}),'
+            ' (e:Environment {{id: {env}}})'
+            ' CREATE (p)-[:DEPLOYED_IN]->(e) RETURN e.id AS id',
+            {'project': apis, 'env': shared},
+            ['id'],
+        )
+        with mock.patch.object(
+            self.graph, 'execute', wraps=self.graph.execute
+        ) as execute:
+            chains = await ticket_steps._project_environments(
+                self.graph,
+                [
+                    _pr(1, project_id=apis, project_ids=[apis, config]),
+                    _pr(2, project_id=config),
+                ],
+            )
+        # One query for every project of the pull requests.
+        self.assertEqual(execute.await_count, 1)
+        self.assertEqual(
+            chains,
+            {
+                'https://github.com/example/app/pull/1': [
+                    {'slug': testing, 'terminal': False},
+                    {'slug': infrastructure, 'terminal': True},
+                    {'slug': production, 'terminal': True},
+                    {'slug': shared, 'terminal': True},
+                ],
+                'https://github.com/example/app/pull/2': [
+                    {'slug': infrastructure, 'terminal': True},
+                    {'slug': shared, 'terminal': True},
+                ],
+            },
+        )
+
+    async def test_project_environments_empty_without_environments(
+        self,
+    ) -> None:
+        bare = f'bare-{uuid.uuid4().hex[:6]}'
+        await self.deployed_in(bare, [])
+        chains = await ticket_steps._project_environments(
+            self.graph, [_pr(1, project_id=bare)]
+        )
+        self.assertEqual(chains, {'https://github.com/example/app/pull/1': []})
+        self.assertEqual(
+            await ticket_steps._project_environments(self.graph, []), {}
+        )
 
 
 class UpdateTicketTestCase(TicketStepTestCase):

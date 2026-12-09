@@ -52,6 +52,14 @@ MATCH (p:Project)-[:OWNED_BY]->(:Team)
 RETURN p.id AS id
 """
 
+_PROJECT_ENVIRONMENTS_QUERY: typing.LiteralString = """
+MATCH (p:Project)-[:DEPLOYED_IN]->(e:Environment)
+WHERE p.id IN {projects}
+RETURN p.id AS project, e.slug AS slug,
+       coalesce(e.sort_order, 0) AS sort_order,
+       coalesce(e.terminal, false) AS terminal
+"""
+
 _LabelList: pydantic.TypeAdapter[list[str]] = pydantic.TypeAdapter(
     ticket_routes.Labels
 )
@@ -168,7 +176,8 @@ async def pull_requests(
     then the stored pull requests of the organization's projects whose
     title or head branch carries the short id of the ticket. Each
     merged one has the environments that it reached
-    (:func:`_environments`).
+    (:func:`_environments`), and each has the environments of its
+    projects in promotion order (:func:`_project_environments`).
 
     Raises:
         503: ``pull_requests_unavailable``: ClickHouse did not answer.
@@ -225,9 +234,16 @@ async def pull_requests(
                     'message': 'The pull requests are not available',
                 },
             ) from e
-    reached = await _environments(db, rows)
+    reached, chains = await asyncio.gather(
+        _environments(db, rows), _project_environments(db, rows)
+    )
     found: dict[str, dict[str, typing.Any]] = {
-        _link_url(url): {**_from_url(url), 'state': None, 'environments': []}
+        _link_url(url): {
+            **_from_url(url),
+            'state': None,
+            'environments': [],
+            'project_environments': [],
+        }
         for url in links
     }
     for row in rows:
@@ -240,6 +256,7 @@ async def pull_requests(
             'merged_at': merged_at.isoformat() if merged_at else None,
             'merge_sha': None,
             'environments': reached.get(key, []),
+            'project_environments': chains.get(key, []),
         }
     return list(found.values())[:MAX_PULL_REQUESTS]
 
@@ -292,6 +309,47 @@ async def _environments(
         )
         reached[_link_url(str(row['url']))] = slugs
     return reached
+
+
+async def _project_environments(
+    db: graph.Graph, rows: list[dict[str, typing.Any]]
+) -> dict[str, list[dict[str, typing.Any]]]:
+    """Return the environments of the projects of each pull request,
+    by normalized URL, in promotion order: ``sort_order``, then slug.
+
+    Each is ``{slug, terminal}``. A pull request of a repository that
+    several projects share has the union of their environments. One
+    query reads the environments of every project of ``rows``.
+    """
+    projects = sorted({p for row in rows for p in _projects_of(row)})
+    if not projects:
+        return {}
+    by_project: dict[str, dict[str, tuple[int, bool]]] = {}
+    for env in await db.execute(
+        _PROJECT_ENVIRONMENTS_QUERY,
+        {'projects': projects},
+        ['project', 'slug', 'sort_order', 'terminal'],
+    ):
+        slug = graph.parse_agtype(env['slug'])
+        if not slug:
+            continue
+        project = str(graph.parse_agtype(env['project']))
+        by_project.setdefault(project, {})[str(slug)] = (
+            int(graph.parse_agtype(env['sort_order']) or 0),
+            bool(graph.parse_agtype(env['terminal'])),
+        )
+    chains: dict[str, list[dict[str, typing.Any]]] = {}
+    for row in rows:
+        union: dict[str, tuple[int, bool]] = {}
+        for project in _projects_of(row):
+            union.update(by_project.get(project, {}))
+        chains[_link_url(str(row['url']))] = [
+            {'slug': slug, 'terminal': terminal}
+            for slug, (_, terminal) in sorted(
+                union.items(), key=lambda item: (item[1][0], item[0])
+            )
+        ]
+    return chains
 
 
 # --- update_ticket ------------------------------------------------------
