@@ -25,7 +25,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { parseServerTs } from '@/lib/formatDate'
 import { Team } from '@/types'
 
-import { ScorePill } from './ScorePill'
+import { ScorePill, scoreVariant } from './ScorePill'
 
 interface BarChartProps {
   rows: TeamRow[]
@@ -293,18 +293,19 @@ function Message({
   )
 }
 
-function scoreBgColor(score: number): string {
-  if (score >= 85) return 'var(--background-color-success)'
-  if (score >= 70) return 'var(--background-color-warning)'
-  return 'var(--background-color-danger)'
+// The thresholds come from scoreVariant, so bars match the badges.
+const SCORE_BG = {
+  danger: 'var(--background-color-danger)',
+  success: 'var(--background-color-success)',
+  warning: 'var(--background-color-warning)',
 }
-
-function scoreColor(score: number): string {
-  if (score >= 85) return 'var(--text-color-success)'
-  if (score >= 70) return 'var(--text-color-warning)'
-  return 'var(--text-color-danger)'
+const SCORE_TEXT = {
+  danger: 'var(--text-color-danger)',
+  success: 'var(--text-color-success)',
+  warning: 'var(--text-color-warning)',
 }
-
+const scoreBgColor = (score: number) => SCORE_BG[scoreVariant(score)]
+const scoreColor = (score: number) => SCORE_TEXT[scoreVariant(score)]
 function TeamBarChart({ rows }: BarChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [W, setW] = useState(640)
