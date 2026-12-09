@@ -160,6 +160,58 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    A move also still needs what it needed before: membership in the
    current owner team, `agent:delete`, or administrator. If the caller
    fails that check, the move also gets `403 owner_team_forbidden`.
+1. The gateway matches a Grafana delivery only by the `EXISTS_IN`
+   identifier, not also by the bare project ID (#1421). Until the edge
+   of a project changes from the old `{slug}-{id}` identifier to the
+   project ID, the gateway drops its deliveries. The
+   `project_id_service_identifier` plugin manifest field is removed.
+   From this release on, each run of the **Apply Sync Fixes**
+   maintenance operation (`sync-fixes`) also rewrites each Grafana edge
+   that is not verified or does not match the integration options, for
+   example after you change the `label` option. Do the 2.77.0 Grafana
+   steps first.
+
+   Rule: right before the new imbi-gateway takes deliveries, this query
+   must return no rows. Run it at that time in every path, also when an
+   earlier run returned no rows. The gateway drops each delivery of a
+   listed project that carries only the bare ID, and Grafana does not
+   send it again. The query uses the graph name `imbi`. If you set
+   `POSTGRES_GRAPH_NAME`, use that name instead:
+
+    ```sql
+    SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('imbi', $$
+      MATCH (p:Project)-[e:EXISTS_IN]->(i:Integration {plugin: 'grafana'})
+      WHERE e.identifier <> p.id
+      RETURN p.id, p.slug, i.slug, e.identifier
+    $$) AS (id agtype, slug agtype, integration agtype, identifier agtype);
+    ```
+
+   To fix one row, use the Doctor fix or **Sync Lifecycle** on the
+   project. A link made by hand, on a project type without the Grafana
+   `lifecycle` and `analysis` capabilities, does not change with them.
+   For such a link, edit it in the **Integrations** card of the project
+   and set the identifier to the project ID
+   (`PUT /organizations/{org_slug}/projects/{project_id}/services/{integration_slug}`).
+   In the same edit, change the label value in **API URL**
+   (`canonical_url`) and **Dashboard URL** (`dashboard_url`) to the
+   project ID, or they still find only the rules with the old value.
+
+   If imbi-gateway runs as its own release (`service.mode: gateway`):
+    1. Deploy only imbi-api. Keep imbi-gateway on the current release.
+    1. Run **Apply Sync Fixes**. It rewrites each Grafana edge and link
+       to the project ID. It also applies the other sweepable fixes of
+       every project, for example the PagerDuty escalation policy
+       repoint.
+    1. Fix the rows that remain.
+    1. Run the query. When it returns no rows, deploy imbi-gateway.
+
+   If you use the `all` mode, imbi-gateway changes with imbi-api:
+    1. From a release before 2.77.0, upgrade to 2.78.0 first. Before
+       2.77.0, the Doctor fix and **Sync Lifecycle** write `{slug}-{id}`.
+    1. On the current release, fix each row.
+    1. Run the query right before the deploy. When it returns no rows,
+       deploy.
 
 ## 2.78.0
 

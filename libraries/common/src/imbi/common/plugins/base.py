@@ -318,11 +318,6 @@ class PluginManifest(pydantic.BaseModel):
     #: identifier another project already holds, because a lookup by
     #: identifier (for example a gateway delivery) must find one project.
     shareable_service_identifier: bool = True
-    #: Whether a gateway delivery can also name its project by the bare
-    #: Imbi project ID. When no ``EXISTS_IN`` identifier matches, the
-    #: gateway matches the project ID of the projects linked to the
-    #: Integration instead.
-    project_id_service_identifier: bool = False
     #: Integration-level options — asked ONCE per Integration
     #: (e.g. github: flavor, host; aws: region, default_role_name).
     options: list[PluginOption] = []
@@ -2291,7 +2286,8 @@ class RemediationOffer(pydantic.BaseModel):
     #: When ``True`` the ``sync-fixes`` maintenance sweep may apply this
     #: fix unattended across every project.  Set it only for idempotent
     #: fixes that bring a remote back in line with Imbi (e.g. repoint a
-    #: routing target) -- never for a fix that creates or deletes a
+    #: routing target), or an existing edge back in line with the
+    #: integration options -- never for a fix that creates or deletes a
     #: remote resource.
     sweepable: bool = False
 

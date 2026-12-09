@@ -1651,6 +1651,37 @@ class ProcessNotificationTests(helpers.TestCase):
             ],
         )
 
+    async def test_project_id_squat_loses_to_verified_edge(self) -> None:
+        # Grafana: a manual link on another project with this project's
+        # ID as identifier must not get its deliveries once the plugin
+        # writeback verified this project's edge.
+        squatter = await self._create_extra_project()
+        await self.g.execute(
+            'MATCH (p:Project)-[ei:EXISTS_IN]->()'
+            ' WHERE p.id IN [{pid}, {squatter}]'
+            ' SET ei.identifier = {pid} RETURN 1 AS r',
+            {'pid': self.proj_id, 'squatter': squatter},
+            ['r'],
+        )
+        await self.g.execute(
+            'MATCH (:Project {{id: {pid}}})-[ei:EXISTS_IN]->()'
+            ' SET ei.verified_identifier = {pid} RETURN 1 AS r',
+            {'pid': self.proj_id},
+            ['r'],
+        )
+        await self._add_rule(filter_expression='true')
+        response = await self._post(
+            self.webhook_id, {'repo': {'id': self.proj_id}}
+        )
+        self.assertEqual(202, response.status_code)
+        self.assertEqual(
+            [self.proj_id],
+            [
+                typing.cast('plugin_base.PluginContext', c['ctx']).project_id
+                for c in ACTION_CALLS
+            ],
+        )
+
     async def test_handlers_run_in_ordinal_order(self) -> None:
         # Ordering is load-bearing: ``add_deployment_event`` drops its
         # event when the release is missing, so it has to run after
@@ -1683,7 +1714,9 @@ class ProcessNotificationTests(helpers.TestCase):
         self.assertEqual([], ACTION_CALLS)
         self.assertTrue(any('no project found' in line for line in cm.output))
 
-    async def test_project_id_ignored_without_manifest_flag(self) -> None:
+    async def test_project_id_does_not_match_without_edge_identifier(
+        self,
+    ) -> None:
         await self._add_rule(filter_expression='true')
         with self.assertLogs('imbi.gateway.notifications', level='WARNING'):
             response = await self._post(
@@ -1691,43 +1724,6 @@ class ProcessNotificationTests(helpers.TestCase):
             )
         self.assertEqual(204, response.status_code)
         self.assertEqual([], ACTION_CALLS)
-
-    async def test_project_id_matches_with_manifest_flag(self) -> None:
-        await self._add_rule(filter_expression='true')
-        with unittest.mock.patch.object(
-            StubNoCredsPlugin.manifest, 'project_id_service_identifier', True
-        ):
-            response = await self._post(
-                self.webhook_id, {'repo': {'id': self.proj_id}}
-            )
-        self.assertEqual(202, response.status_code)
-        self.assertEqual(1, len(ACTION_CALLS))
-
-    async def test_project_id_wins_over_edge_identifier_squat(self) -> None:
-        # Another project links by hand with this project's ID as its
-        # edge identifier. The delivery must still reach this project.
-        squatter = await self._create_extra_project()
-        await self.g.execute(
-            'MATCH (p:Project {{id: {pid}}})-[ei:EXISTS_IN]->()'
-            ' SET ei.identifier = {ident} RETURN p',
-            {'pid': squatter, 'ident': self.proj_id},
-            ['p'],
-        )
-        await self._add_rule(filter_expression='true')
-        with unittest.mock.patch.object(
-            StubNoCredsPlugin.manifest, 'project_id_service_identifier', True
-        ):
-            response = await self._post(
-                self.webhook_id, {'repo': {'id': self.proj_id}}
-            )
-        self.assertEqual(202, response.status_code)
-        self.assertEqual(
-            [self.proj_id],
-            [
-                typing.cast('plugin_base.PluginContext', c['ctx']).project_id
-                for c in ACTION_CALLS
-            ],
-        )
 
     async def test_unknown_plugin_slug_logs_error_and_skips(self) -> None:
         await self._add_rule(handler='no-such-plugin#do_thing')
