@@ -10,7 +10,7 @@ import {
   removeOrganizationMember,
   updateOrganizationMemberRole,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -160,7 +160,7 @@ export function MemberManagement() {
       search={search}
       searchPlaceholder="Search members..."
     >
-      <SettingsCreateButton
+      <PageCreateButton
         label="Invite member"
         onClick={canManage && rolesReady ? () => setInviting(true) : undefined}
       />

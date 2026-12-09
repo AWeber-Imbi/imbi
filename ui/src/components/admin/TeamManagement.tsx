@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { Users } from 'lucide-react'
 
 import { createTeam, deleteTeam, listTeams, updateTeam } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -189,7 +189,7 @@ export function TeamManagement() {
       search={searchQuery}
       searchPlaceholder="Search teams..."
     >
-      <SettingsCreateButton label="New team" onClick={goToCreate} />
+      <PageCreateButton label="New team" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteTeam}
         columns={

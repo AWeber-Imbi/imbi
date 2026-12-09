@@ -9,7 +9,7 @@ import {
   listMcpServers,
   updateMcpServer,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -199,7 +199,7 @@ export function McpServerManagement() {
           search={searchQuery}
           searchPlaceholder="Search servers by name, slug, or URL..."
         >
-          <SettingsCreateButton label="New MCP server" onClick={goToCreate} />
+          <PageCreateButton label="New MCP server" onClick={goToCreate} />
           <AdminTable
             columns={
               [

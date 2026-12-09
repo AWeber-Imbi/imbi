@@ -17,7 +17,7 @@ import {
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -342,7 +342,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
         search={search}
         searchPlaceholder="Search sources..."
       >
-        <SettingsCreateButton
+        <PageCreateButton
           label="New source"
           onClick={canWrite ? () => setAdding(true) : undefined}
         />

@@ -8,7 +8,7 @@ import {
   listDocumentTemplates,
   updateDocumentTemplate,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -205,10 +205,7 @@ export function DocumentTemplateManagement() {
       search={searchQuery}
       searchPlaceholder="Search document templates..."
     >
-      <SettingsCreateButton
-        label="New document template"
-        onClick={goToCreate}
-      />
+      <PageCreateButton label="New document template" onClick={goToCreate} />
       <AdminTable
         columns={
           [

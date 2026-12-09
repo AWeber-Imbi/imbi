@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 
@@ -7,6 +7,7 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { canSee, type NavGate, pageForPath } from '@/lib/nav'
 
 import { Breadcrumb } from './Breadcrumb'
+import { PageActionsSlot } from './PageActions'
 import { Sk } from './ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 
@@ -74,6 +75,7 @@ export function ZonePage({
   note?: string
 }) {
   const { pathname } = useLocation()
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const page = pageForPath(pathname)
   usePageTitle(entity ?? page?.label)
   const access = useNavAccess()
@@ -97,9 +99,14 @@ export function ZonePage({
               </span>
             </>
           )}
-          <div className="ml-auto flex gap-2">{actions}</div>
+          {/* PageCreateButton adds the page's create button here. */}
+          <div className="ml-auto flex gap-2" ref={setSlot}>
+            {actions}
+          </div>
         </div>
-        {children}
+        <PageActionsSlot.Provider value={slot}>
+          {children}
+        </PageActionsSlot.Provider>
       </div>
     </main>
   )

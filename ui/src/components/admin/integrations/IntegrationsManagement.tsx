@@ -9,7 +9,7 @@ import {
   listIntegrations,
   listPluginPackages,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -264,7 +264,7 @@ export function IntegrationsManagement() {
       search={search}
       searchPlaceholder="Filter integrations…"
     >
-      <SettingsCreateButton label="New integration" onClick={goToCreate} />
+      <PageCreateButton label="New integration" onClick={goToCreate} />
       <AdminTable<Integration>
         columns={columns}
         emptyMessage={

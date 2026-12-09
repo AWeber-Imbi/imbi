@@ -10,7 +10,7 @@ import {
   type ReleasePeriod,
   type ReleasePeriodCreate,
 } from '@/api/releasePeriods'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -147,7 +147,7 @@ export function PeriodsTab({
       search={search}
       searchPlaceholder="Search release periods..."
     >
-      <SettingsCreateButton
+      <PageCreateButton
         label="New release period"
         onClick={canWrite ? () => setEditing('new') : undefined}
       />

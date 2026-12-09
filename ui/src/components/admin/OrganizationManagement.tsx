@@ -8,7 +8,7 @@ import {
   listOrganizations,
   updateOrganization,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -195,7 +195,7 @@ export function OrganizationManagement() {
       search={searchQuery}
       searchPlaceholder="Search organizations..."
     >
-      <SettingsCreateButton label="New organization" onClick={goToCreate} />
+      <PageCreateButton label="New organization" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteOrganization}
         columns={

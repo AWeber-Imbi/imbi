@@ -7,19 +7,19 @@ import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 
 /**
- * The actions slot of the Settings page header, right of the title.
- * Undefined outside Settings; null until the header has rendered.
+ * The actions slot of the page header (Settings or a ZonePage), right of
+ * the title. Undefined outside such a page; null until the header has
+ * rendered.
  */
-export const SettingsActionsSlot = createContext<
-  HTMLElement | null | undefined
->(undefined)
+export const PageActionsSlot = createContext<HTMLElement | null | undefined>(
+  undefined,
+)
 
 /**
- * The create button of a Settings page ("New team"), in the page header
- * as on the Automate pages. Outside Settings (a test, another page) it
- * renders in place.
+ * The create button of a page ("New team"), in the page header. Outside
+ * a page with a header slot (a test) it renders in place.
  */
-export function SettingsCreateButton({
+export function PageCreateButton({
   disabled,
   label,
   onClick,
@@ -29,7 +29,7 @@ export function SettingsCreateButton({
   /** Undefined (no create permission) shows no button. */
   onClick: (() => void) | undefined
 }) {
-  const slot = useContext(SettingsActionsSlot)
+  const slot = useContext(PageActionsSlot)
   if (!onClick) return null
   const button = (
     <Button disabled={disabled} onClick={onClick}>

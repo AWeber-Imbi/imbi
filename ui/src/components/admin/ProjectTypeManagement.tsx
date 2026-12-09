@@ -8,7 +8,7 @@ import {
   listProjectTypes,
   updateProjectType,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -176,7 +176,7 @@ export function ProjectTypeManagement() {
       search={searchQuery}
       searchPlaceholder="Search project types..."
     >
-      <SettingsCreateButton label="New project type" onClick={goToCreate} />
+      <PageCreateButton label="New project type" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteProjectType}
         columns={

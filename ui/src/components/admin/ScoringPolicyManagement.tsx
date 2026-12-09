@@ -17,7 +17,7 @@ import {
   rescoreAll,
   updateScoringPolicy,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { sortHeader, useSort } from '@/components/ui/sortable'
@@ -244,7 +244,7 @@ export function ScoringPolicyManagement() {
         search={searchQuery}
         searchPlaceholder="Search policies..."
       >
-        <SettingsCreateButton label="New policy" onClick={goToCreate} />
+        <PageCreateButton label="New policy" onClick={goToCreate} />
         <AdminTable<ScoringPolicy>
           actions={(p) => (
             <TooltipProvider delayDuration={200}>

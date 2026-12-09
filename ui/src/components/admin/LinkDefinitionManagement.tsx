@@ -8,7 +8,7 @@ import {
   listLinkDefinitions,
   updateLinkDefinition,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -194,7 +194,7 @@ export function LinkDefinitionManagement() {
       search={searchQuery}
       searchPlaceholder="Search link definitions..."
     >
-      <SettingsCreateButton label="New link definition" onClick={goToCreate} />
+      <PageCreateButton label="New link definition" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteLinkDefinition}
         columns={

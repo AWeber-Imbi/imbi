@@ -29,6 +29,7 @@ import { TeamManagement } from '@/components/admin/TeamManagement'
 import { UserManagement } from '@/components/admin/UserManagement'
 import { Webhooks } from '@/components/admin/Webhooks'
 import { PlatformPage } from '@/components/agents/PlatformPage'
+import { PageActionsSlot } from '@/components/PageActions'
 import { PromptLibrary } from '@/components/prompts/PromptLibrary'
 import { PromptOrgContext } from '@/components/prompts/promptOrg'
 import { SideNav, SideNavHeading, SideNavLink } from '@/components/SideNav'
@@ -40,7 +41,6 @@ import { canSee, SETTINGS_PAGES, type SettingsPage } from '@/lib/nav'
 import { SettingsAccount } from './SettingsAccount'
 import { SettingsApiKeys } from './SettingsApiKeys'
 import { SettingsConnections } from './SettingsConnections'
-import { SettingsActionsSlot } from './SettingsCreateButton'
 import { SettingsSecurity } from './SettingsSecurity'
 
 // The page of each Settings entry, by the entry's id. The ids come from
@@ -153,7 +153,7 @@ export function SettingsArea() {
               current.label
             )}
           </h1>
-          {/* SettingsCreateButton renders the page's create button here. */}
+          {/* PageCreateButton renders the page's create button here. */}
           <div className="ml-auto flex gap-2" ref={setActions} />
         </div>
         {current.scope === 'organization' && !orgSlug ? (
@@ -167,9 +167,9 @@ export function SettingsArea() {
           <PromptOrgContext.Provider
             value={current.scope === 'organization' ? orgSlug : null}
           >
-            <SettingsActionsSlot.Provider value={actions}>
+            <PageActionsSlot.Provider value={actions}>
               <Content key={`${current.id}:${orgSlug ?? ''}`} />
-            </SettingsActionsSlot.Provider>
+            </PageActionsSlot.Provider>
           </PromptOrgContext.Provider>
         )}
       </div>

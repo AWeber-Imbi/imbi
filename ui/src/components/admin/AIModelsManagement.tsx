@@ -21,7 +21,7 @@ import {
   updateAIModel,
   updateAIProvider,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -409,7 +409,7 @@ export function AIModelsManagement() {
         search={searchQuery}
         searchPlaceholder="Search providers and models…"
       >
-        <SettingsCreateButton
+        <PageCreateButton
           label="New model"
           onClick={() => navigate(`${LIST_PATH}/new-model`)}
         />

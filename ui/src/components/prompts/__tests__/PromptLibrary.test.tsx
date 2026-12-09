@@ -192,18 +192,10 @@ describe('PromptLibrary', () => {
     expect(screen.queryByText('imbi-assistant/system')).not.toBeInTheDocument()
   })
 
-  it('leaves New prompt and the title to a page that owns them', async () => {
+  it('leaves the title to a page that owns it', async () => {
     const { PromptLibrary } = await import('../PromptLibrary')
-    const owned = <PromptLibrary creating={false} onCreatingChange={vi.fn()} />
-    window.history.pushState({}, '', '/prompts')
-    const { unmount } = render(owned)
-    await screen.findByText('mender/core')
-    expect(
-      screen.queryByRole('button', { name: /New prompt/ }),
-    ).not.toBeInTheDocument()
-    unmount()
     window.history.pushState({}, '', '/prompts?prompt=mender/core')
-    render(owned)
+    render(<PromptLibrary showTitle={false} />)
     expect(await screen.findByRole('tab', { name: 'Overview' })).toBeVisible()
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
   })

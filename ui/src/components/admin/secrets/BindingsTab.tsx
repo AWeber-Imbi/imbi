@@ -14,7 +14,7 @@ import {
 } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -163,7 +163,7 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
       search={search}
       searchPlaceholder="Search bindings..."
     >
-      <SettingsCreateButton label="New binding" onClick={() => open('new')} />
+      <PageCreateButton label="New binding" onClick={() => open('new')} />
       {unlinkedKeys(bindings, appProviders).map((link) => (
         <Alert
           key={link.app.id}

@@ -8,7 +8,7 @@ import {
   listWebhooks,
   updateWebhook,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
@@ -173,7 +173,7 @@ export function WebhookManagement() {
       search={searchQuery}
       searchPlaceholder="Search webhooks..."
     >
-      <SettingsCreateButton label="New webhook" onClick={goToCreate} />
+      <PageCreateButton label="New webhook" onClick={goToCreate} />
       {/* Webhooks Table */}
       <AdminTable
         columns={

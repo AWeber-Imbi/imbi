@@ -11,7 +11,7 @@ import {
   listAdminUsers,
   updateAdminUser,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -249,7 +249,7 @@ export function UserManagement() {
       search={searchQuery}
       searchPlaceholder="Search users..."
     >
-      <SettingsCreateButton label="New user" onClick={goToCreate} />
+      <PageCreateButton label="New user" onClick={goToCreate} />
       <AdminTable
         columns={
           [

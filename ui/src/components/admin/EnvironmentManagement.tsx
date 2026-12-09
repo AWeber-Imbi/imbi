@@ -8,7 +8,7 @@ import {
   listEnvironments,
   updateEnvironment,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -206,7 +206,7 @@ export function EnvironmentManagement() {
       search={searchQuery}
       searchPlaceholder="Search environments..."
     >
-      <SettingsCreateButton label="New environment" onClick={goToCreate} />
+      <PageCreateButton label="New environment" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteEnvironment}
         columns={

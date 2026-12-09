@@ -9,7 +9,7 @@ import {
   listEgressDestinations,
   updateEgressDestination,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { sortHeader, useSort } from '@/components/ui/sortable'
@@ -122,7 +122,7 @@ export function EgressDestinationManagement() {
       search={search}
       searchPlaceholder="Search destinations..."
     >
-      <SettingsCreateButton label="New destination" onClick={goToCreate} />
+      <PageCreateButton label="New destination" onClick={goToCreate} />
       <AdminTable
         canDelete={(d) =>
           d.agents.length

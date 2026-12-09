@@ -10,7 +10,7 @@ import {
   listServiceAccounts,
   updateServiceAccount,
 } from '@/api/endpoints'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -190,7 +190,7 @@ export function ServiceAccountManagement() {
       search={searchQuery}
       searchPlaceholder="Search service accounts..."
     >
-      <SettingsCreateButton label="New service account" onClick={goToCreate} />
+      <PageCreateButton label="New service account" onClick={goToCreate} />
       {/* Service Accounts Table */}
       <AdminTable
         columns={

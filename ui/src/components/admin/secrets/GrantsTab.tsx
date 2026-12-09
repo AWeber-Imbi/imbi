@@ -15,7 +15,7 @@ import {
 } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { sortHeader, useSort } from '@/components/ui/sortable'
@@ -157,7 +157,7 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
       search={search}
       searchPlaceholder="Search grants..."
     >
-      <SettingsCreateButton label="New grant" onClick={() => open('new')} />
+      <PageCreateButton label="New grant" onClick={() => open('new')} />
       <AdminTable<SecretGrant>
         actions={(row) => (
           <Button onClick={() => open(row)} size="sm" variant="outline">

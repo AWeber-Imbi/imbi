@@ -14,7 +14,7 @@ import { toast } from 'sonner'
 import { createPrompt, listPrompts } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
-import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -74,18 +74,15 @@ const KIND_LABELS: Record<string, string> = {
  * works on any route (Automate › Prompts and Settings › Default
  * prompts) and the old `?prompt=` links still open the prompt.
  *
- * A page that shows its own New prompt button and prompt title (a
- * ZonePage) gives `creating` and `onCreatingChange`; the library then
- * leaves both out.
+ * A page that shows the open prompt as its own title (a ZonePage) sets
+ * `showTitle` to false.
  */
 export function PromptLibrary({
-  creating,
   namespace,
-  onCreatingChange,
+  showTitle = true,
 }: {
-  creating?: boolean
   namespace?: string
-  onCreatingChange?: (open: boolean) => void
+  showTitle?: boolean
 }) {
   const [searchParams] = useSearchParams()
   const ref = searchParams.get('prompt')
@@ -96,17 +93,11 @@ export function PromptLibrary({
         key={ref}
         promptRef={ref}
         section={tab}
-        showTitle={!onCreatingChange}
+        showTitle={showTitle}
       />
     )
   }
-  return (
-    <PromptList
-      creating={creating}
-      namespace={namespace}
-      onCreatingChange={onCreatingChange}
-    />
-  )
+  return <PromptList namespace={namespace} />
 }
 
 function facetValues(p: Prompt, key: (typeof FACET_KEYS)[number]): string[] {
@@ -173,23 +164,13 @@ function PromptDetail({
   )
 }
 
-function PromptList({
-  creating: controlledCreating,
-  namespace,
-  onCreatingChange,
-}: {
-  creating?: boolean
-  namespace?: string
-  onCreatingChange?: (open: boolean) => void
-}) {
+function PromptList({ namespace }: { namespace?: string }) {
   const navigate = useNavigate()
   const pathFor = usePromptPath()
   const queryClient = useQueryClient()
   const orgSlug = usePromptOrg()
   const canCreate = usePromptPermission('prompt:create')
-  const [ownCreating, setOwnCreating] = useState(false)
-  const creating = controlledCreating ?? ownCreating
-  const setCreating = onCreatingChange ?? setOwnCreating
+  const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   // Settings › Default prompts (no organization) keeps its own columns.
@@ -267,11 +248,9 @@ function PromptList({
       search={search}
       searchPlaceholder="Search prompts"
     >
-      <SettingsCreateButton
+      <PageCreateButton
         label="New prompt"
-        onClick={
-          canCreate && !onCreatingChange ? () => setCreating(true) : undefined
-        }
+        onClick={canCreate ? () => setCreating(true) : undefined}
       />
       <AdminTable
         columns={
