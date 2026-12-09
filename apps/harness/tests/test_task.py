@@ -3021,6 +3021,9 @@ class PolicyHookTestCase(RoutedTestCase):
             call('r2', 'imbi', 'report_outcome'),  # The call is used.
             {'type': 'assistant'},
         ]
+        no_params = call('r3', 'imbi', 'report_outcome')
+        no_params['request']['message']['params'] = None
+        messages.append(no_params)
 
         async def read(_self: typing.Any) -> typing.Any:
             for message in messages:
@@ -3043,7 +3046,9 @@ class PolicyHookTestCase(RoutedTestCase):
             read_back = [m async for m in transport.read_messages()]
         self.assertEqual(read_back, [passed, {'type': 'assistant'}])
         refused = [json.loads(c.args[0])['response'] for c in write.mock_calls]
-        self.assertEqual([r['request_id'] for r in refused], ['r0', 'r2'])
+        self.assertEqual(
+            [r['request_id'] for r in refused], ['r0', 'r2', 'r3']
+        )
         self.assertEqual({r['subtype'] for r in refused}, {'error'})
 
     async def test_opt_in_builtin_tool(self) -> None:
