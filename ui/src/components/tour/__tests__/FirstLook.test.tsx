@@ -1,7 +1,7 @@
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { REDIRECTS } from '@/lib/nav'
+import { REDIRECTS, ZONES } from '@/lib/nav'
 import { render, screen, waitFor } from '@/test/utils'
 
 import { FirstLook } from '../FirstLook'
@@ -170,6 +170,15 @@ describe('FirstLook', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
     )
     expect(store.setItem).toHaveBeenCalledWith('firstLook.acme', '"skipped"')
+  })
+
+  it('walks the zones in the top bar order, Settings last', () => {
+    const zoneIds = ZONES.map((z) => `zone-${z.id}`)
+    const anchors = MOVE_GROUPS.map((g) => g.anchor)
+    expect(anchors.at(-1)).toBe('settings')
+    expect(anchors.slice(0, -1)).toEqual(
+      zoneIds.filter((id) => anchors.includes(id)),
+    )
   })
 
   it('names only pages that REDIRECTS moves to', () => {

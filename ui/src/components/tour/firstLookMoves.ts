@@ -17,26 +17,23 @@ export interface MoveGroup {
   title: string
 }
 
-// The big moves of `REDIRECTS`, by the zone they moved to. The tests
+// The big moves of `REDIRECTS`, by the zone they moved to, in the
+// top bar's order (left to right), Settings last. The tests
 // check that each path is a REDIRECTS target, so a page that moves
 // again fails there.
 export const MOVE_GROUPS: MoveGroup[] = [
   {
-    anchor: 'zone-reports',
-    id: 'moved-reports',
+    anchor: 'zone-automate',
+    id: 'moved-automate',
     moves: [
+      { from: 'Admin › Prompts', path: '/prompts', to: 'Automate › Prompts' },
       {
-        from: 'Activity and the Operations Log',
-        path: '/reports/operations-log',
-        to: 'Reports › Operations Log',
-      },
-      {
-        from: 'Settings › Overview',
-        path: '/reports/system-health',
-        to: 'Reports › System Health',
+        from: 'Admin › Scheduled Jobs',
+        path: '/schedules',
+        to: 'Automate › Schedules',
       },
     ],
-    title: 'Moved to Reports',
+    title: 'Moved to Automate',
   },
   {
     anchor: 'zone-catalog',
@@ -56,6 +53,23 @@ export const MOVE_GROUPS: MoveGroup[] = [
     title: 'Moved to Catalog',
   },
   {
+    anchor: 'zone-reports',
+    id: 'moved-reports',
+    moves: [
+      {
+        from: 'Activity and the Operations Log',
+        path: '/reports/operations-log',
+        to: 'Reports › Operations Log',
+      },
+      {
+        from: 'Settings › Overview',
+        path: '/reports/system-health',
+        to: 'Reports › System Health',
+      },
+    ],
+    title: 'Moved to Reports',
+  },
+  {
     anchor: 'zone-work',
     id: 'moved-work',
     moves: [
@@ -71,19 +85,6 @@ export const MOVE_GROUPS: MoveGroup[] = [
       },
     ],
     title: 'Moved to Work',
-  },
-  {
-    anchor: 'zone-automate',
-    id: 'moved-automate',
-    moves: [
-      { from: 'Admin › Prompts', path: '/prompts', to: 'Automate › Prompts' },
-      {
-        from: 'Admin › Scheduled Jobs',
-        path: '/schedules',
-        to: 'Automate › Schedules',
-      },
-    ],
-    title: 'Moved to Automate',
   },
   {
     anchor: 'settings',
