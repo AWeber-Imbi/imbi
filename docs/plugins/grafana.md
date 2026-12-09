@@ -63,7 +63,7 @@ label so each delivery carries one value.
 |---|---|---|---|
 | `exists-in` | `pass` | The edge and the link match the integration options | |
 | `exists-in` | `fail` | The project has no edge, so the gateway cannot route deliveries to it | **Link the project to Grafana** writes the edge and the link |
-| `exists-in` | `warn` | The edge is not verified, or the edge or the link does not match the options | **Link the project to Grafana** refreshes them |
+| `exists-in` | `warn` | The edge is not verified, or the edge or the link does not match the options | **Refresh the Grafana link** rewrites them. The **Apply Sync Fixes** maintenance operation (`sync-fixes`) applies this fix to every project |
 
 When the integration has an `api_token`, the doctor also calls
 Grafana. Without a token, it skips these checks.

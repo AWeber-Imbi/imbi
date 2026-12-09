@@ -42,6 +42,18 @@ _LINK_OFFER = RemediationOffer(
     destructive=True,
 )
 
+#: Refresh an existing edge. The ``sync-fixes`` sweep may apply it: it
+#: changes only the edge and the link in Imbi, not Grafana.
+_REFRESH_OFFER = RemediationOffer(
+    id=_LINK,
+    label='Refresh the Grafana link',
+    confirm=(
+        'This rewrites the Grafana link of this project with the project '
+        'ID and the configured label.'
+    ),
+    sweepable=True,
+)
+
 
 def _item(
     slug: str,
@@ -206,7 +218,7 @@ class GrafanaDoctor(AnalysisCapability):
             f'The Grafana link `{name}={expected.identifier}` exists, but '
             'the edge or the alert rules link does not match the '
             'integration options. Use the Fix action to refresh it.',
-            _LINK_OFFER,
+            _REFRESH_OFFER,
         )
 
     async def remediate(

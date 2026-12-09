@@ -83,8 +83,6 @@ class GrafanaPlugin(plugins.Plugin):
         auth_type='api_token',
         # A gateway delivery finds its project by the label value.
         shareable_service_identifier=False,
-        # A label with the bare project ID also routes to the project.
-        project_id_service_identifier=True,
         options=[
             plugins.PluginOption(
                 name='service_url',

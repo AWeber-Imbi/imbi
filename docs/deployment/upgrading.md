@@ -150,6 +150,39 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    A move also still needs what it needed before: membership in the
    current owner team, `agent:delete`, or administrator. If the caller
    fails that check, the move also gets `403 owner_team_forbidden`.
+1. The gateway matches a Grafana delivery only by the `EXISTS_IN`
+   identifier, not also by the bare project ID (#1421). Until the edge
+   of a project changes from the old `{slug}-{id}` identifier to the
+   project ID, the gateway drops its deliveries. The
+   `project_id_service_identifier` plugin manifest field is removed.
+   The **Apply Sync Fixes** maintenance operation (`sync-fixes`) now
+   also refreshes each Grafana edge that does not match the
+   integration options, for example after you change the `label`
+   option. Do the 2.77.0 Grafana steps first. Then:
+    1. Find the Grafana edges that have another identifier. The query
+       uses the graph name `imbi`. If you set `POSTGRES_GRAPH_NAME`, use
+       that name instead:
+
+        ```sql
+        SET search_path = ag_catalog, public;
+        SELECT * FROM cypher('imbi', $$
+          MATCH (p:Project)-[e:EXISTS_IN]->(i:Integration {plugin: 'grafana'})
+          WHERE e.identifier <> p.id
+          RETURN p.id, p.slug, i.slug, e.identifier
+        $$) AS (id agtype, slug agtype, integration agtype, identifier agtype);
+        ```
+
+       If it returns no rows, deploy. You do not do the other steps.
+    1. Deploy imbi-api first. If you use the `all` mode, the gateway
+       changes at the same time, so the edges change only at step 3.
+    1. Run **Apply Sync Fixes**. It rewrites each Grafana edge and link
+       to the project ID. It also applies the other sweepable fixes of
+       every project, for example the PagerDuty escalation policy
+       repoint. It skips a project whose project type does not have the
+       Grafana `analysis` capability.
+    1. Run the query again. For each row, use the Doctor fix or
+       **Sync Lifecycle** on the project.
+    1. Deploy imbi-gateway.
 
 ## 2.78.0
 
