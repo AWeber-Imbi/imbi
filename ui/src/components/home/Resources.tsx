@@ -28,7 +28,7 @@ export function Resources() {
         Connect the MCP server
       </p>
       <code className="bg-secondary text-secondary rounded-md px-2.5 py-2 font-mono text-xs break-all">
-        claude mcp add imbi --url {base}/mcp/
+        claude mcp add --transport http imbi {base}/mcp
       </code>
     </Panel>
   )

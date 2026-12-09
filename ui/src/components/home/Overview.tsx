@@ -201,9 +201,10 @@ function useAgentsGroup(orgSlug: string, canRead: boolean) {
   const summary: SummaryFigures = {}
   const counts = tickets.all.data
   const running = tickets.running.data?.running
-  if (running != null && counts) {
+  const waiting = tickets.waiting.data?.input
+  if (running != null && waiting != null) {
     summary.running = running
-    summary.waiting = counts.input
+    summary.waiting = waiting
   }
   const runs = usage.data && sumTotals(usage.data.agents).tasks
   if (runs != null) summary.runs = runs
@@ -217,10 +218,8 @@ function useAgentsGroup(orgSlug: string, canRead: boolean) {
           {
             hint: 'Waiting on people: tickets that need input',
             label: 'Waiting',
-            // ponytail: the Needs input filter; needs_review tickets also
-            // count here but have no state filter on the list.
             to: `${ticketsPath()}?state=blocked`,
-            value: valueOf(tickets.all, (d) => formatCount(d.input)),
+            value: valueOf(tickets.waiting, (d) => formatCount(d.input)),
           },
           { label: 'Runs', value: valueOf(usage, () => formatCount(runs!)) },
           {
@@ -265,7 +264,7 @@ function useCatalogGroup(orgSlug: string, canRead: boolean): Group {
           value: valueOf(metrics, (d) => formatCount(d[key].total)),
         }))
       : [],
-    note: '7 days · all organizations',
+    note: '7 days · your organizations',
     title: CATALOG,
   }
 }

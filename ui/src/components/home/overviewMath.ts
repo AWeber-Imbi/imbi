@@ -114,6 +114,8 @@ export function healthChanges(rows: TeamHealthRow[]): {
   for (const r of rows) {
     if (r.cur == null || r.prev == null) continue
     const points = r.cur - r.prev
+    // Under half a point prints as "0 points"; that is no change.
+    if (Math.round(Math.abs(points)) === 0) continue
     if (points < (fell?.points ?? 0)) fell = { points, team: r.name }
     if (points > (rose?.points ?? 0)) rose = { points, team: r.name }
   }

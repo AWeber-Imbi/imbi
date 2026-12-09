@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildSummary, linePath, previousMonth } from './overviewMath'
+import {
+  buildSummary,
+  healthChanges,
+  linePath,
+  previousMonth,
+} from './overviewMath'
 
 describe('buildSummary', () => {
   it('writes one sentence per figure', () => {
@@ -45,6 +50,26 @@ describe('buildSummary', () => {
         'agent PR is in production. Nothing was released this week. ' +
         'Stack health rose 1 point for QA in May.',
     )
+  })
+})
+
+describe('healthChanges', () => {
+  const row = (name: string, prev: number, cur: number) => ({
+    count: 1,
+    cur,
+    key: name,
+    last: null,
+    name,
+    now: cur,
+    prev,
+  })
+
+  it('ignores changes that round to 0 points', () => {
+    expect(healthChanges([row('A', 50, 49.7), row('B', 50, 50.3)])).toEqual({})
+    expect(healthChanges([row('A', 50, 48), row('B', 50, 52)])).toEqual({
+      fell: { points: -2, team: 'A' },
+      rose: { points: 2, team: 'B' },
+    })
   })
 })
 

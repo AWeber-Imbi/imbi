@@ -41,7 +41,7 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
       title="Recent runs"
     >
       {runs.length === 0 ? (
-        <Empty>No agent runs yet.</Empty>
+        <Empty>No agent runs among the newest tickets.</Empty>
       ) : (
         <Table className="table-fixed">
           <RunsHeader />

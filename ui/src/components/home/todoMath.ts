@@ -202,7 +202,9 @@ export function defaultSlot(
 /** "Nudged" text after a nudge, or why Imbi refused it. */
 export function nudgeMessage(error: Error): string {
   if (error instanceof ApiError && error.status === 429) {
-    const seconds = Number(error.headers?.get('Retry-After'))
+    // `get` gives null without the header, and Number(null) is 0.
+    const header = error.headers?.get('Retry-After')
+    const seconds = header == null ? NaN : Number(header)
     const hours = Math.max(1, Math.ceil(seconds / 3600))
     return Number.isFinite(seconds)
       ? `Nudged; you can nudge again in ${hours} h`

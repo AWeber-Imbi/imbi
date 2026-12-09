@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import type { TicketListItem, TicketTodoItem } from '@/types'
 
 import {
@@ -7,6 +8,7 @@ import {
   formatWait,
   handedOff,
   logWidth,
+  nudgeMessage,
   overLabel,
   promoteLabel,
   promoteStep,
@@ -162,5 +164,17 @@ describe('defaultSlot', () => {
     expect(defaultSlot(b('high', 'low', 'normal'), 'normal')).toBe(3)
     expect(defaultSlot(b('low'), 'urgent')).toBe(0)
     expect(defaultSlot([], 'low')).toBe(0)
+  })
+})
+
+describe('nudgeMessage', () => {
+  const tooMany = (headers?: Headers) =>
+    new ApiError(429, 'Too Many Requests', undefined, headers)
+
+  it('uses Retry-After, and falls back without it', () => {
+    expect(nudgeMessage(tooMany(new Headers({ 'Retry-After': '7200' })))).toBe(
+      'Nudged; you can nudge again in 2 h',
+    )
+    expect(nudgeMessage(tooMany(new Headers()))).toBe('Nudged recently')
   })
 })

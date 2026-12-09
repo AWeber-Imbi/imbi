@@ -151,7 +151,8 @@ beforeEach(() => {
   })
   vi.mocked(endpoints.listTickets).mockImplementation((_org, params) =>
     Promise.resolve(
-      params.mine
+      // The owner filter is exact: the stored email, not lowercased.
+      params.owner?.[0] === 'Me@x.com'
         ? [
             listed({
               assignee: 'pat@x.com',

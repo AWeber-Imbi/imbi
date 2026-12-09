@@ -123,7 +123,15 @@ export function useTicketFigures(orgSlug: string, enabled: boolean) {
     queryKey: queryKeys.tickets(orgSlug, { counts: true, status: 'running' }),
     refetchInterval: POLL_MS,
   })
-  return { all, running }
+  // The same filter as the `?state=blocked` list that Waiting links to.
+  const waiting = useQuery({
+    enabled,
+    queryFn: ({ signal }) =>
+      countTickets(orgSlug, { status: ['blocked'] }, signal),
+    queryKey: queryKeys.tickets(orgSlug, { counts: true, status: 'blocked' }),
+    refetchInterval: POLL_MS,
+  })
+  return { all, running, waiting }
 }
 
 /** The tickets that wait on the caller, in the order to do them. */
@@ -155,13 +163,21 @@ export function useBacklog(orgSlug: string, enabled: boolean) {
   })
 }
 
-/** The open tickets the caller owns, for Handed off. */
-export function useOwnedTickets(orgSlug: string, enabled: boolean) {
+/**
+ * The open tickets the caller owns, for Handed off. `mine` matches the
+ * holder (the assignee), so this filters on `owner` instead. The filter
+ * is exact, so `owner` must be the email as the server stores it.
+ */
+export function useOwnedTickets(
+  orgSlug: string,
+  owner: string,
+  enabled: boolean,
+) {
   return useQuery({
     enabled,
     queryFn: ({ signal }) =>
-      listTickets(orgSlug, { limit: LIST_LIMIT, mine: true }, signal),
-    queryKey: queryKeys.tickets(orgSlug, { limit: LIST_LIMIT, mine: true }),
+      listTickets(orgSlug, { limit: LIST_LIMIT, owner: [owner] }, signal),
+    queryKey: queryKeys.tickets(orgSlug, { limit: LIST_LIMIT, owner }),
     refetchInterval: POLL_MS,
   })
 }

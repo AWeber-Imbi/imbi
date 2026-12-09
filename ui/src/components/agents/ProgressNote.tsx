@@ -13,10 +13,7 @@ const MAX = 120
  * The short progress note of a person ticket ("exploring"). Its owner
  * and its assignee can edit it while the ticket is open; others read it.
  */
-export function ProgressNote({
-  orgSlug,
-  task,
-}: {
+interface Props {
   orgSlug: string
   task: {
     assignee?: null | string
@@ -26,7 +23,19 @@ export function ProgressNote({
     short_id: string
     status: string
   }
-}) {
+}
+
+export function ProgressNote(props: Props) {
+  // The key keeps a draft with its ticket when a parent reuses the slot.
+  return (
+    <ProgressNoteEditor
+      key={`${props.orgSlug}/${props.task.short_id}`}
+      {...props}
+    />
+  )
+}
+
+function ProgressNoteEditor({ orgSlug, task }: Props) {
   const { user } = useAuth()
   const [draft, setDraft] = useState<null | string>(null)
   const save = useTicketMutation(

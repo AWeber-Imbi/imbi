@@ -51,7 +51,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   const { user } = useAuth()
   const me = user?.email?.toLowerCase() ?? ''
   const todo = useTodo(orgSlug, canRead)
-  const owned = useOwnedTickets(orgSlug, canRead && !!me)
+  const owned = useOwnedTickets(orgSlug, user?.email ?? '', canRead && !!me)
   const [stage, setStage] = useState<'all' | Stage>('all')
   const [ranking, setRanking] = useState<null | string>(null)
 

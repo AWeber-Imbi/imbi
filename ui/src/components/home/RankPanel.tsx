@@ -48,7 +48,11 @@ export function RankPanel({
         (mine(b.owner) || mine(b.assignee)),
     )
     .sort((a, b) => (a.backlog_rank ?? 0) - (b.backlog_rank ?? 0))
-  const slot = picked ?? defaultSlot(backlog, t.priority)
+  // A refetch can shrink the backlog after a pick; keep the slot in range.
+  const slot = Math.min(
+    picked ?? defaultSlot(backlog, t.priority),
+    backlog.length,
+  )
   const failure = rank.error ?? error
   const queryClient = useQueryClient()
   const submit = (at: number) =>

@@ -94,7 +94,7 @@ describe('Home Overview', () => {
       await screen.findByText('3 projects · average 70'),
     ).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Resources' })).toHaveTextContent(
-      'claude mcp add imbi',
+      'claude mcp add --transport http imbi',
     )
   })
 

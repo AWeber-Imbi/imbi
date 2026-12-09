@@ -430,12 +430,20 @@ function RequestLoader({
 }) {
   const task = useTicket(orgSlug, shortId)
   const events = useTicketEvents(orgSlug, shortId, false)
+  const error = task.error ?? events.error
+  if (error)
+    return (
+      <p className="text-danger text-sm" role="alert">
+        {errorMessage(error)}
+      </p>
+    )
   if (!task.data || !events.data)
     return <p className="text-tertiary text-sm">Loading…</p>
   const request = requestsFrom(events.data, Date.now()).find(
     (r) => r.id === requestId,
   )
-  if (!request) return <p className="text-tertiary text-sm">Answered.</p>
+  if (!request)
+    return <p className="text-tertiary text-sm">Request not found.</p>
   return <RequestCard orgSlug={orgSlug} request={request} task={task.data} />
 }
 
