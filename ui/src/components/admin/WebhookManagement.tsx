@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { Webhook as WebhookIcon } from 'lucide-react'
 
@@ -8,8 +8,13 @@ import {
   listWebhooks,
   updateWebhook,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Card, CardContent, CardDescription } from '@/components/ui/card'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -17,8 +22,27 @@ import { buildDiffPatch } from '@/lib/json-patch'
 import type { PatchOperation, Webhook, WebhookCreate } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { WebhookDetail } from './webhooks/WebhookDetail'
 import { WebhookForm, type WebhookSaveData } from './webhooks/WebhookForm'
+
+const integrationOf = (wh: Webhook) =>
+  (wh.integration?.name as string | undefined) ?? ''
+
+const SORT = {
+  integration: integrationOf,
+  name: (wh: Webhook) => wh.name,
+  path: (wh: Webhook) => wh.notification_path,
+  rules: (wh: Webhook) => wh.rules.length,
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['path', 'Path'],
+  ['integration', 'Integration'],
+  ['rules', 'Rules'],
+]
 
 export function WebhookManagement() {
   const { selectedOrganization } = useOrganization()
@@ -31,6 +55,7 @@ export function WebhookManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('webhooks')
 
   const orgSlug = selectedOrganization?.slug
 
@@ -65,17 +90,29 @@ export function WebhookManagement() {
     },
   })
 
-  const filteredWebhooks = webhooks.filter((wh) => {
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase()
-      return (
-        wh.name.toLowerCase().includes(query) ||
-        wh.slug.toLowerCase().includes(query) ||
-        wh.notification_path.toLowerCase().includes(query) ||
-        (wh.description?.toLowerCase().includes(query) ?? false)
-      )
-    }
-    return true
+  const { facet, matches } = useTableFacets(
+    ['integration'] as const,
+    (wh: Webhook) => [integrationOf(wh)],
+    webhooks,
+  )
+  const query = searchQuery.toLowerCase()
+  const filteredWebhooks = webhooks.filter(
+    (wh) =>
+      matches(wh) &&
+      `${wh.name} ${wh.slug} ${wh.notification_path} ${wh.description ?? ''}`
+        .toLowerCase()
+        .includes(query),
+  )
+  const sort = useSort(filteredWebhooks, SORT)
+  const header = (key: SortKey, label: string, filter?: ReactNode) => ({
+    ariaSort: sort.ariaSort(key),
+    header: headerWithFilter(
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>,
+      filter,
+    ),
+    key,
   })
 
   const selectedWebhook = useMemo(
@@ -137,6 +174,13 @@ export function WebhookManagement() {
       createLabel="New Webhook"
       error={error}
       errorTitle="Failed to load webhooks"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
@@ -178,69 +222,59 @@ export function WebhookManagement() {
 
       {/* Webhooks Table */}
       <AdminTable
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Webhook',
-            headerAlign: 'left',
-            key: 'name',
-            render: (wh) => (
-              <div className="flex items-center gap-3">
-                <div
-                  className={
-                    'flex size-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-900/30'
-                  }
-                >
-                  <WebhookIcon className="size-4 text-indigo-600 dark:text-indigo-400" />
+        columns={(
+          [
+            {
+              ...header('name', 'Webhook'),
+              render: (wh) => (
+                <div className="flex items-center gap-3">
+                  <div
+                    className={
+                      'flex size-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-900/30'
+                    }
+                  >
+                    <WebhookIcon className="size-4 text-indigo-600 dark:text-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="text-primary font-medium">{wh.name}</div>
+                    {wh.description && (
+                      <div className="text-tertiary max-w-xs truncate text-sm">
+                        {wh.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-primary">{wh.name}</div>
-                  {wh.description && (
-                    <div className="text-tertiary max-w-xs truncate text-sm">
-                      {wh.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Path',
-            headerAlign: 'left',
-            key: 'path',
-            render: (wh) => (
-              <code
-                className={
-                  'bg-secondary text-primary rounded px-2 py-1 text-xs'
-                }
-              >
-                {wh.notification_path}
-              </code>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Integration',
-            headerAlign: 'left',
-            key: 'service',
-            render: (wh) =>
-              (wh.integration?.name as string | undefined) || (
-                <span className="text-tertiary">--</span>
               ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Rules',
-            headerAlign: 'left',
-            key: 'rules',
-            render: (wh) => (
-              <span className="text-secondary">{wh.rules.length}</span>
-            ),
-          },
-        ]}
+            },
+            {
+              ...header('path', 'Path'),
+              render: (wh) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {wh.notification_path}
+                </span>
+              ),
+            },
+            {
+              ...header(
+                'integration',
+                'Integration',
+                facet('integration', 'Integration', (v) => v || 'None'),
+              ),
+              render: (wh) =>
+                integrationOf(wh) || <span className="text-tertiary">—</span>,
+            },
+            {
+              ...header('rules', 'Rules'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (wh) => (
+                <span className="text-secondary">{wh.rules.length}</span>
+              ),
+            },
+          ] satisfies AdminTableColumn<Webhook>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
-          searchQuery
+          filteredWebhooks.length < webhooks.length
             ? 'No webhooks found matching your search.'
             : selectedOrganization
               ? `No webhooks in ${selectedOrganization.name} yet.`
@@ -252,7 +286,7 @@ export function WebhookManagement() {
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredWebhooks}
+        rows={sort.sorted}
       />
     </AdminSection>
   )
