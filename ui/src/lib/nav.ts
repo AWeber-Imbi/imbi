@@ -75,6 +75,8 @@ export interface ReportEntry {
   group: 'Delivery' | 'Platform' | 'Quality' | 'Usage'
   id: string
   label: string
+  /** The line under the title of the report. */
+  note: string
   path: string
 }
 
@@ -254,22 +256,58 @@ const ALL_PAGES: NavPage[] = [
   },
 ]
 
-// The reports that stay in Reports. The others are pages of a zone.
 /** The pages that open. Only the zone menu reads {@link SOON_PAGES}. */
 export const PAGES = ALL_PAGES.filter((p) => !p.soon)
 
 /** The pages that are coming; see `NavPage.soon`. */
 export const SOON_PAGES = ALL_PAGES.filter((p) => p.soon)
 
+// The reports that stay in Reports. The others are pages of a zone.
 export const REPORTS: ReportEntry[] = [
-  report('Quality', 'monthly-improvement', 'Monthly Improvement'),
-  report('Quality', 'score-history', 'Score History'),
-  report('Quality', 'team-kpi', 'Team KPI'),
-  report('Delivery', 'operations-log', 'Operations Log'),
-  report('Delivery', 'pr-activity', 'PR Activity'),
-  report('Usage', 'agent-usage', 'Agent Usage'),
-  report('Usage', 'document-readership', 'Document Readership'),
-  report('Platform', 'system-health', 'System Health', ADMIN),
+  report(
+    'Quality',
+    'monthly-improvement',
+    'Monthly Improvement',
+    'Score improvement by team for a selected month',
+  ),
+  report(
+    'Quality',
+    'score-history',
+    'Score History',
+    'Avg score trend per team over time',
+  ),
+  report('Quality', 'team-kpi', 'Team KPI', 'Quality score rollup by team'),
+  report(
+    'Delivery',
+    'operations-log',
+    'Operations Log',
+    'Operational events across the org',
+  ),
+  report(
+    'Delivery',
+    'pr-activity',
+    'PR Activity',
+    'PRs created, open, closed, and merged per team member, since a chosen date',
+  ),
+  report(
+    'Usage',
+    'agent-usage',
+    'Agent Usage',
+    'Token use and cost of the agents, by day and by agent',
+  ),
+  report(
+    'Usage',
+    'document-readership',
+    'Document Readership',
+    'Most-read, stale, and never-read documents across the org',
+  ),
+  report(
+    'Platform',
+    'system-health',
+    'System Health',
+    'The state of the datastores and services of this Imbi',
+    ADMIN,
+  ),
 ]
 
 // Today's gates. Settings pages under /admin are for administrators
@@ -460,9 +498,10 @@ function report(
   group: ReportEntry['group'],
   id: string,
   label: string,
+  note: string,
   gate?: NavGate,
 ): ReportEntry {
-  return { gate, group, id, label, path: `/reports/${id}` }
+  return { gate, group, id, label, note, path: `/reports/${id}` }
 }
 
 function startsWithSegment(pathname: string, prefix: string): boolean {

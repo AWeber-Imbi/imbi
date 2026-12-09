@@ -14,71 +14,19 @@ import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
 import { Input } from '@/components/ui/input'
 import { ZonePage } from '@/components/ZonePage'
 import { useNavAccess } from '@/hooks/useNavAccess'
-import { canSee, REPORTS as LISTED, type ReportEntry } from '@/lib/nav'
+import { canSee, type ReportEntry, REPORTS } from '@/lib/nav'
 
-interface Report {
-  // Owned by the report definition so adding a report is a single entry
-  // here -- sidebar link and rendered body both come off of this row,
-  // rather than an entry plus a branch in a render chain.
-  component: React.ComponentType
-  id: string
-  label: string
-  subtitle: string
+// The body of each report of the nav registry, by report id.
+const BODIES: Record<string, React.ComponentType> = {
+  'agent-usage': AgentUsageReport,
+  'document-readership': DocumentReadershipReport,
+  'monthly-improvement': MonthlyImprovementReport,
+  'operations-log': OperationsLogReport,
+  'pr-activity': PRActivityReport,
+  'score-history': ScoreHistoryReport,
+  'system-health': SystemHealthReport,
+  'team-kpi': TeamKPIReport,
 }
-
-// The body of each report. The sidebar lists them in the groups of the
-// nav registry.
-const REPORTS: Report[] = [
-  {
-    component: OperationsLogReport,
-    id: 'operations-log',
-    label: 'Operations Log',
-    subtitle: 'Operational events across the org',
-  },
-  {
-    component: MonthlyImprovementReport,
-    id: 'monthly-improvement',
-    label: 'Monthly Improvement',
-    subtitle: 'Score improvement by team for a selected month',
-  },
-  {
-    component: PRActivityReport,
-    id: 'pr-activity',
-    label: 'PR Activity',
-    subtitle:
-      'PRs created, open, closed, and merged per team member, since a chosen date',
-  },
-  {
-    component: ScoreHistoryReport,
-    id: 'score-history',
-    label: 'Score History',
-    subtitle: 'Avg score trend per team over time',
-  },
-  {
-    component: DocumentReadershipReport,
-    id: 'document-readership',
-    label: 'Document Readership',
-    subtitle: 'Most-read, stale, and never-read documents across the org',
-  },
-  {
-    component: TeamKPIReport,
-    id: 'team-kpi',
-    label: 'Team KPI',
-    subtitle: 'Quality score rollup by team',
-  },
-  {
-    component: AgentUsageReport,
-    id: 'agent-usage',
-    label: 'Agent Usage',
-    subtitle: 'Token use and cost of the agents, by day and by agent',
-  },
-  {
-    component: SystemHealthReport,
-    id: 'system-health',
-    label: 'System Health',
-    subtitle: 'The state of the datastores and services of this Imbi',
-  },
-]
 
 const GROUPS: ReportEntry['group'][] = [
   'Quality',
@@ -95,13 +43,14 @@ export function ReportsPage() {
   const access = useNavAccess()
   const [filter, setFilter] = useState('')
   // A report the user may not open counts as unknown.
-  const listed = LISTED.filter((e) => canSee(e.gate, access))
+  const listed = REPORTS.filter((e) => canSee(e.gate, access))
 
   const activeId =
     reportId && listed.some((e) => e.id === reportId)
       ? reportId
       : DEFAULT_REPORT
   const active = REPORTS.find((r) => r.id === activeId) ?? REPORTS[0]
+  const Body = BODIES[active.id]
   const text = filter.trim().toLowerCase()
   const shown = listed.filter((e) => e.label.toLowerCase().includes(text))
 
@@ -151,8 +100,8 @@ export function ReportsPage() {
         </nav>
       </aside>
       <div className="min-w-0 flex-1">
-        <ZonePage entity={active.label} note={active.subtitle}>
-          <active.component />
+        <ZonePage entity={active.label} note={active.note}>
+          <Body />
         </ZonePage>
       </div>
     </div>
