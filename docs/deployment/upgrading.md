@@ -146,7 +146,10 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 1. Behavior change: to create an agent for a team, or to move an agent
    to a team, the caller must be a member of that team or an
    administrator (#1442). Other callers, service accounts included, get
-   `403 owner_team_forbidden`.
+   `403 owner_team_forbidden`. `agent:delete` does not bypass this check.
+   A move also still needs what it needed before: membership in the
+   current owner team, `agent:delete`, or administrator. If the caller
+   fails that check, the move also gets `403 owner_team_forbidden`.
 
 ## 2.78.0
 
