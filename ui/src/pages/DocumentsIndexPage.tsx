@@ -139,11 +139,9 @@ function DocumentsIndexBody({
   const { displayNames } = useUserDisplayNames()
   const { user } = useAuth()
   const currentUserEmail = user?.email ?? ''
-  // A document URL can name an agent document, so the reader and the
-  // editor load agent documents whatever the switch shows.
-  const includeAgents =
-    showAgents || (!!initialDocumentId && initialDocumentId !== 'new')
 
+  // Always load agent documents: a URL or a saved tab can name one. The
+  // switch only filters the feed and the index (see `searched`).
   const scope = useMemo<DocumentsScope>(
     () => ({
       basePath: '/documents',
@@ -152,38 +150,33 @@ function DocumentsIndexBody({
         attachTo === 'user'
           ? createUserDocument(orgSlug, currentUserEmail, draft)
           : createProjectTypeDocument(orgSlug, attachTo.slice(3), draft),
-      // Both switch variants are cached; a mutation must refresh both.
-      invalidateKey: ['orgDocuments', orgSlug] as const,
       list: (signal) =>
-        listOrgDocuments(
-          orgSlug,
-          { include_agents: includeAgents, limit: 500 },
-          signal,
-        ),
+        listOrgDocuments(orgSlug, { include_agents: true, limit: 500 }, signal),
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
-      queryKey: ['orgDocuments', orgSlug, includeAgents] as const,
+      queryKey: ['orgDocuments', orgSlug] as const,
       remove: (documentId) => deleteOrgDocument(orgSlug, documentId),
       templateContext: 'org',
     }),
-    [orgSlug, attachTo, currentUserEmail, includeAgents],
+    [orgSlug, attachTo, currentUserEmail],
   )
 
   const { data: documents } = useQuery({
     queryFn: ({ signal }) => scope.list(signal),
     queryKey: scope.queryKey,
   })
-  // Tabs can hold agent documents whatever the switch shows; load them
-  // from the variant with agents so turning the switch off keeps them.
-  const { data: tabDocuments } = useQuery({
-    queryFn: ({ signal }) =>
-      listOrgDocuments(orgSlug, { include_agents: true, limit: 500 }, signal),
-    queryKey: ['orgDocuments', orgSlug, true] as const,
-  })
-  const tabs = useDocumentTabs(orgSlug, initialDocumentId, tabDocuments)
+  const tabs = useDocumentTabs(orgSlug, initialDocumentId, documents)
   const searched = useMemo(
-    () => filterDocuments(sortByUpdated(documents ?? []), search),
-    [documents, search],
+    () =>
+      filterDocuments(
+        sortByUpdated(
+          (documents ?? []).filter(
+            (d) => showAgents || d.attached_to?.kind !== 'agent',
+          ),
+        ),
+        search,
+      ),
+    [documents, search, showAgents],
   )
   // One tab bar for the list and the reader; `content` is its panel.
   const tabFrame = (content: ReactNode) => (

@@ -38,8 +38,6 @@ export interface DocumentsScope {
   create: (draft: DocumentDraft) => Promise<Document>
   /** Heading for the empty state. */
   emptyHeading?: string
-  /** Key prefix to invalidate after a mutation; defaults to `queryKey`. */
-  invalidateKey?: readonly unknown[]
   list: (signal?: AbortSignal) => Promise<Document[]>
   patch: (documentId: string, operations: PatchOperation[]) => Promise<Document>
   projectTypeSlugs?: string[]
@@ -114,7 +112,6 @@ export function useDocumentsController(
   }, [initialDocumentId, initialAction])
 
   const documentsKey = scope.queryKey
-  const invalidateKey = scope.invalidateKey ?? documentsKey
 
   const {
     data: documents = [],
@@ -170,7 +167,7 @@ export function useDocumentsController(
       return { previous }
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: invalidateKey })
+      qc.invalidateQueries({ queryKey: documentsKey })
     },
   })
 
@@ -183,7 +180,7 @@ export function useDocumentsController(
       qc.setQueryData<Document[]>(documentsKey, (prev) =>
         prev ? [document, ...prev] : [document],
       )
-      qc.invalidateQueries({ queryKey: invalidateKey })
+      qc.invalidateQueries({ queryKey: documentsKey })
       toast.success('Document saved')
       navigateToView({ documentId: document.id, kind: 'reading' })
     },
@@ -211,7 +208,7 @@ export function useDocumentsController(
           ? prev.map((n) => (n.id === document.id ? document : n))
           : [document],
       )
-      qc.invalidateQueries({ queryKey: invalidateKey })
+      qc.invalidateQueries({ queryKey: documentsKey })
       toast.success('Document updated')
       navigateToView({ documentId: document.id, kind: 'reading' })
     },
@@ -236,7 +233,7 @@ export function useDocumentsController(
           ? prev.map((n) => (n.id === document.id ? document : n))
           : [document],
       )
-      qc.invalidateQueries({ queryKey: invalidateKey })
+      qc.invalidateQueries({ queryKey: documentsKey })
       qc.invalidateQueries({
         queryKey: queryKeys.documentVersions(orgSlug, document.id),
       })
@@ -253,7 +250,7 @@ export function useDocumentsController(
       qc.setQueryData<Document[]>(documentsKey, (prev) =>
         prev ? prev.filter((n) => n.id !== documentId) : [],
       )
-      qc.invalidateQueries({ queryKey: invalidateKey })
+      qc.invalidateQueries({ queryKey: documentsKey })
       toast.success('Document deleted')
       navigateToView({ kind: 'list' })
     },
