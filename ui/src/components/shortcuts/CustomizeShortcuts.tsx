@@ -130,6 +130,71 @@ export function CustomizeShortcuts() {
   )
 }
 
+export function YourShortcuts({
+  heading = true,
+  shortcuts,
+}: {
+  /** False where the page heading already gives the count. */
+  heading?: boolean
+  shortcuts: Shortcuts
+}) {
+  const { items } = shortcuts.prefs
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  )
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over && active.id !== over.id)
+      shortcuts.reorder(String(active.id), String(over.id))
+  }
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-3 px-6 py-4">
+      {heading && (
+        <div className="flex items-baseline gap-2">
+          <Heading>Your shortcuts</Heading>
+          <span className="text-tertiary text-xs">
+            {items.length} of {MAX_SHORTCUTS} · drag to reorder
+          </span>
+        </div>
+      )}
+      {items.length === 0 ? (
+        <p className="border-secondary text-secondary rounded-lg border border-dashed p-6 text-center text-[13px]">
+          No shortcuts yet. Use the pin button on any page, or search for pages
+          and projects to pin.
+        </p>
+      ) : (
+        <DndContext
+          collisionDetection={closestCenter}
+          onDragEnd={onDragEnd}
+          sensors={sensors}
+        >
+          <SortableContext
+            items={items.map((s) => s.id)}
+            strategy={verticalListSortingStrategy}
+          >
+            <div
+              aria-label="Your shortcuts"
+              className="flex flex-col gap-1"
+              role="list"
+            >
+              {items.map((s, i) => (
+                <SortableRow
+                  first={i === 0}
+                  key={s.id}
+                  shortcut={s}
+                  shortcuts={shortcuts}
+                />
+              ))}
+            </div>
+          </SortableContext>
+        </DndContext>
+      )}
+    </div>
+  )
+}
+
 // fallow-ignore-next-line complexity
 function AddShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
@@ -367,64 +432,6 @@ function SortableRow({
       >
         <X />
       </Button>
-    </div>
-  )
-}
-
-function YourShortcuts({ shortcuts }: { shortcuts: Shortcuts }) {
-  const { items } = shortcuts.prefs
-  const sensors = useSensors(
-    useSensor(PointerSensor),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  )
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over || active.id === over.id) return
-    const from = items.findIndex((s) => s.id === active.id)
-    const to = items.findIndex((s) => s.id === over.id)
-    if (from >= 0 && to >= 0) shortcuts.reorder(from, to)
-  }
-  return (
-    <div className="flex min-w-0 flex-1 flex-col gap-3 px-6 py-4">
-      <div className="flex items-baseline gap-2">
-        <Heading>Your shortcuts</Heading>
-        <span className="text-tertiary text-xs">
-          {items.length} of {MAX_SHORTCUTS} · drag to reorder
-        </span>
-      </div>
-      {items.length === 0 ? (
-        <p className="border-secondary text-secondary rounded-lg border border-dashed p-6 text-center text-[13px]">
-          No shortcuts yet. Add some from the left, or use the pin button on any
-          page.
-        </p>
-      ) : (
-        <DndContext
-          collisionDetection={closestCenter}
-          onDragEnd={onDragEnd}
-          sensors={sensors}
-        >
-          <SortableContext
-            items={items.map((s) => s.id)}
-            strategy={verticalListSortingStrategy}
-          >
-            <div
-              aria-label="Your shortcuts"
-              className="flex flex-col gap-1"
-              role="list"
-            >
-              {items.map((s, i) => (
-                <SortableRow
-                  first={i === 0}
-                  key={s.id}
-                  shortcut={s}
-                  shortcuts={shortcuts}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        </DndContext>
-      )}
     </div>
   )
 }

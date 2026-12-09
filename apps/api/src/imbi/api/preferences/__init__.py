@@ -93,6 +93,8 @@ class UiPreferences(pydantic.BaseModel):
     nav: typing.Literal['top', 'side'] = 'top'
     #: The sidebar shows icons only.
     rail: bool = False
+    #: Status colors use blue in place of green.
+    color_blind: bool = False
     #: The sidebar zone groups that the user closed.
     closed_groups: list[str] = pydantic.Field(
         default_factory=list, max_length=50

@@ -98,8 +98,16 @@ function useShortcutState(orgSlug: string) {
             s.id === id ? { ...s, label: fitLabel(label) } : s,
           ),
         })),
-      reorder: (from: number, to: number) =>
-        setPrefs((p) => ({ ...p, items: moveIndex(p.items, from, to) })),
+      // By id: a save that conflicts applies this again to the newer
+      // list, where the indexes may differ.
+      reorder: (id: string, overId: string) =>
+        setPrefs((p) => {
+          const from = p.items.findIndex((s) => s.id === id)
+          const to = p.items.findIndex((s) => s.id === overId)
+          return from < 0 || to < 0
+            ? p
+            : { ...p, items: moveIndex(p.items, from, to) }
+        }),
       reset: () => setPrefs(DEFAULT_PREFS),
       setMode: (mode: ShortcutPrefs['mode']) =>
         setPrefs((p) => ({ ...p, mode })),

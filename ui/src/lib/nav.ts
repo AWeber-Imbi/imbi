@@ -330,6 +330,8 @@ export const SOON_PAGES = ALL_PAGES.filter((p) => p.soon)
 // only until the Settings area gates each page (plan slice E1).
 export const SETTINGS_PAGES: SettingsPage[] = [
   personal('account', 'Account'),
+  personal('appearance', 'Appearance'),
+  personal('shortcuts', 'Shortcuts'),
   personal('connections', 'Connected accounts'),
   personal('api-keys', 'API keys'),
   personal('security', 'Security'),

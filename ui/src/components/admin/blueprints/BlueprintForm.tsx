@@ -311,7 +311,10 @@ export function BlueprintForm({
     if (mode === 'code' && editorMode === 'visual') {
       syncVisualToCode(schemaProperties)
     } else if (mode === 'visual' && editorMode === 'code') {
-      syncCodeToVisual(rawSchema)
+      // A draft that does not convert stays in Code, with its error:
+      // Visual would show the last valid schema, and the switch back to
+      // Code would overwrite the draft with it.
+      if (!syncCodeToVisual(rawSchema)) return
     }
     setEditorMode(mode)
   }

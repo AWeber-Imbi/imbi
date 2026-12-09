@@ -1,5 +1,6 @@
 import * as React from 'react'
 
+import { radioGroupKeyDown } from '@/lib/radioGroup'
 import { cn } from '@/lib/utils'
 
 interface SegmentedControlContextValue {
@@ -47,6 +48,7 @@ const SegmentedControl = React.forwardRef<
         'inline-flex items-center rounded-md border border-tertiary bg-secondary p-0.5',
         className,
       )}
+      onKeyDown={radioGroupKeyDown}
       ref={ref}
       role="radiogroup"
       {...props}

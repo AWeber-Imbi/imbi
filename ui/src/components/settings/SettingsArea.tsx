@@ -41,9 +41,11 @@ import { canSee, SETTINGS_PAGES } from '@/lib/nav'
 
 import { SettingsAccount } from './SettingsAccount'
 import { SettingsApiKeys } from './SettingsApiKeys'
+import { SettingsAppearance } from './SettingsAppearance'
 import { SettingsConnections } from './SettingsConnections'
 import { SettingsNav } from './SettingsNav'
 import { SettingsSecurity } from './SettingsSecurity'
+import { SettingsShortcuts } from './SettingsShortcuts'
 
 // The page of each Settings entry, by the entry's id. The ids come from
 // SETTINGS_PAGES in lib/nav.ts; the test checks that each has a page.
@@ -52,6 +54,7 @@ export const SETTINGS_COMPONENTS: Record<string, ComponentType> = {
   'agent-platform': PlatformPage,
   'ai-models': AIModelsManagement,
   'api-keys': SettingsApiKeys,
+  appearance: SettingsAppearance,
   assistant: () => (
     <ServicePromptTab label="Assistant" service="imbi-assistant" />
   ),
@@ -78,6 +81,7 @@ export const SETTINGS_COMPONENTS: Record<string, ComponentType> = {
   secrets: SecretsManagement,
   security: SettingsSecurity,
   'service-accounts': ServiceAccountManagement,
+  shortcuts: SettingsShortcuts,
   slackbot: () => <ServicePromptTab label="Slackbot" service="imbi-slackbot" />,
   'swarm-sources': SwarmSourcesPage,
   tags: TagManagement,
