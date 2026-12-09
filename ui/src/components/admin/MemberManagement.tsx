@@ -129,8 +129,16 @@ export function MemberManagement() {
       m.email.toLowerCase().includes(q) ||
       (m.display_name ?? '').toLowerCase().includes(q),
   )
-  const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, searched)
-  const sort = useSort(searched.filter(matches), SORT_KEYS)
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    searched,
+    hidden,
+  )
+  const sort = useSort(searched.filter(matches), {
+    ...SORT_KEYS,
+    role: (m: OrganizationMember) => (m.role ? roleName(m.role) : ''),
+  })
   const header = (
     key: keyof typeof SORT_KEYS,
     label: string,
@@ -254,6 +262,7 @@ const OPTIONAL_COLUMNS: [string, string][] = [
 
 const SORT_KEYS = {
   member: (m: OrganizationMember) => m.display_name || m.email,
+  // Replaced in the component, which knows the role names.
   role: (m: OrganizationMember) => m.role ?? '',
   status: (m: OrganizationMember) => (m.is_active ? 'Active' : 'Inactive'),
 }

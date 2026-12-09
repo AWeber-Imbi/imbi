@@ -1012,6 +1012,12 @@ function VersionTable({
             ? 'Clear a filter, or check whether the projects you expect have deployed since the last index.'
             : 'Check whether the projects you expect have deployed since the last index.'}
         </p>
+        {/* The table header holds the only Environment filter control. */}
+        {filtered && (
+          <div className="mt-3 inline-flex items-center gap-1 text-xs">
+            Environment {environmentFilter}
+          </div>
+        )}
       </div>
     )
   }

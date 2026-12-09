@@ -87,7 +87,12 @@ export function PluginsManagement() {
   const searched = plugins.filter(
     (p) => !q || `${p.name} ${p.slug}`.toLowerCase().includes(q),
   )
-  const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, searched)
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    searched,
+    hidden,
+  )
   const sortKeys = useMemo(
     () => ({
       integrations: (p: PluginPackage) => countByPlugin[p.slug] ?? 0,

@@ -181,6 +181,7 @@ function ScheduledJobsList() {
     FACET_KEYS,
     facetValues,
     tasks,
+    hidden,
   )
   const facetOf = (key: FacetKey, label: string) =>
     facet(key, label, (v) => FACET_LABELS[v] ?? v)

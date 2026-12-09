@@ -263,6 +263,7 @@ function ApprovedTable({
     ['approved_by', 'environment'] as const,
     (a, key) => [key === 'environment' ? a.environment : a.approved_by],
     approved,
+    hidden,
   )
   const sort = useSort(approved.filter(matches), {
     approved: (a: ReleaseApproval) => Date.parse(a.created_at),
@@ -413,14 +414,24 @@ function PendingTable({
       invalidate()
     },
   })
-  const names = new Map(
-    rows.flatMap((r) => [
-      [r.environment.slug, r.environment.name],
-      ...r.periods.map((p): [string, string] => [p.slug, p.name]),
-      ...(r.team ? [[r.team.slug, r.team.name] as [string, string]] : []),
-    ]),
+  // Slugs are unique per entity type only, so keep one map per facet.
+  const labeller = (pairs: [string, string][]) => {
+    const names = new Map(pairs)
+    return (slug: string) => names.get(slug) ?? slug
+  }
+  const envName = labeller(
+    rows.map((r) => [r.environment.slug, r.environment.name]),
   )
-  const nameOf = (slug: string) => names.get(slug) ?? slug
+  const periodName = labeller(
+    rows.flatMap((r) =>
+      r.periods.map((p): [string, string] => [p.slug, p.name]),
+    ),
+  )
+  const teamName = labeller(
+    rows.flatMap((r): [string, string][] =>
+      r.team ? [[r.team.slug, r.team.name]] : [],
+    ),
+  )
   const { facet, matches } = useTableFacets(
     ['environment', 'period', 'team'] as const,
     (r, key) =>
@@ -432,6 +443,7 @@ function PendingTable({
             ? [r.team.slug]
             : [],
     rows,
+    hidden,
   )
   const visible = rows.filter(matches)
   const sort = useSort(visible, {
@@ -502,7 +514,7 @@ function PendingTable({
               ),
             },
             {
-              ...header('team', 'Team', facet('team', 'Team', nameOf)),
+              ...header('team', 'Team', facet('team', 'Team', teamName)),
               render: (r) => (
                 <span className="text-secondary">{r.team?.name ?? '—'}</span>
               ),
@@ -511,7 +523,7 @@ function PendingTable({
               ...header(
                 'environment',
                 'Environment',
-                facet('environment', 'Environment', nameOf),
+                facet('environment', 'Environment', envName),
               ),
               render: (r) => (
                 <span className="flex items-center gap-1.5">
@@ -534,7 +546,11 @@ function PendingTable({
               render: (r) => <DriftCell row={r} />,
             },
             {
-              ...header('period', 'Period', facet('period', 'Period', nameOf)),
+              ...header(
+                'period',
+                'Period',
+                facet('period', 'Period', periodName),
+              ),
               render: (r) => (
                 <span className="text-secondary">
                   {r.periods.map((p) => p.name).join(', ')}

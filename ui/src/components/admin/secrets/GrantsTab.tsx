@@ -98,6 +98,7 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
     GRANT_FACETS,
     grantFacetValues,
     searched,
+    hidden,
   )
   // Rebuilt each render: the name maps come from four queries.
   const sort = useSort(searched.filter(matches), {

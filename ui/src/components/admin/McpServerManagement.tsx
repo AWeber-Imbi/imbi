@@ -1,5 +1,7 @@
 import { type ReactNode, useMemo, useState } from 'react'
 
+import { Link } from 'react-router-dom'
+
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Server, ShieldCheck, Unlock } from 'lucide-react'
 
@@ -114,6 +116,7 @@ export function McpServerManagement() {
     (srv: MCPServer, key) =>
       key === 'auth' ? [authSummary(srv).text] : [mcpStatusLabel(srv)],
     servers,
+    hidden,
   )
   const filtered = servers.filter(
     (srv) =>
@@ -232,9 +235,13 @@ export function McpServerManagement() {
                   interactive: true,
                   render: (srv) => (
                     <IconTooltip label={srv.url}>
-                      <span className="text-secondary block max-w-[16rem] truncate font-mono text-xs">
+                      <Link
+                        className="text-secondary block max-w-[16rem] truncate font-mono text-xs"
+                        tabIndex={-1}
+                        to={editPath(srv.slug)}
+                      >
                         {srv.url.replace(/^https?:\/\//, '')}
-                      </span>
+                      </Link>
                     </IconTooltip>
                   ),
                 },

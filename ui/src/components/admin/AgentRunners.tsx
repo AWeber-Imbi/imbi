@@ -215,6 +215,7 @@ function PoolCard({
           ? [r.state]
           : [r.image_version ?? ''],
     runners,
+    hidden,
   )
   const q = search.trim().toLowerCase()
   const shown = runners.filter(

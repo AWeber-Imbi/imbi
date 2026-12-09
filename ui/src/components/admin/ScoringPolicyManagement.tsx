@@ -142,6 +142,7 @@ export function ScoringPolicyManagement() {
             ? (p.targets ?? [])
             : ['All types'],
     searched,
+    hidden,
   )
   const filteredPolicies = searched.filter(matches)
   const sort = useSort(filteredPolicies, {

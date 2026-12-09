@@ -118,11 +118,12 @@ export function ProviderTable({
   togglePendingId,
 }: ProviderTableProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const { facet, matches } = useTableFacets(
+  const { clear, facet, matches } = useTableFacets(
     FACET_KEYS,
     (row: ProviderRow, key) =>
       key === 'type' ? [typeOf(row)] : [credentialLabel(row.provider)],
     rows,
+    hidden,
   )
   const sort = useSort(rows.filter(matches), SORT)
   const shows = (key: string) => !hidden.includes(key)
@@ -167,7 +168,14 @@ export function ProviderTable({
           <div className="text-primary text-base font-medium">
             No providers match
           </div>
-          <Button className="mt-4" onClick={onClearFilters} variant="outline">
+          <Button
+            className="mt-4"
+            onClick={() => {
+              clear()
+              onClearFilters()
+            }}
+            variant="outline"
+          >
             Clear filters
           </Button>
         </CardContent>

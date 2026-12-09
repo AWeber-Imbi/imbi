@@ -24,12 +24,15 @@ export function headerWithFilter(text: ReactNode, control: ReactNode) {
 /**
  * Multi-select facet filters. A row matches a facet when no option is
  * selected, or when one of its values is selected. The options of a
- * facet are the values of `rows`, with their row counts.
+ * facet are the values of `rows`, with their row counts. A facet whose
+ * key is in `hidden` does not filter: its column, and so its only filter
+ * control, is not shown.
  */
 export function useTableFacets<K extends string, T>(
   keys: readonly K[],
   values: (row: T, key: K) => string[],
   rows: T[],
+  hidden: readonly string[] = [],
 ) {
   const [facets, setFacets] = useState(
     () =>
@@ -42,14 +45,17 @@ export function useTableFacets<K extends string, T>(
     keys.every(
       (k) =>
         facets[k].length === 0 ||
+        hidden.includes(k) ||
         values(row, k).some((v) => facets[k].includes(v)),
     )
   const facet = (
     key: K,
     label: string,
     labelOf: (slug: string) => string = (slug) => slug,
+    // Options to list even when no row has them, with a zero count.
+    always: readonly string[] = [],
   ) => {
-    const counts = new Map<string, number>()
+    const counts = new Map<string, number>(always.map((v) => [v, 0]))
     for (const row of rows)
       for (const v of new Set(values(row, key)))
         counts.set(v, (counts.get(v) ?? 0) + 1)
@@ -73,7 +79,14 @@ export function useTableFacets<K extends string, T>(
       />
     )
   }
-  return { facet, matches }
+  const clear = () =>
+    setFacets(
+      Object.fromEntries(keys.map((k) => [k, [] as string[]])) as Record<
+        K,
+        string[]
+      >,
+    )
+  return { clear, facet, matches }
 }
 
 /** A sort header button and the sort it applies to the rows. */

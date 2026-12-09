@@ -143,6 +143,7 @@ export function BlueprintManagement() {
         ? [blueprintPathType(bp)]
         : [bp.enabled ? 'Enabled' : 'Disabled'],
     searched,
+    hidden,
   )
   const filteredBlueprints = searched.filter(matches)
   const sort = useSort(filteredBlueprints, {

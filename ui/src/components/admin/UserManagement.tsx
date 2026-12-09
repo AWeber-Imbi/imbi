@@ -126,6 +126,7 @@ export function UserManagement() {
     FACET_KEYS,
     facetValues,
     filteredUsers,
+    hidden,
   )
   const sort = useSort(filteredUsers.filter(matches), SORT)
   const header = (key: SortKey, label: string, filter?: ReactNode) =>

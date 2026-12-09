@@ -270,7 +270,14 @@ export function RunsTab({
               ...header(
                 'origin',
                 'Origin',
-                facet('trigger', 'Trigger', (k) => TRIGGERS[k] ?? k),
+                // The list is capped, so it can lack a trigger that the
+                // counts include: list every trigger.
+                facet(
+                  'trigger',
+                  'Trigger',
+                  (k) => TRIGGERS[k] ?? k,
+                  Object.keys(TRIGGERS),
+                ),
               ),
               render: (r) => (
                 <span className="text-secondary text-sm">{originLabel(r)}</span>

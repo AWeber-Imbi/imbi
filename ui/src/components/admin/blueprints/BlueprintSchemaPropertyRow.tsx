@@ -756,6 +756,7 @@ function FieldGroupInputs({
           Order in group
         </Label>
         <Input
+          aria-label="Order in group"
           className="text-sm"
           onChange={(e) =>
             set(

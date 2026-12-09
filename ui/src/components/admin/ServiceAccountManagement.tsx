@@ -98,6 +98,7 @@ export function ServiceAccountManagement() {
     FACET_KEYS,
     (account) => [SORT.status(account)],
     searched,
+    hidden,
   )
   const filteredAccounts = searched.filter(matches)
   const sort = useSort(filteredAccounts, SORT)

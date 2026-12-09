@@ -157,6 +157,7 @@ export function RoleManagement() {
     FACET_KEYS,
     (role: Role) => [typeOf(role)],
     filteredRoles,
+    hidden,
   )
   const sort = useSort(filteredRoles.filter(matches), SORT)
   const header = (key: SortKey, label: string, filter?: ReactNode) =>

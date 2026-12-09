@@ -69,6 +69,7 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
     RESOLUTION_FACETS,
     resolutionFacetValues,
     resolutionsQuery.data ?? [],
+    hidden,
   )
   const sort = useSort(
     (resolutionsQuery.data ?? []).filter(matches),

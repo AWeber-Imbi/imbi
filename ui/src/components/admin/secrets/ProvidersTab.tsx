@@ -63,6 +63,7 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
     PROVIDER_FACETS,
     providerFacetValues,
     searched,
+    hidden,
   )
   const sort = useSort(searched.filter(matches), PROVIDER_SORT)
   const refresh = () => queryClient.invalidateQueries({ queryKey })

@@ -84,6 +84,7 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
     BINDING_FACETS,
     bindingFacetValues,
     searched,
+    hidden,
   )
   const bindingSort = useMemo(
     () => ({

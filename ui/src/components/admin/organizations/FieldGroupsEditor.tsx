@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef } from 'react'
 
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 
@@ -26,8 +26,9 @@ export function FieldGroupsEditor({
   value: FieldGroup[]
 }) {
   // Saved slugs do not change: blueprints refer to them. A new group's
-  // slug follows its label until the form is saved.
-  const [saved] = useState(() => new Set(value.map((g) => g.slug)))
+  // slug follows its label until the form is saved. Track the new rows by
+  // object, so a new slug that matches a saved one stays new.
+  const added = useRef(new WeakSet<FieldGroup>()).current
   const move = (i: number, by: -1 | 1) => {
     const next = [...value]
     ;[next[i], next[i + by]] = [next[i + by], next[i]]
@@ -37,7 +38,9 @@ export function FieldGroupsEditor({
     const taken = new Set(value.map((g) => g.slug))
     let n = value.length + 1
     while (taken.has(`group-${n}`)) n++
-    onChange([...value, { label: '', slug: `group-${n}` }])
+    const group = { label: '', slug: `group-${n}` }
+    added.add(group)
+    onChange([...value, group])
   }
   return (
     <div className="space-y-2">
@@ -49,18 +52,19 @@ export function FieldGroupsEditor({
             // A new row mounts empty: focus it to type its label.
             autoFocus={!g.label && i === value.length - 1}
             disabled={disabled}
+            maxLength={64}
             onChange={(e) =>
               onChange(
-                value.map((x, j) =>
-                  j === i
-                    ? {
-                        label: e.target.value,
-                        slug: saved.has(x.slug)
-                          ? x.slug
-                          : slugify(e.target.value, `group-${i + 1}`),
-                      }
-                    : x,
-                ),
+                value.map((x, j) => {
+                  if (j !== i) return x
+                  if (!added.has(x)) return { ...x, label: e.target.value }
+                  const next = {
+                    label: e.target.value,
+                    slug: slugify(e.target.value, `group-${i + 1}`),
+                  }
+                  added.add(next)
+                  return next
+                }),
               )
             }
             placeholder="e.g., Build & CI"
@@ -121,5 +125,8 @@ function slugify(label: string, fallback: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
+    // The API limits a slug to 63 characters.
+    .slice(0, 63)
+    .replace(/-$/, '')
   return slug || fallback
 }

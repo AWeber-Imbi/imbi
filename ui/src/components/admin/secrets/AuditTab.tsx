@@ -79,6 +79,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
     AUDIT_FACETS,
     (row: SecretAuditEvent, key) => [key === 'actor' ? row.actor : row.purpose],
     auditQuery.data ?? [],
+    hidden,
   )
   const sort = useSort((auditQuery.data ?? []).filter(matches), AUDIT_SORT)
 

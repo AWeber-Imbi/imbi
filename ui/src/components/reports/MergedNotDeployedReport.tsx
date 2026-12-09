@@ -97,6 +97,8 @@ export function MergedNotDeployedReport() {
     FACET_KEYS,
     (pr, key) => [key === 'author' ? pr.author : pr.project_id],
     searched,
+    // Mine removes the Author column, so its facet must not filter.
+    author === MINE ? [...hidden, 'author'] : hidden,
   )
   const sortKeys = useMemo(
     () => ({

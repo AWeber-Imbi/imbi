@@ -118,6 +118,7 @@ export function PeriodsTab({
     FACET_KEYS,
     (p, key) => (key === 'state' ? [p.state] : p.environments),
     searched,
+    hidden,
   )
   const sort = useSort(searched.filter(matches), {
     approved: (p: ReleasePeriod) => counts(p).approved,

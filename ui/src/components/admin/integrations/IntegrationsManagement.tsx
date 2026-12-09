@@ -127,6 +127,7 @@ export function IntegrationsManagement() {
           ? [statusOf(i)]
           : enabledCapabilities(i),
     integrations,
+    hidden,
   )
   const q = search.trim().toLowerCase()
   const filtered = integrations.filter(

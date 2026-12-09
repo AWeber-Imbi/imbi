@@ -516,19 +516,28 @@ function AdminTableRow<T>({
     />
   )
 
+  const isInteractive = (col: AdminTableColumn<T>) =>
+    typeof col.interactive === 'function'
+      ? col.interactive(row)
+      : col.interactive
+  // An interactive cell is positioned, so a link inside it would cover
+  // only that cell. Mount the link in the first plain cell instead.
+  const linkIndex = Math.max(
+    0,
+    columns.findIndex((col) => !isInteractive(col)),
+  )
+
   return (
     <TableRow className={cn(href && 'relative cursor-pointer')}>
       {columns.map((col, colIndex) => (
         <TableCell
           className={cn(
             CELL_ALIGN[col.cellAlign ?? 'left'],
-            (typeof col.interactive === 'function'
-              ? col.interactive(row)
-              : col.interactive) && 'relative z-10',
+            isInteractive(col) && 'relative z-10',
           )}
           key={col.key}
         >
-          {colIndex === 0 &&
+          {colIndex === linkIndex &&
             (tooltip ? (
               // The link overlay covers the row, so the tooltip shows on
               // a hover anywhere on the row except an interactive cell.

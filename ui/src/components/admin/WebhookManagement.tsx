@@ -91,6 +91,7 @@ export function WebhookManagement() {
     ['integration'] as const,
     (wh: Webhook) => [integrationOf(wh)],
     webhooks,
+    hidden,
   )
   const query = searchQuery.toLowerCase()
   const filteredWebhooks = webhooks.filter(

@@ -138,7 +138,12 @@ export function OpenPullRequestsReport() {
     [data.enriched, q],
   )
   const labels = useMemo(() => facetLabels(data.enriched), [data.enriched])
-  const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, searched)
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    searched,
+    hidden,
+  )
   const filtered = searched.filter(matches)
   const sort = useSort(filtered, PR_SORT, { dir: 'desc', key: 'updated' })
   const header = (key: PrSortKey, label: string, filter?: ReactNode) =>

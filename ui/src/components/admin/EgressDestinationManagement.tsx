@@ -77,6 +77,7 @@ export function EgressDestinationManagement() {
     EGRESS_FACETS,
     egressFacetValues,
     searched,
+    hidden,
   )
   const sort = useSort(searched.filter(matches), EGRESS_SORT)
 
