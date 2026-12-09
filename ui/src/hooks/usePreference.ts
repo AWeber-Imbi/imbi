@@ -30,10 +30,16 @@ const confirmed = new Map<PreferenceNamespace, Stored>()
 // does not replace it.
 const edits = new Map<PreferenceNamespace, number>()
 
+// A change made here: `prior` is the value shown before it.
+interface Change {
+  apply: (raw: unknown) => unknown
+  prior: unknown
+}
+
 // The changes made here that are not saved yet, oldest first. When a save
 // finishes before the next one, the value shown is these changes applied
 // to the saved value, so changes from elsewhere in it are kept.
-const unsaved = new Map<PreferenceNamespace, ((raw: unknown) => unknown)[]>()
+const unsaved = new Map<PreferenceNamespace, Change[]>()
 
 const path = (namespace: PreferenceNamespace) =>
   `/users/me/preferences/${namespace}`
@@ -105,7 +111,8 @@ export function usePreference<T>(
       // reload before the save below finishes still shows it. The save
       // confirms or replaces both.
       const old = client.getQueryData<Stored>(key) ?? cached(namespace)
-      const next = apply(parse(old?.value ?? {}))
+      const prior = parse(old?.value ?? {})
+      const next = apply(prior)
       client.setQueryData<Stored>(key, {
         value: next,
         version: old?.version ?? 0,
@@ -122,7 +129,7 @@ export function usePreference<T>(
           pendingKey(namespace),
           JSON.stringify(parse(base.value)),
         )
-      const change = (raw: unknown) => apply(parse(raw))
+      const change: Change = { apply: (raw) => apply(parse(raw)), prior }
       unsaved.set(namespace, [...(unsaved.get(namespace) ?? []), change])
       const done = () =>
         unsaved.set(
@@ -131,18 +138,21 @@ export function usePreference<T>(
         )
       const run: Promise<void> = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
-        .then(() => save(namespace, change))
+        .then(() => save(namespace, change.apply))
         .then(
           (body) => {
             done()
             // A newer change is queued: its save shows the final value.
             // Until then it stays pending on the value saved now, and the
             // value shown is the newer changes applied to the saved value.
-            if (queues.get(namespace) !== run) {
-              const shown = (unsaved.get(namespace) ?? []).reduce<unknown>(
-                (value, c) => c(value),
-                parse(body.value),
-              )
+            // A queued recovery save alone has nothing left to save.
+            const queued = unsaved.get(namespace) ?? []
+            if (queued.length > 0) {
+              let shown: unknown = parse(body.value)
+              for (const c of queued) {
+                c.prior = shown
+                shown = c.apply(shown)
+              }
               client.setQueryData<Stored>(key, {
                 value: shown,
                 version: body.version,
@@ -221,13 +231,17 @@ async function load(namespace: PreferenceNamespace): Promise<Stored> {
       const run = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
         .then(() => {
-          const local = cached(namespace)
+          // The value before the changes queued after this save: they
+          // save themselves, and must not be saved twice.
+          const local =
+            unsaved.get(namespace)?.[0]?.prior ?? cached(namespace)?.value
           const pending = storage.getItem(pendingKey(namespace))
           const base = pending === null ? null : parseJson(pending)
-          if (!local || base === null) return undefined
+          if (local === undefined || base === null) return undefined
+          if (JSON.stringify(local) === JSON.stringify(base)) return undefined
           // Only the change made here: the server's value may have other
           // changes since `base`, for example from another browser.
-          return save(namespace, (server) => rebase(base, local.value, server))
+          return save(namespace, (server) => rebase(base, local, server))
         })
       queues.set(namespace, run)
       body = await run

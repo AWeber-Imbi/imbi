@@ -22,8 +22,12 @@ export const MAX_SHORTCUTS = 20
 /** The longest label that imbi-api accepts. */
 export const MAX_LABEL = 200
 
-/** `label` cut to the length that imbi-api accepts. */
-export const fitLabel = (label: string) => label.slice(0, MAX_LABEL)
+/**
+ * `label` cut to the length that imbi-api accepts. The API counts code
+ * points, so the cut never splits an emoji into a lone surrogate.
+ */
+export const fitLabel = (label: string) =>
+  Array.from(label).slice(0, MAX_LABEL).join('')
 
 export const DEFAULT_PREFS: ShortcutPrefs = {
   items: [],

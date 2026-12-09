@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PREFS,
   fitCount,
+  fitLabel,
+  MAX_LABEL,
   MAX_SHORTCUTS,
   moveItem,
   parsePrefs,
@@ -94,5 +96,14 @@ describe('fitCount', () => {
     // 80 for "N more", then 100 + 2 per shortcut.
     expect(fitCount([100, 100, 100], 300)).toBe(2)
     expect(fitCount([100, 100, 100], 250)).toBe(1)
+  })
+})
+
+describe('fitLabel', () => {
+  it('cuts by code points and never splits an emoji', () => {
+    const cut = fitLabel(`${'a'.repeat(MAX_LABEL - 1)}😀😀`)
+    expect(Array.from(cut)).toHaveLength(MAX_LABEL)
+    expect(cut.endsWith('😀')).toBe(true)
+    expect(fitLabel('😀'.repeat(150))).toBe('😀'.repeat(150))
   })
 })

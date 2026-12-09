@@ -34,6 +34,26 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
 
+// Storage that keeps values, so the pending marker flow runs for real.
+// Returns a function that puts back the no-op mock.
+function memoryStorage() {
+  const items = new Map<string, string>()
+  vi.mocked(localStorage.getItem).mockImplementation(
+    (key) => items.get(key) ?? null,
+  )
+  vi.mocked(localStorage.setItem).mockImplementation((key, value) => {
+    items.set(key, value)
+  })
+  vi.mocked(localStorage.removeItem).mockImplementation((key) => {
+    items.delete(key)
+  })
+  return () => {
+    vi.mocked(localStorage.getItem).mockImplementation(() => null)
+    vi.mocked(localStorage.setItem).mockImplementation(() => undefined)
+    vi.mocked(localStorage.removeItem).mockImplementation(() => undefined)
+  }
+}
+
 function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }
@@ -147,12 +167,17 @@ describe('usePreference', () => {
   })
 
   it('does not save a recovery that a save before it made needless', async () => {
-    const calls: {
-      resolve: (body: unknown) => void
-      value: unknown
-    }[] = []
-    server.put = (value) =>
-      new Promise((resolve) => calls.push({ resolve, value }))
+    const restore = memoryStorage()
+    const calls: unknown[] = []
+    let finish = () => undefined as void
+    server.put = (value) => {
+      calls.push(value)
+      const body = { value, version: calls.length }
+      if (calls.length > 1) return Promise.resolve(body)
+      return new Promise((resolve) => {
+        finish = () => resolve(body)
+      })
+    }
     client.clear()
     const { result } = renderHook(() => usePreference('ui', parse), {
       wrapper,
@@ -164,20 +189,63 @@ describe('usePreference', () => {
     })
     await waitFor(() => expect(calls).toHaveLength(1))
     // A read starts while the save is pending: it queues a recovery.
-    vi.mocked(localStorage.getItem).mockImplementation((key) =>
-      key === 'preferences.ui'
-        ? JSON.stringify({ rail: true })
-        : key === 'preferences.ui.pending'
-          ? JSON.stringify({ rail: false })
-          : null,
-    )
     const read = client.refetchQueries({ queryKey: ['preferences', 'ui'] })
-    // The save finishes and clears the pending marker.
-    vi.mocked(localStorage.getItem).mockImplementation(() => null)
-    calls[0].resolve({ value: calls[0].value, version: 1 })
+    finish()
     await act(() => first)
     await act(() => read)
     expect(calls).toHaveLength(1)
+    restore()
+    server.put = async (value) => ({ value, version: 1 })
+  })
+
+  it('does not save a change queued behind a recovery twice', async () => {
+    const { apiClient, ApiError } = await import('@/api/client')
+    const restore = memoryStorage()
+    const count = (raw: unknown) => ({
+      n: (raw as null | { n?: number })?.n ?? 0,
+    })
+    let stored = { value: {} as unknown, version: 0 }
+    vi.mocked(apiClient.get).mockImplementation(async () => stored as never)
+    const calls: unknown[] = []
+    let finish = () => undefined as void
+    server.put = (value) => {
+      calls.push(value)
+      const body = { value, version: calls.length }
+      const done = () => {
+        stored = body
+        return body
+      }
+      if (calls.length > 1) return Promise.resolve(done())
+      return new Promise((resolve) => {
+        finish = () => resolve(done())
+      })
+    }
+    client.clear()
+    const { result } = renderHook(() => usePreference('ui', count), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    const add = (v: { n: number }) => ({ n: v.n + 1 })
+    let first!: Promise<void>
+    act(() => {
+      first = result.current.update(add)
+    })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    // A read queues a recovery behind the save; a change queues after it.
+    const read = client.refetchQueries({ queryKey: ['preferences', 'ui'] })
+    let second!: Promise<void>
+    act(() => {
+      second = result.current.update(add)
+    })
+    finish()
+    await act(() => first)
+    await act(() => second)
+    await act(() => read)
+    expect(calls).toEqual([{ n: 1 }, { n: 2 }])
+    restore()
+    vi.mocked(apiClient.get).mockImplementation(async () => {
+      throw new ApiError(404, 'Not Found')
+    })
     server.put = async (value) => ({ value, version: 1 })
   })
 
