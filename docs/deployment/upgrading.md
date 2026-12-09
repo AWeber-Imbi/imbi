@@ -184,7 +184,10 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        query again until it returns no rows. If you deploy while rows
        remain, the gateway drops each delivery of those projects that
        carries only the bare ID, until step 3 changes their edges.
-       Grafana does not send a dropped delivery again.
+       Grafana does not send a dropped delivery again. Before 2.77.0,
+       the Doctor fix and **Sync Lifecycle** write `{slug}-{id}`. If
+       you run a release before 2.77.0, upgrade to 2.78.0 first and
+       complete these steps there, then upgrade to this release.
     1. Run **Apply Sync Fixes**. It rewrites each Grafana edge and link
        to the project ID. It also applies the other sweepable fixes of
        every project, for example the PagerDuty escalation policy
