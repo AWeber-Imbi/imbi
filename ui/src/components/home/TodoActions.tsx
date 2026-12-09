@@ -266,7 +266,7 @@ export function TodoActions({
   )
     actions.push(
       <ReviewerAction
-        key="reviewer"
+        key={`reviewer:${orgSlug}:${id}:${reviewProject}:${openPr.number}`}
         number={openPr.number}
         orgSlug={orgSlug}
         projectId={reviewProject}
