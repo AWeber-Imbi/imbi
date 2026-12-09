@@ -4,7 +4,7 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 export function SettingsPage() {
   usePageTitle('Settings')
   return (
-    <main className="pt-(--app-top)">
+    <main>
       <SettingsArea />
     </main>
   )

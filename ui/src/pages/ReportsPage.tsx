@@ -63,7 +63,7 @@ export function ReportsPage() {
 
   return (
     <div className="flex">
-      <aside className="border-tertiary bg-primary sticky top-(--app-top) mt-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
+      <aside className="border-tertiary bg-primary sticky top-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
         <Input
           aria-label="Find a report"
           className="mb-3 h-8 text-sm"

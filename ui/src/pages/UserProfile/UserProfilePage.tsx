@@ -88,7 +88,7 @@ export function UserProfilePage() {
   )
 
   return (
-    <main className="px-6 pt-[calc(var(--app-top)+1rem)] pb-12">
+    <main className="px-6 pt-4 pb-12">
       <div className="mx-auto max-w-5xl space-y-4">
         {userQuery.error && (
           <p className="border-danger bg-danger text-danger rounded-md border p-4 text-sm">

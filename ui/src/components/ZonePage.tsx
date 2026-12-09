@@ -81,7 +81,7 @@ export function ZonePage({
     return <Navigate replace to="/dashboard" />
   }
   return (
-    <main className="pt-(--app-top)">
+    <main>
       <div className="p-8">
         <Breadcrumb entity={entity} />
         <div className="mb-5 flex items-baseline gap-3">

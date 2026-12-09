@@ -90,7 +90,7 @@ export function AssistantPage() {
   }
 
   return (
-    <main className="flex h-screen pt-(--app-top)">
+    <main className="flex h-[calc(100vh-var(--app-top))]">
       <aside className="border-tertiary bg-primary flex w-80 shrink-0 flex-col gap-3 border-r p-4">
         <Button
           asChild

@@ -16,9 +16,12 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
       <div className="bg-tertiary text-primary min-h-screen">
         <Navigation />
         <ShortcutBar />
-        <Suspense fallback={fallback}>
-          <Outlet />
-        </Suspense>
+        {/* The fixed top bar (and shortcut bar) is --app-top tall. */}
+        <div className="pt-(--app-top)">
+          <Suspense fallback={fallback}>
+            <Outlet />
+          </Suspense>
+        </div>
       </div>
     </ShortcutsProvider>
   )
