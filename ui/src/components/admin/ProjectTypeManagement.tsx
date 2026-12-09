@@ -8,9 +8,13 @@ import {
   listProjectTypes,
   updateProjectType,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
-import type { CanDeleteResult } from '@/components/ui/admin-table'
+import {
+  AdminTable,
+  type AdminTableColumn,
+  type CanDeleteResult,
+} from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -20,7 +24,26 @@ import { queryKeys } from '@/lib/queryKeys'
 import type { PatchOperation, ProjectType, ProjectTypeCreate } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { ProjectTypeForm } from './project-types/ProjectTypeForm'
+
+const projectCount = (pt: ProjectType) => pt.relationships?.projects?.count ?? 0
+
+const SORT = {
+  name: (pt: ProjectType) => pt.name,
+  projects: projectCount,
+  slug: (pt: ProjectType) => pt.slug,
+  updated: (pt: ProjectType) =>
+    Date.parse(pt.updated_at ?? pt.created_at ?? ''),
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['projects', 'Projects'],
+  ['updated', 'Last updated'],
+]
 
 export function ProjectTypeManagement() {
   const { selectedOrganization } = useOrganization()
@@ -33,6 +56,7 @@ export function ProjectTypeManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('project-types')
 
   const {
     createMutation,
@@ -69,6 +93,17 @@ export function ProjectTypeManagement() {
     return true
   })
 
+  const sort = useSort(filteredProjectTypes, SORT)
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
+
   const selectedProjectType = useMemo(
     () => projectTypes.find((pt) => pt.slug === selectedPtSlug) || null,
     [projectTypes, selectedPtSlug],
@@ -79,7 +114,7 @@ export function ProjectTypeManagement() {
   }
 
   const canDeleteProjectType = (pt: ProjectType): CanDeleteResult => {
-    const projects = pt.relationships?.projects?.count ?? 0
+    const projects = projectCount(pt)
     if (projects === 0) return { allowed: true }
     return {
       allowed: false,
@@ -137,6 +172,13 @@ export function ProjectTypeManagement() {
       createLabel="New Project Type"
       error={error}
       errorTitle="Failed to load project types"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
@@ -144,75 +186,54 @@ export function ProjectTypeManagement() {
     >
       <AdminTable
         canDelete={canDeleteProjectType}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Project Type',
-            headerAlign: 'left',
-            key: 'name',
-            render: (pt) => (
-              <div className="flex items-center gap-3">
-                <div
-                  className={
-                    'flex size-8 shrink-0 items-center justify-center rounded-lg bg-purple-50 dark:bg-purple-900/30'
-                  }
-                >
-                  {pt.icon ? (
-                    <EntityIcon
-                      className="size-5 rounded object-cover"
-                      icon={pt.icon}
-                    />
-                  ) : (
-                    <Layers className="size-4 text-purple-600 dark:text-purple-400" />
-                  )}
+        columns={(
+          [
+            {
+              ...header('name', 'Project type'),
+              render: (pt) => (
+                <div className="flex items-center gap-3">
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-purple-50 dark:bg-purple-900/30">
+                    {pt.icon ? (
+                      <EntityIcon
+                        className="size-5 rounded object-cover"
+                        icon={pt.icon}
+                      />
+                    ) : (
+                      <Layers className="size-4 text-purple-600 dark:text-purple-400" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-primary font-medium">{pt.name}</div>
+                    {pt.description && (
+                      <div className="text-tertiary text-sm">
+                        {pt.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-primary">{pt.name}</div>
-                  {pt.description && (
-                    <div className="text-tertiary text-sm">
-                      {pt.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Slug',
-            headerAlign: 'center',
-            key: 'slug',
-            render: (pt) => (
-              <code className="bg-secondary text-primary rounded px-2 py-1">
-                {pt.slug}
-              </code>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Projects',
-            headerAlign: 'right',
-            key: 'projects',
-            render: (pt) => (
-              <span
-                className={
-                  (pt.relationships?.projects?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {pt.relationships?.projects?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Last Updated',
-            headerAlign: 'center',
-            key: 'updated',
-            render: (pt) => formatRelativeDate(pt.updated_at ?? pt.created_at),
-          },
-        ]}
+              ),
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (pt) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {pt.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('projects', 'Projects'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (pt) => <Count value={projectCount(pt)} />,
+            },
+            {
+              ...header('updated', 'Last updated'),
+              render: (pt) =>
+                formatRelativeDate(pt.updated_at ?? pt.created_at),
+            },
+          ] satisfies AdminTableColumn<ProjectType>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
           searchQuery
             ? 'No project types found matching your search.'
@@ -226,8 +247,17 @@ export function ProjectTypeManagement() {
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredProjectTypes}
+        rows={sort.sorted}
       />
     </AdminSection>
+  )
+}
+
+/** A count, muted at zero. */
+function Count({ value }: { value: number }) {
+  return (
+    <span className={value === 0 ? 'text-tertiary' : 'text-secondary'}>
+      {value}
+    </span>
   )
 }
