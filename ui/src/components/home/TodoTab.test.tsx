@@ -13,7 +13,7 @@ vi.mock('@/api/endpoints', () => ({
   controlTicket: vi.fn(() => Promise.resolve({})),
   getTicket: vi.fn(() => Promise.resolve({ labels: ['bug'] })),
   handOffTicket: vi.fn(() => Promise.resolve({})),
-  listTickets: vi.fn(),
+  listAllTickets: vi.fn(),
   listTicketTodo: vi.fn(),
   nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
   rankTicket: vi.fn(() => Promise.resolve({})),
@@ -150,7 +150,7 @@ beforeEach(() => {
     targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
     tickets: TICKETS,
   })
-  vi.mocked(endpoints.listTickets).mockImplementation((_org, params) =>
+  vi.mocked(endpoints.listAllTickets).mockImplementation((_org, params) =>
     Promise.resolve(
       params.handed_off
         ? [
@@ -212,7 +212,7 @@ describe('TodoTab', () => {
     const held = screen.getByRole('region', { name: 'Held' })
     expect(within(held).getByText('Held one')).toBeInTheDocument()
     const off = await screen.findByRole('region', { name: 'Handed off' })
-    expect(endpoints.listTickets).toHaveBeenCalledWith(
+    expect(endpoints.listAllTickets).toHaveBeenCalledWith(
       'acme',
       expect.objectContaining({ handed_off: true, limit: 100 }),
       expect.anything(),
@@ -258,7 +258,7 @@ describe('TodoTab', () => {
     const panel = await screen.findByRole('group', {
       name: 'Rank T-12 in your backlog',
     })
-    expect(endpoints.listTickets).toHaveBeenCalledWith(
+    expect(endpoints.listAllTickets).toHaveBeenCalledWith(
       'acme',
       { group: 'queued', involved: true, limit: 100 },
       expect.anything(),

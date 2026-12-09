@@ -7,6 +7,7 @@ import {
   getMonthlyImprovement,
   getOrgPendingDeployPullRequests,
   getProjectsSlim,
+  listAllTickets,
   listTickets,
   listTicketTodo,
 } from '@/api/endpoints'
@@ -147,8 +148,9 @@ export function useTodo(orgSlug: string, enabled: boolean) {
   })
 }
 
-// ponytail: the first 100 of each list (the API maximum), no paging.
-// Both lists are already only the caller's; page if one passes 100.
+// ponytail: the caller's lists are read whole, 100 rows a request (the
+// API maximum). Thousands of rows mean many requests on each poll; page
+// in the UI if a list gets that long.
 const LIST_LIMIT = 100
 
 const OPEN_STATUSES: TicketStatus[] = [
@@ -171,7 +173,7 @@ export function useBacklog(orgSlug: string, enabled: boolean) {
   const params = { group: 'queued', involved: true, limit: LIST_LIMIT } as const
   return useQuery({
     enabled,
-    queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
+    queryFn: ({ signal }) => listAllTickets(orgSlug, params, signal),
     queryKey: queryKeys.tickets(orgSlug, params, caller),
   })
 }
@@ -186,7 +188,7 @@ export function useHandedOffTickets(orgSlug: string, enabled: boolean) {
   }
   return useQuery({
     enabled,
-    queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
+    queryFn: ({ signal }) => listAllTickets(orgSlug, params, signal),
     queryKey: queryKeys.tickets(orgSlug, params, caller),
     refetchInterval: POLL_MS,
   })

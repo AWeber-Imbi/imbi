@@ -4324,6 +4324,29 @@ export const listTickets = (
     signal,
   )
 
+/**
+ * Every page of a ticket list. A group pages with `offset`, any other
+ * list with the cursor of the `Link` header.
+ */
+export const listAllTickets = async (
+  orgSlug: string,
+  params: TicketListParams & { limit: number },
+  signal?: AbortSignal,
+): Promise<TicketListItem[]> => {
+  const rows: TicketListItem[] = []
+  let cursor: string | undefined
+  for (;;) {
+    const { data, headers } = await apiClient.getWithHeaders<TicketListItem[]>(
+      `${ticketsApiPath(orgSlug)}/`,
+      { ...params, cursor, offset: params.group ? rows.length : undefined },
+      signal,
+    )
+    rows.push(...data)
+    cursor = parseNextCursor(headers)
+    if (params.group ? data.length < params.limit : !cursor) return rows
+  }
+}
+
 /** The tickets that wait on the caller, by stage, in the order to do them. */
 export const listTicketTodo = (orgSlug: string, signal?: AbortSignal) =>
   apiClient.get<TicketTodo>(
