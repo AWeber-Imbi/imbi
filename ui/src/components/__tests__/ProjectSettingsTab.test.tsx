@@ -76,10 +76,10 @@ const ARCHIVED_PROJECT = {
   team: { name: 'Team', organization: { name: 'Acme', slug: 'acme' } },
 } as Project
 
-function renderTab(project: Project = ARCHIVED_PROJECT) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+function renderTab(
+  project: Project = ARCHIVED_PROJECT,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -350,6 +350,32 @@ describe('ProjectSettingsTab delete flow', () => {
     await waitFor(() => {
       expect(endpoints.deleteProject).toHaveBeenCalledWith('acme', 'p1', {
         deleteRepository: false,
+      })
+    })
+  })
+
+  it('refreshes the projects queries, graph included, after a delete', async () => {
+    vi.mocked(endpoints.deleteProject).mockResolvedValue({
+      lifecycle_results: [],
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+
+    const { findByPlaceholderText, findByRole } = renderTab(
+      ARCHIVED_PROJECT,
+      client,
+    )
+    fireEvent.click(await findByRole('button', { name: 'Delete Project' }))
+    fireEvent.change(await findByPlaceholderText('demo'), {
+      target: { value: 'demo' },
+    })
+    fireEvent.click(await findByRole('button', { name: 'Confirm Delete' }))
+
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ['projects', 'acme'],
       })
     })
   })

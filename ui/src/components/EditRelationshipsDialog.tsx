@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { queryKeys } from '@/lib/queryKeys'
 import type { Project, ProjectRelationship } from '@/types'
 
 // A project offered in the list: either from the project list, or a
@@ -172,6 +173,9 @@ export function EditRelationshipsDialog({
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ['project-relationships', orgSlug, projectId],
+      })
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.projectsGraph(orgSlug),
       })
       onClose()
     },

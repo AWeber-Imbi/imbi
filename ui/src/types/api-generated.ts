@@ -4054,6 +4054,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Projects Graph
+         * @description Return the DEPENDS_ON graph of the organization's projects.
+         *
+         *     ``nodes`` are the projects that are not archived. ``edges`` are
+         *     the DEPENDS_ON edges between two of these projects. Use this
+         *     instead of one ``relationships`` call per project.
+         */
+        get: operations["get_projects_graph_api_organizations__org_slug__projects_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/schema": {
         parameters: {
             query?: never;
@@ -23087,6 +23111,51 @@ export interface components {
             lifecycle_results: components["schemas"]["LifecycleInvocation"][];
         };
         /**
+         * ProjectGraphEdge
+         * @description A DEPENDS_ON edge: ``source`` depends on ``target``.
+         */
+        ProjectGraphEdge: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /**
+         * ProjectGraphNode
+         * @description A project in the project graph.
+         */
+        ProjectGraphNode: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Project Types
+             * @default []
+             */
+            project_types: components["schemas"]["ProjectGraphType"][];
+        };
+        /**
+         * ProjectGraphResponse
+         * @description The dependency graph of the organization's projects.
+         */
+        ProjectGraphResponse: {
+            /** Nodes */
+            nodes: components["schemas"]["ProjectGraphNode"][];
+            /** Edges */
+            edges: components["schemas"]["ProjectGraphEdge"][];
+        };
+        /**
+         * ProjectGraphType
+         * @description The project type of a node in the project graph.
+         */
+        ProjectGraphType: {
+            /** Slug */
+            slug: string;
+            /** Icon */
+            icon?: string | null;
+        };
+        /**
          * ProjectIntegrationAssignment
          * @description One project-level ``USES`` override of an Integration capability.
          */
@@ -36943,6 +37012,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectCount"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_projects_graph_api_organizations__org_slug__projects_graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectGraphResponse"];
                 };
             };
             /** @description Validation Error */

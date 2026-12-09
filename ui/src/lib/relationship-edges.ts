@@ -25,16 +25,28 @@ export function buildRelationshipEdges(
   relationships: ProjectRelationship[],
 ): GraphEdge[] {
   return relationships.map((r) => {
-    const isOutbound = r.direction === 'outbound'
-    const source = isOutbound ? projectId : r.project.id
-    const target = isOutbound ? r.project.id : projectId
+    if (r.direction === 'outbound')
+      return dependsOnEdge(projectId, r.project.id)
+    const source = r.project.id
     return {
       arrowPlacement: 'end',
-      fill: isOutbound ? EDGE_COLOR_DEPENDS_ON : EDGE_COLOR_DEPENDED_UPON,
-      id: `${source}->${target}`,
-      label: isOutbound ? 'depends on' : 'depended upon',
+      fill: EDGE_COLOR_DEPENDED_UPON,
+      id: `${source}->${projectId}`,
+      label: 'depended upon',
       source,
-      target,
+      target: projectId,
     }
   })
+}
+
+/** An orange "depends on" edge: ``source`` depends on ``target``. */
+export function dependsOnEdge(source: string, target: string): GraphEdge {
+  return {
+    arrowPlacement: 'end',
+    fill: EDGE_COLOR_DEPENDS_ON,
+    id: `${source}->${target}`,
+    label: 'depends on',
+    source,
+    target,
+  }
 }

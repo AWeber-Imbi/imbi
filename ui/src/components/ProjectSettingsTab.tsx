@@ -117,6 +117,8 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
           },
         )
       }
+      // Also refreshes the projects graph, keyed under this prefix.
+      queryClient.invalidateQueries({ queryKey: ['projects', orgSlug] })
       navigate('/')
     },
   })

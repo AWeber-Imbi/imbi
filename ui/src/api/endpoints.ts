@@ -187,6 +187,7 @@ import type {
   Project,
   ProjectCreate,
   ProjectDeletedResponse,
+  ProjectGraphResponse,
   ProjectIntegrationAssignment,
   ProjectIntegrationsUpdate,
   ProjectMutationResponse,
@@ -590,6 +591,13 @@ export const getProjectRelationships = (
 ) =>
   apiClient.get<ProjectRelationshipsResponse>(
     `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/relationships`,
+    undefined,
+    signal,
+  )
+
+export const getProjectsGraph = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<ProjectGraphResponse>(
+    `/organizations/${encodeURIComponent(orgSlug)}/projects/graph`,
     undefined,
     signal,
   )

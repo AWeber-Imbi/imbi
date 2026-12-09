@@ -1616,6 +1616,8 @@ export interface PluginVertexLabel {
 export type ProblemPackageRow = Schemas['ProblemPackageRow']
 export type ProblemPackagesResponse = Schemas['ProblemPackagesResponse']
 
+export type ProjectGraphResponse = Schemas['ProjectGraphResponse']
+
 export type ProjectRelationship = Schemas['ProjectRelationship']
 
 export type ProjectRelationshipsResponse =

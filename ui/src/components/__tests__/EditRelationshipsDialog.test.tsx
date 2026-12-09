@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
+import { queryKeys } from '@/lib/queryKeys'
 import type { Project, ProjectRelationship } from '@/types'
 
 import { EditRelationshipsDialog } from '../EditRelationshipsDialog'
@@ -41,10 +42,10 @@ const RELATIONSHIPS = [
   },
 ] as ProjectRelationship[]
 
-function renderDialog(onClose = vi.fn()) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+function renderDialog(
+  onClose = vi.fn(),
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <EditRelationshipsDialog
@@ -83,5 +84,23 @@ describe('EditRelationshipsDialog', () => {
       )
     })
     expect(endpoints.addProjectRelationship).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the projects graph after a save', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    renderDialog(vi.fn(), client)
+
+    const row = (await screen.findByText('Legacy')).closest('label')
+    fireEvent.click(within(row!).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save 1 change' }))
+
+    await vi.waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: queryKeys.projectsGraph('acme'),
+      })
+    })
   })
 })
