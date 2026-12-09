@@ -25,11 +25,8 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import {
   IconTooltip,
   Tooltip,
@@ -144,18 +141,8 @@ export function OpenPullRequestsReport() {
   const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, searched)
   const filtered = searched.filter(matches)
   const sort = useSort(filtered, PR_SORT, { dir: 'desc', key: 'updated' })
-  const header = (key: PrSortKey, label: string, filter?: ReactNode) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  const header = (key: PrSortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
   const labelOf = (key: string) => (slug: string) =>
     labels.get(`${key}:${slug}`) ?? slug
 

@@ -8,7 +8,7 @@ import { teamPath, Trend } from '@/components/teams/parts'
 import { type TeamStats, useTeamStats } from '@/components/teams/teamData'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -53,15 +53,8 @@ export function TeamsPage() {
     [stats],
   ) as Record<'name' | Stat, (t: TeamRow) => null | number | string>
   const sort = useSort(shown, sortKeys, { dir: 'asc', key: 'name' })
-  const header = (key: 'name' | Stat, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: 'name' | Stat, label: string) =>
+    sortHeader(sort, key, label)
   return (
     <ZonePage>
       <AdminSection

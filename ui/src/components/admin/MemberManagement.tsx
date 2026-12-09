@@ -31,11 +31,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -138,18 +135,7 @@ export function MemberManagement() {
     key: keyof typeof SORT_KEYS,
     label: string,
     filter?: ReactNode,
-  ) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  ) => sortHeader(sort, key, label, filter)
 
   if (!orgSlug) {
     return (

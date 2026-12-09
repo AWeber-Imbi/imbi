@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import {
   headerWithFilter,
   useTableFacets,
@@ -173,14 +173,12 @@ export function IntegrationsManagement() {
 
   const columns: AdminTableColumn<Integration>[] = [
     {
-      ariaSort: sort.ariaSort('name'),
-      header: headerWithFilter(
-        <SortButton column="name" sort={sort}>
-          Name
-        </SortButton>,
+      ...sortHeader(
+        sort,
+        'name',
+        'Name',
         facet('plugin', 'Plugin', (v) => v),
       ),
-      key: 'name',
       render: (i) => {
         const unavailable = !enabledPluginSlugs.has(i.plugin)
         const icon = pluginIconBySlug.get(i.plugin)
@@ -245,16 +243,14 @@ export function IntegrationsManagement() {
       },
     },
     {
-      ariaSort: sort.ariaSort('status'),
-      cellAlign: 'center',
-      header: headerWithFilter(
-        <SortButton column="status" sort={sort}>
-          Status
-        </SortButton>,
+      ...sortHeader(
+        sort,
+        'status',
+        'Status',
         facet('status', 'Status', (v) => v),
       ),
+      cellAlign: 'center',
       headerAlign: 'center',
-      key: 'status',
       render: (i) =>
         enabledPluginSlugs.has(i.plugin) ? (
           <Badge variant={statusBadgeVariant(i.status)}>{i.status}</Badge>

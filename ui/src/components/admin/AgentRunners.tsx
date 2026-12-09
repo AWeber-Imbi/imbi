@@ -15,7 +15,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import {
   headerWithFilter,
   useTableFacets,
@@ -226,16 +226,8 @@ function PoolCard({
         .includes(q),
   )
   const sort = useSort(shown, SORT)
-  const header = (key: SortKey, label: string, control?: ReactNode) => ({
-    ariaSort: sort.ariaSort(key),
-    header: headerWithFilter(
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>,
-      control,
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string, control?: ReactNode) =>
+    sortHeader(sort, key, label, control)
   const columns: AdminTableColumn<HarnessRunner>[] = [
     {
       ...header('runner', 'Runner'),

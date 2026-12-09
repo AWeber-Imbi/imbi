@@ -18,7 +18,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import {
   headerWithFilter,
@@ -101,18 +101,7 @@ export function PluginsManagement() {
     key: keyof typeof sortKeys,
     label: string,
     filter?: ReactNode,
-  ) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  ) => sortHeader(sort, key, label, filter)
 
   return (
     <div className="space-y-6">

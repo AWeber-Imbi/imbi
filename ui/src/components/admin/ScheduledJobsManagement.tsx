@@ -21,7 +21,7 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import {
   headerWithFilter,
@@ -204,16 +204,8 @@ function ScheduledJobsList() {
     next: (t) =>
       t.enabled && t.next_run_at ? Date.parse(t.next_run_at) : null,
   })
-  const header = (key: SortKey, label: string, filter?: ReactNode) => ({
-    ariaSort: sort.ariaSort(key),
-    header: headerWithFilter(
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>,
-      filter,
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   return (
     <AdminSection
