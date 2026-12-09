@@ -311,8 +311,9 @@ reaches the limit, Imbi starts no run of the workflows that it would
 still start, and logs a warning (`starts no more workflow runs`) with
 the ticket and its lineage. Runs that the change started before it
 reached the limit stay. When the ticket is open, Imbi also tries to
-comment on it, at most once per UTC clock hour for each ticket and
-lineage, that it
+comment on it, usually once per UTC clock hour for each ticket and
+lineage (a ticket archived and reopened within the hour can get it
+again), that it
 stopped starting workflow runs for the ticket because 25 workflow runs
 started in the last hour, which usually means two workflows trigger
 each other. A closed ticket gets no comment, and a comment that fails
