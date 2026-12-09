@@ -11,7 +11,7 @@ export function useNavAccess(): NavAccess {
   const orgSlug = selectedOrganization?.slug
   const can = (permission: string) => hasPermission(user, permission, orgSlug)
   const canReadLogs = can('logs:read')
-  const { data: logSources } = useLogSources(orgSlug ?? '', {
+  const { data: logSources, isError } = useLogSources(orgSlug ?? '', {
     enabled: canReadLogs,
   })
   return {
@@ -19,5 +19,7 @@ export function useNavAccess(): NavAccess {
     // A disabled query keeps its cached data, so check the permission too.
     hasLogSources: canReadLogs && !!logSources?.length,
     isAdmin: user?.is_admin === true,
+    logSourcesPending:
+      canReadLogs && !!orgSlug && logSources === undefined && !isError,
   }
 }

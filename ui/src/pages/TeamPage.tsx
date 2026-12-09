@@ -119,14 +119,20 @@ export function TeamPage() {
         <>
           <Stats stats={s} />
           <PageTabs active={current} tabs={tabs} />
-          {(current === 'overview' || current === 'projects') && (
-            <ProjectsTable
-              counts={prCounts}
-              full={current === 'projects'}
-              loading={projectsQuery.isLoading}
-              projects={projects}
-            />
-          )}
+          {(current === 'overview' || current === 'projects') &&
+            (projectsQuery.error ? (
+              <ErrorBanner
+                error={projectsQuery.error}
+                title="Failed to load projects"
+              />
+            ) : (
+              <ProjectsTable
+                counts={prCounts}
+                full={current === 'projects'}
+                loading={projectsQuery.isLoading}
+                projects={projects}
+              />
+            ))}
           <div
             className={
               current === 'overview' ? 'mt-6 grid gap-6 md:grid-cols-2' : ''

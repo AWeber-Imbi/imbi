@@ -117,6 +117,19 @@ describe('TeamPage lists', () => {
     expect(screen.getByText('Pruner')).toBeInTheDocument()
   })
 
+  it('shows a projects request failure, not an empty team', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockRejectedValue(new Error('boom'))
+    window.history.pushState({}, '', '/teams/dba/projects')
+    render(
+      <Routes>
+        <Route element={<TeamPage />} path="/teams/:slug/:tab?" />
+      </Routes>,
+    )
+    expect(
+      await screen.findByText('Failed to load projects'),
+    ).toBeInTheDocument()
+  })
+
   it('sorts the projects by name', async () => {
     renderAt('/teams/dba/projects')
     await screen.findByText('Search')

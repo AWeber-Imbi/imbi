@@ -32,6 +32,8 @@ export interface NavAccess {
   can: (permission: string) => boolean
   hasLogSources: boolean
   isAdmin: boolean
+  /** The log sources are still loading: `hasLogSources` is not final. */
+  logSourcesPending?: boolean
 }
 
 /** What a user must have to see an entry. No gate: every user. */

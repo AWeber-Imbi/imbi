@@ -60,6 +60,7 @@ import {
   HealthCard,
   HealthCardSkeleton,
   scoreContributions,
+  type ScoredContribution,
 } from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
@@ -401,16 +402,36 @@ export function ProjectDetail({
     () => new Map((scoringPolicies ?? []).map((p) => [p.slug, p])),
     [scoringPolicies],
   )
-  const fieldScores = useMemo(
-    () =>
-      new Map(
-        scoreContributions(scoreBreakdown?.attribute_contributions ?? [])
-          .filter((sc) => sc.contribution.attribute_name)
-          .map((sc) => [sc.contribution.attribute_name, sc]),
-      ),
-    [scoreBreakdown],
-  )
+  // Two policies can score one field: the field shows their sum.
+  const fieldScores = useMemo(() => {
+    const byField = new Map<string, ScoredContribution>()
+    for (const sc of scoreContributions(
+      scoreBreakdown?.attribute_contributions ?? [],
+    )) {
+      const name = sc.contribution.attribute_name
+      if (!name) continue
+      const prev = byField.get(name)
+      byField.set(
+        name,
+        prev
+          ? {
+              ...prev,
+              atMax: prev.atMax && sc.atMax,
+              earned: prev.earned + sc.earned,
+              full: prev.full + sc.full,
+              gain: prev.gain + sc.gain,
+            }
+          : sc,
+      )
+    }
+    return byField
+  }, [scoreBreakdown])
   const showScoredField = (c: AttributeContribution) => {
+    // No link to show: open the links editor in Settings.
+    if (c.link_slug && externalLinks.length === 0) {
+      handleTabChange('settings')
+      return
+    }
     const id = c.link_slug ? 'project-links' : `field-${c.attribute_name}`
     document
       .getElementById(id)
@@ -1502,9 +1523,7 @@ export function ProjectDetail({
                   skeleton={<HealthCardSkeleton policiesHref={policiesHref} />}
                 >
                   <HealthCard
-                    contributions={
-                      scoreBreakdown?.attribute_contributions ?? []
-                    }
+                    contributions={scoreBreakdown?.attribute_contributions}
                     onShowField={showScoredField}
                     policies={policyBySlug}
                     policiesHref={policiesHref}

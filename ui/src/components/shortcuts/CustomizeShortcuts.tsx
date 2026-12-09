@@ -17,7 +17,15 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useQuery } from '@tanstack/react-query'
-import { Check, ChevronUp, GripVertical, Plus, Search, X } from 'lucide-react'
+import {
+  Check,
+  ChevronUp,
+  GripVertical,
+  Pencil,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react'
 
 import { getProjectsSlim } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
@@ -275,6 +283,13 @@ function SortableRow({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } =
     useSortable({ id: shortcut.id })
+  // The rename that the bar's right-click menu also gives: here it is a
+  // button, for touch and keyboard users.
+  const [name, setName] = useState<null | string>(null)
+  const save = () => {
+    if (name?.trim()) shortcuts.rename(shortcut.id, name.trim())
+    setName(null)
+  }
   return (
     <div
       className="border-tertiary bg-primary flex h-9 items-center gap-2.5 rounded-lg border pr-1.5 pl-1"
@@ -293,12 +308,40 @@ function SortableRow({
         <GripVertical />
       </Button>
       <ShortcutTile shortcut={shortcut} />
-      <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-        {shortcut.label}
-      </span>
+      {name === null ? (
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+          {shortcut.label}
+        </span>
+      ) : (
+        <Input
+          aria-label="Shortcut name"
+          autoFocus
+          className="h-7 min-w-0 flex-1 text-[13px]"
+          onBlur={save}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save()
+            if (e.key === 'Escape') {
+              // Cancel the rename, not the dialog.
+              e.stopPropagation()
+              setName(null)
+            }
+          }}
+          value={name}
+        />
+      )}
       <span className="text-tertiary text-[11px]">
         {KIND_LABEL[shortcut.kind]}
       </span>
+      <Button
+        aria-label={`Rename ${shortcut.label}`}
+        className="text-secondary size-[26px]"
+        onClick={() => setName(shortcut.label)}
+        size="icon"
+        variant="ghost"
+      >
+        <Pencil />
+      </Button>
       <Button
         aria-label={`Move ${shortcut.label} up`}
         className="text-secondary size-[26px]"

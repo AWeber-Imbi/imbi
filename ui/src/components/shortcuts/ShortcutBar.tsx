@@ -59,6 +59,7 @@ function Bar({ shortcuts }: { shortcuts: Shortcuts }) {
   const { prefs } = shortcuts
   const iconOnly = prefs.mode === 'icon'
   const rowRef = useRef<HTMLDivElement>(null)
+  const measureRef = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(prefs.items.length)
   const [menuFor, setMenuFor] = useState<null | string>(null)
   const [renaming, setRenaming] = useState<null | Shortcut>(null)
@@ -74,17 +75,26 @@ function Bar({ shortcuts }: { shortcuts: Shortcuts }) {
 
   useLayoutEffect(() => {
     const row = rowRef.current
-    if (!row) return
+    const copy = measureRef.current
+    if (!row || !copy) return
+    let live = true
     const measure = () => {
+      if (!live) return
       const widths = [
-        ...row.querySelectorAll<HTMLElement>('[data-measure]'),
+        ...copy.querySelectorAll<HTMLElement>('[data-measure]'),
       ].map((el) => el.offsetWidth)
       setFit(fitCount(widths, row.clientWidth))
     }
     measure()
+    // The copy grows when the web font replaces the fallback font.
     const observer = new ResizeObserver(measure)
     observer.observe(row)
-    return () => observer.disconnect()
+    observer.observe(copy)
+    void document.fonts?.ready.then(measure)
+    return () => {
+      live = false
+      observer.disconnect()
+    }
   }, [prefs.items, iconOnly])
 
   const shown = prefs.items.slice(0, fit)
@@ -104,6 +114,7 @@ function Bar({ shortcuts }: { shortcuts: Shortcuts }) {
           aria-hidden
           className="pointer-events-none invisible absolute top-0 left-0 flex gap-0.5"
           inert
+          ref={measureRef}
         >
           {prefs.items.map((s) => (
             <span

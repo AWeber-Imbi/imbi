@@ -1,15 +1,15 @@
 import { type ReactNode, useState } from 'react'
 
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 
 import { useNavAccess } from '@/hooks/useNavAccess'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { canSee, type NavGate, pageForPath } from '@/lib/nav'
+import { cn } from '@/lib/utils'
 
 import { Breadcrumb } from './Breadcrumb'
 import { PageActionsSlot } from './PageActions'
 import { Sk } from './ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 
 interface PageTab {
   gate?: NavGate
@@ -30,27 +30,35 @@ export function PageTabs({
   active: string
   tabs: PageTab[]
 }) {
-  const navigate = useNavigate()
   const access = useNavAccess()
   const visible = tabs.filter((t) => canSee(t.gate, access))
   // One tab is no choice: show none.
   if (visible.length < 2) return null
+  // Each tab is a route, so the strip is links in a nav, not ARIA tabs:
+  // the caller renders no tab panels.
   return (
-    <Tabs
-      onValueChange={(id) => {
-        const tab = visible.find((t) => t.id === id)
-        if (tab) navigate(tab.path)
-      }}
-      value={active}
+    <nav
+      aria-label="Page sections"
+      className="border-muted-foreground text-muted-foreground mb-6 flex h-10 w-full items-end gap-6 border-b"
     >
-      <TabsList className="mb-6">
-        {visible.map((t) => (
-          <TabsTrigger key={t.id} value={t.id}>
+      {visible.map((t) => {
+        const current = t.id === active
+        return (
+          <Link
+            aria-current={current ? 'page' : undefined}
+            className={cn(
+              '-mb-px inline-flex items-center border-b-2 border-transparent px-1 pt-1 pb-2 text-sm font-medium whitespace-nowrap transition-colors',
+              'hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              current && 'border-amber-500 text-amber-600',
+            )}
+            key={t.id}
+            to={t.path}
+          >
             {t.label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-    </Tabs>
+          </Link>
+        )
+      })}
+    </nav>
   )
 }
 
@@ -79,7 +87,12 @@ export function ZonePage({
   const page = pageForPath(pathname)
   usePageTitle(entity ?? page?.label)
   const access = useNavAccess()
-  if (page && !canSee(page.gate, access)) {
+  // While the log sources load, the gate is unresolved: render the page
+  // (it shows its own loading state) and do not redirect yet.
+  const gateAccess = access.logSourcesPending
+    ? { ...access, hasLogSources: true }
+    : access
+  if (page && !canSee(page.gate, gateAccess)) {
     return <Navigate replace to="/dashboard" />
   }
   return (

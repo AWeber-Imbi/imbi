@@ -1106,22 +1106,26 @@ describe('WorkflowsManagement', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Workflows' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /Definitions/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.getByRole('link', { name: /Definitions/ })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
-    expect(screen.getByRole('tab', { name: 'Runs' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Runs' })).toBeInTheDocument()
   })
 
   it('opens on Runs when the organization has workflows', async () => {
     renderAt('/agents/workflows')
     await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute(
-        'aria-selected',
-        'true',
+      expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute(
+        'aria-current',
+        'page',
       ),
     )
-    const tabs = screen.getAllByRole('tab').map((t) => t.textContent)
+    const tabs = within(
+      screen.getByRole('navigation', { name: 'Page sections' }),
+    )
+      .getAllByRole('link')
+      .map((t) => t.textContent)
     expect(tabs[0]).toBe('Runs')
   })
 

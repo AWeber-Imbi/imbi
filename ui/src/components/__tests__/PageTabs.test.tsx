@@ -20,16 +20,20 @@ const TABS = [
 describe('PageTabs', () => {
   it('shows no strip when the user can open only one tab', () => {
     render(<PageTabs active="graph" tabs={TABS} />)
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 
-  it('shows the strip when two tabs are open to the user', () => {
+  it('shows links in a nav when two tabs are open to the user', () => {
     render(
       <PageTabs
         active="graph"
         tabs={[TABS[0], { ...TABS[1], gate: undefined }]}
       />,
     )
-    expect(screen.getAllByRole('tab')).toHaveLength(2)
+    const links = screen.getAllByRole('link')
+    expect(links).toHaveLength(2)
+    expect(links[0]).toHaveAttribute('aria-current', 'page')
+    expect(links[1]).toHaveAttribute('href', '/graph/query')
+    expect(links[1]).not.toHaveAttribute('aria-current')
   })
 })

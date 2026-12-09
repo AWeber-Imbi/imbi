@@ -125,9 +125,12 @@ export function UserIdentity({
   const gravatarUrl = useGravatarUrl(email ?? '', s.av * 2, '404')
   const explicitImage = image != null && image !== '' ? image : null
   const candidateImage = explicitImage ?? (!isBot && email ? gravatarUrl : null)
-  // A visible name needs no tooltip; an avatar alone or a caller's
-  // title gets the shadcn tooltip.
+  // An avatar alone or a caller's title gets the shadcn tooltip. A
+  // visible name can be truncated: it keeps the native title with the
+  // full name. `title=""` turns both off.
   const tooltip = title ?? (hideName ? (name ?? email) : null) ?? null
+  const fullName =
+    title === undefined && !hideName ? (name ?? email ?? undefined) : undefined
   const withTooltip = (el: React.ReactElement) =>
     tooltip ? <IconTooltip label={tooltip}>{el}</IconTooltip> : el
 
@@ -162,6 +165,7 @@ export function UserIdentity({
         )}
         onClick={(event) => event.stopPropagation()}
         style={{ gap: hideName ? 0 : s.gap }}
+        title={fullName}
         to={`/users/${encodeURIComponent(profileEmail)}`}
       >
         {body}
@@ -173,6 +177,7 @@ export function UserIdentity({
     <span
       className={cn('inline-flex min-w-0 items-center', className)}
       style={{ gap: hideName ? 0 : s.gap }}
+      title={fullName}
     >
       {body}
     </span>,

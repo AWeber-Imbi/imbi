@@ -93,4 +93,15 @@ describe('TopBarSearch', () => {
     expect(display).toBe('account')
     expect(content).toContain('<search_context>')
   })
+
+  it('keeps a destination picked before the debounce ends', async () => {
+    render(<TopBarSearch />)
+    const input = screen.getByLabelText('Search Imbi')
+    fireEvent.change(input, { target: { value: 'account' } })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    await screen.findByText('Account Playbook')
+    expect(
+      screen.getByRole('option', { name: /Connected accounts/ }),
+    ).toHaveAttribute('aria-selected', 'true')
+  })
 })

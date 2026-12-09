@@ -1,7 +1,7 @@
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DeploymentsPage } from '../DeploymentsPage'
@@ -76,7 +76,11 @@ describe('DeploymentsPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       '/deployments?author=@me',
     )
-    const tabs = screen.getAllByRole('tab').map((a) => a.textContent)
+    const tabs = within(
+      screen.getByRole('navigation', { name: 'Page sections' }),
+    )
+      .getAllByRole('link')
+      .map((a) => a.textContent)
     expect(tabs.indexOf('Waiting to ship')).toBeLessThan(
       tabs.indexOf('Pipeline'),
     )

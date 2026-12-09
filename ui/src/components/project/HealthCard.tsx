@@ -25,7 +25,8 @@ export interface ScoredContribution {
 }
 
 interface HealthCardProps {
-  contributions: AttributeContribution[]
+  /** The score breakdown; undefined when the API gives none. */
+  contributions: AttributeContribution[] | undefined
   /** Scrolls to the field (or links row) that a contribution scores. */
   onShowField: (c: AttributeContribution) => void
   /** Policies by slug, for the "Update to X" text when no hint is set. */
@@ -47,13 +48,14 @@ export function fmtPts(points: number): string {
  * one card per policy below its best score, and how points are counted.
  */
 export function HealthCard({
-  contributions,
+  contributions: given,
   onShowField,
   policies,
   policiesHref,
   score,
   trend,
 }: HealthCardProps) {
+  const contributions = given ?? []
   const scored = scoreContributions(contributions)
   const toImprove = scored
     .filter((s) => !s.atMax && s.gain > 0)
@@ -71,7 +73,11 @@ export function HealthCard({
         <div className="flex items-center gap-4">
           <ScoreBadge score={score} size="md" />
           <div className="flex min-w-0 flex-col gap-0.5">
-            {toImprove.length > 0 ? (
+            {given === undefined ? (
+              <p className="text-primary text-sm font-medium">
+                The score breakdown is not available
+              </p>
+            ) : toImprove.length > 0 ? (
               <p className="text-primary text-sm font-medium">
                 <span className="text-danger">{fmtPts(available)} pts</span>{' '}
                 available from {toImprove.length}{' '}
@@ -154,10 +160,8 @@ export function scoreContributions(
   return contributions.map((c) => {
     const full = total > 0 ? (c.weight / total) * 100 : 0
     const best = total > 0 ? (c.weight / total) * c.max_score : 0
-    const atMax =
-      c.category === 'condition'
-        ? c.condition_result === true
-        : c.mapped_score >= c.max_score
+    // A condition can score 0 when true: compare the mapped score.
+    const atMax = c.mapped_score >= c.max_score
     return {
       atMax,
       contribution: c,

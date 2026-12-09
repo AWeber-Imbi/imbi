@@ -1346,6 +1346,7 @@ function EnvRow({
               isLoadingValue && 'animate-pulse cursor-wait',
             )}
             disabled={isLoadingValue}
+            keepLeadingSpace
             onBlur={handleBlur}
             onChange={(e) => {
               if (!shouldMask && !isLoadingValue) setLocal(e.target.value)

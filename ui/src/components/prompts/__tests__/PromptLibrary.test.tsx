@@ -131,9 +131,9 @@ describe('PromptLibrary', () => {
     expect(new URLSearchParams(window.location.search).get('prompt')).toBe(
       'mender/core',
     )
-    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
     expect(screen.getByRole('link', { name: 'Prompts' })).toHaveAttribute(
       'href',
@@ -144,8 +144,8 @@ describe('PromptLibrary', () => {
   it('restores the selection and the tab from the URL', async () => {
     await renderLibrary('/admin/prompts?prompt=mender/core&tab=versions')
     expect(
-      await screen.findByRole('tab', { name: 'Versions' }),
-    ).toHaveAttribute('aria-selected', 'true')
+      await screen.findByRole('link', { name: 'Versions' }),
+    ).toHaveAttribute('aria-current', 'page')
     expect(await screen.findByText('mender/core@2')).toBeInTheDocument()
   })
 
@@ -196,7 +196,7 @@ describe('PromptLibrary', () => {
     const { PromptLibrary } = await import('../PromptLibrary')
     window.history.pushState({}, '', '/prompts?prompt=mender/core')
     render(<PromptLibrary showTitle={false} />)
-    expect(await screen.findByRole('tab', { name: 'Overview' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: 'Overview' })).toBeVisible()
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
   })
 

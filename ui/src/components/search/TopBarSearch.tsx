@@ -147,7 +147,9 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
   // The last row, after every other row, is "Ask Imbi".
   const askIndex = rows.length
 
-  useEffect(() => setActive(0), [query, orgSlug])
+  // Reset on typing, not on the debounced query: the "Go to" rows show
+  // at once, and a pick made before the debounce ends must stay.
+  useEffect(() => setActive(0), [input, orgSlug])
 
   const close = () => {
     setOpen(false)

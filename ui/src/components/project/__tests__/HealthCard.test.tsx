@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AttributeContribution } from '@/api/endpoints'
 import { render, screen } from '@/test/utils'
 
-import { HealthCard, HealthCardSkeleton } from '../HealthCard'
+import {
+  HealthCard,
+  HealthCardSkeleton,
+  scoreContributions,
+} from '../HealthCard'
 
 const contribution = (slug: string, score: number): AttributeContribution => ({
   attribute_name: slug,
@@ -57,5 +61,33 @@ describe('HealthCard', () => {
     expect(
       screen.getByRole('heading', { level: 3, name: 'Health' }),
     ).toBeInTheDocument()
+  })
+
+  it('does not claim a maximum when the breakdown is absent', () => {
+    render(
+      <HealthCard
+        contributions={undefined}
+        onShowField={vi.fn()}
+        policies={new Map()}
+        score={40}
+        trend={null}
+      />,
+    )
+    expect(
+      screen.getByText('The score breakdown is not available'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Every policy is at its best score')).toBeNull()
+  })
+
+  it('treats a true condition that scores 0 as below maximum', () => {
+    const [scored] = scoreContributions([
+      {
+        ...contribution('c', 0),
+        category: 'condition',
+        condition_result: true,
+      },
+    ])
+    expect(scored.atMax).toBe(false)
+    expect(scored.gain).toBe(100)
   })
 })
