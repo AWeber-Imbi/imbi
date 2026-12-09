@@ -245,11 +245,22 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - If imbi-api and the UI are separate releases, deploy imbi-api
       first.
     - In the `all` mode, a save during the rollout can reach an old pod.
-      After the rollout, check each agent whose system prompt or model
-      was saved during the rollout. Open **Automate > Prompts**, open
-      `agents/<organization slug>.<agent slug>`, and if `stable` is not
-      on the newest version, use **Promote** to move it. **Promote**
-      needs `prompt:promote` in the organization.
+      After the rollout, check each agent with a save during the rollout
+      that changed a field on the **System prompt** or **Model** tab of
+      the agent editor (the system prompt, the model, effort, **Max
+      tokens**, **Prompt caching**). Each such save writes a prompt
+      version. For each agent:
+        1. Read its `prompt_ref` from
+           `GET /organizations/{org_slug}/agents/{slug}`. The UI does
+           not show it, and it does not change when the agent slug
+           changes.
+        2. Read the prompt version that the agent saved: the
+           **Version history** tab of the agent editor shows it as
+           `prompt v<N>` on the current version.
+        3. Open that prompt on **Automate > Prompts**. If the label of
+           the `prompt_ref` (`stable`) is not on version N, use
+           **Promote** to move it to version N. **Promote** needs
+           `prompt:promote` in the organization.
 
 ## 2.78.0
 
