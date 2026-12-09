@@ -80,11 +80,11 @@ const VERDICT: Record<
 export function ChecksTab({ events }: { events: TicketEvent[] }) {
   const checks = checksFrom(events)
   if (checks.length === 0) {
-    return <p className="p-6 text-sm text-tertiary">No checks reported yet.</p>
+    return <p className="text-tertiary p-6 text-sm">No checks reported yet.</p>
   }
   return (
     <div>
-      <p className="border-b border-tertiary px-6 py-3 text-xs text-tertiary">
+      <p className="border-tertiary text-tertiary border-b px-6 py-3 text-xs">
         Signals the agent and its subagents report against this ticket
       </p>
       <ItemGroup role="list">
@@ -102,10 +102,10 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
           ].filter(Boolean)
           return (
             <ListRow
-              className="flex items-center gap-3 border-b border-tertiary px-6 py-3"
+              className="border-tertiary flex items-center gap-3 border-b px-6 py-3"
               key={e.event_id}
             >
-              <Activity className="size-4 shrink-0 text-tertiary" />
+              <Activity className="text-tertiary size-4 shrink-0" />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{label(p.name)}</span>
@@ -114,12 +114,12 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
                   </Badge>
                 </div>
                 {detail.length > 0 && (
-                  <div className="text-xs text-tertiary">
+                  <div className="text-tertiary text-xs">
                     {detail.join(' · ')}
                   </div>
                 )}
               </div>
-              <span className="ml-auto font-mono text-xs whitespace-nowrap text-secondary tabular-nums">
+              <span className="text-secondary ml-auto font-mono text-xs whitespace-nowrap tabular-nums">
                 {p.value == null ? '—' : label(p.value)}
               </span>
             </ListRow>
@@ -173,7 +173,7 @@ export function Composer({
   return (
     <div className="px-6 pt-2 pb-4">
       <form
-        className="pointer-events-auto mx-auto flex w-full max-w-3xl flex-col rounded-[20px] border border-secondary bg-secondary shadow-lg transition-colors focus-within:border-input"
+        className="border-secondary bg-secondary focus-within:border-input pointer-events-auto mx-auto flex w-full max-w-3xl flex-col rounded-[20px] border shadow-lg transition-colors"
         onSubmit={(event) => {
           event.preventDefault()
           send(false)
@@ -194,7 +194,7 @@ export function Composer({
         />
         <div className="flex items-center gap-2 px-3 pb-3">
           {reply.error && (
-            <span className="min-w-0 truncate text-xs text-danger" role="alert">
+            <span className="text-danger min-w-0 truncate text-xs" role="alert">
               {errorMessage(reply.error)}
             </span>
           )}
@@ -242,7 +242,7 @@ export function InputRequiredTab({
 }) {
   if (requests.length === 0) {
     return (
-      <p className="p-6 text-sm text-tertiary">
+      <p className="text-tertiary p-6 text-sm">
         This ticket has not asked for input.
       </p>
     )
@@ -339,7 +339,7 @@ export function RequestCard({
       >
         {answer ? (
           <div className="px-4 py-3">
-            <p className="mb-1.5 text-xs tracking-wider text-tertiary uppercase">
+            <p className="text-tertiary mb-1.5 text-xs tracking-wider uppercase">
               Answer
             </p>
             <p className="text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
@@ -356,24 +356,24 @@ export function RequestCard({
   const body = (
     <div className="flex flex-col gap-4 px-4 py-4">
       <section>
-        <p className="mb-1.5 text-xs tracking-wider text-tertiary uppercase">
+        <p className="text-tertiary mb-1.5 text-xs tracking-wider uppercase">
           {r.kind === 'approval' ? 'Approval requested' : 'Question'}
         </p>
         <h3 className="text-sm leading-relaxed font-medium text-pretty wrap-break-word">
           {r.title}
         </h3>
         {r.why && (
-          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-secondary">
+          <p className="text-secondary mt-1 text-sm leading-relaxed whitespace-pre-wrap">
             {r.why}
           </p>
         )}
       </section>
       {r.artifacts.length > 0 && (
         <section>
-          <p className="mb-2 text-xs tracking-wider text-tertiary uppercase">
+          <p className="text-tertiary mb-2 text-xs tracking-wider uppercase">
             Artifacts
           </p>
-          <div className="divide-y divide-tertiary overflow-hidden rounded-md border border-tertiary">
+          <div className="divide-tertiary border-tertiary divide-y overflow-hidden rounded-md border">
             {r.artifacts.map((a, i) => (
               <div className="truncate px-3 py-2 font-mono text-xs" key={i}>
                 {label(a)}
@@ -384,13 +384,13 @@ export function RequestCard({
       )}
       {feedback && (
         <QuestionnaireItem name="answer" required>
-          <QuestionnaireTitle className="text-xs font-normal tracking-wider text-tertiary uppercase">
+          <QuestionnaireTitle className="text-tertiary text-xs font-normal tracking-wider uppercase">
             {r.options.length > 0 ? 'Pick an answer' : 'Your answer'}
           </QuestionnaireTitle>
-          <QuestionnaireChoices className="gap-0 overflow-hidden rounded-md border border-tertiary">
+          <QuestionnaireChoices className="border-tertiary gap-0 overflow-hidden rounded-md border">
             {r.options.map((o, i) => (
               <QuestionnaireChoice
-                className="rounded-none border-0 border-b border-tertiary data-checked:border-tertiary"
+                className="border-tertiary data-checked:border-tertiary rounded-none border-0 border-b"
                 key={i}
                 value={label(o)}
               >
@@ -416,9 +416,9 @@ export function RequestCard({
   )
   const footer =
     actionable || resolve.error ? (
-      <div className="flex items-center justify-end gap-2 border-t border-tertiary px-4 py-3">
+      <div className="border-tertiary flex items-center justify-end gap-2 border-t px-4 py-3">
         {resolve.error && (
-          <p className="mr-auto text-xs text-danger" role="alert">
+          <p className="text-danger mr-auto text-xs" role="alert">
             {errorMessage(resolve.error)}
           </p>
         )}

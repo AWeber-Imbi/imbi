@@ -249,7 +249,7 @@ export function TaskFilterBar({
     .filter(({ values }) => values.length > 0)
 
   return (
-    <div className="@container flex shrink-0 flex-col gap-2 border-b border-tertiary p-3">
+    <div className="border-tertiary @container flex shrink-0 flex-col gap-2 border-b p-3">
       <div className="flex items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center">
           {search}
@@ -257,14 +257,14 @@ export function TaskFilterBar({
             <PopoverTrigger asChild>
               <Button
                 aria-label="Filter"
-                className="h-8 shrink-0 gap-1.5 rounded-l-none border-l-0 border-input px-2.5 text-xs"
+                className="border-input h-8 shrink-0 gap-1.5 rounded-l-none border-l-0 px-2.5 text-xs"
                 size="sm"
                 variant="outline"
               >
                 <ListFilter className="size-3.5" />
                 Filter
                 {count > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-action px-1 font-mono text-[10px] text-action-foreground">
+                  <span className="bg-action text-action-foreground inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[10px]">
                     {count}
                   </span>
                 )}
@@ -349,7 +349,7 @@ export function TaskFilterBar({
                             >
                               <Icon className="text-tertiary" />
                               {f.label}
-                              <span className="ml-auto flex min-w-0 items-center gap-1 text-xs text-tertiary">
+                              <span className="text-tertiary ml-auto flex min-w-0 items-center gap-1 text-xs">
                                 <span className="max-w-36 truncate">
                                   {values
                                     .map((v) => optionOf(f, v).label)
@@ -377,7 +377,7 @@ export function TaskFilterBar({
                                 }
                                 value={`${f.key}:${o.label} ${o.value}`}
                               >
-                                <span className="w-16 shrink-0 text-xs text-tertiary">
+                                <span className="text-tertiary w-16 shrink-0 text-xs">
                                   {f.label}
                                 </span>
                                 <OptionLabel option={o} />
@@ -399,7 +399,7 @@ export function TaskFilterBar({
         <div className="flex flex-wrap items-center gap-1.5">
           {chips.map(({ f, values }) => (
             <span
-              className="flex h-7 max-w-full items-center rounded-md border border-secondary bg-secondary text-xs"
+              className="border-secondary bg-secondary flex h-7 max-w-full items-center rounded-md border text-xs"
               key={f.key}
             >
               <IconTooltip
@@ -408,14 +408,14 @@ export function TaskFilterBar({
                   .join(', ')}`}
               >
                 <Button
-                  className="h-full min-w-0 justify-start gap-1.5 overflow-hidden rounded-none rounded-l-md pr-1 pl-2 text-xs font-normal text-primary hover:bg-transparent"
+                  className="text-primary h-full min-w-0 justify-start gap-1.5 overflow-hidden rounded-none rounded-l-md pr-1 pl-2 text-xs font-normal hover:bg-transparent"
                   onClick={() => {
                     show(f.key)
                     setOpen(true)
                   }}
                   variant="ghost"
                 >
-                  <span className="shrink-0 text-tertiary">{f.label} is</span>
+                  <span className="text-tertiary shrink-0">{f.label} is</span>
                   {values.slice(0, CHIP_MAX).map((v, i) => (
                     <span
                       className={cn('flex min-w-0', i > 0 && 'hidden @xs:flex')}
@@ -425,12 +425,12 @@ export function TaskFilterBar({
                     </span>
                   ))}
                   {values.length > 1 && (
-                    <span className="shrink-0 font-medium text-secondary @xs:hidden">
+                    <span className="text-secondary shrink-0 font-medium @xs:hidden">
                       +{values.length - 1}
                     </span>
                   )}
                   {values.length > CHIP_MAX && (
-                    <span className="hidden shrink-0 font-medium text-secondary @xs:inline">
+                    <span className="text-secondary hidden shrink-0 font-medium @xs:inline">
                       +{values.length - CHIP_MAX}
                     </span>
                   )}
@@ -438,7 +438,7 @@ export function TaskFilterBar({
               </IconTooltip>
               <Button
                 aria-label={`Remove the ${f.label} filter`}
-                className="size-6 rounded-none rounded-r-md text-tertiary hover:bg-transparent [&_svg]:size-3"
+                className="text-tertiary size-6 rounded-none rounded-r-md hover:bg-transparent [&_svg]:size-3"
                 onClick={() => onChange(cleared(filters, f.key))}
                 variant="ghost"
               >
@@ -447,7 +447,7 @@ export function TaskFilterBar({
             </span>
           ))}
           <Button
-            className="h-7 px-1.5 text-xs text-tertiary"
+            className="text-tertiary h-7 px-1.5 text-xs"
             onClick={() => onChange(NO_FILTERS)}
             size="sm"
             variant="ghost"

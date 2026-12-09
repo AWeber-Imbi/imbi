@@ -169,7 +169,7 @@ export function TasksPage() {
 
   if (!orgSlug || !canRead) {
     return (
-      <div className="p-8 text-center text-tertiary">
+      <div className="text-tertiary p-8 text-center">
         {orgSlug
           ? 'You do not have permission to read tickets.'
           : 'Select an organization to see tickets.'}
@@ -185,7 +185,7 @@ export function TasksPage() {
 
   if (taskOrg && !urlOrg) {
     return (
-      <div className="p-8 text-center text-tertiary">
+      <div className="text-tertiary p-8 text-center">
         You are not a member of the organization {taskOrg}.
       </div>
     )
@@ -200,7 +200,7 @@ export function TasksPage() {
         orientation="horizontal"
       >
         <Panel
-          className="flex min-h-0 flex-col border-tertiary bg-primary"
+          className="border-tertiary bg-primary flex min-h-0 flex-col"
           defaultSize="32%"
           id="list"
           maxSize="55%"
@@ -212,7 +212,7 @@ export function TasksPage() {
             selected={taskOrg === orgSlug ? shortId : undefined}
           />
         </Panel>
-        <Separator className="relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors hover:after:bg-amber-border focus-visible:after:bg-amber-border" />
+        <Separator className="hover:after:bg-amber-border focus-visible:after:bg-amber-border relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors" />
         <Panel className="flex min-h-0 flex-col" id="detail" minSize="35%">
           {taskOrg && shortId ? (
             <TaskDetail
@@ -222,7 +222,7 @@ export function TasksPage() {
               tab={tab}
             />
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-tertiary">
+            <div className="text-tertiary flex flex-1 flex-col items-center justify-center gap-2 text-sm">
               <Inbox className="size-8" />
               Select a ticket.
             </div>
@@ -326,11 +326,11 @@ function GroupHeader({
   return (
     <h3
       aria-hidden={pinned || undefined}
-      className="border-b border-tertiary bg-secondary text-overline text-tertiary"
+      className="border-tertiary bg-secondary text-overline text-tertiary border-b"
     >
       <Button
         aria-expanded={open}
-        className="h-auto w-full justify-between rounded-none px-4 py-1.5 text-[length:inherit] text-tertiary uppercase hover:bg-transparent hover:text-secondary [&_svg]:size-3"
+        className="text-tertiary hover:text-secondary h-auto w-full justify-between rounded-none px-4 py-1.5 text-[length:inherit] uppercase hover:bg-transparent [&_svg]:size-3"
         onClick={onToggle}
         tabIndex={pinned ? -1 : undefined}
         variant="ghost"
@@ -764,7 +764,7 @@ function TaskInbox({
             <IconTooltip label="Reveal in list">
               <Button
                 aria-label="Reveal in list"
-                className="size-8 shrink-0 border-input"
+                className="border-input size-8 shrink-0"
                 disabled={!selected || selectedInView}
                 onClick={() => void reveal()}
                 size="icon"
@@ -808,7 +808,7 @@ function TaskInbox({
             <IconTooltip label="Waiting on me">
               <Button
                 asChild
-                className="size-8 shrink-0 border-input"
+                className="border-input size-8 shrink-0"
                 size="icon"
                 variant="outline"
               >
@@ -821,7 +821,7 @@ function TaskInbox({
               <IconTooltip label="New ticket">
                 <Button
                   aria-label="New ticket"
-                  className="size-8 shrink-0 border-input"
+                  className="border-input size-8 shrink-0"
                   onClick={() => setCreating(true)}
                   size="icon"
                   variant="outline"
@@ -842,7 +842,7 @@ function TaskInbox({
         owners={owners}
         search={
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-tertiary" />
+            <Search className="text-tertiary pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
             <Input
               aria-label="Filter tickets"
               className="h-8 rounded-r-none pl-8 text-sm"
@@ -857,7 +857,7 @@ function TaskInbox({
       {error && (
         <Alert className="m-3" title="Could not load tickets" variant="danger">
           <div className="flex items-center justify-between gap-3">
-            <span className="min-w-0 truncate text-secondary">
+            <span className="text-secondary min-w-0 truncate">
               {error.message}
             </span>
             <Button
@@ -885,7 +885,7 @@ function TaskInbox({
           </div>
         )}
         {counts.data && !error && total === 0 && (
-          <p className="p-6 text-center text-sm text-tertiary">
+          <p className="text-tertiary p-6 text-center text-sm">
             {!q && !filtered
               ? canCreate
                 ? 'No tickets yet. Create one with New ticket.'
@@ -969,7 +969,7 @@ function TaskInbox({
         </div>
       </div>
       {counts.data && (
-        <div className="shrink-0 border-t border-tertiary py-2 text-center text-xs text-tertiary">
+        <div className="border-tertiary text-tertiary shrink-0 border-t py-2 text-center text-xs">
           {footerText(total, byRun ? counts.data.tickets : undefined, byRun)}
         </div>
       )}
@@ -980,7 +980,7 @@ function TaskInbox({
 
 function TaskSlot() {
   return (
-    <div className="flex h-18 items-start gap-3 border-b border-tertiary px-4 py-3">
+    <div className="border-tertiary flex h-18 items-start gap-3 border-b px-4 py-3">
       <Sk h={20} r={4} w={20} />
       <div className="flex flex-1 flex-col gap-2.5 pt-1">
         <Sk line w="70%" />
@@ -1102,7 +1102,7 @@ function TaskRow({
             ) : (
               <span
                 aria-hidden
-                className="flex size-5 items-center justify-center rounded bg-tertiary text-secondary"
+                className="bg-tertiary text-secondary flex size-5 items-center justify-center rounded"
               >
                 <Bot className="size-3" />
               </span>
@@ -1123,13 +1123,13 @@ function TaskRow({
               </span>
             </IconTooltip>
             <RelativeTime
-              className="shrink-0 font-mono text-xs text-tertiary"
+              className="text-tertiary shrink-0 font-mono text-xs"
               tooltip={false}
               value={since}
               variant="narrow"
             />
           </span>
-          <span className="flex items-center gap-2 text-xs text-tertiary">
+          <span className="text-tertiary flex items-center gap-2 text-xs">
             <span className="shrink-0 font-mono">
               <Marked parts={marked('short_id')} text={task.short_id} />
             </span>
@@ -1143,11 +1143,11 @@ function TaskRow({
             <PriorityBadge priority={task.priority} />
             <DueDate due={task.due_date} />
             {agentMatch && (
-              <span className="max-w-1/2 shrink-0 truncate text-secondary">
+              <span className="text-secondary max-w-1/2 shrink-0 truncate">
                 <Marked parts={agentMatch} text="" />
               </span>
             )}
-            <span className="min-w-0 flex-1 truncate font-mono text-secondary">
+            <span className="text-secondary min-w-0 flex-1 truncate font-mono">
               {projects.map((p, i) => (
                 <Fragment key={p.project_id}>
                   {i > 0 && ', '}

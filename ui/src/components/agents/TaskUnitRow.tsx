@@ -76,7 +76,7 @@ export function TaskUnitRow({
   const name = (item: TicketUnitItem) =>
     item.assignee ?? agents.get(item.agent_id ?? '')?.name
   return (
-    <div className="border-b border-tertiary">
+    <div className="border-tertiary border-b">
       <div
         className={cn(
           'flex items-start gap-3 px-4 py-3 transition-colors',
@@ -86,7 +86,7 @@ export function TaskUnitRow({
         <Button
           aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title}`}
-          className="mt-px size-5 shrink-0 rounded bg-tertiary [&_svg]:size-3"
+          className="bg-tertiary mt-px size-5 shrink-0 rounded [&_svg]:size-3"
           onClick={onToggle}
           variant="ghost"
         >
@@ -105,20 +105,20 @@ export function TaskUnitRow({
               <span className="min-w-0 flex-1 truncate text-sm font-medium">
                 {title}
                 {unit.workflow_name && unit.workflow_name !== title && (
-                  <span className="ml-2 font-normal text-tertiary">
+                  <span className="text-tertiary ml-2 font-normal">
                     {unit.workflow_name}
                   </span>
                 )}
               </span>
             </IconTooltip>
             <RelativeTime
-              className="shrink-0 font-mono text-xs text-tertiary"
+              className="text-tertiary shrink-0 font-mono text-xs"
               tooltip={false}
               value={unit.last_activity_at}
               variant="narrow"
             />
           </span>
-          <span className="flex items-center gap-2 text-xs text-tertiary">
+          <span className="text-tertiary flex items-center gap-2 text-xs">
             <span aria-hidden className="flex shrink-0 items-center gap-0.5">
               {bars.map((item) => (
                 <IconTooltip
@@ -142,7 +142,7 @@ export function TaskUnitRow({
                 {label}
               </Badge>
             )}
-            <span className="min-w-0 flex-1 truncate font-mono text-secondary">
+            <span className="text-secondary min-w-0 flex-1 truncate font-mono">
               {task.projects.map((p, i) => (
                 <Fragment key={p.project_id}>
                   {i > 0 && ', '}
@@ -180,14 +180,14 @@ export function TaskUnitRow({
             />
           ))}
           {unit.truncated && (
-            <ListRow className="py-1 pl-12 text-xs text-tertiary">
+            <ListRow className="text-tertiary py-1 pl-12 text-xs">
               Showing the first {unit.items.length} of {unit.tickets} tickets.
             </ListRow>
           )}
           {unit.run_id && unit.workflow_slug && (
             <ListRow className="pt-1 pl-12">
               <Link
-                className="inline-flex items-center gap-1 text-xs text-secondary underline-offset-4 hover:text-primary hover:underline"
+                className="text-secondary hover:text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
                 to={agentsPath(
                   'workflows',
                   unit.workflow_slug,
@@ -246,13 +246,13 @@ function UnitTree({
         data-ticket={item.short_id.toUpperCase()}
         to={{ pathname: ticketsPath(orgSlug, item.short_id), search }}
       >
-        <span className="shrink-0 font-mono text-tertiary">
+        <span className="text-tertiary shrink-0 font-mono">
           {item.short_id}
         </span>
         <IconTooltip label={item.title}>
           <span className="min-w-0 flex-1 truncate">
             {item.node_key && (
-              <span className="mr-1.5 font-mono text-tertiary">
+              <span className="text-tertiary mr-1.5 font-mono">
                 {item.node_key}
               </span>
             )}
@@ -260,7 +260,7 @@ function UnitTree({
           </span>
         </IconTooltip>
         {name(item) && (
-          <span className="max-w-1/4 shrink-0 truncate text-tertiary">
+          <span className="text-tertiary max-w-1/4 shrink-0 truncate">
             {name(item)}
           </span>
         )}
@@ -276,7 +276,7 @@ function UnitTree({
       {descendants.length > shown.length && (
         <ListRow>
           <Button
-            className="h-auto py-1 pr-0 pl-16 text-xs font-normal text-secondary hover:text-primary"
+            className="text-secondary hover:text-primary h-auto py-1 pr-0 pl-16 text-xs font-normal"
             onClick={() => setAll(true)}
             variant="link"
           >

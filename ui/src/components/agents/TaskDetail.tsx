@@ -224,7 +224,7 @@ export function TaskDetail({
   if (task.isLoading) return <DetailSkeleton />
   if (!task.data) {
     return (
-      <p className="p-6 text-sm text-secondary" role="alert">
+      <p className="text-secondary p-6 text-sm" role="alert">
         {task.error instanceof ApiError && task.error.status === 404
           ? `No task ${shortId} in this organization.`
           : `Could not load ${shortId}: ${task.error?.message ?? ''}`}
@@ -315,7 +315,7 @@ export function TaskDetail({
         }
         value={current}
       >
-        <TabsList className="h-auto shrink-0 gap-1 border-b border-tertiary px-4">
+        <TabsList className="border-tertiary h-auto shrink-0 gap-1 border-b px-4">
           {tabs.map((x) => (
             <TabsTrigger
               className={cn(
@@ -329,7 +329,7 @@ export function TaskDetail({
             >
               {x.label}
               {x.count !== undefined && (
-                <span className="ml-2 font-mono text-xs text-tertiary tabular-nums">
+                <span className="text-tertiary ml-2 font-mono text-xs tabular-nums">
                   {x.count}
                 </span>
               )}
@@ -338,7 +338,7 @@ export function TaskDetail({
         </TabsList>
       </Tabs>
       {events.error && (
-        <p className="shrink-0 px-6 pt-4 text-sm text-danger" role="alert">
+        <p className="text-danger shrink-0 px-6 pt-4 text-sm" role="alert">
           Could not load the task log: {events.error.message}
         </p>
       )}
@@ -534,7 +534,7 @@ function OverviewTab({
               value={task.priority}
             />
             {priority.error && (
-              <span className="block text-xs text-danger" role="alert">
+              <span className="text-danger block text-xs" role="alert">
                 {errorMessage(priority.error)}
               </span>
             )}
@@ -629,7 +629,7 @@ function OverviewTab({
   return (
     <div className="flex flex-col gap-4 px-6 py-5">
       <Card className="p-5">
-        <h3 className="mb-4 text-overline text-tertiary uppercase">Details</h3>
+        <h3 className="text-overline text-tertiary mb-4 uppercase">Details</h3>
         <dl className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-x-8 gap-y-5">
           {rows.map((row) => (
             <div className="flex min-w-0 flex-col gap-1" key={row.name}>
@@ -643,7 +643,7 @@ function OverviewTab({
           ))}
         </dl>
         {update.error && (
-          <p className="mt-3 text-xs text-danger" role="alert">
+          <p className="text-danger mt-3 text-xs" role="alert">
             {errorMessage(update.error)}
           </p>
         )}
@@ -657,7 +657,7 @@ function OverviewTab({
         task={task}
       />
       <Card className="overflow-hidden p-0">
-        <div className="flex items-center justify-between border-b border-tertiary px-5 py-3">
+        <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
           <h3 className="text-overline text-tertiary uppercase">Description</h3>
           <Button
             onClick={() => setRaw((r) => !r)}
@@ -670,7 +670,7 @@ function OverviewTab({
         </div>
         <div className="p-5">
           {raw ? (
-            <pre className="font-mono text-sm wrap-break-word whitespace-pre-wrap text-primary">
+            <pre className="text-primary font-mono text-sm wrap-break-word whitespace-pre-wrap">
               {task.description}
             </pre>
           ) : (
@@ -682,14 +682,14 @@ function OverviewTab({
       </Card>
       {todos && todos.length > 0 && (
         <Card className="p-5">
-          <h3 className="mb-3 text-overline text-tertiary uppercase">Todos</h3>
+          <h3 className="text-overline text-tertiary mb-3 uppercase">Todos</h3>
           <ItemGroup className="gap-1" role="list">
             {todos.map((todo, i) => (
               <ListRow className="flex items-center gap-2 text-sm" key={i}>
                 {todo.done ? (
-                  <Check className="size-3.5 text-success" />
+                  <Check className="text-success size-3.5" />
                 ) : (
-                  <Circle className="size-3.5 text-tertiary" />
+                  <Circle className="text-tertiary size-3.5" />
                 )}
                 <span className={todo.done ? 'text-secondary' : ''}>
                   {todo.title}
@@ -825,14 +825,14 @@ export function TaskControls({
             </Button>
           </form>
           {reassign.error && (
-            <p className="text-xs text-danger" role="alert">
+            <p className="text-danger text-xs" role="alert">
               {errorMessage(reassign.error)}
             </p>
           )}
         </PopoverContent>
       </Popover>
       {error && !open && (
-        <span className="text-xs text-danger" role="alert">
+        <span className="text-danger text-xs" role="alert">
           {errorMessage(error)}
         </span>
       )}
@@ -887,7 +887,7 @@ function TaskDelete({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
         title={`Delete ${task.short_id}?`}
       />
       {remove.error && (
-        <span className="text-xs text-danger" role="alert">
+        <span className="text-danger text-xs" role="alert">
           {errorMessage(remove.error)}
         </span>
       )}
@@ -916,9 +916,9 @@ function TaskHeader({
   const TriggerIcon = trigger.icon
   const phases = phaseTimeline(events, end)
   return (
-    <div className="flex shrink-0 flex-col gap-3 border-b border-tertiary px-6 pt-5 pb-4">
+    <div className="border-tertiary flex shrink-0 flex-col gap-3 border-b px-6 pt-5 pb-4">
       <div className="flex items-start gap-3">
-        <span className="pt-0.5 font-mono text-sm text-tertiary">
+        <span className="text-tertiary pt-0.5 font-mono text-sm">
           {task.short_id}
         </span>
         <h2 className="min-w-0 flex-1 text-lg font-medium text-pretty">
@@ -953,7 +953,7 @@ function TaskHeader({
             />
           ) : agent ? (
             <Link
-              className="font-medium text-primary hover:underline"
+              className="text-primary font-medium hover:underline"
               to={agentsPath('manage', agent.slug)}
             >
               {agent.name}
@@ -962,7 +962,7 @@ function TaskHeader({
             <span className="font-mono text-xs">{task.agent_id}</span>
           )}
           {task.agent_version && (
-            <span className="font-mono text-xs text-tertiary">
+            <span className="text-tertiary font-mono text-xs">
               v{task.agent_version}
             </span>
           )}
@@ -1004,9 +1004,9 @@ function TaskHeader({
             return (
               <ListRow className="flex items-center gap-2" key={`${p.at}-${i}`}>
                 {current ? (
-                  <Circle className="size-3.5 text-action" />
+                  <Circle className="text-action size-3.5" />
                 ) : (
-                  <Check className="size-3.5 text-action" />
+                  <Check className="text-action size-3.5" />
                 )}
                 <span
                   className={cn(
@@ -1016,7 +1016,7 @@ function TaskHeader({
                 >
                   {p.phase}
                 </span>
-                <span className="font-mono text-xs text-tertiary tabular-nums">
+                <span className="text-tertiary font-mono text-xs tabular-nums">
                   {formatElapsed(p.ms)}
                 </span>
               </ListRow>
@@ -1078,7 +1078,7 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
           </PopoverTrigger>
         </IconTooltip>
         <PopoverContent align="end" className="w-96">
-          <p className="text-sm text-secondary" role="note">
+          <p className="text-secondary text-sm" role="note">
             Step{' '}
             <span className="font-mono">
               {String(task.origin.node_key ?? '')}
@@ -1102,7 +1102,7 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
         </PopoverTrigger>
       </IconTooltip>
       <PopoverContent align="end" className="flex w-96 flex-col gap-3">
-        <p className="text-sm text-secondary">
+        <p className="text-secondary text-sm">
           Imbi makes a new ticket with the same agent and description, and adds
           the outcome and the last agent message of {task.short_id}.
         </p>
@@ -1135,7 +1135,7 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
           </Button>
         </form>
         {retry.error && (
-          <p className="text-xs text-danger" role="alert">
+          <p className="text-danger text-xs" role="alert">
             {errorMessage(retry.error)}
             {rejected ? '' : ' Retry again to send the same note.'}
           </p>
@@ -1183,7 +1183,7 @@ function TicketCustomFields({
   const pending = update.isPending && Object.keys(update.variables ?? {})[0]
   return (
     <Card className="p-5">
-      <h3 className="mb-2 text-overline text-tertiary uppercase">
+      <h3 className="text-overline text-tertiary mb-2 uppercase">
         Custom fields
       </h3>
       <BlueprintFields
@@ -1246,7 +1246,7 @@ function TicketPeopleAndLabels({
             ))}
           </div>
         ) : (
-          !editable && <span className="text-sm text-tertiary">None</span>
+          !editable && <span className="text-tertiary text-sm">None</span>
         )}
       </div>
       <div className="flex flex-col gap-2">
@@ -1296,7 +1296,7 @@ function TicketPeopleAndLabels({
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
             {roleList.map(([role, email]) => (
               <div className="contents" key={role}>
-                <dt className="font-mono text-[13px] text-secondary">{role}</dt>
+                <dt className="text-secondary font-mono text-[13px]">{role}</dt>
                 <dd>
                   <UserIdentity email={email} size="small" />
                 </dd>
@@ -1304,7 +1304,7 @@ function TicketPeopleAndLabels({
             ))}
           </dl>
         ) : (
-          <span className="text-sm text-tertiary">
+          <span className="text-tertiary text-sm">
             None. Workflows can hand the ticket to the person in a role.
           </span>
         )}
@@ -1312,7 +1312,7 @@ function TicketPeopleAndLabels({
       {editable && BACKLOG.has(task.status) && (
         <div className="flex items-center gap-2">
           <h3 className="text-overline text-tertiary uppercase">Backlog</h3>
-          <span className="text-xs text-tertiary">
+          <span className="text-tertiary text-xs">
             {task.backlog_rank == null ? 'Not ranked' : 'Ranked'}. Drag rows in
             the Queued group to reorder.
           </span>
