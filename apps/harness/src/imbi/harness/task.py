@@ -557,6 +557,16 @@ def _deny_rule(rule: str) -> list[str]:
     return [] if rule == policy.REPORT_OUTCOME else [rule]
 
 
+def _rule_match(name: str, rules: abc.Iterable[str]) -> bool:
+    """Whether a CLI permission rule names the tool: the tool name,
+    or ``mcp__<server>`` or ``mcp__<server>__*`` for all of a server's
+    tools."""
+    return any(
+        name == rule or name.startswith(f'{rule.removesuffix("__*")}__')
+        for rule in rules
+    )
+
+
 def _cli_stderr(line: str) -> None:
     # The CLI holds no credential, so its stderr holds none.
     LOGGER.info('cli: %s', line.rstrip())
@@ -2910,13 +2920,22 @@ class TaskRun:
         context: sdk.HookContext,
     ) -> sdk.HookJSONOutput:
         """:meth:`pre_tool_use`, and keep a passed call for
-        :class:`AgentTransport` (#1424)."""
+        :class:`AgentTransport` (#1424).
+
+        A forged ``hook_callback`` skips the CLI's own check, so a call
+        is kept only if the CLI's allow and deny rules (:meth:`tools`)
+        also let it run.
+        """
         output = await self.pre_tool_use(data, tool_use_id, context)
-        if not output:
-            fields = typing.cast('Body', data)
-            self.hooked.add(
-                str(fields.get('tool_name', '')), fields.get('tool_input')
-            )
+        fields = typing.cast('Body', data)
+        name = str(fields.get('tool_name', ''))
+        allowed, denied = self.tools()
+        if (
+            not output
+            and _rule_match(name, allowed)
+            and not _rule_match(name, denied)
+        ):
+            self.hooked.add(name, fields.get('tool_input'))
         return output
 
     async def pre_tool_use(

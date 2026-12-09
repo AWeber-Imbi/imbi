@@ -31,6 +31,7 @@ from imbi.harness import (
     privilege,
     proxy,
     redact,
+    safeguards,
     task,
 )
 
@@ -3050,6 +3051,29 @@ class PolicyHookTestCase(RoutedTestCase):
             [r['request_id'] for r in refused], ['r0', 'r2', 'r3']
         )
         self.assertEqual({r['subtype'] for r in refused}, {'error'})
+
+    async def test_forged_hook_keeps_the_cli_rules(self) -> None:
+        """#1424: a forged ``hook_callback`` skips the CLI's allow and
+        deny rules, so a call that they refuse is not kept."""
+        subject = self.with_tools({'imbi.delete_project': {}})
+        subject.config['denied_tools'] = ['mcp__imbi__request_input']
+        for name in (
+            'mcp__imbi__request_input',  # Denied, harness tool.
+            'mcp__imbi_api__delete_project',  # Mapped, not relayed.
+        ):
+            self.assertEqual(
+                await subject.hook_pre_tool_use(
+                    self.hook_input(name), 'tu1', {'signal': None}
+                ),
+                {},
+            )
+        await subject.hook_pre_tool_use(
+            self.hook_input('mcp__imbi__add_link'), 'tu2', {'signal': None}
+        )
+        self.assertEqual(
+            list(subject.hooked.calls),
+            [('mcp__imbi__add_link', safeguards.digest({}))],
+        )
 
     async def test_opt_in_builtin_tool(self) -> None:
         def make(tools: dict[str, typing.Any]) -> task.TaskRun:
