@@ -103,14 +103,22 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        slug of an old destination, that organization does not get the
        old one. The result lists each such conflict as
        `<slug>/<organization id>`, and imbi-api logs a warning for each.
-       The other destinations are copied. Keep this list: a later run
-       does not show these conflicts again and does not copy them, also
-       after you delete the conflicting destination. To resolve a
-       conflict, compare the two destinations in **Settings >
-       Organization > Egress destinations**, and change or create the
-       destination in that organization by hand. Run the copy
-       right after the deploy, before people create destinations, to
-       prevent conflicts.
+       The other destinations are copied. There are two cases:
+        - The old destination went to other organizations, and only some
+          conflicted. A later run does not show these conflicts again and
+          does not copy them, also after you delete the conflicting
+          destination. Keep the list. Compare the two destinations in
+          **Settings > Organization > Egress destinations**, and change or
+          create the destination in that organization by hand.
+        - Every organization of the old destination conflicted. The old
+          destination keeps no organization, and no claim gives it. A
+          later run shows the conflicts again. Delete the conflicting
+          destination in each organization, then run the copy again: it
+          copies the old destination. If you delete it in only some of
+          them, the first case applies to the others.
+
+       Run the copy right after the deploy, before people create
+       destinations, to prevent conflicts.
 1. Behavior change: the routes moved from `/harness/egress-destinations`
    to `/organizations/{org_slug}/egress-destinations/`. The `organizations`
    field is gone, and `agents` is now a list of agent slugs of the
