@@ -18,7 +18,7 @@ import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
-import { useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -26,7 +26,6 @@ import { queryKeys } from '@/lib/queryKeys'
 
 import { CopyId } from './CopyId'
 import { GrantDialog } from './GrantDialog'
-import { sortHeader } from './tableHeader'
 import {
   type SecretGrant,
   type SecretGrantCreate,

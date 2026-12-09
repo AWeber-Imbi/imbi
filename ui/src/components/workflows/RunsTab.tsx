@@ -15,11 +15,8 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
 
@@ -156,18 +153,8 @@ export function RunsTab({
     dir: 'desc',
     key: 'started',
   })
-  const header = (key: SortKey, label: string, filter?: ReactNode) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   const setWorkflow = (slug: string) => {
     const next = new URLSearchParams(params)

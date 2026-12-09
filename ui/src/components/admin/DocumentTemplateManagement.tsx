@@ -11,7 +11,7 @@ import {
 import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -96,15 +96,7 @@ export function DocumentTemplateManagement() {
   })
 
   const sort = useSort(filteredDocumentTemplates, SORT)
-  const header = (key: SortKey, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
 
   const selectedDocumentTemplate = useMemo(
     () => documentTemplates.find((nt) => nt.slug === selectedSlug) || null,

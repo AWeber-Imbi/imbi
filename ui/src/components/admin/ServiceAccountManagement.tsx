@@ -14,11 +14,8 @@ import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -104,18 +101,8 @@ export function ServiceAccountManagement() {
   )
   const filteredAccounts = searched.filter(matches)
   const sort = useSort(filteredAccounts, SORT)
-  const header = (key: SortKey, label: string, filter?: ReactNode) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   // Fetch full SA detail (with orgs) when viewing/editing a specific account
   const { data: selectedAccount = null, error: selectedAccountError } =

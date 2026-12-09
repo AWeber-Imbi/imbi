@@ -20,7 +20,7 @@ import {
 import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import {
   headerWithFilter,
   useTableFacets,
@@ -156,18 +156,7 @@ export function ScoringPolicyManagement() {
     key: Parameters<typeof sort.toggle>[0],
     label: string,
     filter?: ReactNode,
-  ) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  ) => sortHeader(sort, key, label, filter)
 
   const handleCopy = (policy: ScoringPolicy) => {
     const exportObj = policyToExportPayload(policy)

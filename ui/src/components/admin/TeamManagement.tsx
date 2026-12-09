@@ -10,7 +10,7 @@ import {
   type CanDeleteResult,
 } from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -94,15 +94,7 @@ export function TeamManagement() {
   })
 
   const sort = useSort(filteredTeams, SORT)
-  const header = (key: SortKey, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
 
   const selectedTeam = useMemo(
     () => teams.find((t) => t.slug === selectedTeamSlug) || null,

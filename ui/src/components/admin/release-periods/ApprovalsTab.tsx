@@ -23,12 +23,9 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, type SortState, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
@@ -562,23 +559,4 @@ function PendingTable({
       )}
     </div>
   )
-}
-
-/** A sort button header, with an optional facet control. */
-function sortHeader<K extends string>(
-  sort: SortState<K>,
-  key: K,
-  label: string,
-  filter?: ReactNode,
-) {
-  const button = (
-    <SortButton column={key} sort={sort}>
-      {label}
-    </SortButton>
-  )
-  return {
-    ariaSort: sort.ariaSort(key),
-    header: filter ? headerWithFilter(button, filter) : button,
-    key,
-  }
 }

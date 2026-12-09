@@ -18,12 +18,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 
 import { ResolutionChip } from './controls'
-import { sortHeader } from './tableHeader'
 import { AUDIT_CATEGORIES, type SecretAuditEvent } from './types'
 
 const RESULT_VARIANT = {

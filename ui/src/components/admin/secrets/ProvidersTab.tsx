@@ -19,7 +19,7 @@ import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import { useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
@@ -27,7 +27,6 @@ import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { CopyId } from './CopyId'
 import { ProviderDialog } from './ProviderDialog'
-import { sortHeader } from './tableHeader'
 import type {
   SecretProvider,
   SecretProviderCreate,

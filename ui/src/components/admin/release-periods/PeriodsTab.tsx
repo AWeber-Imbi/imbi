@@ -15,7 +15,7 @@ import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import {
   headerWithFilter,
   useTableFacets,
@@ -130,18 +130,7 @@ export function PeriodsTab({
     key: 'approved' | 'dates' | 'name' | 'pending' | 'state',
     label: string,
     filter?: ReactNode,
-  ) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  ) => sortHeader(sort, key, label, filter)
 
   return (
     <AdminSection

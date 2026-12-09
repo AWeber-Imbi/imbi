@@ -22,12 +22,11 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { ResolutionChip } from './controls'
-import { sortHeader } from './tableHeader'
 import type { SecretResolution } from './types'
 
 const onError = (err: unknown) => toast.error(extractApiErrorDetail(err))

@@ -19,8 +19,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import { headerWithFilter } from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { resolveDelivery } from '@/lib/delivery'
 import {
@@ -137,18 +136,7 @@ export function DeliveryPipeline({
     key: keyof typeof sortKeys,
     label: string,
     filter?: ReactNode,
-  ) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  ) => sortHeader(sort, key, label, filter)
 
   return (
     <div className="space-y-4">

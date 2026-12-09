@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
 import { Button } from './button'
+import { headerWithFilter } from './table-controls'
 
 export type SortDir = 'asc' | 'desc'
 
@@ -69,6 +70,28 @@ export function SortHeader<K extends string>({
       </SortButton>
     </Tag>
   )
+}
+
+/**
+ * The ``AdminTable`` header fields of a sortable column: the sort
+ * button, with an optional header facet after it.
+ */
+export function sortHeader<K extends string>(
+  sort: SortState<K>,
+  key: K,
+  label: string,
+  filter?: React.ReactNode,
+) {
+  const button = (
+    <SortButton column={key} sort={sort}>
+      {label}
+    </SortButton>
+  )
+  return {
+    ariaSort: sort.ariaSort(key),
+    header: filter ? headerWithFilter(button, filter) : button,
+    key,
+  }
 }
 
 /**

@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { LabelChip } from '@/components/ui/label-chip'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
@@ -99,15 +99,7 @@ export function EnvironmentManagement() {
   })
 
   const sort = useSort(filteredEnvironments, SORT)
-  const header = (key: SortKey, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
 
   const selectedEnvironment = useMemo(
     () => environments.find((e) => e.slug === selectedEnvSlug) || null,

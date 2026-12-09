@@ -15,7 +15,7 @@ import {
   type CanDeleteResult,
 } from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -101,15 +101,7 @@ export function LinkDefinitionManagement() {
   })
 
   const sort = useSort(filteredLinkDefinitions, SORT)
-  const header = (key: SortKey, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
 
   const selectedLinkDefinition = useMemo(
     () => linkDefinitions.find((ld) => ld.slug === selectedSlug) || null,

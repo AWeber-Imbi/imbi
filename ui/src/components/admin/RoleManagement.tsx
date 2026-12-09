@@ -20,11 +20,8 @@ import {
   type CanDeleteResult,
 } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -162,18 +159,8 @@ export function RoleManagement() {
     filteredRoles,
   )
   const sort = useSort(filteredRoles.filter(matches), SORT)
-  const header = (key: SortKey, label: string, filter?: ReactNode) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   const handleDelete = (role: Role) => {
     deleteMutation.mutate(role.slug)

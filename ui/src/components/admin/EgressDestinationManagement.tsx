@@ -13,7 +13,7 @@ import { agentsPath } from '@/components/agents/agentsNav'
 import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
-import { useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
@@ -26,7 +26,6 @@ import { AdminSection } from './AdminSection'
 import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { EgressDestinationForm } from './egress-destinations/EgressDestinationForm'
 import { formatPorts } from './egress-destinations/ports'
-import { sortHeader } from './secrets/tableHeader'
 
 /**
  * The egress destinations of the harness runners (platform

@@ -10,7 +10,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { formatDateTime } from '@/lib/formatDate'
 import type { IncidentView } from '@/types'
 
@@ -117,15 +117,7 @@ export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
 
   const nextCursor = query.data?.next_cursor ?? null
   const sort = useSort<IncidentView, SortKey>(accumulated, SORT)
-  const header = (key: SortKey, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
 
   return (
     <div className="space-y-4">

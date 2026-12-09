@@ -23,11 +23,8 @@ import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { LabelChip } from '@/components/ui/label-chip'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import {
   Tooltip,
   TooltipContent,
@@ -160,18 +157,7 @@ export function BlueprintManagement() {
     key: Parameters<typeof sort.toggle>[0],
     label: string,
     filter?: React.ReactNode,
-  ) => {
-    const button = (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    )
-    return {
-      ariaSort: sort.ariaSort(key),
-      header: filter ? headerWithFilter(button, filter) : button,
-      key,
-    }
-  }
+  ) => sortHeader(sort, key, label, filter)
 
   const handleCopyBlueprint = (bp: Blueprint) => {
     let schemaObj: Record<string, unknown>

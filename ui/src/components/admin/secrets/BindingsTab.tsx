@@ -18,14 +18,13 @@ import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { BindingDialog } from './BindingDialog'
 import { CopyId } from './CopyId'
-import { sortHeader } from './tableHeader'
 import {
   type SecretBinding,
   type SecretBindingCreate,
