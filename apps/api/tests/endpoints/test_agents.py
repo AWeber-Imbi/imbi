@@ -221,6 +221,17 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         )
         return statements
 
+    def _label_batch(self) -> list[typing.Any]:
+        """Return the statements of a write that moves a prompt label.
+
+        The agent match that comes before the label move is checked here
+        and left out.
+        """
+        agent_exists, *statements = self._batch()
+        self.assertIs(agent_exists.cypher, agents._AGENT_EXISTS_QUERY)
+        self.assertTrue(agent_exists.expect_rows)
+        return statements
+
     def _version_writes(self) -> list[dict[str, typing.Any]]:
         writes = [
             (c.args[0], c.args[1])
@@ -422,6 +433,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
             [],
             [{'id': 'agent-1'}],
             [],
+            [],
             [{'deleted': 1}],
         ]
         self.mock_db._execute_batch.side_effect = RuntimeError(
@@ -433,11 +445,36 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
                 json={'name': 'T', 'slug': 'triage', 'team': 'ops'},
             )
         queries = self._queries()
-        self.assertIn('DETACH DELETE v', queries[4])
-        self.assertIn('DETACH DELETE c, s, a', queries[5])
+        # The batch did not commit: the agent has no version.
+        self.assertIs(queries[4], agents._VERSIONS_QUERY)
+        self.assertIn('DETACH DELETE v', queries[5])
+        self.assertIn('DETACH DELETE c, s, a', queries[6])
         agent_id = self.mock_db.execute.await_args_list[3].args[1]['id']
         self.assertEqual(
-            self.mock_db.execute.await_args_list[5].args[1], {'id': agent_id}
+            self.mock_db.execute.await_args_list[6].args[1], {'id': agent_id}
+        )
+
+    def test_create_keeps_agent_when_the_batch_committed(self) -> None:
+        # The COMMIT acknowledgement is lost, but version 1 exists: the
+        # create succeeded, so nothing is removed (#1450).
+        self.mock_db.execute.side_effect = [
+            [{'slug': 'ops', 'id': 'team-1'}],
+            [],
+            [],
+            [{'id': 'agent-1'}],
+            [self._version(1)],
+            [self._row()],
+        ]
+        self.mock_db._execute_batch.side_effect = psycopg.OperationalError(
+            'connection lost'
+        )
+        response = self.client.post(
+            BASE + '/', json={'name': 'T', 'slug': 'triage', 'team': 'ops'}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertFalse(
+            any('DETACH DELETE' in q for q in self._queries()),
+            self._queries(),
         )
 
     def _restricted_prompt(self) -> mock.AsyncMock:
@@ -1169,7 +1206,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         response = self.client.post(BASE + '/triage/versions/1/restore')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['prompt_version'], 4)
-        label_move, version_write, agent_set = self._batch()
+        label_move, version_write, agent_set = self._label_batch()
         self.assertTrue(label_move.expect_rows)
         self.assertEqual(label_move.params['id'], 'prm-1')
         (label,) = json.loads(label_move.params['labels'])
@@ -1199,7 +1236,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         ]
         response = self.client.post(BASE + '/triage/versions/1/restore')
         self.assertEqual(response.status_code, 200, response.text)
-        labels = json.loads(self._batch()[0].params['labels'])
+        labels = json.loads(self._label_batch()[0].params['labels'])
         self.assertEqual(
             sorted((lb['name'], lb['version']) for lb in labels),
             [('beta', 4), ('stable', 5)],
@@ -1215,7 +1252,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         ]
         response = self.client.post(BASE + '/triage/versions/1/restore')
         self.assertEqual(response.status_code, 200, response.text)
-        (label_move,) = self._batch()
+        (label_move,) = self._label_batch()
         self.assertTrue(label_move.expect_rows)
         self.assertEqual(self._version_writes(), [])
 
@@ -1279,7 +1316,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         ]
         response = self.client.post(BASE + '/triage/versions/1/restore')
         self.assertEqual(response.status_code, 200, response.text)
-        (label,) = json.loads(self._batch()[0].params['labels'])
+        (label,) = json.loads(self._label_batch()[0].params['labels'])
         self.assertEqual(label['version'], 4)
 
     def test_restore_prompt_changed_conflicts(self) -> None:
@@ -1383,7 +1420,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         ]
         response = self.client.post(BASE + '/triage/versions/1/restore')
         self.assertEqual(response.status_code, 200, response.text)
-        (label,) = json.loads(self._batch()[0].params['labels'])
+        (label,) = json.loads(self._label_batch()[0].params['labels'])
         self.assertEqual((label['name'], label['version']), ('stable', 4))
 
     def test_restore_cross_org_prompt_conflicts(self) -> None:
@@ -1479,7 +1516,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
             json={'prompt_version': 5, 'move_prompt_label': True},
         )
         self.assertEqual(response.status_code, 200, response.text)
-        label_move, version_write, agent_set = self._batch()
+        label_move, version_write, agent_set = self._label_batch()
         self.assertTrue(label_move.expect_rows)
         (label,) = json.loads(label_move.params['labels'])
         self.assertEqual((label['name'], label['version']), ('stable', 5))
@@ -1510,6 +1547,49 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertFalse(
             any('SET p.labels' in q for q in self._queries()), self._queries()
         )
+
+    @CAN_PROMOTE
+    def test_put_keeps_a_prompt_guard_when_label_is_in_place(self) -> None:
+        # stable is already at 5. The batch still writes the labels with
+        # the check on the prompt, so a concurrent label move gives 409.
+        self.mock_db.execute.side_effect = [
+            [self._row(latest=3, prompt_version=4)],
+            self._own_prompt(stable=5),
+            test_prompts.version_row(5),
+        ]
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing('labels')
+        )
+        response = self.client.put(
+            BASE + '/triage',
+            json={'prompt_version': 5, 'move_prompt_label': True},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('prompt changed', response.json()['detail'])
+        label_guard = self._label_batch()[0]
+        self.assertTrue(label_guard.expect_rows)
+        (label,) = json.loads(label_guard.params['labels'])
+        self.assertEqual(label['version'], 5)
+
+    @CAN_PROMOTE
+    def test_deleted_agent_moves_no_label(self) -> None:
+        # The agent is deleted while the request runs: the agent match
+        # before the label move finds nothing, and the batch rolls back.
+        self.mock_db.execute.side_effect = [
+            [self._row(latest=3, prompt_version=4)],
+            self._own_prompt(stable=4),
+            test_prompts.version_row(5),
+        ]
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing(agents._AGENT_EXISTS_QUERY)
+        )
+        response = self.client.put(
+            BASE + '/triage',
+            json={'prompt_version': 5, 'move_prompt_label': True},
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        label_move = self._label_batch()[0]
+        self.assertIn('SET p.labels', label_move.cypher)
 
     def test_put_label_move_needs_promote(self) -> None:
         self.mock_db.execute.side_effect = [
@@ -1569,6 +1649,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
             [],
             [{'id': 'agent-1'}],
             [],
+            [],
             [{'deleted': 1}],
         ]
         self.mock_db._execute_batch.side_effect = (
@@ -1588,6 +1669,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
             test_prompts.version_row(5),
             [],
             [{'id': 'agent-1'}],
+            [],
             [],
             [{'deleted': 1}],
         ]

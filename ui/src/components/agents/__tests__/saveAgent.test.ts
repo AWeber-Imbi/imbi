@@ -336,6 +336,28 @@ describe('saveAgent', () => {
     )
   })
 
+  it('says the result is not known after a network failure', async () => {
+    vi.mocked(endpoints.updateAgent).mockImplementation(
+      fail('updateAgent', new TypeError('Failed to fetch')),
+    )
+    const existing = agent()
+    const draft = draftFromAgent(existing, promptVersion())
+    draft.prompt.system = 'Changed'
+
+    const error = await saveAgent({
+      baseline: promptVersion(),
+      draft,
+      existing,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).step).toBe('agent')
+    expect((error as AgentSaveError).message).toContain(
+      'The result is not known. Reload the page',
+    )
+    expect((error as AgentSaveError).message).not.toContain('did not move')
+  })
+
   it('sends the tools with the agent', async () => {
     const existing = agent()
     const draft = draftFromAgent(existing, promptVersion())

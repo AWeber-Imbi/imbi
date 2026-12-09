@@ -176,6 +176,10 @@ function saveErrorMessage(
   const detail = extractApiErrorDetail(cause)
   if (step === 'prompt-version')
     return `Could not save the system prompt and model to the prompt CMS: ${detail}. Nothing was saved.`
+  // With no HTTP status (a network or parse failure), the agent write
+  // can have committed: only the server knows the result.
+  if (!(cause instanceof ApiError))
+    return `Could not confirm the agent save: ${detail}. The result is not known. Reload the page to see if the agent was saved.`
   if (promptVersion !== null)
     return `Saved prompt version ${promptVersion}, but could not save the agent: ${detail}. The ${AGENT_PROMPT_LABEL} label did not move.`
   return `Could not save the agent: ${detail}.`

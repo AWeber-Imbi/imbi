@@ -1173,12 +1173,12 @@ async def _label_move(
     ref: tuple[str, str, str | None],
     version: int,
     principal: str,
-) -> tuple[models.Prompt, str, graph_cypher.Statement] | None:
+) -> tuple[models.Prompt, str, graph_cypher.Statement | None]:
     """Return the prompt, the label, and the statement that moves the
     label of the parsed reference ``ref`` to ``version``.
 
-    The label is the selector of ``ref``, else the default label.
-    Return ``None`` when the label is already at the version.
+    The label is the selector of ``ref``, else the default label. The
+    statement is ``None`` when the label is already at the version.
 
     Raises:
         prompt_resolve.PromptNotFound: No such prompt or version.
@@ -1194,7 +1194,7 @@ async def _label_move(
         item.name == label and item.version == version
         for item in prompt.labels
     ):
-        return None
+        return prompt, label, None
     labels = prompts.moved_labels(prompt, label, version, principal)
     return (
         prompt,
@@ -1221,10 +1221,12 @@ async def _save_label_move(
     ``prompt_version``, for a save with ``move_prompt_label`` (#1450).
 
     The agent write runs it in its transaction, so the label moves only
-    when the agent is saved. Return ``None`` when ``move_label`` is
-    false, the reference names a version number, or the label is
-    already at the version. The caller needs the permission of the
-    label route (see :func:`prompts.can_promote`).
+    when the agent is saved. When the label is already at the version,
+    the statement writes the same labels: it still fails when another
+    request changes the prompt before the agent write commits. Return
+    ``None`` when ``move_label`` is false or the reference names a
+    version number. The caller needs the permission of the label route
+    (see :func:`prompts.can_promote`).
 
     Raises:
         403: The caller cannot move a label of the prompt.
@@ -1253,8 +1255,6 @@ async def _save_label_move(
         )
     except prompt_resolve.PromptNotFound as e:
         raise _unprocessable(str(e)) from e
-    if move is None:
-        return None
     prompt, _label, statement = move
     if prompt.org_id != org_id:
         # Like the label route: an organization moves only the labels of
@@ -1264,7 +1264,9 @@ async def _save_label_move(
             f'{namespace}/{prompt_slug}'
         )
     prompts._check_not_archived(prompt)  # pyright: ignore[reportPrivateUsage]
-    return statement
+    return statement or prompts.labels_statement(
+        prompt, prompt.labels, prompt.default_label
+    )
 
 
 def _version_conflict_detail(n: int) -> str:
@@ -1401,6 +1403,20 @@ async def _apply(
     it (a restore), the description of ``target`` is written.
     """
     current = _snapshot_of(existing)
+    # The label moves only while the agent exists: a delete during the
+    # model call must not leave the label moved (#1450).
+    moves = (
+        []
+        if label_move is None
+        else [
+            graph_cypher.Statement(
+                _AGENT_EXISTS_QUERY,
+                {'agent_id': str(existing['id'])},
+                expect_rows=True,
+            ),
+            label_move,
+        ]
+    )
     if anthropic is not None:
         target = target.model_copy(update={'description': current.description})
     config_changed = target != current
@@ -1411,10 +1427,8 @@ async def _apply(
         and not current.description
     )
     if not config_changed and not enabled_changed and not fill:
-        if label_move is not None:
-            await _execute(
-                db, org_id, org_slug, [label_move], None, target, current
-            )
+        if moves:
+            await _execute(db, org_id, org_slug, moves, None, target, current)
         return existing
 
     agent_id = str(existing['id'])
@@ -1424,9 +1438,7 @@ async def _apply(
     # waits on the model does not undo a concurrent enable or disable.
     if enabled_changed:
         props['enabled'] = enabled
-    statements: list[graph_cypher.Statement] = []
-    if label_move is not None:
-        statements.append(label_move)
+    statements: list[graph_cypher.Statement] = list(moves)
     n: int | None = None
     team_id: str | None = None
     if config_changed:
@@ -1443,10 +1455,8 @@ async def _apply(
         )
         config_changed = target != current
     if not config_changed and not enabled_changed:
-        if label_move is not None:
-            await _execute(
-                db, org_id, org_slug, [label_move], None, target, current
-            )
+        if moves:
+            await _execute(db, org_id, org_slug, moves, None, target, current)
         return existing
     if config_changed:
         n = int(existing['_latest']) + 1
@@ -1496,6 +1506,11 @@ async def _apply(
     return await _fetch_agent(db, org_slug, target.slug)
 
 
+#: Matches the agent before a label move in an agent write batch.
+_AGENT_EXISTS_QUERY: typing.LiteralString = (
+    'MATCH (a:Agent {{id: {agent_id}}}) RETURN a.id AS id'
+)
+
 #: The first statement of each agent write batch (:func:`_execute`).
 _ORG_SLUG_GUARD_QUERY: typing.LiteralString = (
     'MATCH (o:Organization {{id: {org_id}, slug: {org_slug}}})'
@@ -1541,6 +1556,8 @@ async def _execute(
                 detail=f'Organization {org_slug!r} was renamed or deleted '
                 'while this request ran; reload the agent and try again',
             ) from exc
+        if exc.args and exc.args[0] == _AGENT_EXISTS_QUERY:
+            raise _not_found(current.slug) from exc
         # Only the label move expects rows.
         raise fastapi.HTTPException(
             status_code=409, detail=prompts.PROMPT_CHANGED_DETAIL
@@ -1703,6 +1720,11 @@ async def create_agent(
             statements.append(label_move)
         await _execute(db, org_id, org_slug, statements, 1, snapshot, snapshot)
     except Exception:
+        # A lost COMMIT acknowledgement can raise after version 1 and the
+        # label move are durable. Then the create succeeded: keep it.
+        if await db.execute(_VERSIONS_QUERY, {'id': agent_id}, ['v']):
+            LOGGER.warning('The create of agent %s committed', agent_id)
+            return await _fetch_agent(db, org_slug, snapshot.slug)
         LOGGER.warning('Removing agent %s after a failed create', agent_id)
         await db.execute(_DELETE_VERSIONS_QUERY, {'id': agent_id}, [])
         await db.execute(_DELETE_AGENT_QUERY, {'id': agent_id}, ['deleted'])
@@ -2227,9 +2249,9 @@ async def _restore_label_move(
             status_code=409,
             detail=f'Cannot restore the prompt: {e}',
         ) from e
-    if move is None:
-        return None
     _prompt, label, statement = move
+    if statement is None:
+        return None
     current = (
         prompt_resolve.parse_ref(current_ref)[:2] if current_ref else None
     )
