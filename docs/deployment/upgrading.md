@@ -238,6 +238,10 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        finishes. Then do steps 1 to 3 again: the dry run shows which
        releases the merge now deletes, so copy from those before you
        merge.
+1. The agent editor moves the `stable` label of the agent prompt in the
+   transaction of the agent save (#1450). Deploy imbi-api before the UI.
+   An older imbi-api ignores the new `move_prompt_label` field, so a
+   prompt change saved from the new UI would not move `stable`.
 
 ## 2.78.0
 

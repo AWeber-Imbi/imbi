@@ -364,15 +364,11 @@ describe('AgentsArea', () => {
     expect(redirectFor('/agents/usage')).toBe('/reports/agent-usage')
   })
 
-  it('saves a prompt change: version, then label, then agent', async () => {
+  it('saves a prompt change: version, then agent with the label move', async () => {
     const order: string[] = []
     vi.mocked(endpoints.createPromptVersion).mockImplementation(async () => {
       order.push('version')
       return promptVersion({ n: 3 })
-    })
-    vi.mocked(endpoints.setPromptLabel).mockImplementation(async () => {
-      order.push('label')
-      return {} as never
     })
     vi.mocked(endpoints.updateAgent).mockImplementation(async () => {
       order.push('agent')
@@ -388,21 +384,20 @@ describe('AgentsArea', () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe('/agents/manage/mender'),
     )
-    expect(order).toEqual(['version', 'label', 'agent'])
-    expect(vi.mocked(endpoints.setPromptLabel).mock.calls[0]).toEqual([
-      'agents',
-      'acme.mender',
-      'stable',
-      3,
-      'acme',
-    ])
+    expect(order).toEqual(['version', 'agent'])
+    expect(vi.mocked(endpoints.updateAgent).mock.calls[0][2]).toMatchObject({
+      move_prompt_label: true,
+      prompt_ref: 'agents/acme.mender@stable',
+      prompt_version: 3,
+    })
+    expect(endpoints.setPromptLabel).not.toHaveBeenCalled()
   })
 
-  it('shows the failed step and does not write the agent', async () => {
+  it('shows the failed step and stays in the editor', async () => {
     vi.mocked(endpoints.createPromptVersion).mockResolvedValue(
       promptVersion({ n: 3 }),
     )
-    vi.mocked(endpoints.setPromptLabel).mockRejectedValue(
+    vi.mocked(endpoints.updateAgent).mockRejectedValue(
       new ApiError(403, 'Forbidden', { detail: 'Permission denied' }),
     )
     renderAt('/agents/manage/mender/edit')
@@ -414,9 +409,8 @@ describe('AgentsArea', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }))
     expect(await screen.findByText('Save failed')).toBeInTheDocument()
     expect(
-      screen.getByText(/Saved prompt version 3, but could not move the stable/),
+      screen.getByText(/Saved prompt version 3, but could not save the agent/),
     ).toBeInTheDocument()
-    expect(endpoints.updateAgent).not.toHaveBeenCalled()
     expect(window.location.pathname).toBe('/agents/manage/mender/edit')
   })
 

@@ -40,7 +40,6 @@ from imbi.api import agent_tools, harness, secret_broker, teams, workflows
 from imbi.api import tags as org_tags
 from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import prompts
-from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.harness import platform
 from imbi.api.llm import prompted
@@ -121,6 +120,16 @@ PromptRef = typing.Annotated[
 
 
 # --- Schemas -----------------------------------------------------------
+
+#: The ``move_prompt_label`` field of a create, a PUT, and a PATCH (#1450).
+MOVE_PROMPT_LABEL: bool = pydantic.Field(
+    default=False,
+    description=(
+        'Move the label of prompt_ref to prompt_version in the same '
+        'transaction as the agent write. Needs prompt:promote, or '
+        'agent:write for an agents/<org>. prompt.'
+    ),
+)
 
 
 # The ``Agent`` prefix keeps this schema name unique in the OpenAPI
@@ -215,6 +224,7 @@ class AgentWrite(pydantic.BaseModel):
         default=None,
         description='Note for the version that this write creates.',
     )
+    move_prompt_label: bool = MOVE_PROMPT_LABEL
 
 
 class AgentCreate(AgentWrite):
@@ -237,6 +247,7 @@ class AgentUpdate(pydantic.BaseModel):
     tools: AgentTools | None = None
     subagents: AgentSubagents | None = None
     version_summary: str | None = None
+    move_prompt_label: bool = MOVE_PROMPT_LABEL
 
 
 class AgentSubagentRef(pydantic.BaseModel):
@@ -1156,6 +1167,106 @@ def _check_prompt_scope(org_slug: str, ref: str | None) -> None:
         )
 
 
+async def _label_move(
+    db: graph.Pool,
+    org_id: str,
+    ref: tuple[str, str, str | None],
+    version: int,
+    principal: str,
+) -> tuple[models.Prompt, str, graph_cypher.Statement] | None:
+    """Return the prompt, the label, and the statement that moves the
+    label of the parsed reference ``ref`` to ``version``.
+
+    The label is the selector of ``ref``, else the default label.
+    Return ``None`` when the label is already at the version.
+
+    Raises:
+        prompt_resolve.PromptNotFound: No such prompt or version.
+
+    """
+    namespace, prompt_slug, selector = ref
+    prompt, _latest = await prompt_resolve.fetch_prompt(
+        db, namespace, prompt_slug, org_id=org_id
+    )
+    await prompt_resolve.fetch_version(db, prompt, version)
+    label = selector or prompt.default_label
+    if any(
+        item.name == label and item.version == version
+        for item in prompt.labels
+    ):
+        return None
+    labels = prompts.moved_labels(prompt, label, version, principal)
+    return (
+        prompt,
+        label,
+        prompts.labels_statement(prompt, labels, prompt.default_label),
+    )
+
+
+def _is_version_selector(selector: str | None) -> bool:
+    """Whether a reference selector names a version number, not a
+    label."""
+    return selector is not None and selector.isascii() and selector.isdigit()
+
+
+async def _save_label_move(
+    db: graph.Pool,
+    org_id: str,
+    org_slug: str,
+    snapshot: AgentSnapshot,
+    auth: permissions.AuthContext,
+    move_label: bool,
+) -> graph_cypher.Statement | None:
+    """Return the statement that moves the label of ``prompt_ref`` to
+    ``prompt_version``, for a save with ``move_prompt_label`` (#1450).
+
+    The agent write runs it in its transaction, so the label moves only
+    when the agent is saved. Return ``None`` when ``move_label`` is
+    false, the reference names a version number, or the label is
+    already at the version. The caller needs the permission of the
+    label route (see :func:`prompts.can_promote`).
+
+    Raises:
+        403: The caller cannot move a label of the prompt.
+        409: The prompt is archived.
+        422: No ``prompt_ref`` or ``prompt_version``, or no such prompt
+            or version in the organization.
+
+    """
+    if not move_label:
+        return None
+    if snapshot.prompt_ref is None or snapshot.prompt_version is None:
+        raise _unprocessable(
+            'move_prompt_label needs prompt_ref and prompt_version'
+        )
+    _check_prompt_scope(org_slug, snapshot.prompt_ref)
+    ref = prompt_resolve.parse_ref(snapshot.prompt_ref)
+    namespace, prompt_slug, selector = ref
+    if _is_version_selector(selector):
+        return None
+    await prompts._require_promote(  # pyright: ignore[reportPrivateUsage]
+        db, auth, namespace, prompt_slug, org_slug
+    )
+    try:
+        move = await _label_move(
+            db, org_id, ref, snapshot.prompt_version, auth.principal_name
+        )
+    except prompt_resolve.PromptNotFound as e:
+        raise _unprocessable(str(e)) from e
+    if move is None:
+        return None
+    prompt, _label, statement = move
+    if prompt.org_id != org_id:
+        # Like the label route: an organization moves only the labels of
+        # its own prompts, never of a default prompt.
+        raise _unprocessable(
+            f'The {org_slug!r} organization has no prompt '
+            f'{namespace}/{prompt_slug}'
+        )
+    prompts._check_not_archived(prompt)  # pyright: ignore[reportPrivateUsage]
+    return statement
+
+
 def _version_conflict_detail(n: int) -> str:
     return (
         f'Version {n} of this agent was saved by another request; '
@@ -1187,20 +1298,6 @@ def _version_statement(
         ' RETURN v.n AS n'
     )
     return graph_cypher.Statement(query, props)
-
-
-async def _write_version(
-    db: graph.Pool,
-    agent_id: str,
-    n: int,
-    snapshot: AgentSnapshot,
-    summary: str | None,
-    created_by: str,
-) -> None:
-    """Write version ``n``, or raise 409 when it exists already."""
-    stmt = _version_statement(agent_id, n, snapshot, summary, created_by)
-    with conflict_on_unique_violation(_version_conflict_detail(n)):
-        await db.execute(stmt.cypher, stmt.params, ['n'])
 
 
 async def _check_team_move(
@@ -1502,6 +1599,9 @@ async def create_agent(
     await _validate_tools(db, org_slug, snapshot.tools)
     await _validate_subagents(db, org_slug, snapshot.subagents)
     await _assert_slug_free(db, org_slug, data.slug)
+    label_move = await _save_label_move(
+        db, org_id, org_slug, snapshot, auth, data.move_prompt_label
+    )
     snapshot.description = await _describe(
         db, anthropic, org_id, org_slug, snapshot, None, auth
     )
@@ -1578,7 +1678,8 @@ async def create_agent(
         )
     # The graph has no transaction across these writes. If a write
     # fails, remove the agent, so that no agent exists without its
-    # version 1.
+    # version 1. The label move is in the transaction of version 1, so
+    # it moves only when the create completes.
     try:
         if snapshot.tags:
             await org_tags.execute(
@@ -1589,14 +1690,18 @@ async def create_agent(
                     )
                 ],
             )
-        await _write_version(
-            db,
-            agent_id,
-            1,
-            snapshot,
-            data.version_summary,
-            auth.principal_name,
-        )
+        statements = [
+            _version_statement(
+                agent_id,
+                1,
+                snapshot,
+                data.version_summary,
+                auth.principal_name,
+            )
+        ]
+        if label_move is not None:
+            statements.append(label_move)
+        await _execute(db, org_id, org_slug, statements, 1, snapshot, snapshot)
     except Exception:
         LOGGER.warning('Removing agent %s after a failed create', agent_id)
         await db.execute(_DELETE_VERSIONS_QUERY, {'id': agent_id}, [])
@@ -1769,6 +1874,9 @@ async def update_agent(
         merged.enabled,
         merged.version_summary,
         auth,
+        await _save_label_move(
+            db, org_id, org_slug, target, auth, merged.move_prompt_label
+        ),
         anthropic=anthropic,
     )
 
@@ -1818,6 +1926,9 @@ async def patch_agent(
         merged.enabled,
         merged.version_summary,
         auth,
+        await _save_label_move(
+            db, org_id, org_slug, target, auth, merged.move_prompt_label
+        ),
         anthropic=anthropic,
     )
 
@@ -2092,10 +2203,9 @@ async def _restore_label_move(
     """
     if snapshot.prompt_ref is None or snapshot.prompt_version is None:
         return None
-    namespace, prompt_slug, selector = prompt_resolve.parse_ref(
-        snapshot.prompt_ref
-    )
-    if selector is not None and selector.isascii() and selector.isdigit():
+    ref = prompt_resolve.parse_ref(snapshot.prompt_ref)
+    namespace, prompt_slug, selector = ref
+    if _is_version_selector(selector):
         return None
     # Reject the prompt of another organization before the fetch, so
     # the response does not tell if that prompt exists (issue #414).
@@ -2109,21 +2219,17 @@ async def _restore_label_move(
             ),
         )
     try:
-        prompt, _latest = await prompt_resolve.fetch_prompt(
-            db, namespace, prompt_slug, org_id=org_id
+        move = await _label_move(
+            db, org_id, ref, snapshot.prompt_version, auth.principal_name
         )
-        await prompt_resolve.fetch_version(db, prompt, snapshot.prompt_version)
     except prompt_resolve.PromptNotFound as e:
         raise fastapi.HTTPException(
             status_code=409,
             detail=f'Cannot restore the prompt: {e}',
         ) from e
-    label = selector or prompt.default_label
-    if any(
-        item.name == label and item.version == snapshot.prompt_version
-        for item in prompt.labels
-    ):
+    if move is None:
         return None
+    _prompt, label, statement = move
     current = (
         prompt_resolve.parse_ref(current_ref)[:2] if current_ref else None
     )
@@ -2157,10 +2263,4 @@ async def _restore_label_move(
                 'prompt CMS instead.'
             )
         raise fastapi.HTTPException(status_code=409, detail=detail)
-    return prompts.labels_statement(
-        prompt,
-        prompts.moved_labels(
-            prompt, label, snapshot.prompt_version, auth.principal_name
-        ),
-        prompt.default_label,
-    )
+    return statement

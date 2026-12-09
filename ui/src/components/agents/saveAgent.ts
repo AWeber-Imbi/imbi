@@ -3,7 +3,6 @@ import {
   createAgent,
   createPrompt,
   createPromptVersion,
-  setPromptLabel,
   updateAgent,
 } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -39,7 +38,7 @@ export interface SaveAgentResult {
   promptVersion: null | number
 }
 
-export type SaveStep = 'agent' | 'prompt-label' | 'prompt-version'
+export type SaveStep = 'agent' | 'prompt-version'
 
 /**
  * A save failed at `step`. `promptVersion` is set when a prompt version
@@ -62,11 +61,12 @@ export class AgentSaveError extends Error {
 /**
  * Save the editor draft. When the system prompt, the model, or a model
  * parameter changed, write a new prompt version (create the prompt if
- * it does not exist), then move the `stable` label to it. Then create or
- * update the agent with `prompt_ref` set to
- * `<namespace>/<org-slug>.<slug>@stable`
- * and `prompt_version` set to the new version, so that one save writes
- * one agent version that records both.
+ * it does not exist). Then create or update the agent with `prompt_ref`
+ * set to `<namespace>/<org-slug>.<slug>@stable`, `prompt_version` set to
+ * the new version, and `move_prompt_label`, so that one save writes one
+ * agent version that records both. The API moves the `stable` label in
+ * the transaction of the agent write, so the label moves only when the
+ * agent is saved (#1450).
  *
  * When the prompt did not change, `prompt_version` stays as it is. An
  * agent saved before `prompt_version` existed has none; it then gets
@@ -102,22 +102,12 @@ export async function saveAgent({
     } catch (error) {
       throw new AgentSaveError('prompt-version', error, null)
     }
-    try {
-      await setPromptLabel(
-        target.namespace,
-        target.slug,
-        AGENT_PROMPT_LABEL,
-        promptVersion,
-        orgSlug,
-      )
-    } catch (error) {
-      throw new AgentSaveError('prompt-label', error, promptVersion)
-    }
     promptRef = agentPromptRef(target.namespace, target.slug)
   }
 
   const document = {
     icon: draft.icon || null,
+    move_prompt_label: promptVersion !== null,
     name: draft.name.trim(),
     prompt_ref: promptRef,
     prompt_version: promptVersion ?? currentPromptVersion(existing, baseline),
@@ -186,10 +176,8 @@ function saveErrorMessage(
   const detail = extractApiErrorDetail(cause)
   if (step === 'prompt-version')
     return `Could not save the system prompt and model to the prompt CMS: ${detail}. Nothing was saved.`
-  if (step === 'prompt-label')
-    return `Saved prompt version ${promptVersion}, but could not move the ${AGENT_PROMPT_LABEL} label to it: ${detail}. The agent was not saved.`
   if (promptVersion !== null)
-    return `Saved prompt version ${promptVersion} and moved ${AGENT_PROMPT_LABEL} to it, but could not save the agent: ${detail}.`
+    return `Saved prompt version ${promptVersion}, but could not save the agent: ${detail}. The ${AGENT_PROMPT_LABEL} label did not move.`
   return `Could not save the agent: ${detail}.`
 }
 

@@ -15054,6 +15054,12 @@ export interface components {
              * @description Note for the version that this write creates.
              */
             version_summary?: string | null;
+            /**
+             * Move Prompt Label
+             * @description Move the label of prompt_ref to prompt_version in the same transaction as the agent write. Needs prompt:promote, or agent:write for an agents/<org>. prompt.
+             * @default false
+             */
+            move_prompt_label: boolean;
         };
         /**
          * AgentPlatformConfig
@@ -16250,6 +16256,12 @@ export interface components {
             subagents?: components["schemas"]["AgentSubagent"][] | null;
             /** Version Summary */
             version_summary?: string | null;
+            /**
+             * Move Prompt Label
+             * @description Move the label of prompt_ref to prompt_version in the same transaction as the agent write. Needs prompt:promote, or agent:write for an agents/<org>. prompt.
+             * @default false
+             */
+            move_prompt_label: boolean;
         };
         /** AgentUsage */
         AgentUsage: {
