@@ -19,16 +19,18 @@ from apps.api.tests.endpoints import test_prompts
 from imbi.api import harness, models, secret_broker, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import agents
+from imbi.api.endpoints import prompts as endpoint_prompts
 from imbi.api.llm import prompted
 from imbi.common import graph
 from imbi.common import models as common_models
+from imbi.common.graph import cypher as graph_cypher
 from imbi.common.llm import AnthropicClient, CompletionResult
 
 BASE = '/organizations/engineering/agents'
 
 #: Lets the caller move a prompt label (prompts.can_promote).
 CAN_PROMOTE = mock.patch.object(
-    agents.prompts, 'can_promote', mock.AsyncMock(return_value=True)
+    endpoint_prompts, 'can_promote', mock.AsyncMock(return_value=True)
 )
 
 #: A create that moves the stable label to prompt version 5 (#1450).
@@ -1625,7 +1627,13 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertIn('changed or deleted', response.json()['detail'])
         agent_guard, label_move = self._batch()
         self.assertEqual(
-            agent_guard.params, {'agent_id': 'agent-1', 'version': 3}
+            agent_guard.params,
+            {
+                'agent_id': 'agent-1',
+                'version': 3,
+                'prompt_ref': 'agents/engineering.triage@stable',
+                'prompt_version': 4,
+            },
         )
         self.assertIn('SET p.labels', label_move.cypher)
 
@@ -1634,7 +1642,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
             [self._row(latest=3, prompt_version=4)]
         ]
         with mock.patch.object(
-            agents.prompts, 'can_promote', return_value=False
+            endpoint_prompts, 'can_promote', return_value=False
         ):
             response = self.client.put(
                 BASE + '/triage',
@@ -2705,12 +2713,15 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
         agent_id = str(graph.parse_agtype(rows[0]['id']))
         deletes: list[asyncio.Task[typing.Any]] = []
 
+        read = agents.AgentSnapshot(
+            name='Triage', slug='triage', team=self.other_team
+        )
+        guard, _ = agents._label_moves(
+            agent_id, 1, read, graph_cypher.Statement('', {})
+        )
+
         async def work(execute: typing.Any) -> None:
-            found = await execute(
-                agents._AGENT_REVISION_QUERY,
-                {'agent_id': agent_id, 'version': 1},
-                ['id'],
-            )
+            found = await execute(guard.cypher, guard.params, ['id'])
             self.assertTrue(found)
             deletes.append(
                 asyncio.create_task(
@@ -2737,12 +2748,27 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
             ['id'],
         )
         agent_id = str(graph.parse_agtype(rows[0]['id']))
-        unused = agents.graph_cypher.Statement('', {})
-        stale, _ = agents._label_moves(agent_id, 2, unused)
+        unused = graph_cypher.Statement('', {})
+        read = agents.AgentSnapshot(
+            name='Triage', slug='triage', team=self.other_team
+        )
+        stale, _ = agents._label_moves(agent_id, 2, read, unused)
         with self.assertRaises(graph.StatementMatchedNothing):
             await self.graph._execute_batch([stale])
-        current, _ = agents._label_moves(agent_id, 1, unused)
+        current, _ = agents._label_moves(agent_id, 1, read, unused)
         await self.graph._execute_batch([current])
+
+        # Another save changes the prompt version but keeps version 1, as
+        # in the gap of a create. The stale read matches no row.
+        await self.graph.execute(
+            'MATCH (a:Agent {{id: {id}}}) SET a.prompt_ref = {ref},'
+            ' a.prompt_version = 6 RETURN a.id AS id',
+            {'id': agent_id, 'ref': 'agents/x.triage@stable'},
+            ['id'],
+        )
+        stale, _ = agents._label_moves(agent_id, 1, read, unused)
+        with self.assertRaises(graph.StatementMatchedNothing):
+            await self.graph._execute_batch([stale])
 
     async def test_member_is_allowed(self) -> None:
         response = await self.client.post(

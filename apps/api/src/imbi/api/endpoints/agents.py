@@ -1404,7 +1404,7 @@ async def _apply(
     """
     current = _snapshot_of(existing)
     moves = _label_moves(
-        str(existing['id']), existing.get('version'), label_move
+        str(existing['id']), existing.get('version'), current, label_move
     )
     if anthropic is not None:
         target = target.model_copy(update={'description': current.description})
@@ -1495,12 +1495,16 @@ async def _apply(
     return await _fetch_agent(db, org_slug, target.slug)
 
 
-#: Matches the agent at the version that the request read, before a
-#: label move in an agent write batch. The no-op ``SET`` takes the row
-#: lock until the batch commits, so a concurrent delete or save waits
-#: for the commit, or this batch fails and rolls the label move back.
+#: Matches the agent at the version and the prompt fields that the
+#: request read, before a label move in an agent write batch. The prompt
+#: fields catch a save in the gap of a create, which also writes
+#: version 1. The no-op ``SET`` takes the row lock until the batch
+#: commits, so a concurrent delete or save waits for the commit, or this
+#: batch fails and rolls the label move back.
 _AGENT_REVISION_QUERY: typing.LiteralString = (
     'MATCH (a:Agent {{id: {agent_id}}}) WHERE a.version = {version}'
+    " AND COALESCE(a.prompt_ref, '') = {prompt_ref}"
+    ' AND COALESCE(a.prompt_version, 0) = {prompt_version}'
     ' SET a.id = a.id RETURN a.id AS id'
 )
 
@@ -1508,20 +1512,27 @@ _AGENT_REVISION_QUERY: typing.LiteralString = (
 def _label_moves(
     agent_id: str,
     version: int | None,
+    read: AgentSnapshot,
     label_move: graph_cypher.Statement | None,
 ) -> list[graph_cypher.Statement]:
     """Return the statements of a label move in an agent write batch.
 
-    The label moves only while the agent exists at ``version``, the
-    version that the request read: a delete or another save during the
-    request must not leave the label moved (#1450).
+    The label moves only while the agent is at ``version`` with the
+    prompt fields of ``read``, as the request read it: a delete or
+    another save during the request must not leave the label moved
+    (#1450).
     """
     if label_move is None:
         return []
     return [
         graph_cypher.Statement(
             _AGENT_REVISION_QUERY,
-            {'agent_id': agent_id, 'version': version},
+            {
+                'agent_id': agent_id,
+                'version': version,
+                'prompt_ref': read.prompt_ref or '',
+                'prompt_version': read.prompt_version or 0,
+            },
             expect_rows=True,
         ),
         label_move,
@@ -1736,7 +1747,7 @@ async def create_agent(
             db,
             org_id,
             org_slug,
-            [version, *_label_moves(agent_id, 1, label_move)],
+            [version, *_label_moves(agent_id, 1, snapshot, label_move)],
             1,
             snapshot,
             snapshot,
