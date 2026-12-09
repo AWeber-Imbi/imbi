@@ -3088,6 +3088,33 @@ class PolicyHookTestCase(RoutedTestCase):
         }
         self.assertTrue(subject.hooked.forged(forged))
 
+    async def test_forged_hook_name_is_not_normalized(self) -> None:
+        """#1424: a hook name that the CLI would not make is not kept
+        under its normalized name, which a deny rule names."""
+        subject = self.with_tools({'imbi.request.input': {}})
+        subject.config['denied_tools'] = ['mcp__imbi__request_input']
+        subject.config['claude_settings'] = {
+            'permissions': {'allow': ['mcp__imbi__*']}
+        }
+        output = await subject.hook_pre_tool_use(
+            self.hook_input('mcp__imbi__request.input'),
+            'tu1',
+            {'signal': None},
+        )
+        self.assertEqual(output, {})  # The policy passes it.
+        self.assertEqual(dict(subject.hooked.calls), {})
+
+    async def test_claude_settings_deny_rule_applies(self) -> None:
+        subject = self.with_tools({})
+        subject.config['claude_settings'] = {
+            'permissions': {'deny': ['mcp__imbi__add_link']}
+        }
+        output = await subject.hook_pre_tool_use(
+            self.hook_input('mcp__imbi__add_link'), 'tu1', {'signal': None}
+        )
+        self.assertEqual(output, {})  # The policy passes it.
+        self.assertEqual(dict(subject.hooked.calls), {})
+
     async def test_plan_mode_keeps_no_relayed_write(self) -> None:
         """#1424: in plan mode the gate keeps no relayed write tool,
         even when the CLI would allow it."""

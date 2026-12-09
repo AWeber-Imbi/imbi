@@ -176,10 +176,10 @@ class Hooked:
 
     def add(self, name: str, arguments: typing.Any) -> None:
         """Keep a passed call. A built-in tool (``Bash``, ``Write``)
-        never gets to an SDK MCP server."""
-        if name.startswith('mcp__'):
-            key = (NOT_NAME.sub('_', name), digest(arguments or {}))
-            self.calls[key] += 1
+        never gets to an SDK MCP server. A name that the CLI would not
+        make is not kept: the rules and the gate must see one name."""
+        if name.startswith('mcp__') and not NOT_NAME.search(name):
+            self.calls[(name, digest(arguments or {}))] += 1
 
     def forged(self, message: Body) -> bool:
         """``True`` for an SDK MCP ``tools/call`` that matches no
@@ -200,8 +200,9 @@ class Hooked:
         if not isinstance(params, dict):
             return True
         params = typing.cast('Body', params)
-        name = f'mcp__{request.get("server_name")}__{params.get("name")}'
-        key = (NOT_NAME.sub('_', name), digest(params.get('arguments') or {}))
+        server = NOT_NAME.sub('_', str(request.get('server_name')))
+        name = f'mcp__{server}__{params.get("name")}'
+        key = (name, digest(params.get('arguments') or {}))
         if key not in self.calls:
             return True
         self.calls[key] -= 1

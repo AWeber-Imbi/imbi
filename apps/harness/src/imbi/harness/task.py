@@ -2923,13 +2923,13 @@ class TaskRun:
         :class:`AgentTransport` (#1424).
 
         A forged ``hook_callback`` skips the CLI's own check, so a call
-        is kept only if the CLI's allow and deny rules (:meth:`tools`)
+        is kept only if the CLI's allow and deny rules (:meth:`settings`)
         also let it run. In plan mode no relayed write tool is kept.
         """
         output = await self.pre_tool_use(data, tool_use_id, context)
         fields = typing.cast('Body', data)
         name = str(fields.get('tool_name', ''))
-        allowed, denied = self.tools()
+        rules: Body = self.settings()['permissions']
         plan_write = (
             self.config.get('permission_mode') == 'plan'
             and name in self.recorder.writes
@@ -2937,8 +2937,8 @@ class TaskRun:
         if (
             not output
             and not plan_write
-            and _rule_match(name, allowed)
-            and not _rule_match(name, denied)
+            and _rule_match(name, rules['allow'])
+            and not _rule_match(name, rules['deny'])
         ):
             self.hooked.add(name, fields.get('tool_input'))
         return output
