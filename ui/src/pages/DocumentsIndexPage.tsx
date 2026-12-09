@@ -139,6 +139,10 @@ function DocumentsIndexBody({
   const { displayNames } = useUserDisplayNames()
   const { user } = useAuth()
   const currentUserEmail = user?.email ?? ''
+  // A document URL can name an agent document, so the reader and the
+  // editor load agent documents whatever the switch shows.
+  const includeAgents =
+    showAgents || (!!initialDocumentId && initialDocumentId !== 'new')
 
   const scope = useMemo<DocumentsScope>(
     () => ({
@@ -148,19 +152,21 @@ function DocumentsIndexBody({
         attachTo === 'user'
           ? createUserDocument(orgSlug, currentUserEmail, draft)
           : createProjectTypeDocument(orgSlug, attachTo.slice(3), draft),
+      // Both switch variants are cached; a mutation must refresh both.
+      invalidateKey: ['orgDocuments', orgSlug] as const,
       list: (signal) =>
         listOrgDocuments(
           orgSlug,
-          { include_agents: showAgents, limit: 500 },
+          { include_agents: includeAgents, limit: 500 },
           signal,
         ),
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
-      queryKey: ['orgDocuments', orgSlug, showAgents] as const,
+      queryKey: ['orgDocuments', orgSlug, includeAgents] as const,
       remove: (documentId) => deleteOrgDocument(orgSlug, documentId),
       templateContext: 'org',
     }),
-    [orgSlug, attachTo, currentUserEmail, showAgents],
+    [orgSlug, attachTo, currentUserEmail, includeAgents],
   )
 
   const { data: documents } = useQuery({
