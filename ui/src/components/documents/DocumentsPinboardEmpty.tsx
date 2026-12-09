@@ -5,12 +5,12 @@ import { listDocumentTemplates } from '@/api/endpoints'
 import { TagChip } from '@/components/tags/TagChip'
 import { Button } from '@/components/ui/button'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import type { DocumentTemplate } from '@/types'
+import type { DocumentAttachment, DocumentTemplate } from '@/types'
 
 import { filterTemplatesByProjectType } from './documentsHelpers'
 
 interface Props {
-  context?: 'project' | 'project_type' | 'user'
+  context?: DocumentAttachment['kind']
   emptyHeading?: string
   onCreate: (template?: DocumentTemplate) => void
   orgSlug: string

@@ -18,10 +18,16 @@ import { agentsPath } from './agentsNav'
  * Settings > Agents. The URL picks the view:
  * `/agents/manage` (list), `/agents/manage/new[?from=<slug>]` (create
  * or duplicate), `/agents/manage/<slug>` (detail), and
- * `/agents/manage/<slug>/edit` (editor).
+ * `/agents/manage/<slug>/edit` (editor), and
+ * `/agents/manage/<slug>/documents[/<id>[/edit]]` (detail, Documents tab).
  */
 export function AgentsManagement() {
-  const { action, slug } = useParams<{ action?: string; slug?: string }>()
+  const { action, item, slug, tab } = useParams<{
+    action?: string
+    item?: string
+    slug?: string
+    tab?: string
+  }>()
   const [searchParams] = useSearchParams()
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
@@ -85,7 +91,17 @@ export function AgentsManagement() {
     )
   }
 
-  if (agent) return <AgentDetail agent={agent} />
+  if (agent) {
+    const documents = action === 'documents'
+    return (
+      <AgentDetail
+        agent={agent}
+        documentAction={documents ? item : undefined}
+        documentId={documents ? tab : undefined}
+        initialTab={documents ? 'documents' : undefined}
+      />
+    )
+  }
 
   return (
     <ZonePage

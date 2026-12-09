@@ -96,6 +96,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         team: dict | None = None,
         pt: dict | None = None,
         u: dict | None = None,
+        ag: dict | None = None,
         ptype_names: list[str] | None = None,
         tags: list[dict] | None = None,
         comment_count: int = 0,
@@ -110,6 +111,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
             'team': team,
             'pt': pt,
             'u': u,
+            'ag': ag,
             'ptype_names': ptype_names or [],
             'tags': tags or [],
             'comment_count': comment_count,
@@ -307,7 +309,64 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         create_call = self.mock_db.execute.await_args_list[0]
         self.assertEqual(create_call.args[1]['type_slug'], 'http-api')
 
+    def test_create_agent_document(self) -> None:
+        self.mock_db.execute.side_effect = [
+            [{'id': 'document-1', 'version': 2}],
+            [self._row(ag={'slug': 'triage', 'name': 'Triage'})],
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.post(
+                '/organizations/engineering/agents/triage/documents/',
+                json={'title': 't', 'content': 'x'},
+            )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.json()['attached_to'],
+            {
+                'kind': 'agent',
+                'id': 'triage',
+                'name': 'Triage',
+                'team': None,
+                'project_types': [],
+            },
+        )
+        create_call = self.mock_db.execute.await_args_list[0]
+        self.assertIn('target:Agent', create_call.args[0])
+        self.assertEqual(create_call.args[1]['agent_slug'], 'triage')
+
     # -- List ----------------------------------------------------------
+
+    def test_list_agent_documents(self) -> None:
+        self.mock_db.execute.return_value = [
+            self._row(ag={'slug': 'triage', 'name': 'Triage'})
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.get(
+                '/organizations/engineering/agents/triage/documents/'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()['data']), 1)
+        call = self.mock_db.execute.await_args_list[0]
+        self.assertEqual(call.args[1]['agent_slug'], 'triage')
+        self.assertNotIn('ag IS NULL', call.args[0])
+
+    def test_org_index_hides_agent_documents_by_default(self) -> None:
+        self.mock_db.execute.return_value = []
+        for query, hidden in (
+            ('', True),
+            ('?include_agents=true', False),
+        ):
+            self.mock_db.execute.reset_mock()
+            response = self.client.get(
+                '/organizations/engineering/documents/' + query
+            )
+            self.assertEqual(response.status_code, 200)
+            cypher = self.mock_db.execute.await_args.args[0]
+            self.assertEqual('ag IS NULL' in cypher, hidden, query)
 
     def test_list_project_documents(self) -> None:
         self.mock_db.execute.return_value = [

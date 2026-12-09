@@ -1,9 +1,10 @@
 """The org-scoping join shared by every document query.
 
 A document hangs off exactly one vertex -- a ``Project``, a
-``ProjectType``, or a ``User`` -- and has a ``BELONGS_TO`` edge to its
-organization. That edge is the authorization boundary for documents: a
-query that does not match it returns another organization's document.
+``ProjectType``, a ``User``, or an ``Agent`` -- and has a
+``BELONGS_TO`` edge to its organization. That edge is the authorization
+boundary for documents: a query that does not match it returns another
+organization's document.
 A user document stays in its organization when the user leaves it, and
 when the user is deleted (then it has no attachment).
 
@@ -13,10 +14,10 @@ with their own ``RETURN``/``WITH`` tail:
     query = _document_scope.BY_ID + 'RETURN d.created_by AS created_by'
 
 Both fragments leave ``d`` (the document) and ``p``/``pt``/``u`` (the
-attachment candidates, at most one non-null; all null for the document
-of a deleted user) in scope, end in a ``WHERE`` clause that callers can
-extend with ``AND``, and require an ``org_slug`` parameter -- plus
-``document_id`` for :data:`BY_ID`.
+attachment candidates, at most one non-null; all null for an agent
+document and for the document of a deleted user) in scope, end in a
+``WHERE`` clause that callers can extend with ``AND``, and require an
+``org_slug`` parameter -- plus ``document_id`` for :data:`BY_ID`.
 """
 
 import typing

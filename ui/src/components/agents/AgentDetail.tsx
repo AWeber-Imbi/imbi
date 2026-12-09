@@ -35,6 +35,7 @@ import type {
   TicketListItem,
 } from '@/types'
 
+import { AgentDocumentsTab } from './AgentDocumentsTab'
 import { formatDuration, formatMoney, wordCount } from './agentDraft'
 import {
   useAgentToolCatalog,
@@ -84,7 +85,17 @@ const runDuration = (t: TicketListItem, now: number) =>
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`
 
-export function AgentDetail({ agent }: { agent: Agent }) {
+export function AgentDetail({
+  agent,
+  documentAction,
+  documentId,
+  initialTab = 'overview',
+}: {
+  agent: Agent
+  documentAction?: string
+  documentId?: string
+  initialTab?: string
+}) {
   const navigate = useNavigate()
   const canCreate = useHasPermission('agent:create', agent.organization.slug)
   const canWrite = useHasPermission('agent:write', agent.organization.slug)
@@ -256,7 +267,7 @@ export function AgentDetail({ agent }: { agent: Agent }) {
         title={`Disable ${agent.name}?`}
       />
 
-      <Tabs defaultValue="overview">
+      <Tabs defaultValue={initialTab}>
         <TabsList className="mb-6">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="subagents">Subagents</TabsTrigger>
@@ -264,6 +275,7 @@ export function AgentDetail({ agent }: { agent: Agent }) {
           <TabsTrigger value="tools">Tools and MCPs</TabsTrigger>
           <TabsTrigger value="cost">Cost over time</TabsTrigger>
           <TabsTrigger value="history">Run history</TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
         </TabsList>
 
         <TabsContent className="flex flex-col gap-6" value="overview">
@@ -335,6 +347,15 @@ export function AgentDetail({ agent }: { agent: Agent }) {
 
         <TabsContent value="history">
           <HistoryCard agent={agent} />
+        </TabsContent>
+
+        <TabsContent value="documents">
+          <AgentDocumentsTab
+            agentSlug={agent.slug}
+            initialAction={documentAction}
+            initialDocumentId={documentId}
+            orgSlug={agent.organization.slug}
+          />
         </TabsContent>
       </Tabs>
     </div>

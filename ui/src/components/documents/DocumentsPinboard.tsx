@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/card'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { cn } from '@/lib/utils'
-import type { Document, DocumentTemplate } from '@/types'
+import type { Document, DocumentAttachment, DocumentTemplate } from '@/types'
 
 import { DocumentRowTail, DocumentTagsCell } from './DocumentRowCells'
 import { DocumentsFilterRail } from './DocumentsFilterRail'
@@ -21,7 +21,7 @@ import { NewDocumentMenu } from './NewDocumentMenu'
 import { useTagFilter } from './useTagFilter'
 
 interface Props {
-  context?: 'project' | 'project_type' | 'user'
+  context?: DocumentAttachment['kind']
   displayNames?: Map<string, string>
   documents: Document[]
   onCreate: (template?: DocumentTemplate) => void

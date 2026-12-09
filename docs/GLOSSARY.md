@@ -558,7 +558,7 @@ _Avoid_: auth provider, SSO provider
 ## Documents
 
 **Document**:
-Markdown content attached to a project, a project type or a person, with versions and comments.
+Markdown content attached to a project, a project type, a person or an agent, with versions and comments.
 
 **User Document**:
 A document attached to one person.

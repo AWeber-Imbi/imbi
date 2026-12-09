@@ -11,6 +11,7 @@ export const ATTACHMENT_KIND_LABELS: Record<
   DocumentAttachment['kind'],
   string
 > = {
+  agent: 'Agent',
   project: 'Project',
   project_type: 'Project type',
   user: 'Personal',
@@ -119,8 +120,8 @@ export const EMPTY_ACTIVE: ReadonlySet<string> = new Set()
 /**
  * Display name + subhead for the vertex a document is attached to —
  * the "Project" column of the org-wide index. Projects show their
- * comma-delimited type names; project types and users are labelled
- * by kind.
+ * comma-delimited type names; project types, agents, and users are
+ * labelled by kind.
  */
 // fallow-ignore-next-line complexity
 export function attachmentDisplay(document: Document): {
@@ -135,8 +136,8 @@ export function attachmentDisplay(document: Document): {
       sub: (attached.project_types ?? []).join(', '),
     }
   }
-  if (attached.kind === 'project_type') {
-    return { name: attached.name, sub: ATTACHMENT_KIND_LABELS.project_type }
+  if (attached.kind === 'project_type' || attached.kind === 'agent') {
+    return { name: attached.name, sub: ATTACHMENT_KIND_LABELS[attached.kind] }
   }
   return {
     name: attached.name || attached.id,

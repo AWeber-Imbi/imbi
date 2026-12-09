@@ -122,6 +122,15 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+
+        # The delete of the agent and its documents has its own graph
+        # test (test_agent_documents).
+        patcher = mock.patch(
+            'imbi.api.endpoints.documents.delete_attached',
+            mock.AsyncMock(return_value=[{'deleted': 1}]),
+        )
+        self.delete_attached = patcher.start()
+        self.addCleanup(patcher.stop)
         # The model team check reads the prompt. The tests of the check
         # are below (``test_*_restricted_model_*``).
         patcher = mock.patch.object(agents, '_check_model_teams')
@@ -1063,21 +1072,21 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
 
     # -- Delete --------------------------------------------------------
 
-    def test_delete_removes_versions_then_agent(self) -> None:
+    def test_delete_removes_documents_versions_then_agent(self) -> None:
         # id, other agents
         self.mock_db.execute.side_effect = [[{'id': 'agent-1'}], []]
         response = self.client.delete(BASE + '/triage')
         self.assertEqual(response.status_code, 204)
-        # Both deletes run in one transaction.
-        self.assertEqual(self.mock_db.execute.await_count, 2)
-        self.mock_db._execute_batch.assert_awaited_once()
-        statements = self.mock_db._execute_batch.await_args.args[0]
-        self.assertEqual(len(statements), 2)
-        self.assertIn('AgentVersion', statements[0].cypher)
-        self.assertIn('DETACH DELETE v', statements[0].cypher)
-        self.assertIn('DETACH DELETE c, s, a', statements[1].cypher)
-        for stmt in statements:
-            self.assertEqual(stmt.params, {'id': 'agent-1'})
+        # The deletes run in one transaction.
+        self.delete_attached.assert_awaited_once()
+        _db, target, params, query, _columns = (
+            self.delete_attached.await_args.args
+        )
+        (versions,) = self.delete_attached.await_args.kwargs['before']
+        self.assertIn('target:Agent', target)
+        self.assertIn('DETACH DELETE v', versions)
+        self.assertIn('DETACH DELETE c, s, a', query)
+        self.assertEqual(params, {'id': 'agent-1'})
         self.secret_store.remove_agent.assert_awaited_once_with(
             'engineering', 'agent-1', mock.ANY
         )
@@ -1093,7 +1102,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.workflow_store.agent_references.assert_awaited_with(
             'engineering', 'agent-1'
         )
-        self.mock_db._execute_batch.assert_not_awaited()
+        self.delete_attached.assert_not_awaited()
         self.secret_store.remove_agent.assert_not_awaited()
 
     def test_delete_not_found(self) -> None:
@@ -1120,7 +1129,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
                 'ids': ['agent-1'],
             },
         )
-        self.mock_db._execute_batch.assert_awaited_once()
+        self.delete_attached.assert_awaited_once()
 
     def test_delete_with_only_delete_permission(self) -> None:
         self.auth_context.permissions = {'agent:read', 'agent:delete'}
@@ -1128,7 +1137,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [[{'id': 'agent-1'}], []]
         response = self.client.delete(BASE + '/triage')
         self.assertEqual(response.status_code, 204)
-        self.mock_db._execute_batch.assert_awaited_once()
+        self.delete_attached.assert_awaited_once()
 
     def test_delete_by_other_team_is_forbidden(self) -> None:
         self.auth_context.permissions = {'agent:read', 'agent:write'}
@@ -1136,7 +1145,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [[{'id': 'agent-1'}], []]
         response = self.client.delete(BASE + '/triage')
         self.assertEqual(response.status_code, 403)
-        self.mock_db._execute_batch.assert_not_awaited()
+        self.delete_attached.assert_not_awaited()
         self.secret_store.remove_agent.assert_not_awaited()
 
     # -- Versions ------------------------------------------------------
@@ -2508,7 +2517,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         detail = response.json()['detail']
         self.assertIn('Ops Lead (ops-lead)', detail)
         self.assertNotIn('writer', detail)
-        self.mock_db._execute_batch.assert_not_awaited()
+        self.delete_attached.assert_not_awaited()
         query = self.mock_db.execute.await_args_list[1].args
         self.assertEqual(
             query[1], {'org_slug': 'engineering', 'id': 'agent-1'}

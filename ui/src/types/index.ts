@@ -1177,8 +1177,8 @@ export interface DocumentTemplateCreate {
   type?: DocumentTemplateType
 }
 
-// Which attachment contexts may use a template: 'project', 'user', and
-// 'project_type' restrict the template to documents attached to that
+// Which attachment contexts may use a template: 'project', 'user',
+// 'project_type', and 'agent' restrict the template to documents attached to that
 // vertex kind; 'global' applies everywhere.
 export type DocumentTemplateType = Schemas['DocumentTemplateResponse']['type']
 
