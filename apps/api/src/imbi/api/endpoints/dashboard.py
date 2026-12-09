@@ -18,7 +18,7 @@ import httpx
 import pydantic
 
 from imbi.api import settings, version
-from imbi.api.auth import permissions
+from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import _local_time
 from imbi.api.endpoints._helpers import DEPLOYED_TO_ENVIRONMENT
 from imbi.common import clickhouse, graph, iggy, valkey
@@ -26,6 +26,8 @@ from imbi.common import clickhouse, graph, iggy, valkey
 LOGGER = logging.getLogger(__name__)
 
 dashboard_router = fastapi.APIRouter(prefix='/admin/dashboard', tags=['Admin'])
+# Mounted under ``/organizations/{org_slug}/dashboard``.
+dashboard_org_router = fastapi.APIRouter(tags=['Dashboard'])
 
 # Per-check timeout, in seconds. Keeps the endpoint responsive even when
 # a dependency is hung rather than cleanly down.
@@ -391,24 +393,16 @@ async def _active_project_ids(
     ]
 
 
-@dashboard_router.get('/metrics', response_model=DashboardMetrics)
-async def get_dashboard_metrics(
-    db: graph.Pool,
-    auth: typing.Annotated[
-        permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('admin:dashboard:read')
-        ),
-    ],
+async def _activity_metrics(
+    db: graph.Graph,
     zone: _local_time.LocalZone,
-    org: str | None = None,
+    org_ids: list[str],
+    env_org_ids: set[str],
 ) -> DashboardMetrics:
-    """Return 7-day activity metrics with per-day counts for the tiles.
+    """Count 7 days of activity of ``org_ids``, per day in ``zone``.
 
-    The days are calendar days in the requester's ``tz``.  The pull
-    request series skips drafts and archived projects.  ``org`` limits
-    the per-environment rollup to one of the caller's organizations;
-    the series always cover all of them.
+    The pull request series skips drafts and archived projects. The
+    per-environment rollup counts only the deploys of ``env_org_ids``.
     """
     today = datetime.datetime.now(zone).date()
     start_date = today - datetime.timedelta(days=_METRICS_WINDOW_DAYS - 1)
@@ -417,11 +411,10 @@ async def get_dashboard_metrics(
         (start_date + datetime.timedelta(days=offset)).isoformat()
         for offset in range(_METRICS_WINDOW_DAYS)
     ]
-    orgs = await permissions.member_organizations(db, auth)
     params: dict[str, typing.Any] = {
         'since': since,
         'tz': zone.key,
-        'org_ids': list(orgs.values()),
+        'org_ids': org_ids,
     }
     # One scan of the (FINAL, merge-on-read) deploy rows yields both the
     # per-day series and the per-environment rollup.
@@ -486,11 +479,6 @@ async def get_dashboard_metrics(
             project_ids=await _active_project_ids(db, params['org_ids']),
         ),
     )
-    # An ``org`` that the caller is not a member of has no id here, so
-    # it matches no row.
-    env_org_ids: set[str] = set(orgs.values())
-    if org:
-        env_org_ids = {orgs[org]} if org in orgs else set()
     deploys_by_day: dict[str, int] = {}
     by_env: dict[str, int] = {}
     for row in deploys:
@@ -518,3 +506,47 @@ async def get_dashboard_metrics(
         pull_requests=_build_series(prs, days),
         deployments_by_environment=environments,
     )
+
+
+@dashboard_router.get('/metrics', response_model=DashboardMetrics)
+async def get_dashboard_metrics(
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('admin:dashboard:read')
+        ),
+    ],
+    zone: _local_time.LocalZone,
+    org: str | None = None,
+) -> DashboardMetrics:
+    """Return 7-day activity metrics with per-day counts for the tiles.
+
+    The days are calendar days in the requester's ``tz``.  ``org``
+    limits the per-environment rollup to one of the caller's
+    organizations; the series always cover all of them.
+    """
+    orgs = await permissions.member_organizations(db, auth)
+    # An ``org`` that the caller is not a member of has no id here, so
+    # it matches no row.
+    env_org_ids: set[str] = set(orgs.values())
+    if org:
+        env_org_ids = {orgs[org]} if org in orgs else set()
+    return await _activity_metrics(db, zone, list(orgs.values()), env_org_ids)
+
+
+@dashboard_org_router.get('/metrics', response_model=DashboardMetrics)
+async def get_org_dashboard_metrics(
+    db: graph.Pool,
+    org_id: organizations.MemberOrgId,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('project:read')),
+    ],
+    zone: _local_time.LocalZone,
+) -> DashboardMetrics:
+    """Return 7-day activity metrics of one organization for the tiles.
+
+    The days are calendar days in the requester's ``tz``.
+    """
+    return await _activity_metrics(db, zone, [org_id], {org_id})

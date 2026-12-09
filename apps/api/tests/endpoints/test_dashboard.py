@@ -550,3 +550,64 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
         self.admin_context.permissions = set()
         response = self.client.get('/admin/dashboard/metrics')
         self.assertEqual(403, response.status_code)
+
+
+class OrgDashboardMetricsEndpointTestCase(support.SharedAppTestCase):
+    """Test cases for GET /organizations/{org_slug}/dashboard/metrics."""
+
+    URL = '/organizations/acme/dashboard/metrics'
+
+    def setUp(self) -> None:
+        self.context = permissions.AuthContext(
+            user=models.User(
+                email='member@example.com',
+                display_name='Member',
+                is_active=True,
+                is_admin=False,
+                created_at=datetime.datetime.now(datetime.UTC),
+            ),
+            session_id='test-session',
+            auth_method='jwt',
+            permissions={'project:read'},
+        )
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            lambda: self.context
+        )
+        self.mock_db = mock.AsyncMock(spec=graph.Graph)
+        self.mock_db.execute.return_value = [{'id': '"proj-1"'}]
+        self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
+            self.mock_db
+        )
+        support.as_org_member(self.test_app, 'org-1')
+        self.client = testclient.TestClient(self.test_app)
+
+    def test_counts_only_the_organization(self) -> None:
+        today = datetime.datetime.now(datetime.UTC).date().isoformat()
+        query = mock.AsyncMock(
+            side_effect=[
+                [{'day': today, 'org_id': 'org-1', 'slug': 'prod', 'c': 3}],
+                [],
+                [{'day': today, 'c': 5}],
+                [],
+                [],
+            ]
+        )
+        with mock.patch.object(dashboard.clickhouse, 'query', query):
+            response = self.client.get(self.URL)
+        self.assertEqual(200, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual(5, body['events']['total'])
+        self.assertEqual(
+            [{'slug': 'prod', 'count': 3}], body['deployments_by_environment']
+        )
+        self.assertEqual(5, len(query.call_args_list))
+        for call in query.call_args_list:
+            self.assertEqual(['org-1'], call.args[1]['org_ids'])
+        self.assertEqual(
+            {'org_ids': ['org-1']}, self.mock_db.execute.call_args.args[1]
+        )
+
+    def test_requires_project_read(self) -> None:
+        self.context.permissions = set()
+        response = self.client.get(self.URL)
+        self.assertEqual(403, response.status_code)

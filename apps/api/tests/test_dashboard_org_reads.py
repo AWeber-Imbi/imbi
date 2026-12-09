@@ -72,3 +72,9 @@ class DashboardOrgReadsTestCase(support.LiveClickhouseTestCase):
             )
         self.assertEqual(1, metrics.events.total)
         self.assertEqual(1, metrics.pull_requests.total)
+        # The organization route counts only the organization in the path.
+        metrics = await dashboard.get_org_dashboard_metrics(
+            db, own_org, mock.Mock(), zoneinfo.ZoneInfo('UTC')
+        )
+        self.assertEqual(1, metrics.events.total)
+        self.assertEqual(1, metrics.pull_requests.total)

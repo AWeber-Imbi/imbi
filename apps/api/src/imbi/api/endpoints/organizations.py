@@ -42,6 +42,7 @@ from .components import (
     component_reports_router,
     components_router,
 )
+from .dashboard import dashboard_org_router
 from .document_analytics import (
     document_analytics_org_router,
     document_analytics_router,
@@ -302,6 +303,10 @@ org_router.include_router(
 org_router.include_router(
     operations_log_org_router,
     prefix='/operations-log',
+)
+org_router.include_router(
+    dashboard_org_router,
+    prefix='/dashboard',
 )
 org_router.include_router(
     tags_router,
