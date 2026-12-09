@@ -26,6 +26,12 @@ export function McpServerStatusPill({ server }: { server: MCPServer }) {
   )
 }
 
+/** The pill's label, for a facet or a sort. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function mcpStatusLabel(server: MCPServer): string {
+  return STATUS_META[effectiveStatus(server)].label
+}
+
 function effectiveStatus(server: MCPServer): EffectiveStatus {
   return server.enabled ? server.status : 'disabled'
 }
