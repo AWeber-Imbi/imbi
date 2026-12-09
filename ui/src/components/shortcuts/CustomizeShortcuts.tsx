@@ -81,6 +81,15 @@ export function CustomizeShortcuts() {
       <DialogContent
         className="max-h-[90vh] max-w-[940px] gap-0 overflow-y-auto p-0"
         data-tour="customize-dialog"
+        // Escape in a rename input cancels the rename, not the dialog.
+        // Radix reads Escape before the input does, so stop it here.
+        onEscapeKeyDown={(e) => {
+          if (
+            e.target instanceof Element &&
+            e.target.closest('[data-shortcut-rename]')
+          )
+            e.preventDefault()
+        }}
         // The First Look tour explains this dialog from a card outside it.
         onInteractOutside={(e) => {
           if (
@@ -317,15 +326,12 @@ function SortableRow({
           aria-label="Shortcut name"
           autoFocus
           className="h-7 min-w-0 flex-1 text-[13px]"
+          data-shortcut-rename
           onBlur={save}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') save()
-            if (e.key === 'Escape') {
-              // Cancel the rename, not the dialog.
-              e.stopPropagation()
-              setName(null)
-            }
+            if (e.key === 'Escape') setName(null)
           }}
           value={name}
         />

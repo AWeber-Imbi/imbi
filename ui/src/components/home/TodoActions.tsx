@@ -90,12 +90,10 @@ export function HandedOffActions({
  * API (the GitHub permission check).
  */
 export function TodoActions({
-  me,
   onRank,
   orgSlug,
   t,
 }: {
-  me: string
   onRank: () => void
   orgSlug: string
   t: TicketTodoItem
@@ -150,10 +148,10 @@ export function TodoActions({
           />
         ),
         <HandOffControl
-          key="handoff"
+          key={`handoff:${orgSlug}:${id}`}
           label="Hand off"
           orgSlug={orgSlug}
-          task={asTicket(t, me)}
+          task={asTicket(t)}
         />,
         <MutationAction
           key="park"
@@ -205,10 +203,10 @@ export function TodoActions({
           shortId={id}
         />,
         <HandOffControl
-          key="back"
+          key={`back:${orgSlug}:${id}`}
           label="Send back"
           orgSlug={orgSlug}
-          task={asTicket(t, me)}
+          task={asTicket(t)}
         />,
       )
       break
@@ -225,10 +223,10 @@ export function TodoActions({
           shortId={id}
         />,
         <HandOffControl
-          key="back"
+          key={`back:${orgSlug}:${id}`}
           label="Send back"
           orgSlug={orgSlug}
-          task={asTicket(t, me)}
+          task={asTicket(t)}
         />,
       )
       break
@@ -282,12 +280,11 @@ export function TodoActions({
 }
 
 /** The fields of a To do row that the hand-off control reads. */
-function asTicket(t: TicketTodoItem, me: string) {
+function asTicket(t: TicketTodoItem) {
   return {
     assignee: t.assignee ?? null,
     assignee_kind: t.assignee_kind as Ticket['assignee_kind'],
-    // A To do ticket waits on the caller: they own it or have it.
-    owner: me,
+    owner: t.owner,
     short_id: t.short_id,
     status: t.status as Ticket['status'],
   }

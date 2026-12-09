@@ -37,7 +37,7 @@ import { IntegrationWizard } from './IntegrationWizard'
 
 const UNAVAILABLE = 'plugin unavailable'
 
-const FACET_KEYS = ['capability', 'plugin', 'status'] as const
+const FACET_KEYS = ['capabilities', 'plugin', 'status'] as const
 
 const OPTIONAL_COLUMNS: [string, string][] = [
   ['capabilities', 'Capabilities'],
@@ -210,7 +210,11 @@ export function IntegrationsManagement() {
     {
       header: headerWithFilter(
         'Capabilities',
-        facet('capability', 'Capability', (k) => capabilityMeta(k)?.label ?? k),
+        facet(
+          'capabilities',
+          'Capability',
+          (k) => capabilityMeta(k)?.label ?? k,
+        ),
       ),
       // Stack above the full-row link overlay so the icon tooltips get hover.
       interactive: true,

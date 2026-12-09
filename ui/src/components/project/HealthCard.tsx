@@ -186,7 +186,10 @@ function currentState(
   policy: ScoringPolicy | undefined,
 ): string {
   if (c.category === 'condition') {
-    return policy?.description || 'Condition not met'
+    return (
+      policy?.description ||
+      (c.condition_result ? 'Condition met' : 'Condition not met')
+    )
   }
   if (c.link_slug) return `No ${c.link_slug} link`
   if (c.value == null || c.value === '') return 'Not set'

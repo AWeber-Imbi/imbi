@@ -18,6 +18,7 @@ import {
 const todo = (over: Partial<TicketTodoItem>): TicketTodoItem => ({
   assignee_kind: 'person',
   dependents: 0,
+  owner: 'me@x.com',
   priority: 'normal',
   projects: [],
   pull_requests: [],

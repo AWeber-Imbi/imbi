@@ -76,6 +76,8 @@ type Row =
   | { hit: Hit; kind: 'hit' }
   | { kind: 'link'; link: Destination }
 
+const ASK_KEY = 'ask'
+
 /**
  * The search box in the top bar. Cmd/Ctrl+K focuses it from anywhere.
  * Results drop down: the pages that match ("Go to"), search hits
@@ -93,7 +95,9 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [input, setInput] = useState('')
   const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
+  // The key of the selected row, so a row that arrives later does not
+  // move the selection; `null` selects the first row.
+  const [selected, setSelected] = useState<null | string>(null)
   const query = useDebouncedValue(input.trim(), 200)
 
   useEffect(() => {
@@ -146,10 +150,13 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
   const rows = sections.flatMap(([, items]) => items)
   // The last row, after every other row, is "Ask Imbi".
   const askIndex = rows.length
+  const keys = [...rows.map(rowKey), ASK_KEY]
+  const active = Math.max(0, keys.indexOf(selected ?? ''))
+  const setActive = (i: number) => setSelected(keys[i])
 
   // Reset on typing, not on the debounced query: the "Go to" rows show
   // at once, and a pick made before the debounce ends must stay.
-  useEffect(() => setActive(0), [input, orgSlug])
+  useEffect(() => setSelected(null), [input, orgSlug])
 
   const close = () => {
     setOpen(false)
@@ -192,10 +199,10 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
       close()
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActive((i) => Math.min(i + 1, askIndex))
+      setActive(Math.min(active + 1, askIndex))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActive((i) => Math.max(i - 1, 0))
+      setActive(Math.max(active - 1, 0))
     } else if (e.key === 'Tab' && !e.shiftKey && showPanel) {
       e.preventDefault()
       ask()
@@ -503,4 +510,12 @@ function PlainRow({
       />
     </button>
   )
+}
+
+/** The identity of a row, stable while other rows come and go. */
+function rowKey(row: Row): string {
+  if (row.kind === 'hit') return `hit:${row.hit.result.node_id}`
+  return row.kind === 'link'
+    ? `link:${row.link.path}`
+    : `action:${row.action.label}`
 }

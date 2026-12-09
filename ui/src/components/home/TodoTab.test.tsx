@@ -43,6 +43,7 @@ const todo = (over: Partial<TicketTodoItem>): TicketTodoItem => ({
   assignee: 'me@x.com',
   assignee_kind: 'person',
   dependents: 0,
+  owner: 'me@x.com',
   priority: 'normal',
   projects: [],
   pull_requests: [],

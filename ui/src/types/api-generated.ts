@@ -29110,6 +29110,8 @@ export interface components {
             assignee_kind: string;
             /** Assignee */
             assignee?: string | null;
+            /** Owner */
+            owner: string;
             /**
              * Stage
              * @enum {string}

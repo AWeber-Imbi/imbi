@@ -241,7 +241,10 @@ function useAgentsGroup(orgSlug: string, canRead: boolean) {
   }
   const loading =
     canRead &&
-    (tickets.all.isPending || tickets.running.isPending || usage.isPending)
+    (tickets.all.isPending ||
+      tickets.running.isPending ||
+      tickets.waiting.isPending ||
+      usage.isPending)
   return { group, loading, summary }
 }
 

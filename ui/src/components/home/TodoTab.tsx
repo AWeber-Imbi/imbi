@@ -168,7 +168,6 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                       </TableCell>
                       <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
                         <TodoActions
-                          me={me}
                           onRank={toggleRank(t.short_id)}
                           orgSlug={orgSlug}
                           t={t}
@@ -213,12 +212,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                   <Meta orgSlug={orgSlug} t={t} />
                 </TableCell>
                 <TableCell className="p-0 py-2.5 pr-4.5 align-[inherit]">
-                  <TodoActions
-                    me={me}
-                    onRank={() => {}}
-                    orgSlug={orgSlug}
-                    t={t}
-                  />
+                  <TodoActions onRank={() => {}} orgSlug={orgSlug} t={t} />
                 </TableCell>
               </TableRow>
             ))}
@@ -362,7 +356,7 @@ function DoNext({
             </div>
             <div className="text-tertiary text-xs">{overLabel(t)}</div>
           </div>
-          <TodoActions me={me} onRank={onRank} orgSlug={orgSlug} t={t} />
+          <TodoActions onRank={onRank} orgSlug={orgSlug} t={t} />
         </div>
       </div>
       {rank}

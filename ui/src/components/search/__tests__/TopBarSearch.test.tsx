@@ -104,4 +104,18 @@ describe('TopBarSearch', () => {
       screen.getByRole('option', { name: /Connected accounts/ }),
     ).toHaveAttribute('aria-selected', 'true')
   })
+
+  it('keeps an action picked before hits arrive above it', async () => {
+    const run = vi.fn()
+    render(
+      <TopBarSearch actions={[{ icon: Plus, label: 'New account', run }]} />,
+    )
+    const input = screen.getByLabelText('Search Imbi')
+    fireEvent.change(input, { target: { value: 'account' } })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    await screen.findByText('Account Playbook')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(run).toHaveBeenCalledOnce()
+  })
 })

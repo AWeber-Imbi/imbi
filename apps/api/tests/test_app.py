@@ -186,6 +186,22 @@ class UpstreamErrorHandlerTestCase(unittest.TestCase):
                 if expected == 503:
                     self.assertIn('retry-after', response.headers)
 
+    def test_body_only_secondary_rate_limit_is_503(self) -> None:
+        request = httpx.Request('GET', 'https://api.github.test/x')
+        error = httpx.HTTPStatusError(
+            'HTTP 403',
+            request=request,
+            response=httpx.Response(
+                403,
+                request=request,
+                headers={'x-ratelimit-remaining': '4000'},
+                json={'message': 'You have exceeded a secondary rate limit.'},
+            ),
+        )
+        response = self._get(error)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('retry-after', response.headers)
+
     def test_rate_limit_forwards_retry_after(self) -> None:
         response = self._get(self._status_error(429, {'Retry-After': '42'}))
         self.assertEqual(response.headers['retry-after'], '42')

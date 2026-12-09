@@ -15,6 +15,7 @@ import { useTeamScoreRollup } from '@/components/teams/teamData'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
 import { queryKeys } from '@/lib/queryKeys'
+import type { TicketStatus } from '@/types'
 
 import { previousMonth } from './overviewMath'
 
@@ -150,6 +151,17 @@ export function useTodo(orgSlug: string, enabled: boolean) {
 // backlog grows past that.
 const LIST_LIMIT = 100
 
+const OPEN_STATUSES: TicketStatus[] = [
+  'held',
+  'queued',
+  'running',
+  'paused',
+  'open',
+  'in_progress',
+  'needs_review',
+  'blocked',
+]
+
 /** The org backlog (the queued inbox group), for the Rank panel. */
 export function useBacklog(orgSlug: string, enabled: boolean) {
   return useQuery({
@@ -173,11 +185,12 @@ export function useOwnedTickets(
   owner: string,
   enabled: boolean,
 ) {
+  // Closed tickets would use up the limit and hide open handoffs.
+  const params = { limit: LIST_LIMIT, owner: [owner], status: OPEN_STATUSES }
   return useQuery({
     enabled,
-    queryFn: ({ signal }) =>
-      listTickets(orgSlug, { limit: LIST_LIMIT, owner: [owner] }, signal),
-    queryKey: queryKeys.tickets(orgSlug, { limit: LIST_LIMIT, owner }),
+    queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
+    queryKey: queryKeys.tickets(orgSlug, params),
     refetchInterval: POLL_MS,
   })
 }

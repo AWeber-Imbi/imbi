@@ -246,7 +246,7 @@ export function AgentDetail({ agent }: { agent: Agent }) {
 
       <ConfirmDialog
         confirmLabel="Disable"
-        description="A disabled agent takes no new tasks, and its queued tasks wait until it is enabled again."
+        description="A disabled agent takes no new tasks. Its queued root tasks wait until it is enabled again. Queued child tasks in a running chain can continue."
         onCancel={() => setConfirmDisable(false)}
         onConfirm={() => {
           setConfirmDisable(false)

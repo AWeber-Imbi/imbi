@@ -105,6 +105,7 @@ class TodoTicket(pydantic.BaseModel):
     priority: str
     assignee_kind: str
     assignee: str | None = None
+    owner: str
     stage: Stage
     #: When the stage clock started.
     since: datetime.datetime
@@ -461,6 +462,7 @@ async def list_ticket_todo(
                 priority=row['priority'],
                 assignee_kind=row['assignee_kind'],
                 assignee=row['assignee'],
+                owner=row['owner'],
                 stage=stage,
                 since=since,
                 waited_hours=waited,

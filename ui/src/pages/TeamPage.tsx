@@ -233,6 +233,7 @@ function AgentsList({
     AGENT_FACETS,
     (a: Agent) => [a.enabled ? 'enabled' : 'disabled'],
     agents,
+    hidden,
   )
   const rows = agents.filter(
     (a) => textMatches(`${a.name} ${a.slug}`, search) && matches(a),
@@ -398,6 +399,7 @@ function ProjectsTable({
     PROJECT_FACETS,
     (p: Project) => p.project_types.map((t) => t.slug),
     projects,
+    hidden,
   )
   const typeNames = Object.fromEntries(
     projects.flatMap((p) => p.project_types.map((t) => [t.slug, t.name])),
