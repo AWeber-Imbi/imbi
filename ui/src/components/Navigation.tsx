@@ -207,20 +207,20 @@ export function Navigation() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem onClick={() => setNewOpsEntryOpen(true)}>
-                  <Activity className="mr-2 size-4" />
-                  <span>New Ops Log Entry</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setNewProjectOpen(true)}>
-                  <FolderKanban className="mr-2 size-4" />
-                  <span>New Project</span>
-                </DropdownMenuItem>
                 {canCreateTask && (
                   <DropdownMenuItem onClick={() => setNewTaskOpen(true)}>
                     <Inbox className="mr-2 size-4" />
                     <span>New Ticket</span>
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onClick={() => setNewProjectOpen(true)}>
+                  <FolderKanban className="mr-2 size-4" />
+                  <span>New Project</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setNewOpsEntryOpen(true)}>
+                  <Activity className="mr-2 size-4" />
+                  <span>New Ops Log Entry</span>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
 
