@@ -665,7 +665,9 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'copy waits for the egress sync to make its network '
                 'policy. Until it runs, no claim gives a destination '
                 'from before the upgrade. One that is for no existing '
-                'organization stays and is logged. Run it one time right '
+                'organization stays and is logged. An organization that '
+                'already has a destination with the slug does not get '
+                'it: the result lists the conflict. Run it one time right '
                 'after the upgrade. Safe to re-run.'
             ),
             pause_key=None,

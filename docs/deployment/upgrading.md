@@ -98,6 +98,18 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        change history in the organization starts at the move: the older
        changes stay in the database but are not shown. A
        destination for no existing organization stays and is logged.
+    3. Read the result of the operation. If someone made a destination
+       in an organization after the deploy and before the copy, with the
+       slug of an old destination, that organization does not get the
+       old one. The result lists each such conflict as
+       `<slug>/<organization id>`, and imbi-api logs a warning for each.
+       The other destinations are copied. To resolve a conflict, compare
+       the two destinations in **Settings > Organization > Egress
+       destinations** and change the one in the organization as needed.
+       Running the copy again does not resolve a conflict for a
+       destination that another organization already got. Run the copy
+       right after the deploy, before people create destinations, to
+       prevent conflicts.
 1. Behavior change: the routes moved from `/harness/egress-destinations`
    to `/organizations/{org_slug}/egress-destinations/`. The `organizations`
    field is gone, and `agents` is now a list of agent slugs of the

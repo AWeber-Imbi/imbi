@@ -597,6 +597,7 @@ class OrgCopyTests(EgressTestCase):
         (
             changed,
             unplaced,
+            _,
         ) = await self.harness.copy_egress_destinations_to_organizations(
             orgs, 'test'
         )
@@ -637,6 +638,7 @@ class OrgCopyTests(EgressTestCase):
         (
             changed,
             unplaced,
+            _,
         ) = await self.harness.copy_egress_destinations_to_organizations(
             orgs, 'test'
         )
@@ -644,6 +646,52 @@ class OrgCopyTests(EgressTestCase):
         self.assertIsNone(
             await self.harness.egress_destination(self.other_org, mine)
         )
+
+    async def test_live_conflict_is_skipped(self) -> None:
+        orgs = [self.org, self.other_org]
+        shared = await self.legacy('db', organization_ids=orgs)
+        other = await self.legacy('cache', organization_ids=[self.org])
+        # Made in the organization after the upgrade, before the copy.
+        await self.destination('db')
+        (
+            _,
+            _,
+            conflicts,
+        ) = await self.harness.copy_egress_destinations_to_organizations(
+            orgs, 'test'
+        )
+        self.assertEqual(conflicts, [f'{shared}/{self.org}'])
+        mine = await self.harness.egress_destination(self.org, shared)
+        assert mine is not None
+        self.assertEqual(mine['cidrs'], ['10.9.0.0/24'])  # not replaced
+        theirs = await self.harness.egress_destination(self.other_org, shared)
+        assert theirs is not None
+        self.assertEqual(theirs['slug'], shared)  # keeps the original row
+        self.assertIsNotNone(
+            await self.harness.egress_destination(self.org, other)
+        )
+
+    async def test_deleted_row_does_not_block(self) -> None:
+        legacy = await self.legacy('db', organization_ids=[self.org])
+        made = await self.destination('db-new')
+        async with self.pool.connection() as conn:
+            # A deleted destination of the organization with the slug.
+            await conn.execute(
+                'UPDATE harness.egress_destinations SET local_slug = %s,'
+                ' deleted_at = NOW() WHERE slug = %s',
+                (legacy, made['slug']),
+            )
+        (
+            _,
+            unplaced,
+            conflicts,
+        ) = await self.harness.copy_egress_destinations_to_organizations(
+            [self.org], 'test'
+        )
+        self.assertEqual((unplaced, conflicts), ([], []))
+        row = await self.harness.egress_destination(self.org, legacy)
+        assert row is not None
+        self.assertEqual(row['slug'], legacy)
 
 
 class SyncApiTests(EgressTestCase):

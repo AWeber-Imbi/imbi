@@ -1506,7 +1506,11 @@ async def execute_egress_destination_org_copy(
 
     org_ids = [org_id for _, org_id in await clickhouse_orgs.org_slug_ids(db)]
     store = harness.get_store()
-    changed, unplaced = await store.copy_egress_destinations_to_organizations(
+    (
+        changed,
+        unplaced,
+        conflicts,
+    ) = await store.copy_egress_destinations_to_organizations(
         org_ids, 'egress-destination-org-copy'
     )
     for slug in unplaced:
@@ -1515,13 +1519,21 @@ async def execute_egress_destination_org_copy(
             'no claim gives it',
             slug,
         )
+    for conflict in conflicts:
+        LOGGER.warning(
+            'Egress destination %s was not copied: the organization has '
+            'a destination with that slug',
+            conflict,
+        )
     ctx.log.record(
         'succeeded',
         'egress-destination-org-copy',
         f'Gave {changed} egress destinations to an organization; '
-        f'{len(unplaced)} are for no existing organization',
+        f'{len(unplaced)} are for no existing organization; '
+        f'{len(conflicts)} conflicts: {", ".join(conflicts) or "none"}',
         changed=changed,
         unplaced=len(unplaced),
+        conflicts=conflicts,
     )
     return 'succeeded'
 

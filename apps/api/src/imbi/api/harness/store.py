@@ -1016,7 +1016,7 @@ class HarnessStore:
 
     async def copy_egress_destinations_to_organizations(
         self, organizations: list[str], actor: str
-    ) -> tuple[int, list[str]]:
+    ) -> tuple[int, list[str], list[str]]:
         """Give each live destination that has no organization to the
         organizations that may use it (``egress-destination-org-copy``).
 
@@ -1030,14 +1030,20 @@ class HarnessStore:
         given until the egress sync makes its policy. Agents keep the
         slug that they name.
 
+        An organization that already has a live destination with the
+        slug (made after the upgrade) does not get the row: the pair is
+        a conflict, and the rest of the run goes on. A deleted
+        destination with the slug gives up the slug.
+
         Returns:
-            The count of rows changed or added, and the slugs of the
+            The count of rows changed or added, the slugs of the
             destinations that no organization can get (left as they
-            are).
+            are), and each conflict as ``slug/organization id``.
 
         """
         changed = 0
         unplaced: list[str] = []
+        conflicts: list[str] = []
         known = set(organizations)
         async with self._pool.connection() as conn, conn.transaction():
             await _lock_egress(conn)
@@ -1053,9 +1059,31 @@ class HarnessStore:
                     targets = sorted(known)
                 else:
                     targets = sorted(known & set(row['organization_ids']))
+                taken = {
+                    found['organization_id']
+                    for found in await _fetch_all(
+                        conn,
+                        'SELECT organization_id'
+                        ' FROM harness.egress_destinations'
+                        ' WHERE local_slug = %s AND deleted_at IS NULL',
+                        (row['slug'],),
+                    )
+                }
+                blocked = [o for o in targets if o in taken]
+                conflicts += [f'{row["slug"]}/{o}' for o in blocked]
+                targets = [o for o in targets if o not in taken]
                 if not targets:
-                    unplaced.append(row['slug'])
+                    if not blocked:
+                        unplaced.append(row['slug'])
                     continue
+                # The unique (organization_id, local_slug) index counts
+                # deleted rows too.
+                await conn.execute(
+                    'UPDATE harness.egress_destinations SET local_slug = NULL'
+                    ' WHERE local_slug = %s AND organization_id = ANY(%s)'
+                    ' AND deleted_at IS NOT NULL',
+                    (row['slug'], targets),
+                )
                 # Older changes can name other organizations and actors.
                 await conn.execute(
                     'UPDATE harness.egress_destinations'
@@ -1078,7 +1106,7 @@ class HarnessStore:
                     )
                     await _egress_change(conn, 'created', actor, None, copy)
                 changed += len(targets)
-        return changed, unplaced
+        return changed, unplaced, conflicts
 
     async def report_egress_sync(
         self, applied: dict[str, int], synced_by: str
