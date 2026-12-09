@@ -862,18 +862,21 @@ class HarnessStore:
 
     # --- Egress destinations -------------------------------------------
 
-    async def egress_destinations(
-        self, organization_id: str | None = None, *, deleted: bool = False
-    ) -> list[Row]:
+    async def egress_destinations(self, organization_id: str) -> list[Row]:
         """Return the live egress destinations of an organization by
-        slug; with no ``organization_id``, those of all organizations
-        (for the egress sync); with ``deleted``, the deleted ones too."""
+        slug."""
         return await self._fetch_all(
             'SELECT * FROM harness.egress_destinations'
-            ' WHERE (%s OR deleted_at IS NULL)'
-            ' AND (%s::text IS NULL OR organization_id = %s)'
-            ' ORDER BY local_slug, slug',
-            (deleted, organization_id, organization_id),
+            ' WHERE organization_id = %s AND deleted_at IS NULL'
+            ' ORDER BY local_slug',
+            (organization_id,),
+        )
+
+    async def all_egress_destinations(self) -> list[Row]:
+        """Return the destinations of every organization, the deleted
+        ones too, for the egress sync."""
+        return await self._fetch_all(
+            'SELECT * FROM harness.egress_destinations ORDER BY slug', ()
         )
 
     async def egress_destination(
@@ -1063,10 +1066,11 @@ class HarnessStore:
                         conn,
                         {
                             **row,
-                            'slug': await _free_slug(conn, row['slug']),
+                            'slug': await _free_slug(
+                                conn, row['slug'], taken=True
+                            ),
                             'local_slug': row['slug'],
                             'organization_id': organization_id,
-                            'organization_ids': [organization_id],
                         },
                     )
                     await _egress_change(conn, 'created', actor, None, copy)
@@ -1340,17 +1344,24 @@ async def _live_egress(
     )
 
 
-async def _free_slug(conn: Conn, local_slug: str) -> str:
+async def _free_slug(
+    conn: Conn, local_slug: str, *, taken: bool = False
+) -> str:
     """A ``slug`` that no destination of any organization has, live or
-    deleted: ``local_slug``, or else it with a random suffix. It stays
-    a DNS label (:data:`imbi.common.models.EgressDestinationSlug`)."""
-    slug = local_slug
+    deleted: ``local_slug``, or else it with a random suffix. With
+    ``taken``, ``local_slug`` is known to be in use. It stays a DNS
+    label (:data:`imbi.common.models.EgressDestinationSlug`)."""
+
+    def suffixed() -> str:
+        return f'{local_slug[:54]}-{secrets.token_hex(4)}'
+
+    slug = suffixed() if taken else local_slug
     while await _fetch_one(
         conn,
         'SELECT 1 AS found FROM harness.egress_destinations WHERE slug = %s',
         (slug,),
     ):
-        slug = f'{local_slug[:54]}-{secrets.token_hex(4)}'
+        slug = suffixed()
     return slug
 
 
@@ -1361,11 +1372,10 @@ async def _insert_egress(conn: Conn, values: Row) -> Row:
         conn,
         'INSERT INTO harness.egress_destinations (slug, local_slug,'
         ' organization_id, name, description, cidrs, hostnames, ports,'
-        ' is_global, organization_ids, applied_generation)'
+        ' is_global, applied_generation)'
         ' VALUES (%(slug)s, %(local_slug)s, %(organization_id)s, %(name)s,'
         ' %(description)s, %(cidrs)s, %(hostnames)s, %(ports)s,'
-        ' %(is_global)s, %(organization_ids)s,'
-        ' CASE WHEN %(proxied)s THEN 1 END)'
+        ' %(is_global)s, CASE WHEN %(proxied)s THEN 1 END)'
         ' ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name,'
         ' description = EXCLUDED.description,'
         ' cidrs = EXCLUDED.cidrs, hostnames = EXCLUDED.hostnames,'
@@ -1376,11 +1386,7 @@ async def _insert_egress(conn: Conn, values: Row) -> Row:
         ' THEN egress_destinations.generation + 1 END,'
         ' deleted_at = NULL, created_at = NOW(), updated_at = NOW()'
         ' RETURNING *',
-        {
-            'organization_ids': [],
-            **_egress_params(values),
-            'proxied': bool(values['hostnames']),
-        },
+        {**_egress_params(values), 'proxied': bool(values['hostnames'])},
     )
     if row is None:  # pragma: no cover - RETURNING yields a row
         raise RuntimeError('egress destination insert returned no row')

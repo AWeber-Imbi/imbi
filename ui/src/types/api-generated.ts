@@ -19788,8 +19788,11 @@ export interface components {
         Grant: {
             /** Slug */
             slug: string;
-            /** Local Slug */
-            local_slug?: string | null;
+            /**
+             * Local Slug
+             * @default
+             */
+            local_slug: string;
             /** Generation */
             generation: number;
             /** Cidrs */

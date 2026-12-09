@@ -172,15 +172,20 @@ class Grant(pydantic.BaseModel):
 
     #: Unique in the install: the pod label and the policies have it.
     slug: models.EgressDestinationSlug
-    #: The slug in the organization, which agents name. ``None`` in a
-    #: grant made before destinations had an organization: then it is
+    #: The slug in the organization, which agents name. A grant made
+    #: before destinations had an organization has none: it gets
     #: ``slug``.
-    local_slug: str | None = None
+    local_slug: str = ''
     generation: int
     cidrs: list[str]
     ports: list[EgressPort]
     #: Empty for a CIDR destination. The proxy token holds them.
     hostnames: list[str] = []
+
+    @pydantic.model_validator(mode='after')
+    def _default_local_slug(self) -> typing.Self:
+        self.local_slug = self.local_slug or self.slug
+        return self
 
 
 def proxy_cidrs(egress: list[Grant]) -> list[dict[str, typing.Any]]:

@@ -179,20 +179,8 @@ export function EgressDestinationManagement() {
               ),
             },
             {
-              ...sortHeader(
-                sort,
-                'scope',
-                'Scope',
-                facet('scope', 'Scope', (v) =>
-                  v === GLOBAL ? 'Global' : 'Selected by agents',
-                ),
-              ),
-              render: (d) =>
-                d.global ? (
-                  <Badge variant="info">global</Badge>
-                ) : (
-                  <span className="text-secondary text-xs">agents</span>
-                ),
+              ...sortHeader(sort, 'scope', 'Scope'),
+              render: (d) => d.global && <Badge variant="info">global</Badge>,
             },
             {
               ...sortHeader(
@@ -243,9 +231,7 @@ export function EgressDestinationManagement() {
   )
 }
 
-const GLOBAL = '__global'
-const AGENTS = '__agents'
-const EGRESS_FACETS = ['generation', 'scope'] as const
+const EGRESS_FACETS = ['generation'] as const
 // The columns the user can hide; Destination always shows.
 const EGRESS_COLUMNS: [string, string][] = [
   ['cidrs', 'CIDRs / host names'],
@@ -260,13 +246,9 @@ const EGRESS_SORT = {
   generation: (d: EgressDestination) => d.generation,
   name: (d: EgressDestination) => d.name,
   ports: (d: EgressDestination) => formatPorts(d.ports),
-  scope: (d: EgressDestination) => (d.global ? GLOBAL : AGENTS),
+  scope: (d: EgressDestination) => (d.global ? 0 : 1),
 }
 
-function egressFacetValues(
-  d: EgressDestination,
-  key: (typeof EGRESS_FACETS)[number],
-): string[] {
-  if (key === 'generation') return [d.pending ? 'pending' : 'applied']
-  return [d.global ? GLOBAL : AGENTS]
+function egressFacetValues(d: EgressDestination): string[] {
+  return [d.pending ? 'pending' : 'applied']
 }

@@ -1505,10 +1505,8 @@ async def execute_egress_destination_org_copy(
     from imbi.api import clickhouse_orgs, harness
 
     org_ids = [org_id for _, org_id in await clickhouse_orgs.org_slug_ids(db)]
-    (
-        changed,
-        unplaced,
-    ) = await harness.get_store().copy_egress_destinations_to_organizations(
+    store = harness.get_store()
+    changed, unplaced = await store.copy_egress_destinations_to_organizations(
         org_ids, 'egress-destination-org-copy'
     )
     for slug in unplaced:

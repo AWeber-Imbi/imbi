@@ -52,7 +52,6 @@ export const queryKeys = {
     ['documentVersion', orgSlug, documentId, version] as const,
   documentVersions: (orgSlug: string, documentId: string) =>
     ['documentVersions', orgSlug, documentId] as const,
-  // `orgSlug` '' is the platform administrator list of every destination.
   egressDestinationChanges: (orgSlug: string, slug: string) =>
     ['egressDestinationChanges', orgSlug, slug] as const,
   egressDestinationChangesAll: () => ['egressDestinationChanges'] as const,

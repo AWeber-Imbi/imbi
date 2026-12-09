@@ -7,6 +7,7 @@ them. The egress sync (``/harness/egress-sync``) reads the
 destinations of every organization.
 """
 
+import asyncio
 import datetime
 import typing
 
@@ -15,6 +16,7 @@ import pydantic
 
 from imbi.api import harness
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import harness as harness_api
 from imbi.api.harness import egress as harness_egress
 from imbi.common import graph, models
 
@@ -146,11 +148,8 @@ async def _agents_by_destination(
     for record in await db.execute(
         _AGENTS_QUERY, {'org_id': org_id}, ['slug', 'settings']
     ):
-        raw = graph.parse_agtype(record['settings'])
-        settings = (
-            models.AgentSettings.model_validate_json(raw)
-            if isinstance(raw, str)
-            else models.AgentSettings.model_validate(raw or {})
+        settings = harness_api.agent_settings(
+            graph.parse_agtype(record['settings'])
         )
         for slug in settings.egress_destinations:
             found.setdefault(slug, []).append(
@@ -159,10 +158,9 @@ async def _agents_by_destination(
     return found
 
 
-async def _responses(
-    db: graph.Graph, org_id: str, rows: list[Row]
+def _responses(
+    rows: list[Row], agents: dict[str, list[str]]
 ) -> list[EgressDestinationResponse]:
-    agents = await _agents_by_destination(db, org_id)
     return [
         EgressDestinationResponse.model_validate(
             {
@@ -215,9 +213,10 @@ async def list_egress_destinations(
 ) -> list[EgressDestinationResponse]:
     """List the live egress destinations of the organization, and the
     agents that have each one."""
-    return await _responses(
-        db, org_id, await store.egress_destinations(org_id)
+    rows, agents = await asyncio.gather(
+        store.egress_destinations(org_id), _agents_by_destination(db, org_id)
     )
+    return _responses(rows, agents)
 
 
 @egress_destinations_router.post(
@@ -263,7 +262,7 @@ async def create_egress_destination(
         ) from err
     except harness.EgressPortLimit as err:
         raise _port_limit(err) from err
-    return (await _responses(db, org_id, [row]))[0]
+    return _responses([row], await _agents_by_destination(db, org_id))[0]
 
 
 @egress_destinations_router.get(
@@ -282,10 +281,13 @@ async def get_egress_destination(
         404: No such live destination.
 
     """
-    row = await store.egress_destination(org_id, slug)
+    row, agents = await asyncio.gather(
+        store.egress_destination(org_id, slug),
+        _agents_by_destination(db, org_id),
+    )
     if row is None:
         raise _not_found(slug)
-    return (await _responses(db, org_id, [row]))[0]
+    return _responses([row], agents)[0]
 
 
 @egress_destinations_router.patch(
@@ -330,12 +332,11 @@ async def update_egress_destination(
         changes['ports'] = [p.model_dump() for p in data.ports]
     if data.global_ is not None:
         changes['is_global'] = data.global_
-    if changes.get('is_global'):
-        agents = (await _agents_by_destination(db, org_id)).get(slug)
-        if agents:
-            # An agent may not name a global destination; the agent
-            # editor could not save it again.
-            raise _in_use(slug, agents)
+    agents = await _agents_by_destination(db, org_id)
+    if changes.get('is_global') and agents.get(slug):
+        # An agent may not name a global destination; the agent
+        # editor could not save it again.
+        raise _in_use(slug, agents[slug])
     try:
         row = await store.update_egress_destination(
             org_id, slug, changes, auth.principal_name
@@ -346,7 +347,7 @@ async def update_egress_destination(
         raise fastapi.HTTPException(status_code=422, detail=str(err)) from err
     if row is None:
         raise _not_found(slug)
-    return (await _responses(db, org_id, [row]))[0]
+    return _responses([row], agents)[0]
 
 
 @egress_destinations_router.delete('/{slug}', status_code=204)

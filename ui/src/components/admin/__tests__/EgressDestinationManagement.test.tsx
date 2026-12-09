@@ -161,11 +161,6 @@ describe('EgressDestinationManagement', () => {
       expect(screen.getByText('DNS')).toBeInTheDocument()
     }
 
-    it('filters by scope from the header', async () => {
-      mountAt('/agents/egress')
-      await pick('Scope', 'Global')
-    })
-
     it('filters by sync state from the header', async () => {
       mountAt('/agents/egress')
       await pick('Sync state', 'Pending')

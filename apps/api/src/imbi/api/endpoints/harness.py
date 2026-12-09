@@ -551,7 +551,7 @@ RETURN o.id AS id, o.slug AS slug
 """
 
 
-def _settings(raw: typing.Any) -> models.AgentSettings:
+def agent_settings(raw: typing.Any) -> models.AgentSettings:
     if isinstance(raw, str):
         return models.AgentSettings.model_validate_json(raw)
     return models.AgentSettings.model_validate(raw or {})
@@ -575,7 +575,7 @@ async def _agent_nodes(db: graph.Graph) -> dict[str, _AgentNode]:
         str(graph.parse_agtype(r['id'])): _AgentNode(
             slug=graph.parse_agtype(r['slug']),
             enabled=graph.parse_agtype(r['enabled']) is not False,
-            settings=_settings(graph.parse_agtype(r['settings'])),
+            settings=agent_settings(graph.parse_agtype(r['settings'])),
             subagents=agents_api.stored_subagents(
                 graph.parse_agtype(r['subagents'])
             ),
@@ -926,7 +926,7 @@ async def _identity(
             raise LookupError(
                 f'Agent platform configuration version {version} is missing'
             )
-    settings = _settings(bundle.snapshot.get('settings'))
+    settings = agent_settings(bundle.snapshot.get('settings'))
     prompt, prompt_error = await _rendered_prompt(db, task, bundle, org_slug)
     try:
         source, model, upstream = await _task_model(db, task, prompt)
@@ -1259,7 +1259,7 @@ async def _root_pins(
     )
     slugs = _tree_union(
         agent_id,
-        _settings(snapshot.get('settings')).egress_destinations,
+        agent_settings(snapshot.get('settings')).egress_destinations,
         agents_api.stored_subagents(snapshot.get('subagents')),
         nodes,
         lambda s: s.egress_destinations,
@@ -2394,7 +2394,7 @@ async def _check_chain_fits(
             f'{", ".join(missing)} that agent {agent_slug!r} needs',
         )
     held = {
-        g.get('local_slug') or g['slug']
+        harness_egress.Grant.model_validate(g).local_slug
         for g in await runners.chain_egress(chain_id) or []
     }
     missing = sorted(set(settings.egress_destinations) - held)
@@ -2551,7 +2551,7 @@ async def create_harness_child_task(
         raise _conflict(
             'agent_disabled', f'Agent {data.agent_slug!r} is disabled'
         )
-    settings = _settings(agent.get('settings'))
+    settings = agent_settings(agent.get('settings'))
     await _check_chain_fits(runners, chain_id, settings, data.agent_slug)
     budget = tasks_api.task_budget(settings, data.budget)
     agent_id = str(agent['id'])
@@ -2935,7 +2935,7 @@ async def read_egress_sync_state(
             EgressSyncDestination.model_validate(
                 {**row, 'deleted': row['deleted_at'] is not None}
             )
-            for row in await store.egress_destinations(deleted=True)
+            for row in await store.all_egress_destinations()
             if not row['hostnames']
         ]
     )
