@@ -17,6 +17,7 @@ import {
   rescoreAll,
   updateScoringPolicy,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { SortButton, useSort } from '@/components/ui/sortable'
@@ -223,7 +224,6 @@ export function ScoringPolicyManagement() {
   return (
     <>
       <AdminSection
-        createLabel="New Policy"
         error={error}
         errorTitle="Failed to load scoring policies"
         headerActions={
@@ -251,11 +251,11 @@ export function ScoringPolicyManagement() {
             </Button>
           </>
         }
-        onCreate={goToCreate}
         onSearchChange={setSearchQuery}
         search={searchQuery}
         searchPlaceholder="Search policies..."
       >
+        <SettingsCreateButton label="New policy" onClick={goToCreate} />
         <AdminTable<ScoringPolicy>
           actions={(p) => (
             <TooltipProvider delayDuration={200}>
