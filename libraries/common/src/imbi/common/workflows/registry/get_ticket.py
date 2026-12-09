@@ -28,7 +28,8 @@ class ProjectEnvironment(pydantic.BaseModel):
     """An environment of the project of a pull request."""
 
     slug: str
-    #: Promotion stops here: no environment follows this one.
+    #: Ends one promotion pipeline. The list is flat, so a later
+    #: environment can start another, independent pipeline.
     terminal: bool = False
 
 
