@@ -1403,7 +1403,9 @@ async def _apply(
     it (a restore), the description of ``target`` is written.
     """
     current = _snapshot_of(existing)
-    moves = _label_moves(str(existing['id']), label_move)
+    moves = _label_moves(
+        str(existing['id']), existing.get('version'), label_move
+    )
     if anthropic is not None:
         target = target.model_copy(update={'description': current.description})
     config_changed = target != current
@@ -1493,28 +1495,34 @@ async def _apply(
     return await _fetch_agent(db, org_slug, target.slug)
 
 
-#: Matches the agent before a label move in an agent write batch. The
-#: no-op ``SET`` takes the row lock until the batch commits, so a
-#: concurrent delete waits for the commit, or this batch fails and
-#: rolls the label move back.
-_AGENT_EXISTS_QUERY: typing.LiteralString = (
-    'MATCH (a:Agent {{id: {agent_id}}}) SET a.id = a.id RETURN a.id AS id'
+#: Matches the agent at the version that the request read, before a
+#: label move in an agent write batch. The no-op ``SET`` takes the row
+#: lock until the batch commits, so a concurrent delete or save waits
+#: for the commit, or this batch fails and rolls the label move back.
+_AGENT_REVISION_QUERY: typing.LiteralString = (
+    'MATCH (a:Agent {{id: {agent_id}}}) WHERE a.version = {version}'
+    ' SET a.id = a.id RETURN a.id AS id'
 )
 
 
 def _label_moves(
-    agent_id: str, label_move: graph_cypher.Statement | None
+    agent_id: str,
+    version: int | None,
+    label_move: graph_cypher.Statement | None,
 ) -> list[graph_cypher.Statement]:
     """Return the statements of a label move in an agent write batch.
 
-    The label moves only while the agent exists: a delete during the
+    The label moves only while the agent exists at ``version``, the
+    version that the request read: a delete or another save during the
     request must not leave the label moved (#1450).
     """
     if label_move is None:
         return []
     return [
         graph_cypher.Statement(
-            _AGENT_EXISTS_QUERY, {'agent_id': agent_id}, expect_rows=True
+            _AGENT_REVISION_QUERY,
+            {'agent_id': agent_id, 'version': version},
+            expect_rows=True,
         ),
         label_move,
     ]
@@ -1565,8 +1573,12 @@ async def _execute(
                 detail=f'Organization {org_slug!r} was renamed or deleted '
                 'while this request ran; reload the agent and try again',
             ) from exc
-        if exc.args and exc.args[0] == _AGENT_EXISTS_QUERY:
-            raise _not_found(current.slug) from exc
+        if exc.args and exc.args[0] == _AGENT_REVISION_QUERY:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail='The agent was changed or deleted while this '
+                'request ran; reload the agent and try again',
+            ) from exc
         # Only the label move expects rows.
         raise fastapi.HTTPException(
             status_code=409, detail=prompts.PROMPT_CHANGED_DETAIL
@@ -1724,7 +1736,7 @@ async def create_agent(
             db,
             org_id,
             org_slug,
-            [version, *_label_moves(agent_id, label_move)],
+            [version, *_label_moves(agent_id, 1, label_move)],
             1,
             snapshot,
             snapshot,

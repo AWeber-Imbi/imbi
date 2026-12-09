@@ -231,7 +231,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
 
     def _moves_of(self, statements: list[typing.Any]) -> list[typing.Any]:
         agent_exists, *rest = statements
-        self.assertIs(agent_exists.cypher, agents._AGENT_EXISTS_QUERY)
+        self.assertIs(agent_exists.cypher, agents._AGENT_REVISION_QUERY)
         self.assertTrue(agent_exists.expect_rows)
         return rest
 
@@ -1604,23 +1604,29 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(label['version'], 5)
 
     @CAN_PROMOTE
-    def test_deleted_agent_moves_no_label(self) -> None:
-        # The agent is deleted while the request runs: the agent match
-        # before the label move finds nothing, and the batch rolls back.
+    def test_changed_agent_moves_no_label(self) -> None:
+        # A label-only save from a stale read: another save wrote agent
+        # version 4 after this request read version 3. The agent match
+        # at version 3 finds nothing, and the batch rolls back with 409.
+        # A delete during the request gives the same result.
         self.mock_db.execute.side_effect = [
             [self._row(latest=3, prompt_version=4)],
-            self._own_prompt(stable=4),
-            test_prompts.version_row(5),
+            self._own_prompt(stable=5),
+            test_prompts.version_row(4),
         ]
         self.mock_db._execute_batch.side_effect = (
-            graph.StatementMatchedNothing(agents._AGENT_EXISTS_QUERY)
+            graph.StatementMatchedNothing(agents._AGENT_REVISION_QUERY)
         )
         response = self.client.put(
             BASE + '/triage',
-            json={'prompt_version': 5, 'move_prompt_label': True},
+            json={'prompt_version': 4, 'move_prompt_label': True},
         )
-        self.assertEqual(response.status_code, 404, response.text)
-        label_move = self._label_batch()[0]
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('changed or deleted', response.json()['detail'])
+        agent_guard, label_move = self._batch()
+        self.assertEqual(
+            agent_guard.params, {'agent_id': 'agent-1', 'version': 3}
+        )
         self.assertIn('SET p.labels', label_move.cypher)
 
     def test_put_label_move_needs_promote(self) -> None:
@@ -2701,7 +2707,9 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
 
         async def work(execute: typing.Any) -> None:
             found = await execute(
-                agents._AGENT_EXISTS_QUERY, {'agent_id': agent_id}, ['id']
+                agents._AGENT_REVISION_QUERY,
+                {'agent_id': agent_id, 'version': 1},
+                ['id'],
             )
             self.assertTrue(found)
             deletes.append(
@@ -2718,6 +2726,23 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
 
         await self.graph.locked(f'test-agent-lock-{agent_id}', work)
         await deletes[0]
+
+    async def test_label_move_guard_needs_the_read_version(self) -> None:
+        # The agent of other_org is at version 1. A batch that read
+        # another version matches no row and rolls back (#1450).
+        rows = await self.graph.execute(
+            'MATCH (a:Agent)-[:BELONGS_TO]->(:Organization {{slug: {org}}})'
+            ' RETURN a.id AS id',
+            {'org': self.other_org},
+            ['id'],
+        )
+        agent_id = str(graph.parse_agtype(rows[0]['id']))
+        unused = agents.graph_cypher.Statement('', {})
+        stale, _ = agents._label_moves(agent_id, 2, unused)
+        with self.assertRaises(graph.StatementMatchedNothing):
+            await self.graph._execute_batch([stale])
+        current, _ = agents._label_moves(agent_id, 1, unused)
+        await self.graph._execute_batch([current])
 
     async def test_member_is_allowed(self) -> None:
         response = await self.client.post(
