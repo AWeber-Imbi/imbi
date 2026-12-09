@@ -308,7 +308,7 @@ function useDeliveryGroup(
     items.push(
       {
         label: 'Unshipped',
-        to: '/deployments/waiting-to-ship',
+        to: '/deployments',
         value: valueOf(pending, () => formatCount(unshipped!)),
       },
       {
@@ -328,7 +328,7 @@ function useDeliveryGroup(
       },
       {
         label: 'Deploying',
-        to: '/deployments',
+        to: '/deployments/pipeline?status=deploying',
         // ponytail: counts open deploys in the newest 50 only.
         value: valueOf(deploys, (d) =>
           formatCount(d.filter((x) => x.completed_at == null).length),

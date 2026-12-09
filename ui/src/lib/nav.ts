@@ -160,7 +160,7 @@ export const PAGES: NavPage[] = [
     icon: Rocket,
     id: 'deployments',
     label: 'Deployments',
-    note: 'What is running, ready or waiting, by environment',
+    note: 'Merges waiting to ship, and the delivery pipeline',
     path: '/deployments',
     zone: 'work',
   },
@@ -317,7 +317,9 @@ export const REDIRECTS: [string, string][] = [
   ['/reports/problem-packages', '/packages/problem-packages'],
   ['/admin/prompts', '/prompts'],
   ['/admin/scheduled-jobs', '/schedules'],
-  ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
+  ['/reports/merged-not-deployed', '/deployments'],
+  // Waiting to ship is the default tab of Deployments.
+  ['/deployments/waiting-to-ship', '/deployments'],
   // The Settings Overview is the System Health report now.
   ['/settings/organization/overview', '/reports/system-health'],
   ['/admin/overview', '/reports/system-health'],

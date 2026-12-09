@@ -8,14 +8,17 @@ import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedR
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 
-const TAB_IDS = ['pipeline', 'waiting-to-ship'] as const
+const TAB_IDS = ['waiting-to-ship', 'pipeline'] as const
+// The URL params of the Pipeline filters. Old Pipeline links were
+// /deployments with them; they open the Pipeline tab.
+const PIPELINE_PARAMS = ['status', 'team', 'type']
 
 /**
- * Work › Deployments: the pipeline of every project that ships and the
- * merges waiting on a deploy.
+ * Work › Deployments: the merges waiting on a deploy (the default tab)
+ * and the pipeline of every project that ships.
  */
 export function DeploymentsPage() {
-  const { tab = 'pipeline' } = useParams<{ tab?: string }>()
+  const { tab = 'waiting-to-ship' } = useParams<{ tab?: string }>()
   const { search } = useLocation()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const { data: counts } = useQuery({
@@ -23,6 +26,14 @@ export function DeploymentsPage() {
     queryFn: ({ signal }) => getPullRequestCounts(orgSlug, signal),
     queryKey: ['pullRequestCounts', orgSlug],
   })
+  if (
+    tab === 'waiting-to-ship' &&
+    PIPELINE_PARAMS.some((k) => new URLSearchParams(search).has(k))
+  ) {
+    return (
+      <Navigate replace to={{ pathname: '/deployments/pipeline', search }} />
+    )
+  }
   if (!(TAB_IDS as readonly string[]).includes(tab)) {
     return <Navigate replace to={{ pathname: '/deployments', search }} />
   }
@@ -30,12 +41,12 @@ export function DeploymentsPage() {
     ? ` ${counts.projects.reduce((n, p) => n + p.unshipped, 0)}`
     : ''
   const tabs = [
-    { id: 'pipeline', label: 'Pipeline', path: '/deployments' },
     {
       id: 'waiting-to-ship',
       label: `Waiting to ship${unshipped}`,
-      path: '/deployments/waiting-to-ship',
+      path: '/deployments',
     },
+    { id: 'pipeline', label: 'Pipeline', path: '/deployments/pipeline' },
   ]
   return (
     <ZonePage>

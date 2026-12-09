@@ -61,7 +61,7 @@ export const MOVE_GROUPS: MoveGroup[] = [
     moves: [
       {
         from: 'Reports › Merged, Not Deployed',
-        path: '/deployments/waiting-to-ship',
+        path: '/deployments',
         to: 'Work › Deployments › Waiting to ship',
       },
       {
