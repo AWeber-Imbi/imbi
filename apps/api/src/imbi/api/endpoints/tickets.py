@@ -144,7 +144,7 @@ def _labels(values: list[str]) -> list[str]:
     return _checked(normalize_labels(values))
 
 
-def _roles(values: dict[str, str]) -> dict[str, str]:
+def _roles[V](values: dict[str, V]) -> dict[str, V]:
     """Return the roles with normalized names."""
     names = _checked([normalize_label(k) for k in values])
     if len(set(names)) < len(names):
@@ -163,6 +163,14 @@ Labels = typing.Annotated[
 #: normalized as labels are.
 Roles = typing.Annotated[
     dict[str, pydantic.EmailStr],
+    pydantic.Field(max_length=10),
+    pydantic.AfterValidator(_roles),
+]
+
+#: Changes to named roles, ``{role: email}``: ``None`` clears a role.
+#: Role names are normalized as in ``Roles``.
+RoleChanges = typing.Annotated[
+    dict[str, pydantic.EmailStr | None],
     pydantic.Field(max_length=10),
     pydantic.AfterValidator(_roles),
 ]

@@ -661,6 +661,71 @@ class UpdateTicketTestCase(TicketStepTestCase):
         response = await self.update({'ticket': short_id, 'due_date': ''})
         self.assertFalse(response.json()['changed'])
 
+    async def role_events(self, short_id: str) -> list[dict[str, typing.Any]]:
+        return [
+            e
+            for e in await self.events(short_id)
+            if e['type'] == 'roles.changed'
+        ]
+
+    async def test_null_clears_a_role(self) -> None:
+        task = await self.ticket(
+            roles={'tester': self.tester, 'product-owner': self.lead}
+        )
+        short_id = task['short_id']
+        response = await self.update(
+            {'ticket': short_id, 'roles': {'Tester': None}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body['changed'])
+        self.assertEqual(body['roles'], {'product-owner': self.lead})
+        self.assertEqual(
+            (await self.get(short_id))['roles'], {'product-owner': self.lead}
+        )
+        [event] = await self.role_events(short_id)
+        self.assertEqual(
+            event['payload'],
+            {
+                'from': {'tester': self.tester, 'product-owner': self.lead},
+                'to': {'product-owner': self.lead},
+            },
+        )
+
+    async def test_null_on_an_unset_role_changes_nothing(self) -> None:
+        task = await self.ticket(roles={'product-owner': self.lead})
+        short_id = task['short_id']
+        response = await self.update(
+            {'ticket': short_id, 'roles': {'tester': None}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertFalse(body['changed'])
+        self.assertEqual(body['roles'], {'product-owner': self.lead})
+        self.assertEqual(await self.role_events(short_id), [])
+
+    async def test_set_and_clear_roles_in_one_step(self) -> None:
+        task = await self.ticket(roles={'tester': self.tester})
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'roles': {'tester': None, 'product-owner': self.lead},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['roles'], {'product-owner': self.lead}
+        )
+        [event] = await self.role_events(short_id)
+        self.assertEqual(
+            event['payload'],
+            {
+                'from': {'tester': self.tester},
+                'to': {'product-owner': self.lead},
+            },
+        )
+
     async def test_stage_from_guards_the_move(self) -> None:
         label = f'stage-{uuid.uuid4().hex[:8]}'
         await self.stage_blueprint(label)
@@ -1656,6 +1721,24 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'notify': False,
             },
         )
+
+    async def test_hand_off_skips_a_cleared_role(self) -> None:
+        task = await self.ticket(
+            roles={'tester': self.tester, 'product-owner': self.lead}
+        )
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'roles': {'tester': None},
+                'hand_off': {'roles': ['tester', 'product-owner']},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['assignee'], self.lead)
+        self.assertTrue(body['handed_off'])
+        self.assertEqual(body['roles'], {'product-owner': self.lead})
 
     async def test_same_assignee_rechecks_the_role(self) -> None:
         task = await self.ticket(

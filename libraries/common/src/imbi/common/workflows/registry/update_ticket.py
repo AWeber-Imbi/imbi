@@ -117,11 +117,11 @@ class Params(pydantic.BaseModel):
     labels_remove: list[_Name] = pydantic.Field(
         default=[], max_length=20, description='Labels to remove.'
     )
-    roles: dict[str, str] = pydantic.Field(
+    roles: dict[str, str | None] = pydantic.Field(
         default={},
         max_length=10,
         description='People in named roles, {role: email}. Merged into '
-        'the roles of the ticket.',
+        'the roles of the ticket. null clears a role.',
     )
     due_date: str | None = pydantic.Field(
         default=None,
