@@ -7,13 +7,13 @@ import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { AuthorCell, imbiAuthor } from '@/components/ui/author-cell'
 import { ListStar } from '@/components/ui/ListStar'
 import {
   headerWithFilter as header,
   useTableFacets,
   useTableSort,
 } from '@/components/ui/table-controls'
-import { UserIdentity } from '@/components/ui/user-identity'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { useIcon } from '@/lib/icons'
@@ -159,19 +159,23 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
               ),
             },
             {
+              cellAlign: 'center',
               header: header(
                 sortButton('author', 'Author'),
                 facet('author', 'Author', nameOf),
               ),
+              headerAlign: 'center',
               // The profile link stacks above the row link.
               interactive: true,
               key: 'author',
               render: (a) =>
                 a.created_by ? (
-                  <UserIdentity
-                    displayNames={displayNames}
-                    email={a.created_by}
-                    size="small"
+                  <AuthorCell
+                    info={imbiAuthor(
+                      a.created_by,
+                      displayNames,
+                      nameOf(a.created_by),
+                    )}
                   />
                 ) : (
                   <span className="text-tertiary text-sm">—</span>

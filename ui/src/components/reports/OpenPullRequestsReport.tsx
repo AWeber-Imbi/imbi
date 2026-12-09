@@ -17,6 +17,11 @@ import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { DiffBar } from '@/components/pull-requests/DiffBar'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import {
+  AuthorCell,
+  type AuthorInfo,
+  githubAuthor,
+} from '@/components/ui/author-cell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -32,7 +37,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useLoginToEmail } from '@/hooks/useLoginToEmail'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
@@ -41,14 +45,6 @@ import type {
   PullRequestReviewer,
   PullRequestReviewerState,
 } from '@/types'
-
-interface AuthorInfo {
-  actor: string | undefined
-  displayNamesForUser: Map<string, string> | undefined
-  emailOrAuthor: string
-  linkToProfile: boolean
-  tooltip: string
-}
 
 interface EnrichedPR extends PullRequest {
   project_name: string
@@ -207,15 +203,19 @@ export function OpenPullRequestsReport() {
       ...header(
         'author',
         'Author',
-        facet('author', 'Author', (a) => a),
+        facet(
+          'author',
+          'Author',
+          (a) => githubAuthor(a, loginToEmail, displayNames).tooltip,
+        ),
       ),
       cellAlign: 'center',
       headerAlign: 'center',
       interactive: true,
       render: (pr) => (
         <div className="flex justify-center">
-          <PersonAvatar
-            info={resolveAuthorInfo(pr.author, loginToEmail, displayNames)}
+          <AuthorCell
+            info={githubAuthor(pr.author, loginToEmail, displayNames)}
           />
         </div>
       ),
@@ -393,37 +393,6 @@ function matchesSearch(r: EnrichedPR, q: string): boolean {
   )
 }
 
-/** Small avatar with a name tooltip; ``children`` overlays a badge. */
-function PersonAvatar({
-  children,
-  info,
-  label,
-}: {
-  children?: ReactNode
-  info: AuthorInfo
-  label?: string
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span aria-label={label} className="relative inline-flex">
-          <UserIdentity
-            actor={info.actor}
-            displayNames={info.displayNamesForUser}
-            email={info.actor ? undefined : info.emailOrAuthor}
-            hideName
-            linkToProfile={info.linkToProfile}
-            size="small"
-            title=""
-          />
-          {children}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{label ?? info.tooltip}</TooltipContent>
-    </Tooltip>
-  )
-}
-
 function PrReviewers({
   displayNames,
   loginToEmail,
@@ -442,7 +411,7 @@ function PrReviewers({
           <TeamReviewer key={`team:${r.login}`} slug={r.login} />
         ) : (
           <UserReviewer
-            info={resolveAuthorInfo(r.login, loginToEmail, displayNames)}
+            info={githubAuthor(r.login, loginToEmail, displayNames)}
             key={r.login}
             state={r.state}
           />
@@ -471,30 +440,6 @@ function PrTitleCell({ title, url }: { title: string; url: string }) {
       </Tooltip>
     </div>
   )
-}
-
-function resolveAuthorInfo(
-  author: string,
-  loginToEmail: Map<string, string>,
-  displayNames: Map<string, string>,
-): AuthorInfo {
-  const email = loginToEmail.get(author)
-  if (!email) {
-    return {
-      actor: author,
-      displayNamesForUser: undefined,
-      emailOrAuthor: author,
-      linkToProfile: false,
-      tooltip: author,
-    }
-  }
-  return {
-    actor: undefined,
-    displayNamesForUser: displayNames,
-    emailOrAuthor: email,
-    linkToProfile: true,
-    tooltip: displayNames.get(email) ?? author,
-  }
 }
 
 function TeamReviewer({ slug }: { slug: string }) {
@@ -561,12 +506,12 @@ function UserReviewer({
 }) {
   const { className, Icon, label } = REVIEW_STATE[state]
   return (
-    <PersonAvatar info={info} label={`${info.tooltip}: ${label}`}>
+    <AuthorCell info={info} label={`${info.tooltip}: ${label}`}>
       <span
         className={`ring-primary absolute -right-1 -bottom-1 flex size-3 items-center justify-center rounded-full ring-2 ${className}`}
       >
         <Icon className="size-2" strokeWidth={3} />
       </span>
-    </PersonAvatar>
+    </AuthorCell>
   )
 }

@@ -11,6 +11,7 @@ import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { AuthorCell, imbiAuthor } from '@/components/ui/author-cell'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
@@ -18,7 +19,6 @@ import {
   useTableFacets,
   useTableSort,
 } from '@/components/ui/table-controls'
-import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
@@ -269,18 +269,22 @@ export function WorkflowList({
               ),
             },
             {
+              cellAlign: 'center',
               header: header(
                 sortButton('author', 'Author'),
                 facet('author', 'Author', nameOf),
               ),
+              headerAlign: 'center',
               // The profile link stacks above the row link.
               interactive: true,
               key: 'author',
               render: (w) => (
-                <UserIdentity
-                  displayNames={displayNames}
-                  email={w.created_by}
-                  size="small"
+                <AuthorCell
+                  info={imbiAuthor(
+                    w.created_by,
+                    displayNames,
+                    nameOf(w.created_by),
+                  )}
                 />
               ),
             },
