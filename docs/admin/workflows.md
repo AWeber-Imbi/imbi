@@ -307,18 +307,21 @@ runs do not count. People cannot loop the way workflows can, so a busy
 ticket keeps working however much people comment on it. The child runs
 and the tickets of a run that a person started do count, and so does a
 ticket that a person's close of its prerequisite releases. When a change
-reaches the limit, Imbi starts no run for it and logs a warning
-(`starts no more workflow runs`) with the ticket and its lineage. When
-the ticket is open, Imbi also comments on it, at most once per UTC clock
-hour on each ticket, that it stopped starting workflow runs for the
-ticket because 25 workflow runs started in the last hour, which usually
-means two workflows trigger each other. A closed ticket gets no comment.
-The comment comes from the system, so it starts no `Ticket commented`
-run. The run history shows no run for that change, and Imbi does not
-start it later. The count is of the 60 minutes before each change, not
-of a clock hour: a change starts runs again once fewer than 25 runs of
-the lineage started in the 60 minutes before it, which happens within
-an hour.
+reaches the limit, Imbi starts no run of the workflows that it would
+still start, and logs a warning (`starts no more workflow runs`) with
+the ticket and its lineage. Runs that the change started before it
+reached the limit stay. When the ticket is open, Imbi also tries to
+comment on it, at most once per UTC clock hour on each ticket, that it
+stopped starting workflow runs for the ticket because 25 workflow runs
+started in the last hour, which usually means two workflows trigger
+each other. A closed ticket gets no comment, and a comment that fails
+to write is logged and skipped. The comment comes from the system, so
+it starts no `Ticket commented` run. A stopped run is not started later,
+unless another workflow of the same change failed to start and the
+workflow sweep retries the change once the count has dropped. The count
+is of the 60 minutes before each change, not of a clock hour: a change
+starts runs again once fewer than 25 runs of the lineage started in the
+60 minutes before it, which happens within an hour.
 
 Activate a workflow with this trigger only after every imbi-api pod runs
 the release that adds it. During a rolling deploy, the workflow sweep of
