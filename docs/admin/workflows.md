@@ -308,14 +308,17 @@ ticket keeps working however much people comment on it. The child runs
 and the tickets of a run that a person started do count, and so does a
 ticket that a person's close of its prerequisite releases. When a change
 reaches the limit, Imbi starts no run for it and logs a warning
-(`starts no more workflow runs`) with the ticket and its lineage. Imbi
-also comments on the ticket, at most once per UTC clock hour on each ticket,
-that it stopped starting workflow runs for the ticket because 25
-workflow runs started in the last hour, which usually means two
-workflows trigger each other. The comment comes from the system, so it
-starts no `Ticket commented` run. The run history shows no run for that
-change, and Imbi does not start it later: the changes after the hour
-start runs again.
+(`starts no more workflow runs`) with the ticket and its lineage. When
+the ticket is open, Imbi also comments on it, at most once per UTC clock
+hour on each ticket, that it stopped starting workflow runs for the
+ticket because 25 workflow runs started in the last hour, which usually
+means two workflows trigger each other. A closed ticket gets no comment.
+The comment comes from the system, so it starts no `Ticket commented`
+run. The run history shows no run for that change, and Imbi does not
+start it later. The count is of the 60 minutes before each change, not
+of a clock hour: a change starts runs again once fewer than 25 runs of
+the lineage started in the 60 minutes before it, which happens within
+an hour.
 
 Activate a workflow with this trigger only after every imbi-api pod runs
 the release that adds it. During a rolling deploy, the workflow sweep of

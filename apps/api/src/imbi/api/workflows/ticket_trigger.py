@@ -469,7 +469,7 @@ class TaskTrigger:
             f' {MAX_LINEAGE_RUNS} workflow runs started for it and its'
             ' related tickets in the last hour. That usually means two'
             ' workflows are triggering each other. Changes start runs'
-            ' again after an hour.'
+            ' again within an hour.'
         )
         try:
             await self._tasks.reply(
