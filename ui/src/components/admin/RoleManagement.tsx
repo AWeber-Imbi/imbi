@@ -13,6 +13,7 @@ import {
   revokePermission,
   updateRole,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -227,7 +228,6 @@ export function RoleManagement() {
 
   return (
     <AdminSection
-      createLabel="New Role"
       error={error}
       errorTitle="Failed to load roles"
       headerActions={
@@ -237,11 +237,11 @@ export function RoleManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search roles..."
     >
+      <SettingsCreateButton label="New role" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteRole}
         columns={(

@@ -14,6 +14,7 @@ import {
 import { AdminSection } from '@/components/admin/AdminSection'
 import { toTitleCase } from '@/components/admin/blueprints/blueprint-schema-utils'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -111,7 +112,6 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
 
   return (
     <AdminSection
-      createLabel="New provider"
       errorTitle="Failed to load secret providers"
       headerActions={
         <ColumnPicker
@@ -120,11 +120,11 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
           onChange={setHidden}
         />
       }
-      onCreate={() => open('new')}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search providers..."
     >
+      <SettingsCreateButton label="New provider" onClick={() => open('new')} />
       <AdminTable<SecretProvider>
         actions={(row) => (
           <>

@@ -14,6 +14,7 @@ import {
 } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -151,7 +152,6 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
 
   return (
     <AdminSection
-      createLabel="New binding"
       errorTitle="Failed to load secret bindings"
       headerActions={
         <ColumnPicker
@@ -160,11 +160,11 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
           onChange={setHidden}
         />
       }
-      onCreate={() => open('new')}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search bindings..."
     >
+      <SettingsCreateButton label="New binding" onClick={() => open('new')} />
       {unlinkedKeys(bindings, appProviders).map((link) => (
         <Alert
           key={link.app.id}

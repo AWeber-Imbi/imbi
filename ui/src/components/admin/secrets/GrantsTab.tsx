@@ -15,6 +15,7 @@ import {
 } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { useSort } from '@/components/ui/sortable'
@@ -145,7 +146,6 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
 
   return (
     <AdminSection
-      createLabel="New grant"
       errorTitle="Failed to load secret grants"
       headerActions={
         <ColumnPicker
@@ -154,11 +154,11 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
           onChange={setHidden}
         />
       }
-      onCreate={() => open('new')}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search grants..."
     >
+      <SettingsCreateButton label="New grant" onClick={() => open('new')} />
       <AdminTable<SecretGrant>
         actions={(row) => (
           <Button onClick={() => open(row)} size="sm" variant="outline">

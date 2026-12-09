@@ -8,6 +8,7 @@ import {
   listOrganizations,
   updateOrganization,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -188,7 +189,6 @@ export function OrganizationManagement() {
 
   return (
     <AdminSection
-      createLabel="New Organization"
       error={error}
       errorTitle="Failed to load organizations"
       headerActions={
@@ -198,11 +198,11 @@ export function OrganizationManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search organizations..."
     >
+      <SettingsCreateButton label="New organization" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteOrganization}
         columns={(

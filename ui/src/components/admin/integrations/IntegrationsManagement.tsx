@@ -9,6 +9,7 @@ import {
   listIntegrations,
   listPluginPackages,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -265,7 +266,6 @@ export function IntegrationsManagement() {
 
   return (
     <AdminSection
-      createLabel="New integration"
       error={error}
       errorTitle="Failed to load integrations"
       headerActions={
@@ -275,11 +275,11 @@ export function IntegrationsManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Filter integrations…"
     >
+      <SettingsCreateButton label="New integration" onClick={goToCreate} />
       <AdminTable<Integration>
         columns={columns.filter((c) => !hidden.includes(c.key))}
         emptyMessage={

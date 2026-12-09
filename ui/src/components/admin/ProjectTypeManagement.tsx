@@ -8,6 +8,7 @@ import {
   listProjectTypes,
   updateProjectType,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -169,7 +170,6 @@ export function ProjectTypeManagement() {
 
   return (
     <AdminSection
-      createLabel="New Project Type"
       error={error}
       errorTitle="Failed to load project types"
       headerActions={
@@ -179,11 +179,11 @@ export function ProjectTypeManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search project types..."
     >
+      <SettingsCreateButton label="New project type" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteProjectType}
         columns={(

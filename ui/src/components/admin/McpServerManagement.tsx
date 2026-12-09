@@ -9,6 +9,7 @@ import {
   listMcpServers,
   updateMcpServer,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -180,7 +181,6 @@ export function McpServerManagement() {
         <McpEmptyState onCreate={goToCreate} />
       ) : (
         <AdminSection
-          createLabel="Add MCP Server"
           error={error}
           errorTitle="Failed to load MCP servers"
           headerActions={
@@ -206,11 +206,11 @@ export function McpServerManagement() {
               ))}
             </SegmentedControl>
           }
-          onCreate={goToCreate}
           onSearchChange={setSearchQuery}
           search={searchQuery}
           searchPlaceholder="Search servers by name, slug, or URL..."
         >
+          <SettingsCreateButton label="New MCP server" onClick={goToCreate} />
           <AdminTable
             columns={(
               [

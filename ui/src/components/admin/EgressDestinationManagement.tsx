@@ -10,6 +10,7 @@ import {
   updateEgressDestination,
 } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { useSort } from '@/components/ui/sortable'
@@ -102,7 +103,6 @@ export function EgressDestinationManagement() {
 
   return (
     <AdminSection
-      createLabel="New Destination"
       error={error}
       errorTitle="Failed to load egress destinations"
       headerActions={
@@ -122,11 +122,11 @@ export function EgressDestinationManagement() {
               : 'never'}
         </span>
       }
-      onCreate={goToCreate}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search destinations..."
     >
+      <SettingsCreateButton label="New destination" onClick={goToCreate} />
       <AdminTable
         canDelete={(d) =>
           d.agents.length

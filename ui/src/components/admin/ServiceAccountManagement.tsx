@@ -10,6 +10,7 @@ import {
   listServiceAccounts,
   updateServiceAccount,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -189,7 +190,6 @@ export function ServiceAccountManagement() {
 
   return (
     <AdminSection
-      createLabel="New Service Account"
       error={error}
       errorTitle="Failed to load service accounts"
       headerActions={
@@ -199,11 +199,11 @@ export function ServiceAccountManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search service accounts..."
     >
+      <SettingsCreateButton label="New service account" onClick={goToCreate} />
       {/* Service Accounts Table */}
       <AdminTable
         columns={(

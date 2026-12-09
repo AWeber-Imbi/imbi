@@ -11,6 +11,7 @@ import {
   listAdminUsers,
   updateAdminUser,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -248,7 +249,6 @@ export function UserManagement() {
 
   return (
     <AdminSection
-      createLabel="New User"
       error={error}
       errorTitle="Failed to load users"
       headerActions={
@@ -258,11 +258,11 @@ export function UserManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search users..."
     >
+      <SettingsCreateButton label="New user" onClick={goToCreate} />
       <AdminTable
         columns={(
           [

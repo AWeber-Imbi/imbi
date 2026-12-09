@@ -21,6 +21,7 @@ import {
   updateAIModel,
   updateAIProvider,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -382,7 +383,6 @@ export function AIModelsManagement() {
       )}
 
       <AdminSection
-        createLabel="Add model"
         error={listError}
         errorTitle="Failed to load AI models"
         headerActions={
@@ -405,11 +405,14 @@ export function AIModelsManagement() {
             </Button>
           </>
         }
-        onCreate={() => navigate(`${LIST_PATH}/new-model`)}
         onSearchChange={setSearchQuery}
         search={searchQuery}
         searchPlaceholder="Search providers and models…"
       >
+        <SettingsCreateButton
+          label="New model"
+          onClick={() => navigate(`${LIST_PATH}/new-model`)}
+        />
         <ProviderTable
           expandKey={expandKey}
           hidden={hidden}

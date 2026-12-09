@@ -8,6 +8,7 @@ import {
   listLinkDefinitions,
   updateLinkDefinition,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -187,7 +188,6 @@ export function LinkDefinitionManagement() {
 
   return (
     <AdminSection
-      createLabel="New Link Definition"
       error={error}
       errorTitle="Failed to load link definitions"
       headerActions={
@@ -197,11 +197,11 @@ export function LinkDefinitionManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search link definitions..."
     >
+      <SettingsCreateButton label="New link definition" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteLinkDefinition}
         columns={(

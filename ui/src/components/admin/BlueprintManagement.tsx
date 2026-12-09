@@ -18,6 +18,7 @@ import {
   listBlueprints,
   updateBlueprint,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -317,7 +318,6 @@ export function BlueprintManagement() {
 
   return (
     <AdminSection
-      createLabel="New Blueprint"
       error={error}
       errorTitle="Failed to load blueprints"
       headerActions={
@@ -337,11 +337,11 @@ export function BlueprintManagement() {
           </Button>
         </>
       }
-      onCreate={handleCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search blueprints..."
     >
+      <SettingsCreateButton label="New blueprint" onClick={handleCreate} />
       {copyError && <ErrorBanner message={copyError} title="Copy failed" />}
       <AdminTable<Blueprint>
         actions={(bp) => {

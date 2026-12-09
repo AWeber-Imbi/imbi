@@ -8,6 +8,7 @@ import {
   listWebhooks,
   updateWebhook,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { SortButton, useSort } from '@/components/ui/sortable'
 import {
@@ -170,7 +171,6 @@ export function WebhookManagement() {
 
   return (
     <AdminSection
-      createLabel="New Webhook"
       error={error}
       errorTitle="Failed to load webhooks"
       headerActions={
@@ -180,11 +180,11 @@ export function WebhookManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search webhooks..."
     >
+      <SettingsCreateButton label="New webhook" onClick={goToCreate} />
       {/* Webhooks Table */}
       <AdminTable
         columns={(

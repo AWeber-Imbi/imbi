@@ -17,6 +17,7 @@ import {
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -339,7 +340,6 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
         workflow.toml is one read-only swarm.
       </p>
       <AdminSection
-        createLabel="Add source"
         error={sources.error}
         errorTitle="Failed to load sources"
         headerActions={
@@ -349,11 +349,14 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
             onChange={setHidden}
           />
         }
-        onCreate={canWrite ? () => setAdding(true) : undefined}
         onSearchChange={setSearch}
         search={search}
         searchPlaceholder="Search sources..."
       >
+        <SettingsCreateButton
+          label="New source"
+          onClick={canWrite ? () => setAdding(true) : undefined}
+        />
         <AdminTable
           columns={(
             [

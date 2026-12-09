@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { Users } from 'lucide-react'
 
 import { createTeam, deleteTeam, listTeams, updateTeam } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -182,7 +183,6 @@ export function TeamManagement() {
 
   return (
     <AdminSection
-      createLabel="New Team"
       error={error}
       errorTitle="Failed to load teams"
       headerActions={
@@ -192,11 +192,11 @@ export function TeamManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search teams..."
     >
+      <SettingsCreateButton label="New team" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteTeam}
         columns={(

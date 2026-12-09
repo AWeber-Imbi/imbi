@@ -10,6 +10,7 @@ import {
   type ReleasePeriod,
   type ReleasePeriodCreate,
 } from '@/api/releasePeriods'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -144,7 +145,6 @@ export function PeriodsTab({
 
   return (
     <AdminSection
-      createLabel="New release period"
       error={error}
       errorTitle="Failed to load release periods"
       headerActions={
@@ -154,11 +154,14 @@ export function PeriodsTab({
           onChange={setHidden}
         />
       }
-      onCreate={canWrite ? () => setEditing('new') : undefined}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search release periods..."
     >
+      <SettingsCreateButton
+        label="New release period"
+        onClick={canWrite ? () => setEditing('new') : undefined}
+      />
       <AdminTable
         actions={(p) =>
           canWrite && (

@@ -8,6 +8,7 @@ import {
   listEnvironments,
   updateEnvironment,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import {
   AdminTable,
   type AdminTableColumn,
@@ -199,7 +200,6 @@ export function EnvironmentManagement() {
 
   return (
     <AdminSection
-      createLabel="New Environment"
       error={error}
       errorTitle="Failed to load environments"
       headerActions={
@@ -209,11 +209,11 @@ export function EnvironmentManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search environments..."
     >
+      <SettingsCreateButton label="New environment" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteEnvironment}
         columns={(

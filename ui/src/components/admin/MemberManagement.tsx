@@ -10,6 +10,7 @@ import {
   removeOrganizationMember,
   updateOrganizationMemberRole,
 } from '@/api/endpoints'
+import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -160,7 +161,6 @@ export function MemberManagement() {
 
   return (
     <AdminSection
-      createLabel="Invite"
       error={error ?? rolesError}
       errorTitle={error ? 'Failed to load members' : 'Failed to load roles'}
       headerActions={
@@ -170,11 +170,14 @@ export function MemberManagement() {
           onChange={setHidden}
         />
       }
-      onCreate={canManage && rolesReady ? () => setInviting(true) : undefined}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search members..."
     >
+      <SettingsCreateButton
+        label="Invite member"
+        onClick={canManage && rolesReady ? () => setInviting(true) : undefined}
+      />
       <AdminTable
         columns={(
           [

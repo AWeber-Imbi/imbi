@@ -98,7 +98,9 @@ describe('MemberManagement', () => {
       email: 'new@example.com',
     })
     render(<MemberManagement />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Invite member' }),
+    )
     fireEvent.change(screen.getByLabelText(/Email/), {
       target: { value: 'new@example.com' },
     })
@@ -125,7 +127,7 @@ describe('MemberManagement', () => {
     render(<MemberManagement />)
     expect(await screen.findByText('bo@example.com')).toBeInTheDocument()
     expect(screen.getByText('developer')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Invite member' })).toBeNull()
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 
@@ -141,10 +143,10 @@ describe('MemberManagement', () => {
       name: 'Role for bo@example.com',
     })
     expect(select).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Invite member' })).toBeNull()
     resolveRoles([{ name: 'Admin', slug: 'admin' } as Role])
     await waitFor(() => expect(select).toBeEnabled())
-    expect(screen.getByRole('button', { name: 'Invite' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Invite member' })).toBeVisible()
   })
 
   it('shows a roles failure instead of controls with no roles', async () => {

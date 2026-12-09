@@ -26,9 +26,11 @@ export function SettingsCreateButton({
 }: {
   disabled?: boolean
   label: string
-  onClick: () => void
+  /** Undefined (no create permission) shows no button. */
+  onClick: (() => void) | undefined
 }) {
   const slot = useContext(SettingsActionsSlot)
+  if (!onClick) return null
   const button = (
     <Button disabled={disabled} onClick={onClick}>
       <Plus className="mr-2 size-4" />
