@@ -1,22 +1,13 @@
-import { useState } from 'react'
-
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 
 import {
-  Activity,
-  Building2,
   ChevronDown,
-  Compass,
-  FolderKanban,
-  Inbox,
-  LogOut,
   Moon,
   Plus,
   Settings,
   Sparkles,
   Sun,
   User,
-  UserCircle,
 } from 'lucide-react'
 
 import logoDark from '@/assets/logo-dark.svg'
@@ -24,59 +15,38 @@ import logoLight from '@/assets/logo-light.svg'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
-import { useHasPermission } from '@/hooks/useHasPermission'
-import { useIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
-import type { Organization } from '@/types'
 
-import { NewTaskDialog } from './agents/NewTaskDialog'
 import { useWaitingTaskCount } from './agents/taskQueries'
-import { AssistantPanel } from './assistant/AssistantPanel'
-import { NewOpsLogDialog } from './NewOpsLogDialog'
-import { NewProjectDialog } from './NewProjectDialog'
 import { TopBarSearch } from './search/TopBarSearch'
-import { FirstLook } from './tour/FirstLook'
+import {
+  CreateMenuItems,
+  OrgIcon,
+  OrgMenuItems,
+  useCreateActions,
+  UserMenuItems,
+} from './ShellParts'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { IconTooltip } from './ui/tooltip'
 import { UserIdentity } from './ui/user-identity'
 import { ZoneNav } from './ZoneNav'
 
-export function Navigation() {
+/** The top bar: the zones, search, create, and the user controls. */
+export function Navigation({ onReplay }: { onReplay: () => void }) {
   const { isDarkMode, toggleTheme } = useTheme()
-  const { logout, user } = useAuth()
-  const { organizations, selectedOrganization, setSelectedOrganization } =
-    useOrganization()
-  const navigate = useNavigate()
+  const { user } = useAuth()
+  const { organizations, selectedOrganization } = useOrganization()
   const { pathname } = useLocation()
-  const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const [newOpsEntryOpen, setNewOpsEntryOpen] = useState(false)
-  const [newTaskOpen, setNewTaskOpen] = useState(false)
-  // Each increment starts the First Look tour again.
-  const [replay, setReplay] = useState(0)
+  const { actions, dialogs } = useCreateActions()
   const assistantOpen = useAssistantStore((s) => s.isExpanded)
   const setAssistantOpen = useAssistantStore((s) => s.setExpanded)
-
-  // Check if user is admin (safely cast to UserResponse to access is_admin)
-  // One Settings area replaces both in plan slice E2.
   const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
-  // The dialog lists agents, so it needs agent:read too.
-  const canCreateTicket = useHasPermission(
-    'ticket:create',
-    selectedOrganization?.slug,
-  )
-  const canReadAgents = useHasPermission(
-    'agent:read',
-    selectedOrganization?.slug,
-  )
-  const canCreateTask = canCreateTicket && canReadAgents
 
   return (
     <>
@@ -123,29 +93,7 @@ export function Navigation() {
 
           {/* Right Side Actions */}
           <div className="flex items-center gap-3">
-            <TopBarSearch
-              actions={[
-                {
-                  icon: FolderKanban,
-                  label: 'New project',
-                  run: () => setNewProjectOpen(true),
-                },
-                {
-                  icon: Activity,
-                  label: 'New ops log entry',
-                  run: () => setNewOpsEntryOpen(true),
-                },
-                ...(canCreateTask
-                  ? [
-                      {
-                        icon: Inbox,
-                        label: 'New ticket',
-                        run: () => setNewTaskOpen(true),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
+            <TopBarSearch actions={actions} />
             {/* Organization Selector */}
             {organizations.length > 1 && selectedOrganization && (
               <DropdownMenu modal={false}>
@@ -166,30 +114,7 @@ export function Navigation() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
-                  {organizations.map((org) => (
-                    <DropdownMenuItem
-                      className={
-                        selectedOrganization.slug === org.slug
-                          ? 'font-medium'
-                          : ''
-                      }
-                      key={org.slug}
-                      onClick={() => setSelectedOrganization(org)}
-                    >
-                      <div className="flex items-center gap-2">
-                        <OrgIcon
-                          className="size-4 shrink-0 rounded object-cover"
-                          org={org}
-                        />
-                        <div className="flex flex-col">
-                          <span>{org.name}</span>
-                          <span className="text-muted-foreground text-xs">
-                            {org.slug}
-                          </span>
-                        </div>
-                      </div>
-                    </DropdownMenuItem>
-                  ))}
+                  <OrgMenuItems />
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -207,20 +132,7 @@ export function Navigation() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
-                {canCreateTask && (
-                  <DropdownMenuItem onClick={() => setNewTaskOpen(true)}>
-                    <Inbox className="mr-2 size-4" />
-                    <span>New Ticket</span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onClick={() => setNewProjectOpen(true)}>
-                  <FolderKanban className="mr-2 size-4" />
-                  <span>New Project</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setNewOpsEntryOpen(true)}>
-                  <Activity className="mr-2 size-4" />
-                  <span>New Ops Log Entry</span>
-                </DropdownMenuItem>
+                <CreateMenuItems actions={actions} />
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -294,74 +206,13 @@ export function Navigation() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
-                {user && (
-                  <div className="px-2 py-1.5 text-sm font-semibold">
-                    {user.display_name || user.username}
-                  </div>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={!user?.email}
-                  onClick={() =>
-                    user?.email &&
-                    navigate(`/users/${encodeURIComponent(user.email)}`)
-                  }
-                >
-                  <UserCircle className="mr-2 size-4" />
-                  <span>Profile</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => navigate('/settings')}>
-                  <Settings className="mr-2 size-4" />
-                  <span>Settings</span>
-                </DropdownMenuItem>
-                {selectedOrganization && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      navigate('/dashboard')
-                      setReplay((n) => n + 1)
-                    }}
-                  >
-                    <Compass className="mr-2 size-4" />
-                    <span>Replay the tour</span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={logout}>
-                  <LogOut className="mr-2 size-4" />
-                  <span>Sign Out</span>
-                </DropdownMenuItem>
+                <UserMenuItems onReplay={onReplay} />
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </div>
       </nav>
-      <AssistantPanel />
-      {selectedOrganization && (
-        <FirstLook
-          // A new organization has its own tour state.
-          key={selectedOrganization.slug}
-          orgSlug={selectedOrganization.slug}
-          replay={replay}
-        />
-      )}
-      <NewProjectDialog
-        isOpen={newProjectOpen}
-        onClose={() => setNewProjectOpen(false)}
-        onProjectCreated={(id) => navigate(`/projects/${id}`)}
-      />
-      <NewOpsLogDialog
-        isOpen={newOpsEntryOpen}
-        onClose={() => setNewOpsEntryOpen(false)}
-      />
-      <NewTaskDialog
-        isOpen={newTaskOpen}
-        onClose={() => setNewTaskOpen(false)}
-      />
+      {dialogs}
     </>
   )
-}
-
-function OrgIcon({ className, org }: { className: string; org: Organization }) {
-  const Icon = useIcon(org.icon ?? null, Building2)
-  return <Icon className={className} />
 }

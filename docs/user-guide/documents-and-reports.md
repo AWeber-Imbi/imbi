@@ -156,8 +156,8 @@ API. You always see your own reading history.
 
 ## Reports
 
-Click **Reports** in the top bar. The left side lists the reports in
-alphabetical order. Each report has its own URL, `/reports/<id>`.
+Click **Reports** in the top bar (or the sidebar). The menu lists the
+reports in alphabetical order. Each report has its own URL, `/reports/<id>`.
 `/reports` opens **Monthly Improvement**. Click a column header of a
 report table to sort the rows by that column. Click it again to reverse
 the order.

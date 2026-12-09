@@ -7,6 +7,20 @@ For the administrator tasks, see the Administration section.
 Most pages of Imbi show the data of one organization. Select the
 organization in the top bar first.
 
+## Top bar or sidebar
+
+Imbi shows its navigation in a top bar or in a sidebar. To change it,
+click your avatar, then click **Use the sidebar** or **Use the top bar**.
+The sidebar shows each zone as a group of pages. Click a group name to
+close or open it. Click the collapse button next to the logo to show
+icons only; a zone icon then opens a menu of its pages. In Settings, the
+Settings pages replace the sidebar. Click **Back to Imbi** to go back to
+the last page that you opened.
+
+Imbi keeps these choices, your pinned pages (shortcuts), and the groups
+that you closed on the server. They are the same in each browser that
+you sign in to.
+
 | Page | Read it to |
 |---|---|
 | [Projects](projects.md) | Find projects, read a project page, and make a project |

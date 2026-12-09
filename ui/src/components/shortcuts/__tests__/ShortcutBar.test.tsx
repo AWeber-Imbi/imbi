@@ -26,6 +26,33 @@ vi.mock('@/hooks/useNavAccess', () => ({
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }))
 
+// The `shortcuts` preference on a fake imbi-api.
+const server = vi.hoisted(() => ({
+  value: null as null | Record<string, unknown>,
+  version: 0,
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/client', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/api/client')>()
+  return {
+    ...real,
+    apiClient: {
+      get: vi.fn(async () => {
+        if (server.value === null) throw new real.ApiError(404, 'Not Found')
+        return { value: server.value, version: server.version }
+      }),
+      put: vi.fn(
+        async (_path: string, body: { value: Record<string, unknown> }) => {
+          server.value = body.value
+          server.version += 1
+          return { value: server.value, version: server.version }
+        },
+      ),
+    },
+  }
+})
+
 const item = (id: string, over: Partial<Shortcut> = {}): Shortcut => ({
   href: `/projects/${id}/${id}`,
   id,
@@ -44,20 +71,19 @@ function renderBar(path = '/dashboard', extra?: React.ReactNode) {
   )
 }
 
-/** The prefs written last, parsed. */
+/** The prefs of acme saved on the server last. */
 function saved(): ShortcutPrefs {
-  const calls = vi
-    .mocked(localStorage.setItem)
-    .mock.calls.filter(([key]) => key === 'shortcuts.acme')
-  return JSON.parse(calls.at(-1)![1]) as ShortcutPrefs
+  const orgs = server.value?.orgs as Record<string, ShortcutPrefs>
+  return orgs.acme
 }
 
-function stored(prefs: Partial<ShortcutPrefs>) {
-  vi.mocked(localStorage.getItem).mockImplementation((key) =>
-    key === 'shortcuts.acme'
-      ? JSON.stringify({ items: [], mode: 'label', visible: true, ...prefs })
-      : null,
-  )
+function stored(prefs: Partial<ShortcutPrefs> | unknown) {
+  server.value = {
+    orgs: {
+      acme: { items: [], mode: 'label', visible: true, ...(prefs as object) },
+    },
+  }
+  server.version = 1
 }
 
 describe('ShortcutBar', () => {
@@ -66,6 +92,8 @@ describe('ShortcutBar', () => {
     vi.mocked(getProjectsSlim).mockResolvedValue([])
   })
   afterEach(() => {
+    server.value = null
+    server.version = 0
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
   })
 
@@ -82,18 +110,32 @@ describe('ShortcutBar', () => {
     )
   })
 
-  it('falls back to the empty default for a bad stored value', () => {
-    vi.mocked(localStorage.getItem).mockReturnValue('{"items": 3}')
+  it('falls back to the empty default for a bad stored value', async () => {
+    stored({ items: 3 })
     renderBar()
     expect(
-      screen.getByRole('button', { name: 'Set up shortcut bar' }),
+      await screen.findByRole('button', { name: 'Set up shortcut bar' }),
     ).toBeInTheDocument()
   })
 
-  it('shows icon and label links', () => {
+  it('moves the shortcuts this browser kept to the server', async () => {
+    vi.mocked(localStorage.getItem).mockImplementation((key) =>
+      key === 'shortcuts.acme'
+        ? JSON.stringify({ items: [item('a')], mode: 'icon', visible: true })
+        : null,
+    )
+    renderBar()
+    await waitFor(() => expect(saved().items.map((s) => s.id)).toEqual(['a']))
+    expect(saved().mode).toBe('icon')
+    await waitFor(() =>
+      expect(localStorage.removeItem).toHaveBeenCalledWith('shortcuts.acme'),
+    )
+  })
+
+  it('shows icon and label links', async () => {
     stored({ items: [item('imbi-api')] })
     renderBar()
-    const bar = screen.getByRole('navigation', { name: 'Shortcuts' })
+    const bar = await screen.findByRole('navigation', { name: 'Shortcuts' })
     expect(within(bar).getByRole('link', { name: 'imbi-api' })).toHaveAttribute(
       'href',
       '/projects/imbi-api/imbi-api',
@@ -107,10 +149,10 @@ describe('ShortcutBar', () => {
     )
   })
 
-  it('shows icons only, named for screen readers', () => {
+  it('shows icons only, named for screen readers', async () => {
     stored({ items: [item('imbi-api')], mode: 'icon' })
     renderBar()
-    const bar = screen.getByRole('navigation', { name: 'Shortcuts' })
+    const bar = await screen.findByRole('navigation', { name: 'Shortcuts' })
     expect(
       within(bar).getByRole('link', { name: 'imbi-api' }),
     ).not.toHaveTextContent('imbi-api')
@@ -137,7 +179,7 @@ describe('ShortcutBar', () => {
   it('reorders and unpins from the right-click menu', async () => {
     stored({ items: [item('a'), item('b')] })
     renderBar()
-    fireEvent.contextMenu(screen.getByRole('link', { name: 'a' }))
+    fireEvent.contextMenu(await screen.findByRole('link', { name: 'a' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Move right' }))
     await waitFor(() =>
       expect(saved().items.map((s) => s.id)).toEqual(['b', 'a']),
@@ -154,6 +196,8 @@ describe('Customize shortcut bar', () => {
     vi.mocked(getProjectsSlim).mockResolvedValue([])
   })
   afterEach(() => {
+    server.value = null
+    server.version = 0
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
   })
 
@@ -161,7 +205,7 @@ describe('Customize shortcut bar', () => {
     stored({ items: [item('a')] })
     renderBar()
     fireEvent.click(
-      screen.getByRole('button', { name: 'Customize shortcut bar' }),
+      await screen.findByRole('button', { name: 'Customize shortcut bar' }),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Pin Teams' }))
     await waitFor(() =>
@@ -181,7 +225,7 @@ describe('Customize shortcut bar', () => {
     stored({ items: [item('a')] })
     renderBar()
     fireEvent.click(
-      screen.getByRole('button', { name: 'Customize shortcut bar' }),
+      await screen.findByRole('button', { name: 'Customize shortcut bar' }),
     )
     await screen.findByRole('button', { name: 'Pin Teams' })
     expect(

@@ -36,14 +36,15 @@ describe('nav registry', () => {
     for (const zone of ZONES) {
       const pages = PAGES.filter((p) => p.zone === zone.id)
       expect(pages.length).toBeGreaterThan(0)
-      expect(pages.length).toBeLessThanOrEqual(5)
+      // Reports lists every report; the other menus stay short.
+      if (zone.id === 'reports') expect(pages).toHaveLength(REPORTS.length)
+      else expect(pages.length).toBeLessThanOrEqual(5)
       if (!zone.menu) expect(pages).toHaveLength(1)
     }
   })
 
   it('finds the page of a path by its longest prefix', () => {
-    expect(pageForPath('/reports')?.id).toBe('reports')
-    expect(pageForPath('/reports/team-kpi')?.id).toBe('reports')
+    expect(pageForPath('/reports/team-kpi')?.id).toBe('report-team-kpi')
     expect(pageForPath('/dashboard/todo')?.id).toBe('home')
     expect(pageForPath('/tickets/acme/T-1')?.id).toBe('tickets')
     expect(pageForPath('/projects/abc/overview')?.id).toBe('projects')

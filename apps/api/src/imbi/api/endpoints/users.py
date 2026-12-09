@@ -610,7 +610,7 @@ async def patch_current_user(
 
 @users_router.get(
     '/me/preferences/{namespace}',
-    response_model=preferences.SlackHomePreferencesResponse,
+    response_model=preferences.PreferencesResponse,
 )
 async def get_current_user_preferences(
     namespace: preferences.Namespace,
@@ -619,11 +619,12 @@ async def get_current_user_preferences(
         permissions.AuthContext,
         fastapi.Depends(permissions.get_current_user),
     ],
-) -> preferences.SlackHomePreferencesResponse:
+) -> preferences.PreferencesResponse:
     """Return the caller's stored preferences in ``namespace``.
 
-    The section ``order`` holds every key: the keys that are not
-    stored are added at the end. Requires a human user;
+    The value has the shape of the namespace's model, with the
+    defaults of the fields that are not stored (in ``slack_home`` the
+    section ``order`` holds every key). Requires a human user;
     service-account tokens receive HTTP 403.
 
     Raises:
@@ -644,22 +645,24 @@ async def get_current_user_preferences(
         raise fastapi.HTTPException(
             status_code=404, detail='No preferences are stored'
         )
-    return preferences.SlackHomePreferencesResponse.model_validate(row)
+    # A stored value gets the defaults of fields added since.
+    row['value'] = preferences.normalize(namespace, row['value'])
+    return preferences.PreferencesResponse.model_validate(row)
 
 
 @users_router.put(
     '/me/preferences/{namespace}',
-    response_model=preferences.SlackHomePreferencesResponse,
+    response_model=preferences.PreferencesResponse,
 )
 async def put_current_user_preferences(
     namespace: preferences.Namespace,
-    body: preferences.SlackHomePreferencesWrite,
+    body: preferences.PreferencesWrite,
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.get_current_user),
     ],
-) -> preferences.SlackHomePreferencesResponse:
+) -> preferences.PreferencesResponse:
     """Replace the caller's preferences in ``namespace``.
 
     ``version`` must be the stored version, or 0 when no preferences
@@ -672,9 +675,18 @@ async def put_current_user_preferences(
             stored version. Read again and apply the change again.
         fastapi.HTTPException: HTTP 404 when the user was deleted
             before the first write.
+        fastapi.HTTPException: HTTP 422 when ``value`` is not valid
+            for ``namespace``.
 
     """
     email = auth.require_user.email
+    try:
+        value = preferences.normalize(namespace, body.value)
+    except pydantic.ValidationError as error:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=error.errors(include_url=False, include_context=False),
+        ) from error
 
     async def write(
         execute: graph.CypherExecute,
@@ -689,7 +701,7 @@ async def put_current_user_preferences(
                 status_code=404, detail='User not found'
             )
         return await preferences.put(
-            conn, email, namespace, body.value.model_dump(), body.version
+            conn, email, namespace, value, body.version
         )
 
     row = await db.locked_with_connection(preferences.lock_key(email), write)
@@ -698,7 +710,7 @@ async def put_current_user_preferences(
             status_code=409,
             detail=f'Version {body.version} is not the stored version',
         )
-    return preferences.SlackHomePreferencesResponse.model_validate(row)
+    return preferences.PreferencesResponse.model_validate(row)
 
 
 @users_router.get('/{email}', response_model=models.UserResponse)

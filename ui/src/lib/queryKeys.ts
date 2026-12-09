@@ -79,6 +79,7 @@ export const queryKeys = {
     ['plugin-entity-schema', slug, label] as const,
   pluginPackage: (slug: string) => ['plugin-package', slug] as const,
   pluginPackages: () => ['plugin-packages'] as const,
+  preferences: (namespace: string) => ['preferences', namespace] as const,
   problemPackages: (orgSlug: string) => ['problemPackages', orgSlug] as const,
   // Under `projects` so a project-list invalidation refreshes it too.
   // Under the ``projects`` prefix, so each ``['projects', orgSlug]``

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 
 import { getConfidenceLabel, searchOrg, type SearchResult } from '@/api/search'
+import { Button } from '@/components/ui/button'
 import { Keystroke } from '@/components/ui/keystroke'
 import { ScoreBadge } from '@/components/ui/score-badge'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -27,14 +28,7 @@ import {
   type EnrichedInfo,
   useSearchEnrichment,
 } from '@/hooks/useSearchEnrichment'
-import {
-  canSee,
-  type NavAccess,
-  PAGES,
-  REPORTS,
-  SETTINGS_PAGES,
-  ZONES,
-} from '@/lib/nav'
+import { canSee, type NavAccess, PAGES, SETTINGS_PAGES, ZONES } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 
@@ -85,7 +79,20 @@ const ASK_KEY = 'ask'
  * assistant; Cmd/Ctrl+Enter opens a page in a new tab.
  */
 // fallow-ignore-next-line complexity
-export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
+export function TopBarSearch({
+  actions = [],
+  onOpen,
+  variant = 'bar',
+}: {
+  actions?: SearchAction[]
+  /** Show the box first, for example the closed mobile drawer. */
+  onOpen?: () => void
+  /**
+   * `bar`: the box in the top bar. `sidebar`: the box fills the
+   * sidebar width. `rail`: an icon; the box opens beside it.
+   */
+  variant?: 'bar' | 'rail' | 'sidebar'
+}) {
   const access = useNavAccess()
   const navigate = useNavigate()
   const { selectedOrganization } = useOrganization()
@@ -95,6 +102,8 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [input, setInput] = useState('')
   const [open, setOpen] = useState(false)
+  // The rail shows the box only while it is in use.
+  const [railOpen, setRailOpen] = useState(false)
   // The key of the selected row, so a row that arrives later does not
   // move the selection; `null` selects the first row.
   const [selected, setSelected] = useState<null | string>(null)
@@ -104,13 +113,21 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'k' && !e.shiftKey && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
+        onOpen?.()
+        // A box that was hidden takes focus when the effect below runs.
+        setRailOpen(true)
         inputRef.current?.focus()
         inputRef.current?.select()
       }
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [])
+  }, [onOpen])
+
+  // The rail box mounts on open; focus it then.
+  useEffect(() => {
+    if (railOpen) inputRef.current?.focus()
+  }, [railOpen])
 
   const {
     data: results = [],
@@ -215,9 +232,35 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
 
   let index = -1
 
+  const rail = variant === 'rail'
+  if (rail && !railOpen) {
+    return (
+      <Button
+        aria-label="Search Imbi"
+        className="text-secondary hover:bg-secondary size-9"
+        onClick={() => setRailOpen(true)}
+        size="icon"
+        variant="ghost"
+      >
+        <Search className="size-4" />
+      </Button>
+    )
+  }
   return (
-    <div className="relative">
-      <div className="border-tertiary bg-primary focus-within:border-action flex h-9 w-48 items-center gap-2 rounded-lg border px-3 lg:w-72 xl:w-80">
+    <div
+      className={cn(
+        rail ? 'absolute top-0 left-full z-50 ml-2' : 'relative',
+        variant === 'sidebar' && 'min-w-0 flex-1',
+      )}
+    >
+      <div
+        className={cn(
+          'border-tertiary bg-primary focus-within:border-action flex h-9 items-center gap-2 rounded-lg border px-3',
+          variant === 'bar' && 'w-48 lg:w-72 xl:w-80',
+          variant === 'sidebar' && 'h-8 w-full',
+          rail && 'w-80 shadow-lg',
+        )}
+      >
         <Search className="text-tertiary size-4 shrink-0" />
         <input
           aria-activedescendant={showPanel ? optionId(active) : undefined}
@@ -225,7 +268,10 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
           aria-expanded={showPanel}
           aria-label="Search Imbi"
           className="text-primary placeholder:text-tertiary min-w-0 flex-1 bg-transparent text-sm outline-none"
-          onBlur={() => setOpen(false)}
+          onBlur={() => {
+            setOpen(false)
+            setRailOpen(false)
+          }}
           onChange={(e) => {
             setInput(e.target.value)
             setOpen(true)
@@ -241,7 +287,10 @@ export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
       </div>
       {showPanel && (
         <div
-          className="border-tertiary bg-primary absolute top-full right-0 z-50 mt-2 w-xl max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border shadow-lg"
+          className={cn(
+            'border-tertiary bg-primary absolute top-full z-50 mt-2 w-xl max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border shadow-lg',
+            variant === 'bar' ? 'right-0' : 'left-0',
+          )}
           id="top-bar-search-results"
           // Keep focus in the input so blur does not close the list
           // before a click lands.
@@ -364,17 +413,12 @@ function buildSearchContext(query: string, results: SearchResult[]): string {
   )
 }
 
-/** The pages, reports and Settings pages whose name contains `text`. */
+/** The pages (reports too) and Settings pages whose name contains `text`. */
 function matchDestinations(text: string, access: NavAccess): Destination[] {
   if (!text) return []
   const zoneLabel = Object.fromEntries(ZONES.map((z) => [z.id, z.label]))
   const all: (Destination & { gate?: (typeof PAGES)[number]['gate'] })[] = [
     ...PAGES.map((p) => ({ ...p, where: zoneLabel[p.zone] })),
-    ...REPORTS.map((r) => ({
-      ...r,
-      icon: FileText,
-      where: `Reports › ${r.group}`,
-    })),
     ...SETTINGS_PAGES.map((p) => ({
       ...p,
       icon: Settings,
