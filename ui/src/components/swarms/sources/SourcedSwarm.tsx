@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
+import { Sk } from '@/components/ui/skeleton'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -61,21 +62,37 @@ export function SourcedSwarm({
 
   const error = swarm.error ?? versions.error
   if (error) {
-    return (
-      <div className="p-8">
-        <ErrorBanner error={error} title="Failed to load the swarm" />
-      </div>
-    )
+    return <ErrorBanner error={error} title="Failed to load the swarm" />
   }
   if (!swarm.data || !versions.data) {
-    return <div className="text-tertiary p-8">Loading…</div>
+    return (
+      <div aria-busy className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <Sk h={11} w={90} />
+          <Sk h={20} w={220} />
+          <Sk h={13} w={360} />
+        </div>
+        <Card className="overflow-hidden p-0">
+          <div className="border-tertiary border-b px-5 py-3">
+            <Sk h={14} w={80} />
+          </div>
+          {[0, 1, 2].map((i) => (
+            <div className="flex gap-3 px-5 py-3" key={i}>
+              <Sk h={13} w={30} />
+              <Sk h={18} r={9999} w={56} />
+              <Sk h={12} w={180} />
+            </div>
+          ))}
+        </Card>
+      </div>
+    )
   }
   const rows = versions.data
   const shown =
     rows.find((v) => v.version === swarm.data.active_version) ?? rows[0]
   const url = shown?.source_url
   return (
-    <div className="flex flex-col gap-4 p-8">
+    <div className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <Link
@@ -84,7 +101,7 @@ export function SourcedSwarm({
           >
             {sourceSlug}
           </Link>
-          <h1 className="text-lg font-medium">{swarm.data.name}</h1>
+          <h2 className="text-lg font-medium">{swarm.data.name}</h2>
           {swarm.data.description && (
             <p className="text-secondary text-sm">{swarm.data.description}</p>
           )}
@@ -127,7 +144,7 @@ export function SourcedSwarm({
         <div className="border-tertiary border-b px-5 py-3 text-sm font-medium">
           Versions
         </div>
-        <ul className="divide-tertiary divide-y">
+        <div className="divide-tertiary divide-y" role="list">
           {rows.map((v) => (
             <VersionRow
               canWrite={canWrite}
@@ -136,7 +153,7 @@ export function SourcedSwarm({
               version={v}
             />
           ))}
-        </ul>
+        </div>
       </Card>
       {reviewing != null && (
         <ReviewDialog
@@ -302,14 +319,18 @@ function ReviewDialog({
                   default-branch pushes.
                 </p>
               ) : (
-                <ul className="flex flex-col gap-1 text-xs">
+                <div className="flex flex-col gap-1 text-xs" role="list">
                   {d.capabilities.map((c) => (
-                    <li className="flex items-center gap-2" key={c.label}>
+                    <div
+                      className="flex items-center gap-2"
+                      key={c.label}
+                      role="listitem"
+                    >
                       {c.new && <Badge variant="warning">new</Badge>}
                       <span className="font-mono">{c.label}</span>
-                    </li>
+                    </div>
                   ))}
-                </ul>
+                </div>
               )}
             </div>
             {d.files.length === 0 ? (
@@ -357,7 +378,10 @@ function VersionRow({
   version: SwarmVersion
 }) {
   return (
-    <li className="flex items-center gap-3 px-5 py-2.5 text-sm">
+    <div
+      className="flex items-center gap-3 px-5 py-2.5 text-sm"
+      role="listitem"
+    >
       <span className="w-10 font-medium">v{v.version}</span>
       <Badge variant={STATE_BADGE[v.state]}>{v.state}</Badge>
       <span className="text-tertiary font-mono text-xs">
@@ -372,6 +396,6 @@ function VersionRow({
           Review and activate
         </Button>
       )}
-    </li>
+    </div>
   )
 }

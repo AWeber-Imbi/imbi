@@ -240,9 +240,12 @@ export function AddSourceDialog({
                 {tested.directories.length} directories at{' '}
                 {shortSha(tested.head_sha)}
               </div>
-              <ul className="divide-tertiary max-h-48 divide-y overflow-auto">
+              <div
+                className="divide-tertiary max-h-48 divide-y overflow-auto"
+                role="list"
+              >
                 {tested.directories.map((d) => (
-                  <li className="px-3 py-1.5" key={d.path}>
+                  <div className="px-3 py-1.5" key={d.path} role="listitem">
                     <span className="font-mono">{d.path}</span>{' '}
                     {d.errors.length ? (
                       d.errors.map((error) => (
@@ -253,9 +256,9 @@ export function AddSourceDialog({
                     ) : (
                       <span className="text-success">valid</span>
                     )}
-                  </li>
+                  </div>
                 ))}
-              </ul>
+              </div>
             </div>
           )}
         </form>

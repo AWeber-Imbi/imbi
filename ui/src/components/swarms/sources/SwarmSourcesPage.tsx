@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
@@ -14,13 +14,23 @@ import {
   type SwarmSource,
   syncSwarmSource,
 } from '@/api/swarmSources'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -30,6 +40,26 @@ import { queryKeys } from '@/lib/queryKeys'
 import { AddSourceDialog } from './AddSourceDialog'
 import { shortSha } from './shortSha'
 import { SourcedSwarm } from './SourcedSwarm'
+
+const SOURCE_SORT = {
+  name: (s: SwarmSource) => s.name,
+  repository: (s: SwarmSource) => s.repository_url,
+  state: (s: SwarmSource) => syncLabel(s),
+  swarms: (s: SwarmSource) => s.swarm_count,
+  synced: (s: SwarmSource) => (s.synced_at ? Date.parse(s.synced_at) : null),
+}
+
+type SourceSortKey = keyof typeof SOURCE_SORT
+
+const SOURCE_COLUMNS: [string, string][] = [
+  ['repository', 'Repository'],
+  ['ref', 'Ref'],
+  ['path', 'Path'],
+  ['synced', 'Synced'],
+  ['sha', 'SHA'],
+  ['swarms', 'Swarms'],
+  ['state', 'State'],
+]
 
 const onError = (err: unknown) => toast.error(extractApiErrorDetail(err))
 
@@ -86,7 +116,7 @@ function DirectoryRow({
 }) {
   const saved = directory.version != null
   return (
-    <li className="px-5 py-2.5">
+    <div className="px-5 py-2.5" role="listitem">
       <div className="flex items-center gap-3">
         <span className="font-mono text-xs">{directory.path}</span>
         {saved ? (
@@ -121,7 +151,7 @@ function DirectoryRow({
           {error}
         </p>
       ))}
-    </li>
+    </div>
   )
 }
 
@@ -163,24 +193,16 @@ function SourceDetail({ orgSlug, slug }: { orgSlug: string; slug: string }) {
 
   if (source.error) {
     return (
-      <div className="p-8">
-        <ErrorBanner error={source.error} title="Failed to load the source" />
-      </div>
+      <ErrorBanner error={source.error} title="Failed to load the source" />
     )
   }
   const s = source.data
-  if (!s) return <div className="text-tertiary p-8">Loading…</div>
+  if (!s) return <SourceDetailSkeleton />
   return (
-    <div className="flex flex-col gap-4 p-8">
+    <div className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <Link
-            className="text-tertiary text-xs hover:underline"
-            to={agentsPath('swarm-sources')}
-          >
-            Swarm sources
-          </Link>
-          <h1 className="text-lg font-medium">{s.name}</h1>
+          <h2 className="text-lg font-medium">{s.name}</h2>
           <p className="text-secondary font-mono text-xs">
             {s.repository_url} · {s.ref ?? 'default branch'} · {s.path || '/'}
           </p>
@@ -227,11 +249,11 @@ function SourceDetail({ orgSlug, slug }: { orgSlug: string; slug: string }) {
             No directory with a workflow.toml.
           </p>
         ) : (
-          <ul className="divide-tertiary divide-y">
+          <div className="divide-tertiary divide-y" role="list">
             {s.directories.map((d) => (
               <DirectoryRow directory={d} key={d.path} sourceSlug={slug} />
             ))}
-          </ul>
+          </div>
         )}
       </Card>
       <ConfirmDialog
@@ -253,90 +275,165 @@ function SourceDetail({ orgSlug, slug }: { orgSlug: string; slug: string }) {
   )
 }
 
+/** A source while it loads: title lines and the directory card. */
+function SourceDetailSkeleton() {
+  return (
+    <div aria-busy className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5">
+        <Sk h={20} w={200} />
+        <Sk h={11} w={320} />
+        <Sk h={11} w={220} />
+      </div>
+      <Card className="overflow-hidden p-0">
+        <div className="border-tertiary border-b px-5 py-3">
+          <Sk h={14} w={160} />
+        </div>
+        {[0, 1, 2].map((i) => (
+          <div className="flex gap-3 px-5 py-3" key={i}>
+            <Sk h={12} w={140} />
+            <Sk h={12} w={100} />
+          </div>
+        ))}
+      </Card>
+    </div>
+  )
+}
+
 function SourceList({ orgSlug }: { orgSlug: string }) {
   const canWrite = useHasPermission('swarm_source:write', orgSlug)
   const [adding, setAdding] = useState(false)
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('swarm-sources')
   const sources = useQuery({
     queryFn: ({ signal }) => listSwarmSources(orgSlug, signal),
     queryKey: queryKeys.swarmSources(orgSlug),
   })
   const rows = sources.data ?? []
+  const { facet, matches } = useTableFacets(
+    ['state'] as const,
+    (s: SwarmSource) => [syncLabel(s)],
+    rows,
+  )
+  const q = search.trim().toLowerCase()
+  const shown = rows.filter(
+    (s) =>
+      matches(s) &&
+      `${s.name} ${s.slug} ${s.repository_url}`.toLowerCase().includes(q),
+  )
+  const sort = useSort(shown, SOURCE_SORT)
+  const header = (key: SourceSortKey, label: string, control?: ReactNode) => ({
+    ariaSort: sort.ariaSort(key),
+    header: headerWithFilter(
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>,
+      control,
+    ),
+    key,
+  })
 
   return (
-    <div className="flex flex-col gap-4 p-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-medium">Swarm sources</h1>
-          <p className="text-tertiary text-sm">
-            Git repositories that hold swarm directories. Each directory with a
-            workflow.toml is one read-only swarm.
-          </p>
-        </div>
-        {canWrite && (
-          <Button onClick={() => setAdding(true)}>Add source</Button>
-        )}
-      </div>
-      {sources.error && (
-        <ErrorBanner error={sources.error} title="Failed to load sources" />
-      )}
-      <Card className="overflow-hidden p-0">
-        {rows.length === 0 ? (
-          <p className="text-tertiary px-5 py-6 text-center text-sm">
-            {sources.isLoading
-              ? 'Loading…'
-              : 'No sources. Add a source to sync swarms from a git repository.'}
-          </p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead className="border-tertiary text-tertiary border-b text-left text-xs">
-              <tr>
-                {['Name', 'Repository', 'Ref', 'Path', 'Synced', 'SHA'].map(
-                  (h) => (
-                    <th className="px-4 py-2 font-normal" key={h}>
-                      {h}
-                    </th>
-                  ),
-                )}
-                <th className="px-4 py-2 text-right font-normal">Swarms</th>
-                <th className="px-4 py-2 font-normal">State</th>
-              </tr>
-            </thead>
-            <tbody className="divide-tertiary divide-y">
-              {rows.map((s) => (
-                <tr key={s.slug}>
-                  <td className="px-4 py-2">
-                    <Link
-                      className="font-medium hover:underline"
-                      to={agentsPath('swarm-sources', s.slug)}
-                    >
-                      {s.name}
-                    </Link>
-                  </td>
-                  <td className="text-secondary max-w-xs truncate px-4 py-2 font-mono text-xs">
+    <div className="flex flex-col gap-4">
+      <p className="text-tertiary text-sm">
+        Git repositories that hold swarm directories. Each directory with a
+        workflow.toml is one read-only swarm.
+      </p>
+      <AdminSection
+        createLabel="Add source"
+        error={sources.error}
+        errorTitle="Failed to load sources"
+        headerActions={
+          <ColumnPicker
+            columns={SOURCE_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+        }
+        onCreate={canWrite ? () => setAdding(true) : undefined}
+        onSearchChange={setSearch}
+        search={search}
+        searchPlaceholder="Search sources..."
+      >
+        <AdminTable
+          columns={(
+            [
+              {
+                ...header('name', 'Name'),
+                render: (s) => <span className="font-medium">{s.name}</span>,
+              },
+              {
+                ...header('repository', 'Repository'),
+                render: (s) => (
+                  <span className="text-secondary block max-w-xs truncate font-mono text-xs">
                     {s.repository_url}
-                  </td>
-                  <td className="text-secondary px-4 py-2 font-mono text-xs">
+                  </span>
+                ),
+              },
+              {
+                header: 'Ref',
+                key: 'ref',
+                render: (s) => (
+                  <span className="text-secondary font-mono text-xs">
                     {s.ref ?? 'default'}
-                  </td>
-                  <td className="text-secondary px-4 py-2 font-mono text-xs">
+                  </span>
+                ),
+              },
+              {
+                header: 'Path',
+                key: 'path',
+                render: (s) => (
+                  <span className="text-secondary font-mono text-xs">
                     {s.path || '/'}
-                  </td>
-                  <td className="text-tertiary px-4 py-2 text-xs whitespace-nowrap">
+                  </span>
+                ),
+              },
+              {
+                ...header('synced', 'Synced'),
+                render: (s) => (
+                  <span className="text-tertiary text-xs whitespace-nowrap">
                     {s.synced_at ? formatRelativeDate(s.synced_at) : 'never'}
-                  </td>
-                  <td className="text-tertiary px-4 py-2 font-mono text-xs">
+                  </span>
+                ),
+              },
+              {
+                header: 'SHA',
+                key: 'sha',
+                render: (s) => (
+                  <span className="text-tertiary font-mono text-xs">
                     {shortSha(s.head_sha)}
-                  </td>
-                  <td className="px-4 py-2 text-right">{s.swarm_count}</td>
-                  <td className="px-4 py-2">
-                    <SyncState source={s} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+                  </span>
+                ),
+              },
+              {
+                ...header('swarms', 'Swarms'),
+                cellAlign: 'right',
+                headerAlign: 'right',
+                render: (s) => s.swarm_count,
+              },
+              {
+                ...header(
+                  'state',
+                  'State',
+                  facet('state', 'State', (v) => v),
+                ),
+                // Above the row link, so the sync error tooltip gets hover.
+                interactive: true,
+                render: (s) => <SyncState source={s} />,
+              },
+            ] satisfies AdminTableColumn<SwarmSource>[]
+          ).filter((c) => !hidden.includes(c.key))}
+          emptyMessage={
+            rows.length
+              ? 'No sources match.'
+              : 'No sources. Add a source to sync swarms from a git repository.'
+          }
+          getRowHref={(s) => agentsPath('swarm-sources', s.slug)}
+          getRowKey={(s) => s.slug}
+          getRowLabel={(s) => s.name}
+          loading={sources.isLoading}
+          rows={sort.sorted}
+        />
+      </AdminSection>
       {adding && (
         <AddSourceDialog onClose={() => setAdding(false)} orgSlug={orgSlug} />
       )}
@@ -344,12 +441,20 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
   )
 }
 
+/** The State badge's words, for the facet and the sort. */
+function syncLabel(source: SwarmSource): string {
+  if (source.sync_error) return 'sync failed'
+  if (!source.synced_at) return 'not synced'
+  const invalid = source.directories.filter((d) => d.errors.length).length
+  return invalid ? 'not valid' : 'synced'
+}
+
 function SyncState({ source }: { source: SwarmSource }) {
   if (source.sync_error) {
     return (
-      <Badge title={source.sync_error} variant="danger">
-        sync failed
-      </Badge>
+      <IconTooltip label={source.sync_error}>
+        <Badge variant="danger">sync failed</Badge>
+      </IconTooltip>
     )
   }
   if (!source.synced_at) return <Badge variant="neutral">not synced</Badge>
