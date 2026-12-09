@@ -60,7 +60,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
-import { IconTooltip } from '@/components/ui/tooltip'
+import { IconTooltip, MaybeTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
@@ -372,17 +372,6 @@ function inboxRows(
       })),
     ]
   })
-}
-
-/** An IconTooltip when there is a label; the bare child when not. */
-function MaybeTooltip({
-  children,
-  label,
-}: {
-  children: React.ReactElement
-  label?: string
-}) {
-  return label ? <IconTooltip label={label}>{children}</IconTooltip> : children
 }
 
 function pageOf(row: { group: InboxGroupId; index: number }) {

@@ -68,7 +68,7 @@ import { Input } from './ui/input'
 import { Keystroke } from './ui/keystroke'
 import { ScoreBadge } from './ui/score-badge'
 import { Sk } from './ui/skeleton'
-import { IconTooltip } from './ui/tooltip'
+import { IconTooltip, MaybeTooltip } from './ui/tooltip'
 import { ZonePage } from './ZonePage'
 
 // The dropdown filters, each backed by its own URL search param.
@@ -1351,17 +1351,6 @@ function LinkOrDiv({
 }
 
 // fallow-ignore-next-line complexity
-// A tooltip when there is a label; the bare child otherwise.
-function MaybeTooltip({
-  children,
-  label,
-}: {
-  children: React.ReactElement
-  label?: string
-}) {
-  return label ? <IconTooltip label={label}>{children}</IconTooltip> : children
-}
-
 function nextSortParams(prev: URLSearchParams, key: SortKey): URLSearchParams {
   const next = new URLSearchParams(prev)
   const curKey = (prev.get('sort') ?? 'name') as SortKey
