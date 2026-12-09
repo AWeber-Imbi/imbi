@@ -13,7 +13,8 @@ import { toast } from 'sonner'
 
 import { createPrompt, listPrompts } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
-import { AdminTable } from '@/components/ui/admin-table'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
@@ -190,6 +191,10 @@ function PromptList({
   const setCreating = onCreatingChange ?? setOwnCreating
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
+  // Settings › Default prompts (no organization) keeps its own columns.
+  const [hidden, setHidden] = useHiddenColumns(
+    orgSlug === null ? 'settings-default-prompts' : 'prompts',
+  )
 
   const promptsQuery = useQuery({
     queryFn: ({ signal }) => listPrompts(signal, orgSlug),
@@ -243,6 +248,13 @@ function PromptList({
       createLabel="New prompt"
       error={promptsQuery.error}
       errorTitle="Failed to load prompts"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       headerExtras={
         <SegmentedControl
           ariaLabel="Filter"
@@ -267,67 +279,69 @@ function PromptList({
       searchPlaceholder="Search prompts"
     >
       <AdminTable
-        columns={[
-          {
-            ...header(
-              'prompt',
-              'Prompt',
-              facet('kind', 'Kind', (k) => KIND_LABELS[k] ?? k),
-            ),
-            render: (p) => (
-              <div>
-                <div className="text-primary flex items-center gap-2 font-medium">
-                  {p.name}
-                  {p.kind === 'decision' && (
-                    <Badge variant="info">decision</Badge>
-                  )}
-                  {p.scope === 'override' && (
-                    <Badge variant="warning">custom</Badge>
-                  )}
-                </div>
-                <div className="text-tertiary font-mono text-xs">{p.ref}</div>
-              </div>
-            ),
-          },
-          {
-            ...header(
-              'namespace',
-              'Namespace',
-              facet('namespace', 'Namespace', (n) => n),
-            ),
-            render: (p) => (
-              <span className="font-mono text-xs">{p.namespace}</span>
-            ),
-          },
-          {
-            header: headerWithFilter(
-              'Labels',
-              facet('labels', 'Labels', (l) => l),
-            ),
-            key: 'labels',
-            render: (p) =>
-              p.labels.length ? (
-                <span className="font-mono text-xs">
-                  {p.labels.map((l) => `${l.name} v${l.version}`).join(', ')}
-                </span>
-              ) : (
-                <span className="text-tertiary">—</span>
+        columns={(
+          [
+            {
+              ...header(
+                'prompt',
+                'Prompt',
+                facet('kind', 'Kind', (k) => KIND_LABELS[k] ?? k),
               ),
-          },
-          {
-            cellAlign: 'right',
-            ...header('latest', 'Latest'),
-            headerAlign: 'right',
-            render: (p) => (
-              <span className="font-mono text-xs">v{p.latest_version}</span>
-            ),
-          },
-          {
-            ...header('updated', 'Updated'),
-            render: (p) =>
-              p.updated_at ? <RelativeTime value={p.updated_at} /> : '—',
-          },
-        ]}
+              render: (p) => (
+                <div>
+                  <div className="text-primary flex items-center gap-2 font-medium">
+                    {p.name}
+                    {p.kind === 'decision' && (
+                      <Badge variant="info">decision</Badge>
+                    )}
+                    {p.scope === 'override' && (
+                      <Badge variant="warning">custom</Badge>
+                    )}
+                  </div>
+                  <div className="text-tertiary font-mono text-xs">{p.ref}</div>
+                </div>
+              ),
+            },
+            {
+              ...header(
+                'namespace',
+                'Namespace',
+                facet('namespace', 'Namespace', (n) => n),
+              ),
+              render: (p) => (
+                <span className="font-mono text-xs">{p.namespace}</span>
+              ),
+            },
+            {
+              header: headerWithFilter(
+                'Labels',
+                facet('labels', 'Labels', (l) => l),
+              ),
+              key: 'labels',
+              render: (p) =>
+                p.labels.length ? (
+                  <span className="font-mono text-xs">
+                    {p.labels.map((l) => `${l.name} v${l.version}`).join(', ')}
+                  </span>
+                ) : (
+                  <span className="text-tertiary">—</span>
+                ),
+            },
+            {
+              cellAlign: 'right',
+              ...header('latest', 'Latest'),
+              headerAlign: 'right',
+              render: (p) => (
+                <span className="font-mono text-xs">v{p.latest_version}</span>
+              ),
+            },
+            {
+              ...header('updated', 'Updated'),
+              render: (p) =>
+                p.updated_at ? <RelativeTime value={p.updated_at} /> : '—',
+            },
+          ] satisfies AdminTableColumn<Prompt>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
           prompts.length ? 'No prompts match this filter.' : 'No prompts yet.'
         }
@@ -350,6 +364,14 @@ function PromptList({
     </AdminSection>
   )
 }
+
+// The columns the user can hide; Prompt always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['namespace', 'Namespace'],
+  ['labels', 'Labels'],
+  ['latest', 'Latest'],
+  ['updated', 'Updated'],
+]
 
 /** The URL of the list (no `ref`), or of one prompt and section. */
 function usePromptPath() {

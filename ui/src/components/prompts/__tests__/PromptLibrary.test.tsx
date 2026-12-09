@@ -244,4 +244,26 @@ describe('PromptLibrary', () => {
       else expect(button, name).not.toBeInTheDocument()
     }
   })
+
+  it.each([
+    [null, 'columns.settings-default-prompts'],
+    ['acme', 'columns.prompts'],
+  ])('hides a column from the picker (org %s)', async (org, key) => {
+    await renderLibrary('/admin/prompts', undefined, org)
+    await screen.findByText('mender/core')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Labels' }),
+    )
+    expect(
+      await screen.findByRole('columnheader', { name: /Namespace/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('columnheader', { name: /Labels/ }),
+    ).not.toBeInTheDocument()
+    expect(localStorage.setItem).toHaveBeenCalledWith(key, '["labels"]')
+  })
 })
