@@ -10,7 +10,7 @@ import { Breadcrumb } from './Breadcrumb'
 import { Sk } from './ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 
-export interface PageTab {
+interface PageTab {
   gate?: NavGate
   id: string
   label: string

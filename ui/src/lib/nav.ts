@@ -88,9 +88,9 @@ export interface SettingsPage {
   scope: SettingsScope
 }
 
-export type SettingsScope = 'organization' | 'personal' | 'platform'
+type SettingsScope = 'organization' | 'personal' | 'platform'
 
-export type ZoneId = 'automate' | 'catalog' | 'home' | 'reports' | 'work'
+type ZoneId = 'automate' | 'catalog' | 'home' | 'reports' | 'work'
 
 // Home first, then A-Z.
 export const ZONES: NavZone[] = [

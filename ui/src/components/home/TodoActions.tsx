@@ -86,7 +86,7 @@ export function HandedOffActions({
 }
 
 /** A link styled as a small button. */
-export function LinkAction({
+function LinkAction({
   children,
   external,
   to,

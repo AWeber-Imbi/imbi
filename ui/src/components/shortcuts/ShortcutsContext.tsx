@@ -53,11 +53,6 @@ function useShortcutState(orgSlug: string) {
           ...p,
           items: p.items.filter((s) => s.id !== id),
         })),
-      unpinHref: (href: string) =>
-        setPrefs((p) => ({
-          ...p,
-          items: p.items.filter((s) => s.href !== href),
-        })),
     }),
     [customizing, prefs, setPrefs],
   )

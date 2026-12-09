@@ -9,7 +9,7 @@ export interface Move {
 }
 
 /** The moves of one zone, for one step of the tour. */
-export interface MoveGroup {
+interface MoveGroup {
   /** The `data-tour` anchor of the place where the moves now live. */
   anchor: string
   id: string

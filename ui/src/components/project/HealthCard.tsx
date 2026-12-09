@@ -150,7 +150,7 @@ export function HealthCardSkeleton({
  * The "Update to X" text for an attribute policy below its best score,
  * from the policy's score map. Null when there is no better value.
  */
-export function recommendation(
+function recommendation(
   c: AttributeContribution,
   policy: ScoringPolicy | undefined,
 ): null | string {

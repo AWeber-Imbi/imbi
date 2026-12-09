@@ -28,7 +28,7 @@ export const DEFAULT_PREFS: ShortcutPrefs = {
 const KINDS: ShortcutKind[] = ['page', 'project', 'view']
 
 /** An app path: one leading slash, so never `//host` or a scheme. */
-export const isAppPath = (href: string) => /^\/(?![/\\])/.test(href)
+const isAppPath = (href: string) => /^\/(?![/\\])/.test(href)
 
 /** `list` with the entry at `from` moved to `to`. */
 export function moveIndex<T>(list: T[], from: number, to: number): T[] {
