@@ -88,6 +88,16 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    bookmarks and links in Slack keep working. You do not do anything.
 1. The `tickets` schema gets two nullable columns, `return_step` and
    `progress_note`. imbi-api adds them at startup.
+1. Behavior change: a GitHub `403` that is a rate limit (its body says
+   "rate limit") is now a `503` with `Retry-After`, not a `403`. A client
+   that treats that `403` as a permission error now gets a retryable
+   error. Browser clients can now read `Retry-After` (CORS).
+1. Behavior change: the Workflows menu entry shows only to people with
+   `workflow:read`.
+1. Ticket labels changed trigger (#1441): during a rolling deploy, a
+   label change can start no run, because an old pod writes no labels
+   and its sweep can clear a labels-only row. Until the deploy
+   completes, do not change labels that must start a run.
 
 ## 2.77.0
 
