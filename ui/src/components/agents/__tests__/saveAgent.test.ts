@@ -358,6 +358,26 @@ describe('saveAgent', () => {
     expect((error as AgentSaveError).message).not.toContain('did not move')
   })
 
+  it('says the result is not known after a server error', async () => {
+    vi.mocked(endpoints.updateAgent).mockImplementation(
+      fail('updateAgent', new ApiError(502, 'Bad Gateway')),
+    )
+    const existing = agent()
+    const draft = draftFromAgent(existing, promptVersion())
+    draft.prompt.system = 'Changed'
+
+    const error = await saveAgent({
+      baseline: promptVersion(),
+      draft,
+      existing,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).message).toContain(
+      'The result is not known. Reload the page',
+    )
+  })
+
   it('sends the tools with the agent', async () => {
     const existing = agent()
     const draft = draftFromAgent(existing, promptVersion())

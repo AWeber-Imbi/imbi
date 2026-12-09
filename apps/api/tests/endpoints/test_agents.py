@@ -227,10 +227,13 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         The agent match that comes before the label move is checked here
         and left out.
         """
-        agent_exists, *statements = self._batch()
+        return self._moves_of(self._batch())
+
+    def _moves_of(self, statements: list[typing.Any]) -> list[typing.Any]:
+        agent_exists, *rest = statements
         self.assertIs(agent_exists.cypher, agents._AGENT_EXISTS_QUERY)
         self.assertTrue(agent_exists.expect_rows)
-        return statements
+        return rest
 
     def _version_writes(self) -> list[dict[str, typing.Any]]:
         writes = [
@@ -455,23 +458,52 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         )
 
     def test_create_keeps_agent_when_the_batch_committed(self) -> None:
-        # The COMMIT acknowledgement is lost, but version 1 exists: the
-        # create succeeded, so nothing is removed (#1450).
+        # The COMMIT acknowledgement is lost, but the version that this
+        # create wrote exists: the create succeeded, so nothing is
+        # removed (#1450).
+        committed = self._version(1)
+
+        def lost_ack(statements: list[typing.Any], **_: typing.Any) -> None:
+            _guard, version, *_rest = statements
+            committed['v']['id'] = version.params['id']
+            raise psycopg.OperationalError('connection lost')
+
+        self.mock_db.execute.side_effect = [
+            [{'slug': 'ops', 'id': 'team-1'}],
+            [],
+            [],
+            [{'id': 'agent-1'}],
+            [committed],
+            [self._row()],
+        ]
+        self.mock_db._execute_batch.side_effect = lost_ack
+        response = self.client.post(
+            BASE + '/', json={'name': 'T', 'slug': 'triage', 'team': 'ops'}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertFalse(
+            any('DETACH DELETE' in q for q in self._queries()),
+            self._queries(),
+        )
+
+    def test_create_keeps_the_version_of_a_concurrent_write(self) -> None:
+        # A concurrent PUT wrote version 1 first. The create gets the
+        # unique violation and must not delete the other version.
         self.mock_db.execute.side_effect = [
             [{'slug': 'ops', 'id': 'team-1'}],
             [],
             [],
             [{'id': 'agent-1'}],
             [self._version(1)],
-            [self._row()],
         ]
-        self.mock_db._execute_batch.side_effect = psycopg.OperationalError(
-            'connection lost'
+        self.mock_db._execute_batch.side_effect = (
+            psycopg.errors.UniqueViolation()
         )
         response = self.client.post(
             BASE + '/', json={'name': 'T', 'slug': 'triage', 'team': 'ops'}
         )
-        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('Version 1 of this agent', response.json()['detail'])
         self.assertFalse(
             any('DETACH DELETE' in q for q in self._queries()),
             self._queries(),
@@ -1634,7 +1666,8 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         ]
         response = self.client.post(BASE + '/', json=CREATE_WITH_LABEL_MOVE)
         self.assertEqual(response.status_code, 201, response.text)
-        version_write, label_move = self._batch()
+        version_write, *moves = self._batch()
+        (label_move,) = self._moves_of(moves)
         self.assertIn('CREATE (v:AgentVersion', version_write.cypher)
         (label,) = json.loads(label_move.params['labels'])
         self.assertEqual(label['version'], 5)

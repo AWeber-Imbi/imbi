@@ -1403,20 +1403,7 @@ async def _apply(
     it (a restore), the description of ``target`` is written.
     """
     current = _snapshot_of(existing)
-    # The label moves only while the agent exists: a delete during the
-    # model call must not leave the label moved (#1450).
-    moves = (
-        []
-        if label_move is None
-        else [
-            graph_cypher.Statement(
-                _AGENT_EXISTS_QUERY,
-                {'agent_id': str(existing['id'])},
-                expect_rows=True,
-            ),
-            label_move,
-        ]
-    )
+    moves = _label_moves(str(existing['id']), label_move)
     if anthropic is not None:
         target = target.model_copy(update={'description': current.description})
     config_changed = target != current
@@ -1513,6 +1500,25 @@ async def _apply(
 _AGENT_EXISTS_QUERY: typing.LiteralString = (
     'MATCH (a:Agent {{id: {agent_id}}}) SET a.id = a.id RETURN a.id AS id'
 )
+
+
+def _label_moves(
+    agent_id: str, label_move: graph_cypher.Statement | None
+) -> list[graph_cypher.Statement]:
+    """Return the statements of a label move in an agent write batch.
+
+    The label moves only while the agent exists: a delete during the
+    request must not leave the label moved (#1450).
+    """
+    if label_move is None:
+        return []
+    return [
+        graph_cypher.Statement(
+            _AGENT_EXISTS_QUERY, {'agent_id': agent_id}, expect_rows=True
+        ),
+        label_move,
+    ]
+
 
 #: The first statement of each agent write batch (:func:`_execute`).
 _ORG_SLUG_GUARD_QUERY: typing.LiteralString = (
@@ -1700,6 +1706,7 @@ async def create_agent(
     # fails, remove the agent, so that no agent exists without its
     # version 1. The label move is in the transaction of version 1, so
     # it moves only when the create completes.
+    version: graph_cypher.Statement | None = None
     try:
         if snapshot.tags:
             await org_tags.execute(
@@ -1710,24 +1717,34 @@ async def create_agent(
                     )
                 ],
             )
-        statements = [
-            _version_statement(
-                agent_id,
-                1,
-                snapshot,
-                data.version_summary,
-                auth.principal_name,
-            )
-        ]
-        if label_move is not None:
-            statements.append(label_move)
-        await _execute(db, org_id, org_slug, statements, 1, snapshot, snapshot)
+        version = _version_statement(
+            agent_id, 1, snapshot, data.version_summary, auth.principal_name
+        )
+        await _execute(
+            db,
+            org_id,
+            org_slug,
+            [version, *_label_moves(agent_id, label_move)],
+            1,
+            snapshot,
+            snapshot,
+        )
     except Exception:
+        written = {
+            (_props(row['v']) or {}).get('id')
+            for row in await db.execute(
+                _VERSIONS_QUERY, {'id': agent_id}, ['v']
+            )
+        }
         # A lost COMMIT acknowledgement can raise after version 1 and the
         # label move are durable. Then the create succeeded: keep it.
-        if await db.execute(_VERSIONS_QUERY, {'id': agent_id}, ['v']):
+        if version is not None and version.params['id'] in written:
             LOGGER.warning('The create of agent %s committed', agent_id)
             return await _fetch_agent(db, org_slug, snapshot.slug)
+        # Another request wrote a version of the agent: it is not ours to
+        # delete.
+        if written:
+            raise
         LOGGER.warning('Removing agent %s after a failed create', agent_id)
         await db.execute(_DELETE_VERSIONS_QUERY, {'id': agent_id}, [])
         await db.execute(_DELETE_AGENT_QUERY, {'id': agent_id}, ['deleted'])

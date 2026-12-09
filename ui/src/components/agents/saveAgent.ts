@@ -168,6 +168,9 @@ function promptTarget(
   }
 }
 
+/** The statuses of an agent write that the API refused before a commit. */
+const REFUSED_STATUSES = new Set([403, 409, 422])
+
 function saveErrorMessage(
   step: SaveStep,
   cause: unknown,
@@ -176,9 +179,11 @@ function saveErrorMessage(
   const detail = extractApiErrorDetail(cause)
   if (step === 'prompt-version')
     return `Could not save the system prompt and model to the prompt CMS: ${detail}. Nothing was saved.`
-  // With no HTTP status (a network or parse failure), the agent write
-  // can have committed: only the server knows the result.
-  if (!(cause instanceof ApiError))
+  // Only a refusal says that the agent write did not commit. With any
+  // other failure (no HTTP status, a 5xx), it can have committed.
+  const refused =
+    cause instanceof ApiError && REFUSED_STATUSES.has(cause.status)
+  if (!(cause instanceof ApiError) || (promptVersion !== null && !refused))
     return `Could not confirm the agent save: ${detail}. The result is not known. Reload the page to see if the agent was saved.`
   if (promptVersion !== null)
     return `Saved prompt version ${promptVersion}, but could not save the agent: ${detail}. The ${AGENT_PROMPT_LABEL} label did not move.`
