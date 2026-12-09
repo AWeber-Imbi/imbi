@@ -20,9 +20,21 @@ vi.mock('@/api/endpoints', async (original) => {
 })
 
 // fallow-ignore-next-line unresolved-import
-vi.mock('@/api/pullRequestCounts', () => ({
-  getPullRequestCounts: vi.fn(() => new Promise(() => {})),
-}))
+vi.mock('@/api/pullRequestCounts', async () => {
+  // The hook calls the fetcher inside its own module, so mock both: the
+  // hook reads the cache through the mocked fetcher.
+  const { useQuery } = await import('@tanstack/react-query')
+  const getPullRequestCounts = vi.fn(() => new Promise(() => {}))
+  return {
+    getPullRequestCounts,
+    usePullRequestCounts: (orgSlug: string, enabled = true) =>
+      useQuery({
+        enabled,
+        queryFn: () => getPullRequestCounts(),
+        queryKey: ['pullRequestCounts', orgSlug],
+      }),
+  }
+})
 
 const auth = vi.hoisted(() => ({
   user: null as null | Record<string, unknown>,

@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+
 import { apiClient } from '@/api/client'
 import type { components } from '@/types/api-generated'
 
@@ -11,3 +13,16 @@ export const getPullRequestCounts = (orgSlug: string, signal?: AbortSignal) =>
     undefined,
     signal,
   )
+
+/**
+ * Open PRs and unshipped merges of the organization by project and
+ * team, drafts and archived projects left out. One cache entry for
+ * every page that shows them.
+ */
+export function usePullRequestCounts(orgSlug: string, enabled = true) {
+  return useQuery({
+    enabled: !!orgSlug && enabled,
+    queryFn: ({ signal }) => getPullRequestCounts(orgSlug, signal),
+    queryKey: ['pullRequestCounts', orgSlug],
+  })
+}

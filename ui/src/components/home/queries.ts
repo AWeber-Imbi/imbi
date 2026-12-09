@@ -7,13 +7,13 @@ import {
   getMonthlyImprovement,
   getOrgPendingDeployPullRequests,
   getProjectsSlim,
-  getScoreRollup,
-  listTeams,
   listTickets,
   listTicketTodo,
 } from '@/api/endpoints'
 import { useOrgEnvironments } from '@/components/agents/agentQueries'
+import { useTeamScoreRollup } from '@/components/teams/teamData'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useTeams } from '@/hooks/useOrgResources'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { previousMonth } from './overviewMath'
@@ -95,12 +95,7 @@ export function useRecentTickets(orgSlug: string, enabled: boolean) {
 /** Score rollup by team, last month against the month before, teams. */
 export function useTeamHealth(orgSlug: string, enabled: boolean) {
   const { month, year } = previousMonth(new Date())
-  const rollup = useQuery({
-    enabled,
-    queryFn: ({ signal }) => getScoreRollup(orgSlug, 'team', signal),
-    queryKey: ['scoreRollup', orgSlug, 'team'],
-    staleTime: 120_000,
-  })
+  const rollup = useTeamScoreRollup(orgSlug, enabled)
   const monthly = useQuery({
     enabled,
     queryFn: ({ signal }) =>
@@ -108,12 +103,7 @@ export function useTeamHealth(orgSlug: string, enabled: boolean) {
     queryKey: ['monthlyImprovement', orgSlug, year, month],
     staleTime: 120_000,
   })
-  const teams = useQuery({
-    enabled,
-    queryFn: ({ signal }) => listTeams(orgSlug, signal),
-    queryKey: ['teams', orgSlug],
-    staleTime: 120_000,
-  })
+  const teams = useTeams(orgSlug, { enabled })
   return { month, monthly, rollup, teams, year }
 }
 

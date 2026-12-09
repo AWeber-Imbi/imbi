@@ -1,8 +1,6 @@
 import { Navigate, useLocation, useParams } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
-
-import { getPullRequestCounts } from '@/api/pullRequestCounts'
+import { usePullRequestCounts } from '@/api/pullRequestCounts'
 import { DeliveryPipeline } from '@/components/deployments/DeliveryPipeline'
 import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedReport'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
@@ -21,11 +19,7 @@ export function DeploymentsPage() {
   const { tab = 'waiting-to-ship' } = useParams<{ tab?: string }>()
   const { search } = useLocation()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
-  const { data: counts } = useQuery({
-    enabled: !!orgSlug,
-    queryFn: ({ signal }) => getPullRequestCounts(orgSlug, signal),
-    queryKey: ['pullRequestCounts', orgSlug],
-  })
+  const { data: counts } = usePullRequestCounts(orgSlug)
   if (
     tab === 'waiting-to-ship' &&
     PIPELINE_PARAMS.some((k) => new URLSearchParams(search).has(k))

@@ -2,9 +2,7 @@ import type { ReactElement } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
-
-import { getPullRequestCounts } from '@/api/pullRequestCounts'
+import { usePullRequestCounts } from '@/api/pullRequestCounts'
 import { formatMoney } from '@/components/agents/agentDraft'
 import { useAgentUsage } from '@/components/agents/agentQueries'
 import { ticketsPath } from '@/components/agents/agentsNav'
@@ -376,19 +374,6 @@ function useHealthSummary(orgSlug: string, canRead: boolean) {
     teamHealthRows(rollup.data, monthly.data, teams.data),
   )
   return { health: { fell, month: MONTH_NAMES[month - 1], rose }, loading }
-}
-
-/**
- * Open PRs and unshipped merges of the organization by project, drafts
- * and archived projects left out: the counts of the Open PRs chip on
- * Projects and of the Deployments tabs.
- */
-function usePullRequestCounts(orgSlug: string, canRead: boolean) {
-  return useQuery({
-    enabled: canRead,
-    queryFn: ({ signal }) => getPullRequestCounts(orgSlug, signal),
-    queryKey: ['pullRequestCounts', orgSlug],
-  })
 }
 
 /**

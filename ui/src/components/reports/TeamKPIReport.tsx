@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 
-import { getScoreRollup, listTeams, ScoreRollupRow } from '@/api/endpoints'
+import { listTeams, ScoreRollupRow } from '@/api/endpoints'
+import { useTeamScoreRollup } from '@/components/teams/teamData'
 import { Button } from '@/components/ui/button'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, useSort } from '@/components/ui/sortable'
@@ -52,12 +53,7 @@ export function TeamKPIReport() {
     error: rollupError,
     isLoading: rollupLoading,
     refetch: refetchRollup,
-  } = useQuery({
-    enabled: !!orgSlug,
-    queryFn: ({ signal }) => getScoreRollup(orgSlug, 'team', signal),
-    queryKey: ['scoreRollup', orgSlug, 'team'],
-    staleTime: 60_000,
-  })
+  } = useTeamScoreRollup(orgSlug)
 
   const {
     data: teams,

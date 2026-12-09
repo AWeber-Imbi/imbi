@@ -6,7 +6,7 @@ import {
   getScoreRollup,
   getTeamMembers,
 } from '@/api/endpoints'
-import { getPullRequestCounts } from '@/api/pullRequestCounts'
+import { usePullRequestCounts } from '@/api/pullRequestCounts'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
@@ -55,6 +55,16 @@ export function useTeamMembers(orgSlug: string, slug: string) {
   })
 }
 
+/** The average score of each team of the organization. */
+export function useTeamScoreRollup(orgSlug: string, enabled = true) {
+  return useQuery({
+    enabled: !!orgSlug && enabled,
+    queryFn: ({ signal }) => getScoreRollup(orgSlug, 'team', signal),
+    queryKey: ['scoreRollup', orgSlug, 'team'],
+    staleTime: 120_000,
+  })
+}
+
 /**
  * The teams of the organization and their stats. Each source loads on
  * its own; a column whose source is missing or forbidden stays null or 0.
@@ -64,11 +74,7 @@ export function useTeamStats(orgSlug: string) {
   const enabled = !!orgSlug
   const canTickets = useHasPermission('ticket:read', orgSlug)
   const teamsQuery = useTeams(orgSlug)
-  const rollup = useQuery({
-    enabled,
-    queryFn: ({ signal }) => getScoreRollup(orgSlug, 'team', signal),
-    queryKey: ['scoreRollup', orgSlug, 'team'],
-  })
+  const rollup = useTeamScoreRollup(orgSlug)
   const history = useQuery({
     enabled,
     queryFn: ({ signal }) =>
@@ -82,11 +88,7 @@ export function useTeamStats(orgSlug: string) {
       ),
     queryKey: ['scoreHistoryByTeam', orgSlug, 30],
   })
-  const prCounts = useQuery({
-    enabled,
-    queryFn: ({ signal }) => getPullRequestCounts(orgSlug, signal),
-    queryKey: ['pullRequestCounts', orgSlug],
-  })
+  const prCounts = usePullRequestCounts(orgSlug)
   const agents = useAgentList(orgSlug)
   const teams = teamsQuery.data ?? []
   // ponytail: one counts call per team; add a team group-by to the
