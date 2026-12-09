@@ -155,10 +155,11 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    of a project changes from the old `{slug}-{id}` identifier to the
    project ID, the gateway drops its deliveries. The
    `project_id_service_identifier` plugin manifest field is removed.
-   The **Apply Sync Fixes** maintenance operation (`sync-fixes`) now
-   also refreshes each Grafana edge that does not match the
-   integration options, for example after you change the `label`
-   option. Do the 2.77.0 Grafana steps first. Then:
+   From this release on, each run of the **Apply Sync Fixes**
+   maintenance operation (`sync-fixes`) also rewrites each Grafana edge
+   that is not verified or does not match the integration options, for
+   example after you change the `label` option. Do the 2.77.0 Grafana
+   steps first. Then:
     1. Find the Grafana edges that have another identifier. The query
        uses the graph name `imbi`. If you set `POSTGRES_GRAPH_NAME`, use
        that name instead:
