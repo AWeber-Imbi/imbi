@@ -270,10 +270,10 @@ class GitModuleTestCase(base.AsyncTestCase):
         self.assertIn('Git add failed', str(exc_context.exception))
 
     @mock.patch('imbi.swarm.git._run_git_command')
-    async def test_commit_changes_author_unquoted(
+    async def test_commit_changes_identity_unquoted(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
-        """Test commit author is passed without literal quotes."""
+        """Test the identity is passed without literal quotes."""
         mock_run_git.return_value = (0, '[main abc1234] message', '')
 
         await git.commit_changes(
@@ -284,8 +284,17 @@ class GitModuleTestCase(base.AsyncTestCase):
         )
 
         command = mock_run_git.call_args[0][0]
-        author = command[command.index('--author') + 1]
-        self.assertEqual(author, 'Test User <test@example.com>')
+        self.assertEqual(
+            command[:6],
+            [
+                'git',
+                '-c',
+                'user.name=Test User',
+                '-c',
+                'user.email=test@example.com',
+                'commit',
+            ],
+        )
 
     @mock.patch('imbi.swarm.git._run_git_command')
     async def test_commit_changes_trailers(
@@ -1541,6 +1550,29 @@ class GitRealRepositoryTestCase(base.AsyncTestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(RuntimeError):
                 await git.diff_since(pathlib.Path(directory), None)
+
+    async def test_commit_changes_without_git_configuration(self) -> None:
+        """The identity is the author and the committer of the commit."""
+        repository = self.repository_dir / 'repository'
+        repository.mkdir()
+        self._git('-C', str(repository), 'init', '--quiet')
+        (repository / 'a.txt').write_text('a\n')
+        await git.add_files(repository)
+
+        await git.commit_changes(
+            repository,
+            'first',
+            user_name='Fixer Bee',
+            user_email='fixer@example.com',
+        )
+
+        identity = self._git(
+            '-C', str(repository), 'log', '-1', '--format=%an <%ae>|%cn <%ce>'
+        )
+        self.assertEqual(
+            identity,
+            'Fixer Bee <fixer@example.com>|Fixer Bee <fixer@example.com>',
+        )
 
     async def test_diff_since_empty_tree(self) -> None:
         """With no starting commit, the diff starts at the empty tree."""

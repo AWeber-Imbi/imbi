@@ -267,8 +267,8 @@ async def commit_changes(
     Args:
         working_directory: Git repository working directory
         message: Commit message
-        user_name: Commit author name (default: None)
-        user_email: Commit author email (default: None)
+        user_name: Commit author and committer name (default: None)
+        user_email: Commit author and committer email (default: None)
         trailers: ``Key: value`` trailers to append (default: None)
 
     Returns:
@@ -287,11 +287,12 @@ async def commit_changes(
     ) as f:
         f.write(message)
 
-    command = ['git', 'commit', '-F', '../commit-msg.txt']
-
-    # Add author information if provided
+    command = ['git']
+    # The author and the committer: the pod has no git configuration.
     if user_name and user_email:
-        command.extend(['--author', f'{user_name} <{user_email}>'])
+        command += ['-c', f'user.name={user_name}']
+        command += ['-c', f'user.email={user_email}']
+    command += ['commit', '-F', '../commit-msg.txt']
 
     for trailer in trailers or []:
         command.extend(['--trailer', trailer])
