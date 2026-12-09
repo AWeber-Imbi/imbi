@@ -1208,6 +1208,12 @@ most 50 are listed. Each one has:
 | `merged_at` | When it merged, or `null` |
 | `merge_sha` | Always `null`. Imbi does not record the merge commit yet |
 | `environments` | The slugs of the environments that hold the merge: the current deployment of the project started at or after the merge. Imbi does not record commit ancestry, so this is by time, as in the pending deploy view |
+| `project_environments` | The environments of the project of the pull request, in promotion order (the environment's sort order), each as `{slug, terminal}`. `terminal` is `true` for an environment that promotion stops at. A pull request of a repository that several projects share has the union of their environments. Empty when the project has no environments, or for a link that Imbi has no record of |
+
+Compare `environments` with `project_environments` to tell how far a
+pull request got in its own project's chain. Projects deploy to
+different environments, so one environment slug does not mean the same
+thing for every pull request of a ticket.
 
 Errors:
 

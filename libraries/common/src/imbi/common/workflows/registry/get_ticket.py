@@ -24,6 +24,14 @@ class Params(pydantic.BaseModel):
 PullRequestState = typing.Literal['open', 'draft', 'merged', 'closed']
 
 
+class ProjectEnvironment(pydantic.BaseModel):
+    """An environment of the project of a pull request."""
+
+    slug: str
+    #: Promotion stops here: no environment follows this one.
+    terminal: bool = False
+
+
 class PullRequest(pydantic.BaseModel):
     """A pull request of the ticket."""
 
@@ -40,6 +48,14 @@ class PullRequest(pydantic.BaseModel):
     #: The slugs of the environments whose current deployment started
     #: after the merge, so it holds the merge.
     environments: list[str] = pydantic.Field(default_factory=list[str])
+    #: The environments of the project of the pull request, in
+    #: promotion order (``sort_order``), so a workflow can tell how far
+    #: the pull request got in its own chain. A pull request of several
+    #: projects has the union of theirs. Empty when the project has no
+    #: environments or Imbi has no record of the pull request.
+    project_environments: list[ProjectEnvironment] = pydantic.Field(
+        default_factory=list[ProjectEnvironment]
+    )
 
 
 class Output(agent.TicketAttributes):
@@ -112,6 +128,11 @@ STEP = step_type.StepType(
                 'merged_at': '2026-01-30T15:04:05+00:00',
                 'merge_sha': None,
                 'environments': ['testing'],
+                'project_environments': [
+                    {'slug': 'testing', 'terminal': False},
+                    {'slug': 'staging', 'terminal': False},
+                    {'slug': 'production', 'terminal': True},
+                ],
             }
         ],
         **agent.SAMPLE_ATTRIBUTES,
