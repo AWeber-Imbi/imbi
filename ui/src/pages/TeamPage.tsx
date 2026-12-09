@@ -11,6 +11,7 @@ import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { useAgentUsage } from '@/components/agents/agentQueries'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { AgentStatusBadge } from '@/components/agents/AgentStatusBadge'
+import { matches as textMatches } from '@/components/agents/taskSearch'
 import { teamPath, Trend } from '@/components/teams/parts'
 import {
   type TeamStats,
@@ -22,11 +23,8 @@ import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { ScoreBadge } from '@/components/ui/score-badge'
 import { Sk } from '@/components/ui/skeleton'
-import { SortButton, type SortState, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -201,28 +199,6 @@ function Frame({
   )
 }
 
-/** A sortable column header, with a filter control when given one. */
-function sortHeader<K extends string>(
-  sort: SortState<K>,
-  key: K,
-  label: string,
-  filter?: React.ReactNode,
-) {
-  const button = (
-    <SortButton column={key} sort={sort}>
-      {label}
-    </SortButton>
-  )
-  return {
-    ariaSort: sort.ariaSort(key),
-    header: filter ? headerWithFilter(button, filter) : button,
-    key,
-  }
-}
-
-const matchText = (q: string, ...text: string[]) =>
-  !q || text.join(' ').toLowerCase().includes(q.trim().toLowerCase())
-
 const AGENT_COLUMNS: [string, string][] = [
   ['runs', 'Runs 30d'],
   ['status', 'Status'],
@@ -253,7 +229,7 @@ function AgentsList({
     agents,
   )
   const rows = agents.filter(
-    (a) => matchText(search, a.name, a.slug) && matches(a),
+    (a) => textMatches(`${a.name} ${a.slug}`, search) && matches(a),
   )
   const sortKeys = useMemo(
     () => ({
@@ -342,7 +318,7 @@ function MembersList({
   const [search, setSearch] = useState('')
   const [hidden, setHidden] = useHiddenColumns('team-members')
   const rows = (members ?? []).filter((m) =>
-    matchText(search, m.display_name, m.email),
+    textMatches(`${m.display_name} ${m.email}`, search),
   )
   const sort = useSort(rows, MEMBER_SORT, { dir: 'asc', key: 'name' })
   if (error) return <ErrorBanner error={error} title="Failed to load members" />
@@ -438,7 +414,7 @@ function ProjectsTable({
     }
   }, [counts])
   const rows = projects.filter(
-    (p) => matchText(search, p.name, p.slug) && matches(p),
+    (p) => textMatches(`${p.name} ${p.slug}`, search) && matches(p),
   )
   const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
   return (
