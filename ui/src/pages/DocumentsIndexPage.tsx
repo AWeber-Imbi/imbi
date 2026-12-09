@@ -173,7 +173,14 @@ function DocumentsIndexBody({
     queryFn: ({ signal }) => scope.list(signal),
     queryKey: scope.queryKey,
   })
-  const tabs = useDocumentTabs(orgSlug, initialDocumentId, documents)
+  // Tabs can hold agent documents whatever the switch shows; load them
+  // from the variant with agents so turning the switch off keeps them.
+  const { data: tabDocuments } = useQuery({
+    queryFn: ({ signal }) =>
+      listOrgDocuments(orgSlug, { include_agents: true, limit: 500 }, signal),
+    queryKey: ['orgDocuments', orgSlug, true] as const,
+  })
+  const tabs = useDocumentTabs(orgSlug, initialDocumentId, tabDocuments)
   const searched = useMemo(
     () => filterDocuments(sortByUpdated(documents ?? []), search),
     [documents, search],
