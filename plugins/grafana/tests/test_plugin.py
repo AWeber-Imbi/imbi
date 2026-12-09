@@ -303,10 +303,27 @@ class DoctorTestCase(unittest.IsolatedAsyncioTestCase):
             }
             self.assertEqual('warn', items['exists-in'].status)
             assert items['exists-in'].remediation is not None
-            self.assertEqual('link-project', items['exists-in'].remediation.id)
+            self.assertEqual('refresh-link', items['exists-in'].remediation.id)
             # Apply Sync Fixes moves every existing edge to the project ID.
             self.assertTrue(items['exists-in'].remediation.sweepable)
             self.assertFalse(items['exists-in'].remediation.destructive)
+
+    async def test_refresh_without_edge_is_noop(self) -> None:
+        ctx = _ctx()
+        result = await doctor.GrafanaDoctor().remediate(
+            ctx, {}, 'refresh-link'
+        )
+        self.assertEqual('noop', result.status)
+        self.assertIsNone(ctx.service_writeback)
+
+    async def test_refresh_rewrites_stale_edge(self) -> None:
+        ctx = _ctx(connected=True, identifier='demo-p1')
+        result = await doctor.GrafanaDoctor().remediate(
+            ctx, {}, 'refresh-link'
+        )
+        self.assertEqual('fixed', result.status)
+        assert ctx.service_writeback is not None
+        self.assertEqual('p1', ctx.service_writeback.identifier)
 
     async def test_remediate_link(self) -> None:
         ctx = _ctx()

@@ -174,8 +174,17 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
         ```
 
        If it returns no rows, deploy. You do not do the other steps.
-    1. Deploy imbi-api first. If you use the `all` mode, the gateway
-       changes at the same time, so the edges change only at step 3.
+    1. If imbi-gateway runs as its own release (`service.mode:
+       gateway`), deploy only imbi-api now. Keep imbi-gateway on the
+       current release until step 5.
+
+       If you use the `all` mode, imbi-gateway changes with imbi-api.
+       Before you deploy, on the current release, use the Doctor fix or
+       **Sync Lifecycle** on each project of the query, then run the
+       query again until it returns no rows. If you deploy while rows
+       remain, the gateway drops each delivery of those projects that
+       carries only the bare ID, until step 3 changes their edges.
+       Grafana does not send a dropped delivery again.
     1. Run **Apply Sync Fixes**. It rewrites each Grafana edge and link
        to the project ID. It also applies the other sweepable fixes of
        every project, for example the PagerDuty escalation policy

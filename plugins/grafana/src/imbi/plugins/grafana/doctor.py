@@ -31,6 +31,8 @@ from imbi.plugins.grafana import links, steps
 
 #: Write the edge and link for the project ID.
 _LINK = 'link-project'
+#: Rewrite an existing edge and link; does nothing without an edge.
+_REFRESH = 'refresh-link'
 
 _LINK_OFFER = RemediationOffer(
     id=_LINK,
@@ -45,7 +47,7 @@ _LINK_OFFER = RemediationOffer(
 #: Refresh an existing edge. The ``sync-fixes`` sweep may apply it: it
 #: changes only the edge and the link in Imbi, not Grafana.
 _REFRESH_OFFER = RemediationOffer(
-    id=_LINK,
+    id=_REFRESH,
     label='Refresh the Grafana link',
     confirm=(
         'This rewrites the Grafana link of this project with the project '
@@ -227,8 +229,14 @@ class GrafanaDoctor(AnalysisCapability):
         credentials: dict[str, str],
         remediation_id: str,
     ) -> RemediationResult:
-        if remediation_id != _LINK:
+        if remediation_id not in (_LINK, _REFRESH):
             return await super().remediate(ctx, credentials, remediation_id)
+        if remediation_id == _REFRESH and links.connection(ctx) is None:
+            # The sweep must not create an edge that was deleted after
+            # the analysis.
+            return RemediationResult(
+                status='noop', message='The project has no Grafana link.'
+            )
         value = links.identifier(ctx)
         try:
             expected = links.writeback(ctx)
