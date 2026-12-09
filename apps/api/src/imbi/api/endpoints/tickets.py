@@ -2097,6 +2097,8 @@ async def list_agent_tasks(
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
     mine: bool = False,
+    involved: bool = False,
+    handed_off: bool = False,
     swarm_runs: bool = False,
     q: str | None = None,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=100)] = 50,
@@ -2112,7 +2114,10 @@ async def list_agent_tasks(
     ``owner`` and ``assignee`` repeat to match any of their values.
     ``assignee`` matches the person who has the ticket: its assignee
     when that is a person, else its owner. ``mine`` adds the caller to
-    the assignees. The ``Link`` header has the URL of the
+    the assignees. ``involved`` keeps the tickets that the caller owns
+    or is the person assignee of. ``handed_off`` keeps the tickets that
+    the caller owns and gave to an agent or to a different person. The
+    ``Link`` header has the URL of the
     next page. Each task has ``project_icons``, and ``blocked_since``
     when it waits on a person, so a client can sort that queue oldest
     block first (O2). ``status=blocked`` also matches every task that
@@ -2171,6 +2176,8 @@ async def list_agent_tasks(
         agent_ids=agent_id,
         owners=owner,
         assignees=assignees,
+        involved=auth.principal_name if involved else None,
+        handed_off_by=auth.principal_name if handed_off else None,
         text=text or None,
         text_agent_ids=list(agents),
         text_project_ids=list(projects),

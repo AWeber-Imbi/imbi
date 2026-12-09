@@ -146,9 +146,8 @@ export function useTodo(orgSlug: string, enabled: boolean) {
   })
 }
 
-// ponytail: the caller's newest 100 owned tickets, and the first 100 of
-// the org backlog (100 is the API maximum); a server filter if a
-// backlog grows past that.
+// ponytail: the first 100 of each list (the API maximum), no paging.
+// Both lists are already only the caller's; page if one passes 100.
 const LIST_LIMIT = 100
 
 const OPEN_STATUSES: TicketStatus[] = [
@@ -162,31 +161,26 @@ const OPEN_STATUSES: TicketStatus[] = [
   'blocked',
 ]
 
-/** The org backlog (the queued inbox group), for the Rank panel. */
+/**
+ * The caller's backlog for the Rank panel: the queued tickets they own
+ * or are assigned, ranked first and in rank order.
+ */
 export function useBacklog(orgSlug: string, enabled: boolean) {
+  const params = { group: 'queued', involved: true, limit: LIST_LIMIT } as const
   return useQuery({
     enabled,
-    queryFn: ({ signal }) =>
-      listTickets(orgSlug, { group: 'queued', limit: LIST_LIMIT }, signal),
-    queryKey: queryKeys.tickets(orgSlug, {
-      group: 'queued',
-      limit: LIST_LIMIT,
-    }),
+    queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
+    queryKey: queryKeys.tickets(orgSlug, params),
   })
 }
 
-/**
- * The open tickets the caller owns, for Handed off. `mine` matches the
- * holder (the assignee), so this filters on `owner` instead. The filter
- * is exact, so `owner` must be the email as the server stores it.
- */
-export function useOwnedTickets(
-  orgSlug: string,
-  owner: string,
-  enabled: boolean,
-) {
-  // Closed tickets would use up the limit and hide open handoffs.
-  const params = { limit: LIST_LIMIT, owner: [owner], status: OPEN_STATUSES }
+/** The open tickets the caller handed off, for Handed off. */
+export function useHandedOffTickets(orgSlug: string, enabled: boolean) {
+  const params = {
+    handed_off: true,
+    limit: LIST_LIMIT,
+    status: OPEN_STATUSES,
+  }
   return useQuery({
     enabled,
     queryFn: ({ signal }) => listTickets(orgSlug, params, signal),

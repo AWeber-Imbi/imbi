@@ -152,8 +152,7 @@ beforeEach(() => {
   })
   vi.mocked(endpoints.listTickets).mockImplementation((_org, params) =>
     Promise.resolve(
-      // The owner filter is exact: the stored email, not lowercased.
-      params.owner?.[0] === 'Me@x.com'
+      params.handed_off
         ? [
             listed({
               assignee: 'pat@x.com',
@@ -176,13 +175,8 @@ beforeEach(() => {
               title: 'With an agent',
             }),
           ]
-        : [
-            listed({
-              backlog_rank: 2,
-              priority: 'normal',
-              short_id: 'T-31',
-              title: 'Second',
-            }),
+        : // The server filters the backlog and sends it in rank order.
+          [
             listed({
               backlog_rank: 1,
               priority: 'high',
@@ -190,10 +184,10 @@ beforeEach(() => {
               title: 'First',
             }),
             listed({
-              backlog_rank: 3,
-              owner: 'pat@x.com',
-              short_id: 'T-32',
-              title: 'Not mine',
+              backlog_rank: 2,
+              priority: 'normal',
+              short_id: 'T-31',
+              title: 'Second',
             }),
           ],
     ),
@@ -218,6 +212,11 @@ describe('TodoTab', () => {
     const held = screen.getByRole('region', { name: 'Held' })
     expect(within(held).getByText('Held one')).toBeInTheDocument()
     const off = await screen.findByRole('region', { name: 'Handed off' })
+    expect(endpoints.listTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ handed_off: true, limit: 100 }),
+      expect.anything(),
+    )
     expect(within(off).getByText('In flight')).toBeInTheDocument()
     expect(within(off).getByText('Coming back')).toBeInTheDocument()
     expect(within(off).getByText('→ Verify · you')).toBeInTheDocument()
@@ -259,7 +258,11 @@ describe('TodoTab', () => {
     const panel = await screen.findByRole('group', {
       name: 'Rank T-12 in your backlog',
     })
-    expect(within(panel).queryByText('Not mine')).not.toBeInTheDocument()
+    expect(endpoints.listTickets).toHaveBeenCalledWith(
+      'acme',
+      { group: 'queued', involved: true, limit: 100 },
+      expect.anything(),
+    )
     // Normal priority goes after First (high) and Second (normal).
     fireEvent.click(
       await within(panel).findByRole('button', { name: 'Rank at #3' }),

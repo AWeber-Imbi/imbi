@@ -7838,7 +7838,10 @@ export interface paths {
          *     ``owner`` and ``assignee`` repeat to match any of their values.
          *     ``assignee`` matches the person who has the ticket: its assignee
          *     when that is a person, else its owner. ``mine`` adds the caller to
-         *     the assignees. The ``Link`` header has the URL of the
+         *     the assignees. ``involved`` keeps the tickets that the caller owns
+         *     or is the person assignee of. ``handed_off`` keeps the tickets that
+         *     the caller owns and gave to an agent or to a different person. The
+         *     ``Link`` header has the URL of the
          *     next page. Each task has ``project_icons``, and ``blocked_since``
          *     when it waits on a person, so a client can sort that queue oldest
          *     block first (O2). ``status=blocked`` also matches every task that
@@ -43742,6 +43745,8 @@ export interface operations {
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;
+                involved?: boolean;
+                handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
                 limit?: number;

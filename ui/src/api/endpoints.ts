@@ -4295,6 +4295,10 @@ export interface TicketListParams {
   group?: InboxGroup
   /** `run`: one row per unit of work (a workflow run and its tickets). */
   group_by?: 'run'
+  /** Tickets the caller handed to an agent or a different person. */
+  handed_off?: boolean
+  /** Tickets the caller owns or is the person assignee of. */
+  involved?: boolean
   /** Tickets with every one of these labels. */
   label?: string[]
   limit?: number

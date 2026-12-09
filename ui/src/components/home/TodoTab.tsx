@@ -23,7 +23,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { cn } from '@/lib/utils'
 import type { TicketTodoItem } from '@/types'
 
-import { useOwnedTickets, useTodo } from './queries'
+import { useHandedOffTickets, useTodo } from './queries'
 import { RankPanel } from './RankPanel'
 import { HandedOffActions, TodoActions } from './TodoActions'
 import {
@@ -51,7 +51,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   const { user } = useAuth()
   const me = user?.email?.toLowerCase() ?? ''
   const todo = useTodo(orgSlug, canRead)
-  const owned = useOwnedTickets(orgSlug, user?.email ?? '', canRead && !!me)
+  const owned = useHandedOffTickets(orgSlug, canRead)
   const [stage, setStage] = useState<'all' | Stage>('all')
   const [ranking, setRanking] = useState<null | string>(null)
 
@@ -79,12 +79,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   )
   const rankPanel = (t: TicketTodoItem) =>
     ranking === t.short_id ? (
-      <RankPanel
-        me={me}
-        onClose={() => setRanking(null)}
-        orgSlug={orgSlug}
-        t={t}
-      />
+      <RankPanel onClose={() => setRanking(null)} orgSlug={orgSlug} t={t} />
     ) : null
   const toggleRank = (id: string) => () =>
     setRanking((r) => (r === id ? null : id))
