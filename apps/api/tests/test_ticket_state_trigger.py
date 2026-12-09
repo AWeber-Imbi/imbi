@@ -53,10 +53,6 @@ def _task(**changes: typing.Any) -> dict[str, typing.Any]:
     }
 
 
-def _hour() -> str:
-    return datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H')
-
-
 class FakeTasks:
     """Returns chain roots and outbox rows from dicts, as the
     ``TicketStore``."""
@@ -829,17 +825,35 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         await self._seed(lineage, ticket_trigger.MAX_LINEAGE_RUNS)
         for _ in range(3):
             self.tasks.change(task)
-        before = _hour()
-        await self.trigger(task)
-        await self._trigger(task)
-        # The hour can turn during the calls.
-        hours = {before, _hour()}
+        # A fixed hour, so the calls cannot cross an hour boundary.
+        with mock.patch.object(
+            ticket_trigger, '_hour', return_value='2026-01-02T03'
+        ):
+            await self.trigger(task)
+            await self._trigger(task)
         [reply] = self.tasks.replies
-        self.assertIn(
-            reply['comment_key'],
-            {f'lineage-cap-{lineage}-{h}' for h in hours},
+        self.assertEqual(
+            reply['comment_key'], f'lineage-cap-{lineage}-2026-01-02T03'
         )
         self.assertEqual(len(self.tasks.started), 4)  # every row cleared
+
+    async def test_cap_comment_key_changes_with_the_hour(self) -> None:
+        """The next hour has a new key, so a lineage that is still
+        capped gets a new comment."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        lineage = str(task['id'])
+        await self._seed(lineage, ticket_trigger.MAX_LINEAGE_RUNS)
+        for hour in ('2026-01-02T03', '2026-01-02T03', '2026-01-02T04'):
+            with mock.patch.object(ticket_trigger, '_hour', return_value=hour):
+                await self._trigger(task)
+        self.assertEqual(
+            [r['comment_key'] for r in self.tasks.replies],
+            [
+                f'lineage-cap-{lineage}-2026-01-02T03',
+                f'lineage-cap-{lineage}-2026-01-02T04',
+            ],
+        )
 
     async def test_cap_comment_failure_does_not_stop_the_trigger(
         self,

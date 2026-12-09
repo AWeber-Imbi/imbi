@@ -309,7 +309,7 @@ and the tickets of a run that a person started do count, and so does a
 ticket that a person's close of its prerequisite releases. When a change
 reaches the limit, Imbi starts no run for it and logs a warning
 (`starts no more workflow runs`) with the ticket and its lineage. Imbi
-also comments on the ticket, at most once per hour for the lineage,
+also comments on the ticket, at most once per hour on each ticket,
 that it stopped starting workflow runs for the ticket because 25
 workflow runs started in the last hour, which usually means two
 workflows trigger each other. The comment comes from the system, so it

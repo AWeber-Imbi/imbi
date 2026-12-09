@@ -42,7 +42,8 @@ rate limit, so a long-lived ticket keeps working while a loop of
 workflows that start each other stops. The runs of a person's comment
 or change record ``by_person`` in their origin: they neither count nor
 stop at the cap, since people, not workflows, bound them. A change
-that the cap stops gets one comment on its ticket per lineage and hour
+that the cap stops gets one comment on its ticket per hour: each
+ticket that the cap stops tells its own people
 (:meth:`TaskTrigger._comment_capped`).
 """
 
@@ -349,6 +350,11 @@ def _depth(root: store.Row | None) -> int:
     return int(origin.get('depth', 0)) + 1
 
 
+def _hour() -> str:
+    """Return the UTC hour of now, the window of a cap comment key."""
+    return datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H')
+
+
 @dataclasses.dataclass
 class _Chain:
     """The depth and lineage of the runs that a ticket starts, and
@@ -454,9 +460,10 @@ class TaskTrigger:
 
     async def _comment_capped(self, task: store.Row, lineage: str) -> None:
         """Tell the people of ``task`` that the lineage cap stopped its
-        runs: one comment per lineage and hour, by :data:`_ACTOR`. A
+        runs: one comment per ticket, lineage, and hour (the comment key
+        is per ticket), by :data:`_ACTOR`. A
         failure is logged: the comment must not stop the trigger."""
-        hour = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H')
+        hour = _hour()
         body = (
             'Imbi stopped starting workflow runs for this ticket for now:'
             f' {MAX_LINEAGE_RUNS} workflow runs started for it and its'
