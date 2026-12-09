@@ -267,7 +267,7 @@ function MarketplacesCard({
     onError,
     onSuccess: () => void refresh(),
   })
-  const [hidden, setHidden] = useHiddenColumns('marketplaces')
+  const [hidden, setHidden] = useHiddenColumns('settings-marketplaces')
   const { facet, matches } = useTableFacets(
     ['sync'] as const,
     (m: AgentMarketplace) => [syncState(m)],

@@ -83,7 +83,7 @@ describe('PlatformPage', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Head' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.marketplaces',
+      'columns.settings-marketplaces',
       '["head"]',
     )
   })

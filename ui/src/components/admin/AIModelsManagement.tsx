@@ -122,7 +122,7 @@ export function AIModelsManagement() {
   const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const [searchQuery, setSearchQuery] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('ai-providers')
+  const [hidden, setHidden] = useHiddenColumns('settings-ai-providers')
   const [expandKey, setExpandKey] = useState<null | string>(null)
   const [priceSyncOpen, setPriceSyncOpen] = useState(false)
 

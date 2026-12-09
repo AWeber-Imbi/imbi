@@ -57,7 +57,7 @@ export function IntegrationsManagement() {
     useAdminNav()
 
   const [search, setSearch] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('integrations')
+  const [hidden, setHidden] = useHiddenColumns('settings-integrations')
 
   const {
     data: integrations = [],

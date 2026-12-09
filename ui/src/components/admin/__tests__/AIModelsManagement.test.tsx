@@ -299,7 +299,7 @@ describe('AIModelsManagement', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Base URL' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.ai-providers',
+      'columns.settings-ai-providers',
       '["url"]',
     )
   })

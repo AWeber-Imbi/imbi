@@ -303,7 +303,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
   const canWrite = useHasPermission('swarm_source:write', orgSlug)
   const [adding, setAdding] = useState(false)
   const [search, setSearch] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('swarm-sources')
+  const [hidden, setHidden] = useHiddenColumns('settings-swarm-sources')
   const sources = useQuery({
     queryFn: ({ signal }) => listSwarmSources(orgSlug, signal),
     queryKey: queryKeys.swarmSources(orgSlug),

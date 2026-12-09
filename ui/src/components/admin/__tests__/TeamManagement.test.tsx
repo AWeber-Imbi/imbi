@@ -96,7 +96,7 @@ describe('TeamManagement', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Slug' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.teams',
+      'columns.settings-teams',
       '["slug"]',
     )
   })

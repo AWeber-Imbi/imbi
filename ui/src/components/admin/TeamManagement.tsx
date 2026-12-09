@@ -8,7 +8,6 @@ import {
   type AdminTableColumn,
   type CanDeleteResult,
 } from '@/components/ui/admin-table'
-import { Card, CardContent, CardDescription } from '@/components/ui/card'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { SortButton, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -54,7 +53,7 @@ export function TeamManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('teams')
+  const [hidden, setHidden] = useHiddenColumns('settings-teams')
 
   const orgSlug = selectedOrganization?.slug
 
@@ -198,40 +197,6 @@ export function TeamManagement() {
       search={searchQuery}
       searchPlaceholder="Search teams..."
     >
-      {/* Stats */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Teams
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredTeams.length}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Projects
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredTeams.reduce((sum, t) => sum + projectCount(t), 0)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Members
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredTeams.reduce((sum, t) => sum + memberCount(t), 0)}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
       <AdminTable
         canDelete={canDeleteTeam}
         columns={(

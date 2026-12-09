@@ -71,7 +71,7 @@ export function AgentRunners() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
   const [search, setSearch] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('runners')
+  const [hidden, setHidden] = useHiddenColumns('settings-runners')
   const pools = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listHarnessPools(orgSlug!, signal),

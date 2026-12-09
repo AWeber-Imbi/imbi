@@ -87,7 +87,7 @@ describe('IntegrationsManagement', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Status' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.integrations',
+      'columns.settings-integrations',
       '["status"]',
     )
   })

@@ -119,7 +119,7 @@ describe('SwarmSourcesPage', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'SHA' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.swarm-sources',
+      'columns.settings-swarm-sources',
       '["sha"]',
     )
   })

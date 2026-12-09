@@ -90,7 +90,7 @@ describe('WebhookManagement', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Path' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.webhooks',
+      'columns.settings-webhooks',
       '["path"]',
     )
   })

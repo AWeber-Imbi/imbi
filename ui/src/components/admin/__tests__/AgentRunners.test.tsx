@@ -162,7 +162,7 @@ describe('AgentRunners', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Egress' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.runners',
+      'columns.settings-runners',
       '["egress"]',
     )
   })

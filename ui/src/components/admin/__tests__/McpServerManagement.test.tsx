@@ -122,7 +122,7 @@ describe('McpServerManagement', () => {
       await screen.findByRole('menuitemcheckbox', { name: 'Auth' }),
     )
     expect(localStorage.setItem).toHaveBeenCalledWith(
-      'columns.mcp-servers',
+      'columns.settings-mcp-servers',
       '["auth"]',
     )
   })

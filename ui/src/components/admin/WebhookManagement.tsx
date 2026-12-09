@@ -9,7 +9,6 @@ import {
   updateWebhook,
 } from '@/api/endpoints'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Card, CardContent, CardDescription } from '@/components/ui/card'
 import { SortButton, useSort } from '@/components/ui/sortable'
 import {
   headerWithFilter,
@@ -55,7 +54,7 @@ export function WebhookManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
-  const [hidden, setHidden] = useHiddenColumns('webhooks')
+  const [hidden, setHidden] = useHiddenColumns('settings-webhooks')
 
   const orgSlug = selectedOrganization?.slug
 
@@ -186,40 +185,6 @@ export function WebhookManagement() {
       search={searchQuery}
       searchPlaceholder="Search webhooks..."
     >
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Webhooks
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredWebhooks.length}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              With Integration
-            </CardDescription>
-            <div className="text-info mt-1 text-2xl">
-              {filteredWebhooks.filter((w) => w.integration).length}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Rules
-            </CardDescription>
-            <div className="mt-1 text-2xl text-purple-600 dark:text-purple-400">
-              {filteredWebhooks.reduce((sum, w) => sum + w.rules.length, 0)}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
       {/* Webhooks Table */}
       <AdminTable
         columns={(

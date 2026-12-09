@@ -75,7 +75,7 @@ export function McpServerManagement() {
   const queryClient = useQueryClient()
   const [searchQuery, setSearchQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [hidden, setHidden] = useHiddenColumns('mcp-servers')
+  const [hidden, setHidden] = useHiddenColumns('settings-mcp-servers')
 
   const {
     createMutation,
