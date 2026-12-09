@@ -75,6 +75,20 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.78.0
+
+1. GitHub plugin, GitHub App installs: Home's To do list can request
+   reviewers on a pull request. The App needs **Pull requests: Read and
+   write**. Before you deploy, change the permission in the App settings,
+   then accept the new permission on each installation. With only
+   **Read**, pull request sync still works, but a reviewer request fails
+   with `409 github_permission_missing`. Token installs need no change.
+1. The navigation moved many pages (Home, Catalog, Work, Automate,
+   Reports, one Settings area). Old paths redirect to the new ones, so
+   bookmarks and links in Slack keep working. You do not do anything.
+1. The `tickets` schema gets two nullable columns, `return_step` and
+   `progress_note`. imbi-api adds them at startup.
+
 ## 2.77.0
 
 1. Grafana plugin: the identifier of a project is now the bare project
