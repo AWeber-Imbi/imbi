@@ -315,13 +315,14 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             label='Merge Duplicate Releases',
             description=(
                 'Merge the releases of a project that share one tag. The '
-                'release whose promote is building or deploying is kept, '
-                'else the oldest. Its deployments, blockers and '
+                'oldest release is kept. Its deployments, blockers and '
                 'environment links move to the kept release, and the '
-                'others are deleted. The kept release keeps its own '
-                'notes and links. A tag with more than one promote in '
-                'flight is left alone. Run Report Duplicate Releases '
-                'first and review the logs.'
+                'others are deleted with their notes, links and SBOM '
+                'component links. Copy what you need from them first. A '
+                'tag where any release has a promote marked building or '
+                'deploying is left alone, however old that status is, so '
+                'run the merge when no promote is running. Run Report '
+                'Duplicate Releases first and review the logs.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_all_projects,

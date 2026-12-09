@@ -778,6 +778,31 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
             )
         self.assertEqual(response.status_code, 422)
 
+    def test_empty_tag_is_rejected_at_cut_and_promote(self) -> None:
+        """A Release claims the tag, and '' is no tag (#1402).
+
+        Claimed, '' was written over an untagged Release, and the build
+        was dispatched with an empty version.
+        """
+        base = '/organizations/myorg/projects/proj1/deployments'
+        with testclient.TestClient(self.test_app) as client:
+            promote = client.post(
+                base,
+                json={
+                    'action': 'promote',
+                    'from_environment': 'testing',
+                    'to_environment': 'production',
+                    'from_committish': 'abc1234',
+                    'tag': '',
+                },
+            )
+            cut = client.post(
+                f'{base}/releases/cut',
+                json={'committish': 'abc1234', 'tag': ''},
+            )
+        self.assertEqual(promote.status_code, 422, promote.text)
+        self.assertEqual(cut.status_code, 422, cut.text)
+
     def test_no_credentials_returns_503(self) -> None:
         self.mocks['decrypt_integration_credentials'].return_value = {}
         with testclient.TestClient(self.test_app) as client:

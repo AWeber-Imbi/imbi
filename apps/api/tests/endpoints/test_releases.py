@@ -449,7 +449,8 @@ class CreateReleaseTestCase(_ReleasesTestBase):
     ) -> None:
         """Tagging both untagged nodes would put one tag on two releases.
 
-        The create makes a new tagged node instead, as a promote does.
+        The create makes a new tagged node instead, as a promote does,
+        so it fetches the notes for that node.
         """
         two = [
             {'id': 'rel-a', 'untagged': True},
@@ -470,6 +471,11 @@ class CreateReleaseTestCase(_ReleasesTestBase):
                 'imbi.api.endpoints.releases.nanoid.generate',
                 return_value=RELEASE_ID,
             ),
+            mock.patch(
+                'imbi.api.endpoints.project_deployments'
+                '.fetch_release_notes_for_tag',
+                new=mock.AsyncMock(return_value=None),
+            ) as enrich,
         ):
             response = self.client.post(
                 self._url('/'),
@@ -480,6 +486,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
                 },
             )
         self.assertEqual(response.status_code, 201, response.text)
+        enrich.assert_awaited_once()
         self.assertNotIn(
             'SET r.tag',
             self.mock_db.execute.call_args_list[3].args[0],
@@ -964,7 +971,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
     def test_patch_title(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row(title='Updated')}],
         ]
         with mock.patch(
@@ -980,10 +986,35 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['title'], 'Updated')
 
+    def test_patch_title_does_not_write_the_tag(self) -> None:
+        """A title-only patch leaves ``r.tag`` alone and takes no lock.
+
+        Writing the tag read before the update would put it back over
+        one a concurrent tag write set in between.
+        """
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],
+            [{'release': _release_row(title='Updated')}],
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.patch(
+                self._url(f'/{RELEASE_ID}'),
+                json=[
+                    {'op': 'replace', 'path': '/title', 'value': 'Updated'},
+                ],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        query, params, _ = self.mock_db.execute.await_args_list[1].args
+        self.assertNotIn('r.tag', query)
+        self.assertNotIn('tag', params)
+        self.mock_db.locked.assert_not_awaited()
+
     def test_patch_description_and_links(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [
                 {
                     'release': _release_row(
@@ -1034,7 +1065,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         """A changed embeddable field re-embeds the release."""
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row(title='Updated')}],
         ]
         with mock.patch(
@@ -1063,7 +1093,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         """
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row()}],
         ]
         with mock.patch(
@@ -1092,7 +1121,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         """Explicit empty-string patches of ``title`` must persist."""
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row(title='')}],
         ]
         with mock.patch(
@@ -1109,8 +1137,8 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.json()['title'], '')
         # Confirm the SET clause received the empty string, not the old
         # title — i.e. the fix for truthiness-vs-presence is effective.
-        # Index 2 = [fetch_release, conflict_query, update_query].
-        update_call = self.mock_db.execute.await_args_list[2]
+        # Index 1 = [fetch_release, update_query].
+        update_call = self.mock_db.execute.await_args_list[1]
         self.assertEqual(update_call.args[1]['title'], '')
 
     def test_patch_readonly_committish(self) -> None:
@@ -1181,6 +1209,31 @@ class PatchReleaseTestCase(_ReleasesTestBase):
             )
         self.assertEqual(response.status_code, 409)
         self.assertIn('already exists', response.json()['detail'])
+
+    def test_patch_tag_checks_and_writes_under_the_lock(self) -> None:
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row(tag=None)}],
+            [],  # _conflict_query — no collision
+            [{'release': _release_row(tag='v1.2.3')}],
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.patch(
+                self._url(f'/{RELEASE_ID}'),
+                json=[
+                    {'op': 'replace', 'path': '/tag', 'value': 'v1.2.3'},
+                ],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            releases.release_lock_key(PROJECT_ID),
+            self.mock_db.locked.await_args.args[0],
+        )
+        query, params, _ = self.mock_db.execute.await_args_list[2].args
+        self.assertIn('r.tag = {tag}', query)
+        self.assertEqual('v1.2.3', params['tag'])
 
 
 class DeploymentEdgeTestCase(_ReleasesTestBase):

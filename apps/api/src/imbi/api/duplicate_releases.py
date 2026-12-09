@@ -5,10 +5,14 @@ unique constraint, and before every tag write took the project's
 release lock (#1402) a race could put one tag on two nodes.  This finds
 those duplicates and, in merge mode, folds each group into one node.
 
-The survivor is the Release whose promote is in flight, else the oldest.
-Its deployments, blockers and environment edges come from the others,
-which are then deleted.  The survivor keeps its own properties, and the
+The survivor is the oldest Release of the tag.  Its deployments,
+blockers and environment edges come from the others, which are then
+deleted.  The survivor keeps its own properties; the notes, links and
 ``USES_COMPONENT_RELEASE`` edges of a deleted node go with it.
+
+A tag where any Release has a promote marked building or deploying,
+stale or not, is skipped: the promote holds a Release id that the merge
+could delete.  Run the merge when no promote is running.
 """
 
 from __future__ import annotations
@@ -17,7 +21,6 @@ import logging
 import typing
 
 from imbi.api.endpoints import releases
-from imbi.api.release_promote import service as release_promote_service
 from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
@@ -31,19 +34,19 @@ class DuplicateSummary(typing.NamedTuple):
     #: Releases that are not the survivor of their tag.
     duplicates: int = 0
     merged: int = 0
-    #: Tags with more than one promote in flight; left alone.
+    #: Tags with a promote in flight; left alone.
     skipped: int = 0
 
 
-_TAGGED_RELEASES: typing.Final[typing.LiteralString] = (
-    """
+# An empty tag is no tag: PATCH can store '' on releases of different
+# commits, and those are not duplicates of one another.
+_TAGGED_RELEASES: typing.Final[typing.LiteralString] = """
 MATCH (:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
-WHERE r.tag IS NOT NULL
+WHERE COALESCE(r.tag, '') <> ''
 RETURN r.id AS id, r.tag AS tag, r.created_at AS created_at,
-       """
-    + release_promote_service.promote_in_flight('r')
-    + ' AS in_flight'
-)
+       COALESCE(r.promote_status, '') IN ['building', 'deploying']
+           AS in_flight
+"""
 
 # Each statement links the survivor ``s`` to what the duplicate ``d``
 # points at by one edge type; the delete of ``d`` then drops its own
@@ -69,16 +72,6 @@ class _Release(typing.NamedTuple):
     in_flight: bool
 
 
-def _survivor(group: list[_Release]) -> _Release | None:
-    """The Release a tag's group folds into; ``None`` when ambiguous."""
-    in_flight = [release for release in group if release.in_flight]
-    if len(in_flight) > 1:
-        return None
-    if in_flight:
-        return in_flight[0]
-    return min(group, key=lambda release: (release.created_at, release.id))
-
-
 async def merge_duplicate_releases(
     db: graph.Graph,
     project_id: str,
@@ -89,8 +82,7 @@ async def merge_duplicate_releases(
 
     The merge runs in one transaction under
     :func:`releases.release_lock_key`, so no Release write of the project
-    interleaves.  A tag with more than one promote in flight is skipped:
-    either node may be the one the promote finishes on.  With *dry_run*
+    interleaves.  A tag with a promote in flight is skipped.  With *dry_run*
     set nothing is written, no lock is taken, and the duplicates are
     logged.
     """
@@ -98,10 +90,7 @@ async def merge_duplicate_releases(
     async def work(execute: graph.CypherExecute) -> DuplicateSummary:
         rows = await execute(
             _TAGGED_RELEASES,
-            {
-                'project_id': project_id,
-                'stale_before': release_promote_service.stale_before(),
-            },
+            {'project_id': project_id},
             ['id', 'tag', 'created_at', 'in_flight'],
         )
         groups: dict[str, list[_Release]] = {}
@@ -119,17 +108,16 @@ async def merge_duplicate_releases(
                 continue
             tags += 1
             duplicates_found += len(group) - 1
-            survivor = _survivor(group)
-            if survivor is None:
+            if any(release.in_flight for release in group):
                 LOGGER.warning(
-                    'release-duplicate: project %s tag %s has %d promotes '
+                    'release-duplicate: project %s tag %s has a promote '
                     'in flight; left alone',
                     project_id,
                     tag,
-                    len(group),
                 )
                 skipped += 1
                 continue
+            survivor = min(group, key=lambda r: (r.created_at, r.id))
             duplicates = [r.id for r in group if r is not survivor]
             LOGGER.info(
                 'release-duplicate%s: project %s tag %s keeps %s, %s %s',

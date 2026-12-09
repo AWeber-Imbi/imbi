@@ -154,7 +154,8 @@ class PromoteActionRequest(pydantic.BaseModel):
     from_environment: str
     to_environment: str
     from_committish: str
-    tag: str
+    #: Never empty: a Release claims the tag, and '' is no tag.
+    tag: typing.Annotated[str, pydantic.Field(min_length=1)]
     release_name: str | None = None
     release_notes_markdown: str = ''
     prerelease: bool = False
@@ -545,7 +546,8 @@ class ReleaseCutRequest(pydantic.BaseModel):
     """
 
     committish: str
-    tag: str
+    #: Never empty; see :attr:`PromoteActionRequest.tag`.
+    tag: typing.Annotated[str, pydantic.Field(min_length=1)]
     release_name: str | None = None
     release_notes_markdown: str = ''
     prerelease: bool = False

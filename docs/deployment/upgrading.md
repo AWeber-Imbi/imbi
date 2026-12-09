@@ -220,13 +220,16 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        run)** (`release-duplicate-check`). Read the logs: for each tag on
        more than one release, they show the release that is kept and the
        releases that are merged into it.
-    2. Run **Merge Duplicate Releases** (`release-duplicate-merge`). The
-       kept release gets the deployments, blockers and environment links
-       of the others, and the others are deleted. The kept release keeps
-       its own notes and links. The SBOM of a deleted release is not
-       moved: upload it to the kept release again if you need it. A tag
-       with more than one promote in flight is left alone; run the merge
-       again when the promotes finish.
+    2. Before the merge, copy what you need from the releases that the
+       logs say are merged: their notes, their links, and their SBOM. The
+       merge deletes them, and does not move these to the kept release.
+       Upload an SBOM to the kept release again if you need it.
+    3. Run **Merge Duplicate Releases** (`release-duplicate-merge`) when no
+       promote is running. The oldest release of each tag is kept. It gets
+       the deployments, blockers and environment links of the others, and
+       the others are deleted. A tag where any release has a promote
+       marked building or deploying, however old that status is, is left
+       alone; run the merge again when the promote finishes.
 
 ## 2.78.0
 

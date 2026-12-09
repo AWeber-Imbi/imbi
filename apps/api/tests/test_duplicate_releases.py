@@ -6,7 +6,6 @@ import unittest
 import uuid
 
 from imbi.api import duplicate_releases
-from imbi.api.release_promote import service as release_promote_service
 from imbi.common import graph
 
 
@@ -101,16 +100,41 @@ class MergeDuplicateReleasesTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-    async def test_keeps_the_release_whose_promote_is_in_flight(
-        self,
-    ) -> None:
+    async def test_skips_a_tag_with_a_promote_in_flight(self) -> None:
+        """Stale or not: the promote holds an id the merge could delete."""
         await self.graph.execute(
             'MATCH (r:Release {{id: {rid}}})'
             " SET r.promote_status = 'building',"
-            ' r.promote_at = {at} RETURN 1 AS ok',
-            {'rid': f'{self.p}-new', 'at': release_promote_service.now_iso()},
+            " r.promote_at = '2000-01-01T00:00:00+00:00' RETURN 1 AS ok",
+            {'rid': f'{self.p}-new'},
             ['ok'],
         )
-        await duplicate_releases.merge_duplicate_releases(self.graph, self.p)
+        summary = await duplicate_releases.merge_duplicate_releases(
+            self.graph, self.p
+        )
+        self.assertEqual(
+            duplicate_releases.DuplicateSummary(
+                tags=1, duplicates=1, skipped=1
+            ),
+            summary,
+        )
+        self.assertIn(f'{self.p}-old', await self._ids())
         self.assertIn(f'{self.p}-new', await self._ids())
-        self.assertNotIn(f'{self.p}-old', await self._ids())
+
+    async def test_empty_tags_are_not_duplicates(self) -> None:
+        """PATCH can store '' on releases of different commits."""
+        await self._run(
+            """
+            MATCH (p:Project {{id: {p}}})
+            CREATE (p)-[:HAS_RELEASE]->(:Release {{id: {p} + '-e1',
+                       tag: '', committish: 'aaaaaaa'}}),
+                   (p)-[:HAS_RELEASE]->(:Release {{id: {p} + '-e2',
+                       tag: '', committish: 'bbbbbbb'}})
+            """
+        )
+        summary = await duplicate_releases.merge_duplicate_releases(
+            self.graph, self.p
+        )
+        self.assertEqual(1, summary.tags)
+        self.assertIn(f'{self.p}-e1', await self._ids())
+        self.assertIn(f'{self.p}-e2', await self._ids())

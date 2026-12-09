@@ -1056,8 +1056,7 @@ async def _release_duplicate_check(
         f'{summary.duplicates} duplicate(s)'
         + (' found (dry run).' if dry_run else f'; {summary.merged} merged.')
         + (
-            f' {summary.skipped} tag(s) with more than one promote in '
-            'flight left alone.'
+            f' {summary.skipped} tag(s) with a promote in flight left alone.'
             if summary.skipped
             else ''
         ),

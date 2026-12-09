@@ -398,6 +398,29 @@ def release_lock_key(project_id: str) -> str:
     return f'release-create:{project_id}'
 
 
+async def _tag_claim_finds_a_release(
+    execute: graph.CypherExecute,
+    *,
+    project_id: str,
+    tag: str,
+    committish: str,
+) -> bool:
+    """Whether :func:`claim_release_tag` would return an existing Release.
+
+    True when a Release carries the tag, or exactly one untagged Release
+    is on the commit.  Several untagged ones mean the claim creates a new
+    Release.  Read only; the answer can change before the claim runs.
+    """
+    rows = await execute(
+        _RELEASE_TAG_PROBE,
+        {'project_id': project_id, 'tag': tag, 'committish': committish},
+        ['id', 'untagged'],
+    )
+    return len(rows) == 1 or any(
+        graph.parse_agtype(row['untagged']) is not True for row in rows
+    )
+
+
 class TagClaim(typing.NamedTuple):
     """The Release that carries a tag after :func:`claim_release_tag`."""
 
@@ -424,7 +447,13 @@ async def claim_release_tag(
     neither exists, or when more than one untagged Release is on the
     commit -- tagging every match would put one tag on several nodes.
     The caller then creates the tagged node.
+
+    Raises:
+        ValueError: *tag* is empty.  An empty tag counts as untagged, so
+            claiming it would write '' over an untagged Release.
     """
+    if not tag:
+        raise ValueError('claim_release_tag needs a tag that is not empty')
     rows = await execute(
         _RELEASE_TAG_PROBE,
         {'project_id': project_id, 'tag': tag, 'committish': committish},
@@ -841,14 +870,11 @@ async def create_release(
     if (
         data.tag
         and not description
-        and not await db.execute(
-            _RELEASE_TAG_PROBE,
-            {
-                'project_id': project_id,
-                'tag': data.tag,
-                'committish': committish,
-            },
-            ['id', 'untagged'],
+        and not await _tag_claim_finds_a_release(
+            db.execute,
+            project_id=project_id,
+            tag=data.tag,
+            committish=committish,
         )
     ):
         description = await fetch_release_notes_for_tag(
@@ -1379,20 +1405,27 @@ async def patch_release(
     RETURN other.id AS id
     LIMIT 1
     """
-    update_query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-          -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
-    SET r.tag = {tag},
-        r.title = {title},
-        r.description = {description},
-        r.links = {links},
-        r.updated_at = {updated_at}
-    RETURN r{{.*}} AS release
-    """
+    update_match: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}})'
+        '-[:HAS_RELEASE]->(r:Release {{id: {release_id}}}) SET '
+    )
+    update_rest: typing.LiteralString = (
+        'r.title = {title}, r.description = {description},'
+        ' r.links = {links}, r.updated_at = {updated_at}'
+        ' RETURN r{{.*}} AS release'
+    )
+    params: dict[str, typing.Any] = {
+        'project_id': project_id,
+        'release_id': release_id,
+        'title': merged_title,
+        'description': merged_description,
+        'links': serialized_links,
+        'updated_at': now.isoformat(),
+    }
 
     # A tag change runs the check and the write under the lock of every
     # Release tag write of the project, so no other writer can give the
-    # tag to a second node between them.  Other edits need no lock.
+    # tag to a second node between them.
     async def check_and_update(
         execute: graph.CypherExecute,
     ) -> list[dict[str, typing.Any]]:
@@ -1416,23 +1449,19 @@ async def patch_release(
                 ),
             )
         return await execute(
-            update_query,
-            {
-                'project_id': project_id,
-                'release_id': release_id,
-                'tag': merged_tag,
-                'title': merged_title,
-                'description': merged_description,
-                'links': serialized_links,
-                'updated_at': now.isoformat(),
-            },
+            update_match + 'r.tag = {tag}, ' + update_rest,
+            {**params, 'tag': merged_tag},
             ['release'],
         )
 
     if merged_tag != data.get('tag'):
         rows = await db.locked(release_lock_key(project_id), check_and_update)
     else:
-        rows = await check_and_update(db.execute)
+        # The tag is not in the write: it would put back the tag read
+        # before the lock over one a concurrent tag write has set.
+        rows = await db.execute(
+            update_match + update_rest, params, ['release']
+        )
     if not rows:
         raise fastapi.HTTPException(
             status_code=404,
