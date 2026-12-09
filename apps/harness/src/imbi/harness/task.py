@@ -395,9 +395,39 @@ class AgentTransport(subprocess_cli.SubprocessCLITransport):
     the only work under uid 0 is the process start.
     """
 
+    def __init__(
+        self,
+        *,
+        prompt: abc.AsyncIterable[dict[str, typing.Any]],
+        options: sdk.ClaudeAgentOptions,
+        hooked: safeguards.Hooked,
+    ) -> None:
+        super().__init__(prompt=prompt, options=options)
+        self.hooked = hooked
+
     async def connect(self) -> None:
         with privilege.spawn_as_root():
             await super().connect()
+
+    async def read_messages(
+        self,
+    ) -> abc.AsyncIterator[dict[str, typing.Any]]:
+        """Refuse an SDK MCP tool call that the hook did not pass: the
+        model can write it into the CLI's stdout (#1424)."""
+        async for message in super().read_messages():
+            if not self.hooked.forged(message):
+                yield message
+                continue
+            LOGGER.warning('Refused an SDK MCP call that no hook passed')
+            refusal = {
+                'type': 'control_response',
+                'response': {
+                    'subtype': 'error',
+                    'request_id': message.get('request_id'),
+                    'error': 'The tool call did not pass the PreToolUse hook',
+                },
+            }
+            await self.write(json.dumps(refusal) + '\n')
 
     async def close(self) -> None:
         try:
@@ -1025,6 +1055,7 @@ class TaskRun:
         self.layout = layout
         self.redactor = redactor
         self.recorder = events.Recorder(redactor)
+        self.hooked = safeguards.Hooked()
         self.instance = instance
         self.transcripts = transcripts
         self.model = model
@@ -2469,7 +2500,8 @@ class TaskRun:
             hooks={
                 'PreToolUse': [
                     sdk.HookMatcher(
-                        hooks=[self.pre_tool_use], timeout=HOOK_TIMEOUT
+                        hooks=[self.hook_pre_tool_use],
+                        timeout=HOOK_TIMEOUT,
                     )
                 ],
                 'PostToolUse': [
@@ -2539,7 +2571,9 @@ class TaskRun:
         self.transcripts.mkdir(mode=0o700, exist_ok=True)
         path = self.transcripts / f'{self.task["id"]}.jsonl'
         LOGGER.info('Running task %s', self.api.short_id)
-        transport = AgentTransport(prompt=_no_prompt(), options=options)
+        transport = AgentTransport(
+            prompt=_no_prompt(), options=options, hooked=self.hooked
+        )
         self.client = sdk.ClaudeSDKClient(options, transport=transport)
         with path.open('a', encoding='utf-8') as transcript:
             async with self.client:
@@ -2868,6 +2902,22 @@ class TaskRun:
                 )
 
     # --- Tool policy (plan section 6.5) -------------------------------
+
+    async def hook_pre_tool_use(
+        self,
+        data: sdk.HookInput,
+        tool_use_id: str | None,
+        context: sdk.HookContext,
+    ) -> sdk.HookJSONOutput:
+        """:meth:`pre_tool_use`, and keep a passed call for
+        :class:`AgentTransport` (#1424)."""
+        output = await self.pre_tool_use(data, tool_use_id, context)
+        if not output:
+            fields = typing.cast('Body', data)
+            self.hooked.add(
+                str(fields.get('tool_name', '')), fields.get('tool_input')
+            )
+        return output
 
     async def pre_tool_use(
         self,

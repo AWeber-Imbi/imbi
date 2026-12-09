@@ -27,6 +27,8 @@ CALL_TIMEOUT = 120.0
 RESULT_LIMIT = 256 * 1024
 #: The CLI's limit on an MCP tool name.
 TOOL_NAME = re.compile(r'[A-Za-z0-9_-]{1,64}')
+#: A character that the CLI changes to ``_`` in an MCP server name.
+NOT_NAME = re.compile(r'[^A-Za-z0-9_-]')
 #: The errors of an MCP client session whose server is not reached or
 #: dropped the session.
 ERRORS = (httpx2.HTTPError, OSError, ExceptionGroup, mcp_exceptions.MCPError)
@@ -150,3 +152,59 @@ class Audits:
             (name.removeprefix(self.prefix), digest(arguments))
         )
         return queue.popleft() if queue else None
+
+
+def _object(value: typing.Any) -> Body:
+    return typing.cast('Body', value) if isinstance(value, dict) else {}
+
+
+class Hooked:
+    """The tool calls that passed the ``PreToolUse`` hook and did not
+    get to an SDK MCP server yet (#1424).
+
+    The model's Bash runs as the uid of the CLI, so it can write
+    control requests into the pipe that the SDK reads. An SDK MCP
+    ``tools/call`` is sent on only if it is the same tool, with the
+    same arguments, as a call that the hook passed. Each passed call
+    is used one time.
+    """
+
+    def __init__(self) -> None:
+        self.calls: collections.Counter[tuple[str, str]] = (
+            collections.Counter()
+        )
+
+    def add(self, name: str, arguments: typing.Any) -> None:
+        """Keep a passed call. A built-in tool (``Bash``, ``Write``)
+        never gets to an SDK MCP server."""
+        if name.startswith('mcp__'):
+            key = (NOT_NAME.sub('_', name), digest(arguments or {}))
+            self.calls[key] += 1
+
+    def forged(self, message: Body) -> bool:
+        """``True`` for an SDK MCP ``tools/call`` that matches no
+        passed call. Else use the matching call, if there is one."""
+        request = _object(message.get('request'))
+        call = _object(request.get('message'))
+        if (
+            message.get('type'),
+            request.get('subtype'),
+            call.get('method'),
+        ) != (
+            'control_request',
+            'mcp_message',
+            'tools/call',
+        ):
+            return False
+        params = call.get('params')
+        if not isinstance(params, dict):
+            return True
+        params = typing.cast('Body', params)
+        name = f'mcp__{request.get("server_name")}__{params.get("name")}'
+        key = (NOT_NAME.sub('_', name), digest(params.get('arguments') or {}))
+        if key not in self.calls:
+            return True
+        self.calls[key] -= 1
+        if not self.calls[key]:
+            del self.calls[key]
+        return False
