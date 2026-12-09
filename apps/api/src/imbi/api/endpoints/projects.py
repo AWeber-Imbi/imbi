@@ -2851,7 +2851,7 @@ async def get_projects_graph(
         node = graph.parse_agtype(record['node'])
         # AGE can put null maps in ``collect`` when nothing matched.
         types: list[typing.Any] = node.get('project_types') or []
-        node['project_types'] = [t for t in types if t]
+        node['project_types'] = [t for t in types if isinstance(t, dict) and t]
         nodes.append(ProjectGraphNode.model_validate(node))
         depends_on.append(
             (node['id'], graph.parse_agtype(record['depends_on']) or [])

@@ -6,11 +6,10 @@ import { getProjectsGraph } from '@/api/endpoints'
 import { LazyProjectsGraphCanvas } from '@/components/LazyProjectsGraphCanvas'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
-import { EDGE_COLOR_DEPENDS_ON, type GraphEdge } from '@/lib/relationship-edges'
+import { dependsOnEdge } from '@/lib/relationship-edges'
 
 const CANVAS_HEIGHT = 'calc(100vh - 280px)'
 
-// fallow-ignore-next-line complexity
 export function ProjectsGraphReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
@@ -21,16 +20,11 @@ export function ProjectsGraphReport() {
     queryKey: ['projects-graph', orgSlug],
   })
 
-  const edges = useMemo<GraphEdge[]>(
+  const edges = useMemo(
     () =>
-      (data?.edges ?? []).map(({ source, target }) => ({
-        arrowPlacement: 'end',
-        fill: EDGE_COLOR_DEPENDS_ON,
-        id: `${source}->${target}`,
-        label: 'depends on',
-        source,
-        target,
-      })),
+      (data?.edges ?? []).map(({ source, target }) =>
+        dependsOnEdge(source, target),
+      ),
     [data],
   )
 
