@@ -463,6 +463,9 @@ function ReviewerAction({
   const request = useMutation({
     mutationFn: () =>
       requestPullRequestReviewers(orgSlug, projectId, number, logins),
+    // useMutation-level callbacks still run after the form unmounts.
+    onError: (e) =>
+      toast.error(`Review request on #${number} failed: ${errorMessage(e)}`),
     onSuccess: () => {
       setOpen(false)
       setText('')
