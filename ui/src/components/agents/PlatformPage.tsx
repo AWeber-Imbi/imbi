@@ -295,7 +295,7 @@ function MarketplacesCard({
           onChange={setHidden}
         />
       </div>
-      <div className="p-5 pt-3">
+      <div className="pt-3">
         <AdminTable
           actions={
             canWrite
@@ -387,6 +387,7 @@ function MarketplacesCard({
               },
             ] satisfies AdminTableColumn<AgentMarketplace>[]
           }
+          embedded
           emptyMessage="No marketplaces."
           getDeleteLabel={(m) => m.slug}
           getRowKey={(m) => m.slug}
