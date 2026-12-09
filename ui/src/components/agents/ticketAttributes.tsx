@@ -210,13 +210,13 @@ export function LabelInput({
       >
         {value.map((label) => (
           <span
-            className="inline-flex h-6 items-center gap-1 rounded-sm bg-secondary pr-1 pl-2 font-mono text-[12.5px]"
+            className="bg-secondary inline-flex h-6 items-center gap-1 rounded-sm pr-1 pl-2 font-mono text-[12.5px]"
             key={label}
           >
             {label}
             <button
               aria-label={`Remove label ${label}`}
-              className="flex size-4.5 items-center justify-center rounded text-tertiary hover:text-primary"
+              className="text-tertiary hover:text-primary flex size-4.5 items-center justify-center rounded"
               disabled={disabled}
               onClick={() => onChange(value.filter((l) => l !== label))}
               type="button"
@@ -252,17 +252,17 @@ export function LabelInput({
         />
       </div>
       {limitError && (
-        <p className="mt-1 text-xs text-danger" role="alert">
+        <p className="text-danger mt-1 text-xs" role="alert">
           {limitError}
         </p>
       )}
       {showMenu && (
-        <div className="absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-md border border-secondary bg-primary shadow-md">
+        <div className="border-secondary bg-primary absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-md border shadow-md">
           {draft.trim() && normalized !== draft && (
-            <div className="flex items-center gap-1.5 border-b border-tertiary px-3 py-2 text-[12.5px] text-tertiary">
+            <div className="border-tertiary text-tertiary flex items-center gap-1.5 border-b px-3 py-2 text-[12.5px]">
               Normalized
-              <span className="font-mono text-secondary">{draft}</span>→
-              <span className="font-mono text-primary">
+              <span className="text-secondary font-mono">{draft}</span>→
+              <span className="text-primary font-mono">
                 {normalized || '(empty)'}
               </span>
             </div>
@@ -285,23 +285,23 @@ export function LabelInput({
                 onMouseEnter={() => setPicked(o.name)}
                 role="option"
               >
-                <span className="inline-flex h-5.5 items-center rounded-sm bg-secondary px-2 font-mono text-[12.5px]">
+                <span className="bg-secondary inline-flex h-5.5 items-center rounded-sm px-2 font-mono text-[12.5px]">
                   {o.name}
                 </span>
-                <span className="text-[12.5px] text-tertiary">
+                <span className="text-tertiary text-[12.5px]">
                   {o.count
                     ? `${o.count} ${o.count === 1 ? 'ticket' : 'tickets'}`
                     : 'New label'}
                 </span>
                 {o === exact && (
-                  <span className="ml-auto text-xs text-tertiary">
+                  <span className="text-tertiary ml-auto text-xs">
                     Existing match
                   </span>
                 )}
               </div>
             ))}
           </div>
-          <div className="border-t border-tertiary px-3 py-2 text-xs leading-snug text-tertiary">
+          <div className="border-tertiary text-tertiary border-t px-3 py-2 text-xs leading-snug">
             Lowercase. Spaces and underscores become hyphens; leading and
             trailing punctuation is dropped. An existing label always wins over
             a new one.
@@ -323,7 +323,7 @@ export function LabelLink({
   return (
     <IconTooltip label={`Tickets labeled ${label}`}>
       <Link
-        className="inline-flex h-6 items-center rounded-sm bg-secondary px-2 font-mono text-[12.5px] text-secondary hover:bg-tertiary hover:text-primary"
+        className="bg-secondary text-secondary hover:bg-tertiary hover:text-primary inline-flex h-6 items-center rounded-sm px-2 font-mono text-[12.5px]"
         to={`${ticketsPath(orgSlug)}?${new URLSearchParams({ label })}`}
       >
         {label}
@@ -395,21 +395,21 @@ export function PersonPicker({
                 linkToProfile={false}
                 size="small"
               />
-              <span className="min-w-0 flex-1 truncate text-[13px] text-tertiary">
+              <span className="text-tertiary min-w-0 flex-1 truncate text-[13px]">
                 {picked?.display_name ? value : ''}
               </span>
             </>
           ) : (
             <>
-              <Search aria-hidden className="size-3.5 text-tertiary" />
-              <span className="flex-1 truncate text-tertiary">
+              <Search aria-hidden className="text-tertiary size-3.5" />
+              <span className="text-tertiary flex-1 truncate">
                 {placeholder}
               </span>
             </>
           )}
           <ChevronsUpDown
             aria-hidden
-            className="size-3.5 shrink-0 text-tertiary"
+            className="text-tertiary size-3.5 shrink-0"
           />
         </button>
       </PopoverTrigger>
@@ -442,7 +442,7 @@ export function PersonPicker({
                     {p.display_name || p.email}
                   </span>
                   {p.display_name && (
-                    <span className="ml-auto truncate text-xs text-tertiary">
+                    <span className="text-tertiary ml-auto truncate text-xs">
                       {p.email}
                     </span>
                   )}
@@ -480,6 +480,8 @@ export function roleRows(roles: Record<string, string>): RoleRow[] {
   return Object.entries(roles).map(([name, email]) => ({ email, name }))
 }
 
+const FULL_REASON = `A ticket can have ${MAX_ROLES} roles at most.`
+
 /**
  * Named roles on a ticket (reviewer, qa, ...), each held by one
  * person. Workflows read them and can hand the ticket to a role.
@@ -497,6 +499,22 @@ export function RolesEditor({
   people: Person[]
   rows: RoleRow[]
 }) {
+  const full = rows.length >= MAX_ROLES
+  const fullHintId = useId()
+  const addRole = (
+    <Button
+      aria-describedby={full ? fullHintId : undefined}
+      className="text-secondary h-8 self-start px-2 text-[13px]"
+      disabled={disabled || full}
+      onClick={() => onChange([...rows, { email: '', name: '' }])}
+      size="sm"
+      type="button"
+      variant="ghost"
+    >
+      <Plus className="size-3.5" />
+      Add role
+    </Button>
+  )
   const listId = useId()
   const errors = roleErrors(rows)
   const set = (i: number, row: Partial<RoleRow>) =>
@@ -544,28 +562,25 @@ export function RolesEditor({
             </Button>
           </div>
           {errors[i] && (
-            <p className="text-xs text-danger" role="alert">
+            <p className="text-danger text-xs" role="alert">
               {errors[i]}
             </p>
           )}
         </div>
       ))}
-      <Button
-        className="h-8 self-start px-2 text-[13px] text-secondary"
-        disabled={disabled || rows.length >= MAX_ROLES}
-        onClick={() => onChange([...rows, { email: '', name: '' }])}
-        size="sm"
-        title={
-          rows.length >= MAX_ROLES
-            ? `A ticket can have ${MAX_ROLES} roles at most.`
-            : undefined
-        }
-        type="button"
-        variant="ghost"
-      >
-        <Plus className="size-3.5" />
-        Add role
-      </Button>
+      {full ? (
+        <IconTooltip label={FULL_REASON}>
+          {/* A span, so the tooltip also shows on a disabled button. */}
+          <span className="inline-flex self-start" tabIndex={0}>
+            {addRole}
+            <span className="sr-only" id={fullHintId}>
+              {FULL_REASON}
+            </span>
+          </span>
+        </IconTooltip>
+      ) : (
+        addRole
+      )}
     </div>
   )
 }
