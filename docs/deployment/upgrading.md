@@ -260,7 +260,9 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
         3. Open that prompt on **Automate > Prompts**. If the label of
            the `prompt_ref` (`stable`) is not on version N, use
            **Promote** to move it to version N. **Promote** needs
-           `prompt:promote` in the organization.
+           `prompt:promote` in the organization. Right before you
+           promote, reload the **Version history** tab: if the current
+           version no longer shows `prompt v<N>`, skip this agent.
 
 ## 2.78.0
 
