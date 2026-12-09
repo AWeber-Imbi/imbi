@@ -140,11 +140,6 @@ describe('AgentsArea', () => {
     const { result } = renderHook(() => useAgentsNav())
     expect(result.current.map((item) => item.label)).toEqual([
       'Agents',
-      'Egress Destinations',
-      'Platform',
-      'Runners',
-      'Secrets',
-      'Swarm Sources',
       'Swarms',
       'Workflows',
     ])
@@ -169,14 +164,11 @@ describe('AgentsArea', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/dashboard'))
   })
 
-  it('hides the admin pages from a runner reader', () => {
+  it('hides the pages a runner reader cannot open', () => {
     auth.user = runnerReader()
     const { result } = renderHook(() => useAgentsNav())
     const labels = result.current.map((item) => item.label)
-    expect(labels).toContain('Runners')
-    expect(labels).not.toContain('Egress Destinations')
-    expect(labels).not.toContain('AI Models')
-    expect(labels).not.toContain('Secrets')
+    expect(labels).toContain('Agents')
     expect(labels).not.toContain('Swarms')
   })
 

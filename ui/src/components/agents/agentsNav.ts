@@ -1,14 +1,4 @@
-import {
-  Bot,
-  Boxes,
-  GitBranch,
-  LockKeyhole,
-  type LucideIcon,
-  Server,
-  SlidersHorizontal,
-  Waypoints,
-  Workflow,
-} from 'lucide-react'
+import { Bot, Boxes, type LucideIcon, Workflow } from 'lucide-react'
 
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -19,8 +9,6 @@ import { settingsPath } from '@/lib/nav'
 // both use this list, so they always agree.
 
 export interface AgentsNavItem {
-  /** Only platform administrators (`is_admin`) see the page. */
-  adminOnly?: boolean
   group: 'Agentic platform' | 'Settings'
   icon: LucideIcon
   id: AgentsSection
@@ -50,45 +38,6 @@ const AGENTS_NAV: AgentsNavItem[] = [
     id: 'manage',
     label: 'Agents',
     note: 'Define and configure agents',
-  },
-  {
-    adminOnly: true,
-    group: 'Settings',
-    icon: Waypoints,
-    id: 'egress',
-    label: 'Egress Destinations',
-    note: 'Internal networks that runner pods may reach',
-  },
-  {
-    group: 'Settings',
-    icon: SlidersHorizontal,
-    id: 'platform',
-    label: 'Platform',
-    note: 'Base configuration and plugin marketplaces',
-  },
-  {
-    group: 'Settings',
-    icon: Server,
-    id: 'runners',
-    label: 'Runners',
-    note: 'Runner pools that serve the organization',
-    permission: 'harness_pool:read',
-  },
-  {
-    adminOnly: true,
-    group: 'Settings',
-    icon: LockKeyhole,
-    id: 'secrets',
-    label: 'Secrets',
-    note: 'Secret providers, bindings, grants, and their audit',
-  },
-  {
-    group: 'Settings',
-    icon: GitBranch,
-    id: 'swarm-sources',
-    label: 'Swarm Sources',
-    note: 'Git repositories that hold swarm definitions',
-    permission: 'swarm:read',
   },
   {
     group: 'Settings',
@@ -136,7 +85,6 @@ export function useAgentsNav(): AgentsNavItem[] {
   const { selectedOrganization } = useOrganization()
   const isAdmin = user?.is_admin === true
   return AGENTS_NAV.filter((item) => {
-    if (item.adminOnly) return isAdmin
     if (!item.permission) return true
     // The API admits a platform administrator without membership.
     return (
