@@ -72,6 +72,14 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
     }
   }, [side, rail])
 
+  // Color blind mode (Settings › Appearance): index.css swaps the
+  // success colors for the info colors.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.toggleAttribute('data-color-blind', prefs.color_blind)
+    return () => root.removeAttribute('data-color-blind')
+  }, [prefs.color_blind])
+
   // "Back to Imbi" in Settings returns to the last page outside it.
   useEffect(() => {
     if (!settings) session.setItem(LAST_PAGE_KEY, pathname + search)

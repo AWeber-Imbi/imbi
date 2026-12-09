@@ -173,7 +173,8 @@ class UserPreferencesTestCase(support.SharedAppAsyncTestCase):
     async def test_ui_namespace(self) -> None:
         url = '/users/me/preferences/ui'
         response = await self.client.put(
-            url, json={'value': {'nav': 'side'}, 'version': 0}
+            url,
+            json={'value': {'nav': 'side', 'color_blind': True}, 'version': 0},
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
@@ -181,6 +182,7 @@ class UserPreferencesTestCase(support.SharedAppAsyncTestCase):
             {
                 'nav': 'side',
                 'rail': False,
+                'color_blind': True,
                 'closed_groups': [],
                 'settings_open_groups': [],
             },
