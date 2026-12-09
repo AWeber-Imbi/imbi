@@ -31,8 +31,8 @@ import { Webhooks } from '@/components/admin/Webhooks'
 import { PlatformPage } from '@/components/agents/PlatformPage'
 import { PromptLibrary } from '@/components/prompts/PromptLibrary'
 import { PromptOrgContext } from '@/components/prompts/promptOrg'
+import { SideNav, SideNavHeading, SideNavLink } from '@/components/SideNav'
 import { SwarmSourcesPage } from '@/components/swarms/sources/SwarmSourcesPage'
-import { Input } from '@/components/ui/input'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useNavAccess } from '@/hooks/useNavAccess'
 import { canSee, SETTINGS_PAGES, type SettingsPage } from '@/lib/nav'
@@ -120,32 +120,28 @@ export function SettingsArea() {
 
   return (
     <div className="flex">
-      <aside className="border-tertiary bg-primary sticky top-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
-        <Input
-          aria-label="Find a setting"
-          className="mb-3 h-8 text-sm"
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Find a setting"
-          value={filter}
+      <SideNav
+        filter={filter}
+        label="Settings"
+        noun="setting"
+        onFilter={setFilter}
+      >
+        <Scope
+          current={current}
+          pages={shown.filter((p) => p.scope === 'personal')}
+          title="Personal"
         />
-        <nav aria-label="Settings">
-          <Scope
-            current={current}
-            pages={shown.filter((p) => p.scope === 'personal')}
-            title="Personal"
-          />
-          <Scope
-            current={current}
-            pages={shown.filter((p) => p.scope === 'organization')}
-            title={`Organization · ${selectedOrganization?.name ?? ''}`}
-          />
-          <Scope
-            current={current}
-            pages={shown.filter((p) => p.scope === 'platform')}
-            title="Platform · admins"
-          />
-        </nav>
-      </aside>
+        <Scope
+          current={current}
+          pages={shown.filter((p) => p.scope === 'organization')}
+          title={`Organization · ${selectedOrganization?.name ?? ''}`}
+        />
+        <Scope
+          current={current}
+          pages={shown.filter((p) => p.scope === 'platform')}
+          title="Platform · admins"
+        />
+      </SideNav>
       <div className="min-w-0 flex-1 p-8">
         <div className="mb-6 flex min-h-10 items-center gap-3">
           <h1 className="text-primary text-xl font-semibold">
@@ -195,9 +191,7 @@ function Scope({
   const groups = [...new Set(pages.map((p) => p.group ?? ''))]
   return (
     <div className="pb-4">
-      <h2 className="text-tertiary px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider uppercase">
-        {title}
-      </h2>
+      <SideNavHeading>{title}</SideNavHeading>
       {groups.map((group) => (
         <div className="pb-1" key={group}>
           {group && (
@@ -207,18 +201,9 @@ function Scope({
             .filter((p) => (p.group ?? '') === group)
             .sort((a, b) => a.label.localeCompare(b.label))
             .map((p) => (
-              <Link
-                aria-current={p === current ? 'page' : undefined}
-                className={`block rounded-md px-2 py-1.5 text-sm ${
-                  p === current
-                    ? 'bg-amber-bg text-amber-text font-medium'
-                    : 'text-secondary hover:bg-secondary hover:text-primary'
-                }`}
-                key={p.path}
-                to={p.path}
-              >
+              <SideNavLink current={p === current} key={p.path} to={p.path}>
                 {p.label}
-              </Link>
+              </SideNavLink>
             ))}
         </div>
       ))}

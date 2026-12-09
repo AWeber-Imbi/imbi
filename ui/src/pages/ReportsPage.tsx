@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { useEffect, useState } from 'react'
 
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 
 import { AgentUsageReport } from '@/components/reports/AgentUsageReport'
 import { DocumentReadershipReport } from '@/components/reports/DocumentReadershipReport'
@@ -11,7 +11,7 @@ import { PRActivityReport } from '@/components/reports/PRActivityReport'
 import { ScoreHistoryReport } from '@/components/reports/ScoreHistoryReport'
 import { SystemHealthReport } from '@/components/reports/SystemHealthReport'
 import { TeamKPIReport } from '@/components/reports/TeamKPIReport'
-import { Input } from '@/components/ui/input'
+import { SideNav, SideNavHeading, SideNavLink } from '@/components/SideNav'
 import { ZonePage } from '@/components/ZonePage'
 import { useNavAccess } from '@/hooks/useNavAccess'
 import { canSee, type ReportEntry, REPORTS } from '@/lib/nav'
@@ -63,42 +63,25 @@ export function ReportsPage() {
 
   return (
     <div className="flex">
-      <aside className="border-tertiary bg-primary sticky top-(--app-top) h-[calc(100vh-var(--app-top))] w-64 shrink-0 overflow-y-auto border-r px-3 py-4">
-        <Input
-          aria-label="Find a report"
-          className="mb-3 h-8 text-sm"
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Find a report"
-          value={filter}
-        />
-        <nav aria-label="Reports">
-          {GROUPS.filter((g) => shown.some((e) => e.group === g)).map(
-            (group) => (
-              <div className="pb-3" key={group}>
-                <h2 className="text-tertiary px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wider uppercase">
-                  {group}
-                </h2>
-                {shown
-                  .filter((e) => e.group === group)
-                  .map((e) => (
-                    <Link
-                      aria-current={e.id === activeId ? 'page' : undefined}
-                      className={`block rounded-md px-2 py-1.5 text-sm ${
-                        e.id === activeId
-                          ? 'bg-amber-bg text-amber-text font-medium'
-                          : 'text-secondary hover:bg-secondary hover:text-primary'
-                      }`}
-                      key={e.id}
-                      to={`/reports/${e.id}`}
-                    >
-                      {e.label}
-                    </Link>
-                  ))}
-              </div>
-            ),
-          )}
-        </nav>
-      </aside>
+      <SideNav
+        filter={filter}
+        label="Reports"
+        noun="report"
+        onFilter={setFilter}
+      >
+        {GROUPS.filter((g) => shown.some((e) => e.group === g)).map((group) => (
+          <div className="pb-3" key={group}>
+            <SideNavHeading>{group}</SideNavHeading>
+            {shown
+              .filter((e) => e.group === group)
+              .map((e) => (
+                <SideNavLink current={e.id === activeId} key={e.id} to={e.path}>
+                  {e.label}
+                </SideNavLink>
+              ))}
+          </div>
+        ))}
+      </SideNav>
       <div className="min-w-0 flex-1">
         <ZonePage entity={active.label} note={active.note}>
           <Body />
