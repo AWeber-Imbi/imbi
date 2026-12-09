@@ -159,43 +159,46 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    maintenance operation (`sync-fixes`) also rewrites each Grafana edge
    that is not verified or does not match the integration options, for
    example after you change the `label` option. Do the 2.77.0 Grafana
-   steps first. Then:
-    1. Find the Grafana edges that have another identifier. The query
-       uses the graph name `imbi`. If you set `POSTGRES_GRAPH_NAME`, use
-       that name instead:
+   steps first.
 
-        ```sql
-        SET search_path = ag_catalog, public;
-        SELECT * FROM cypher('imbi', $$
-          MATCH (p:Project)-[e:EXISTS_IN]->(i:Integration {plugin: 'grafana'})
-          WHERE e.identifier <> p.id
-          RETURN p.id, p.slug, i.slug, e.identifier
-        $$) AS (id agtype, slug agtype, integration agtype, identifier agtype);
-        ```
+   Rule: right before the new imbi-gateway takes deliveries, this query
+   must return no rows. Run it at that time in every path, also when an
+   earlier run returned no rows. The gateway drops each delivery of a
+   listed project that carries only the bare ID, and Grafana does not
+   send it again. The query uses the graph name `imbi`. If you set
+   `POSTGRES_GRAPH_NAME`, use that name instead:
 
-       If it returns no rows, deploy. You do not do the other steps.
-    1. If imbi-gateway runs as its own release (`service.mode:
-       gateway`), deploy only imbi-api now. Keep imbi-gateway on the
-       current release until step 5.
+    ```sql
+    SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('imbi', $$
+      MATCH (p:Project)-[e:EXISTS_IN]->(i:Integration {plugin: 'grafana'})
+      WHERE e.identifier <> p.id
+      RETURN p.id, p.slug, i.slug, e.identifier
+    $$) AS (id agtype, slug agtype, integration agtype, identifier agtype);
+    ```
 
-       If you use the `all` mode, imbi-gateway changes with imbi-api.
-       Before you deploy, on the current release, use the Doctor fix or
-       **Sync Lifecycle** on each project of the query, then run the
-       query again until it returns no rows. If you deploy while rows
-       remain, the gateway drops each delivery of those projects that
-       carries only the bare ID, until step 3 changes their edges.
-       Grafana does not send a dropped delivery again. Before 2.77.0,
-       the Doctor fix and **Sync Lifecycle** write `{slug}-{id}`. If
-       you run a release before 2.77.0, upgrade to 2.78.0 first and
-       complete these steps there, then upgrade to this release.
+   To fix one row, use the Doctor fix or **Sync Lifecycle** on the
+   project. A link made by hand, on a project type without the Grafana
+   `lifecycle` and `analysis` capabilities, does not change with them.
+   For such a link, edit it in the **Integrations** card of the project
+   and set the identifier to the project ID
+   (`PUT /organizations/{org_slug}/projects/{project_id}/services/{integration_slug}`).
+
+   If imbi-gateway runs as its own release (`service.mode: gateway`):
+    1. Deploy only imbi-api. Keep imbi-gateway on the current release.
     1. Run **Apply Sync Fixes**. It rewrites each Grafana edge and link
        to the project ID. It also applies the other sweepable fixes of
        every project, for example the PagerDuty escalation policy
-       repoint. It skips a project whose project type does not have the
-       Grafana `analysis` capability.
-    1. Run the query again. For each row, use the Doctor fix or
-       **Sync Lifecycle** on the project.
-    1. Deploy imbi-gateway.
+       repoint.
+    1. Fix the rows that remain.
+    1. Run the query. When it returns no rows, deploy imbi-gateway.
+
+   If you use the `all` mode, imbi-gateway changes with imbi-api:
+    1. From a release before 2.77.0, upgrade to 2.78.0 first. Before
+       2.77.0, the Doctor fix and **Sync Lifecycle** write `{slug}-{id}`.
+    1. On the current release, fix each row.
+    1. Run the query right before the deploy. When it returns no rows,
+       deploy.
 
 ## 2.78.0
 
