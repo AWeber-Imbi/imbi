@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
-import { fireEvent, render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { EgressDestination } from '@/types'
 
 import { parsePorts } from '../egress-destinations/ports'
@@ -93,11 +93,74 @@ describe('EgressDestinationManagement', () => {
       undefined,
       expect.anything(),
     )
-    expect(screen.getByText('pending')).toHaveAttribute('title', 'Applied: g1')
+    expect(screen.getByText('pending')).not.toHaveAttribute('title')
     expect(screen.getAllByText('pending')).toHaveLength(1)
     expect(screen.getByText('53/UDP')).toBeInTheDocument()
     expect(screen.getByText('global')).toBeInTheDocument()
     expect(await screen.findByText(/Last sync:/)).not.toHaveTextContent('never')
+  })
+
+  describe('the table', () => {
+    beforeEach(() => {
+      vi.mocked(endpoints.listEgressDestinations).mockResolvedValue([
+        destination(),
+        destination({
+          applied_generation: 1,
+          global: true,
+          name: 'DNS',
+          pending: true,
+          slug: 'dns',
+        }),
+      ])
+    })
+    const pick = async (label: string, option: string) => {
+      await screen.findByText('Main Postgres')
+      fireEvent.click(
+        screen.getByRole('button', { name: `Filter by ${label}` }),
+      )
+      fireEvent.click(
+        within(await screen.findByRole('dialog')).getByText(option),
+      )
+      await waitFor(() =>
+        expect(screen.queryByText('Main Postgres')).not.toBeInTheDocument(),
+      )
+      expect(screen.getByText('DNS')).toBeInTheDocument()
+    }
+
+    it('filters by scope from the header', async () => {
+      mountAt('/agents/egress')
+      await pick('Scope', 'Global')
+    })
+
+    it('filters by sync state from the header', async () => {
+      mountAt('/agents/egress')
+      await pick('Sync state', 'Pending')
+    })
+
+    it('sorts by destination', async () => {
+      mountAt('/agents/egress')
+      await screen.findByText('Main Postgres')
+      fireEvent.click(screen.getByRole('button', { name: /^Destination/ }))
+      await waitFor(() =>
+        expect(screen.getAllByRole('row')[1]).toHaveTextContent('DNS'),
+      )
+    })
+
+    it('hides a column from the column picker', async () => {
+      mountAt('/agents/egress')
+      await screen.findByText('Main Postgres')
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+        button: 0,
+        ctrlKey: false,
+      })
+      fireEvent.click(
+        await screen.findByRole('menuitemcheckbox', { name: 'Ports' }),
+      )
+      expect(localStorage.setItem).toHaveBeenCalledWith(
+        'columns.settings-egress',
+        '["ports"]',
+      )
+    })
   })
 
   it('creates a destination', async () => {
