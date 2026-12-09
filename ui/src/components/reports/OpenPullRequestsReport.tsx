@@ -166,8 +166,10 @@ export function OpenPullRequestsReport() {
         'Project type',
         facet('project_type', 'Project type', labelOf('project_type')),
       ),
+      // A min width (twice the old column at a 1176px window) so the
+      // names fit on one line; the column still takes extra space.
       render: (pr) => (
-        <span className="text-secondary text-sm">
+        <span className="text-secondary block min-w-56 text-sm">
           {pr.project_types.map((pt) => pt.name).join(', ')}
         </span>
       ),
