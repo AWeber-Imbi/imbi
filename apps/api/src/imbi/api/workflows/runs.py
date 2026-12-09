@@ -979,25 +979,31 @@ async def lineage_runs(
     ``ticket_fields_changed``, ``ticket_labels_changed``, and
     ``workflow`` runs, and swarm runs,
     have ``lineage`` in their origin
-    (:mod:`imbi.api.workflows.ticket_trigger`)."""
+    (:mod:`imbi.api.workflows.ticket_trigger`). A ticket run whose
+    origin has ``by_person`` does not count: a person's comment or
+    change started it, not a workflow."""
     cur = await conn.execute(
         'SELECT count(*) FROM workflow_runtime.runs'
         # A literal kind per branch, so the planner uses the partial
-        # index of each kind.
+        # index of each kind; by_person filters the rows it finds.
         " WHERE origin_kind = 'ticket_state_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_commented'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_fields_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_labels_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"

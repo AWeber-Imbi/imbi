@@ -1388,8 +1388,24 @@ class ControlTests(AgentTaskTestCase):
             {str(r['id']) for r in await self.store.pending_triggers()},
         )
         rows = await self.store.state_changes(uuid.UUID(self.task['id']))
+        # A person made each change: its runs pass the lineage cap.
+        self.assertEqual({r['by_person'] for r in rows}, {True})
         await self.store.triggers_started([r['id'] for r in rows])
         self.assertEqual(await self.changes(self.task['id']), [])
+
+    async def test_system_change_is_not_by_person(self) -> None:
+        """A change by the system, such as a workflow step, counts in
+        the lineage cap."""
+        await self.bind(states=['paused'])
+        with mock.patch.object(tickets.store, '_change_hooks', []):
+            await self.store.set_control(
+                self.org,
+                'T-1',
+                'pause',
+                tickets.Actor('system', 'workflows', 'api'),
+            )
+        [row] = await self.store.state_changes(uuid.UUID(self.task['id']))
+        self.assertFalse(row['by_person'])
 
     async def test_outbox_row_is_not_older_than_its_binding(self) -> None:
         """A workflow activated after the change transaction starts,
@@ -1408,7 +1424,7 @@ class ControlTests(AgentTaskTestCase):
             }
             before = {**task, 'status': 'queued'}
             self.assertTrue(
-                await tickets.store._write_outbox(conn, task, before)
+                await tickets.store._write_outbox(conn, task, before, False)
             )
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
@@ -2229,6 +2245,13 @@ class FieldsOutboxTests(AgentTaskTestCase):
         # The hook runs for the field change, which changed no status.
         self.assertEqual(
             [call.args[1] for call in hook.await_args_list], [True, True]
+        )
+        self.assertEqual(
+            [
+                r['by_person']
+                for r in await self.store.field_changes(task['id'])
+            ],
+            [True, True],
         )
         self.assertIn(
             task['id'], {r['id'] for r in await self.store.pending_triggers()}

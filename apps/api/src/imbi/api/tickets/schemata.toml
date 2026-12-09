@@ -959,6 +959,10 @@ to_assignee = "TEXT"
 # for a person ticket and on a row of the release before
 # `ticket_state_changed`, which is older than every binding.
 agent_id = "TEXT"
+# Whether a person made the change, so its runs do not count in the
+# lineage cap (imbi.api.workflows.ticket_trigger). FALSE on a row of an
+# earlier release.
+by_person = "BOOLEAN NOT NULL DEFAULT FALSE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]
@@ -1001,6 +1005,8 @@ ticket_id = "UUID NOT NULL REFERENCES tickets.tickets (id) ON DELETE CASCADE"
 status = "TEXT NOT NULL"
 changes = "JSONB NOT NULL"
 labels = "JSONB"
+# Whether a person made the write, as in `trigger_outbox`.
+by_person = "BOOLEAN NOT NULL DEFAULT FALSE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]

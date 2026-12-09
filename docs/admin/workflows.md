@@ -295,6 +295,17 @@ most 25 runs in total, with the child runs and swarm runs that their
 steps start. Imbi checks this limit for one change of the lineage at a
 time, so changes that occur at the same time cannot start more runs.
 
+The 25-run limit counts only the runs that workflows cause: a change
+that an Update ticket or Create ticket step, an agent, or the system
+makes. A person's comment and a person's own change of the status,
+custom fields, or labels of a ticket always start their runs, and those
+runs do not count. People cannot loop the way workflows can, so a busy
+ticket keeps working however much people comment on it. The child runs
+and the tickets of a run that a person started do count. When a change
+reaches the limit, Imbi starts no run for it and logs a warning
+(`starts no more workflow runs`) with the ticket and its lineage. The
+run history shows no run for that change.
+
 Activate a workflow with this trigger only after every imbi-api pod runs
 the release that adds it. During a rolling deploy, the workflow sweep of
 a pod of the previous release can delete the pending change of a ticket
@@ -343,9 +354,9 @@ the system start no run. The trigger has no agent filter; use the
 |---|---|---|
 | `states` | Start a run only for a comment on a ticket in one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`. Leave out `running` when the agent of a running ticket should read the comment itself | None (any status) |
 
-Runs that comments start count in the same chain limits as `Ticket
-state changed` runs: five levels, and 25 runs for the tickets of one
-first ticket.
+Runs that comments start stop at the same five levels as `Ticket state
+changed` runs. Only people's comments start runs, so they do not count
+toward the 25-run limit, and the limit does not stop them.
 
 **Output:** the comment and the attributes of the ticket. Use
 `{{ trigger.<field> }}`.
@@ -396,7 +407,7 @@ change of each field from `null`, so a ticket that a person or a
 
 Runs that field changes start count in the same chain limits as `Ticket
 state changed` runs: five levels, and 25 runs for the tickets of one
-first ticket. A workflow that triggers on a field and sets that field
+first ticket. A person's own field change does not count. A workflow that triggers on a field and sets that field
 on the same ticket starts a run for each change, until the ticket's
 runs reach 25. Use `stage_from` on the Update ticket step, or `to_values`
 on the trigger, so that a run does not move the ticket back to a value
@@ -479,8 +490,8 @@ the labels as it does on tickets, so `Ticket Flow` matches
 One write starts one run of each trigger that it matches, also when it
 adds or removes several labels. Runs that label changes start count in
 the same chain limits as `Ticket state changed` runs: five levels, and
-25 runs for the tickets of one first ticket. A workflow that triggers
-on a label and adds that label again after removing it starts a run for
+25 runs for the tickets of one first ticket. A person's own label
+change does not count. A workflow that triggers on a label and adds that label again after removing it starts a run for
 each add, until the ticket's runs reach 25.
 
 During a rolling deploy, a label change can start no run: a pod of the
@@ -1806,10 +1817,11 @@ page shows **Started by workflow** and the slug of this workflow, and
 links to this run. On the page of this run, the step links to the child
 run. Runs that start each other form a lineage, which also counts the
 runs that ticket triggers start and the swarm runs of `run_swarm` steps.
-The step fails with `lineage_limit_reached` when the child run would be
+The runs of a person's comment or own ticket change do not count. The
+step fails with `lineage_limit_reached` when the child run would be
 more than 5 runs deep, or when the lineage already has 25 runs. Runs of
 one lineage that start at the same time are counted one at a time, so a
-lineage never has more than 25 runs.
+lineage never has more than 25 counted runs.
 
 **Cancellation.** When the step waits on a child run and ends before the
 child run closes, Imbi cancels the child run. This happens when this run
