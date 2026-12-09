@@ -43846,6 +43846,8 @@ export interface operations {
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;
+                involved?: boolean;
+                handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
                 group_by?: "run" | null;
@@ -43890,6 +43892,8 @@ export interface operations {
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;
+                involved?: boolean;
+                handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
                 group_by?: "run" | null;

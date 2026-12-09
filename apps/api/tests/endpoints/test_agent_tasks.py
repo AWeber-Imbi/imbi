@@ -1111,10 +1111,34 @@ class ReadTaskTests(AgentTaskTestCase):
         self.assertEqual(
             await self.list_ids(handed_off='true'), ['T-4', 'T-2', 'T-1']
         )
+        # The queued group also has held tickets.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'held'"
+                " WHERE short_id = 'T-1'"
+            )
         self.assertEqual(
             await self.list_ids(involved='true', group='queued'),
             ['T-5', 'T-4', 'T-2', 'T-1'],
         )
+        for params, total in (
+            ({'involved': 'true'}, 4),
+            ({'handed_off': 'true'}, 3),
+        ):
+            response = await self.client.get(self.url('counts'), params=params)
+            self.assertEqual(sum(response.json().values()), total, params)
+        response = await self.client.get(
+            self.url('T-4/position'), params={'handed_off': 'true'}
+        )
+        self.assertEqual(response.json(), {'group': 'queued', 'index': 0})
+        for short_id, params in (
+            ('T-3', {'involved': 'true'}),
+            ('T-5', {'handed_off': 'true'}),
+        ):
+            response = await self.client.get(
+                self.url(f'{short_id}/position'), params=params
+            )
+            self.assertEqual(response.status_code, 404, short_id)
 
     async def test_projects(self) -> None:
         response = await self.client.get(self.url('T-2'))

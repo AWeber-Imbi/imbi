@@ -1737,6 +1737,11 @@ class TicketStore:
         if group is not None:
             conditions.append(sql.SQL('{group} = %s').format(group=_GROUP))
             params.append(group)
+        if group == 'queued':
+            # Implied by the group; lets the partial open-ticket
+            # indexes apply.
+            conditions.append(sql.SQL('status = ANY(%s)'))
+            params.append(list(BACKLOG_STATUSES))
         if before is not None:
             conditions.append(sql.SQL('(created_at, id) < (%s, %s)'))
             params += list(before)
@@ -1782,6 +1787,8 @@ class TicketStore:
         swarm_runs: bool = False,
         group_by: GroupBy | None = None,
         assignees: list[str] | None = None,
+        involved: str | None = None,
+        handed_off_by: str | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -1801,6 +1808,8 @@ class TicketStore:
             custom_fields,
             swarm_runs,
             assignees,
+            involved,
+            handed_off_by,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -1847,6 +1856,8 @@ class TicketStore:
         swarm_runs: bool = False,
         group_by: GroupBy | None = None,
         assignees: list[str] | None = None,
+        involved: str | None = None,
+        handed_off_by: str | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -1867,6 +1878,8 @@ class TicketStore:
             custom_fields,
             swarm_runs,
             assignees,
+            involved,
+            handed_off_by,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)

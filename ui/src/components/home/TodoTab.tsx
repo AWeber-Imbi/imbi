@@ -74,7 +74,6 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   const rows = rest.filter((t) => stage === 'all' || t.stage === stage)
   const others = handedOff(
     owned.data ?? [],
-    me,
     new Set(todo.data.tickets.map((t) => t.short_id)),
   )
   const rankPanel = (t: TicketTodoItem) =>

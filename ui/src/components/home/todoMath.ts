@@ -44,17 +44,15 @@ export function formatWait(hours: number): string {
 }
 
 /**
- * The open tickets the user owns that someone or something else has
- * now, grouped: agents at work (In flight), people who hand it back to
+ * The user's handed-off tickets (the server filters them) that are not
+ * in To do, grouped: agents at work (In flight), people who hand it back to
  * the user to verify or merge (Coming back), and the other people
  * (Waiting).
  */
 export function handedOff(
   tickets: TicketListItem[],
-  me: string,
   todo: Set<string>,
 ): { group: HandedOffGroup; ticket: TicketListItem }[] {
-  const mine = (e?: null | string) => !!e && e.toLowerCase() === me
   const group = (t: TicketListItem): HandedOffGroup =>
     t.assignee_kind === 'agent'
       ? 'In flight'
@@ -63,13 +61,7 @@ export function handedOff(
         : 'Waiting'
   const order: HandedOffGroup[] = ['In flight', 'Coming back', 'Waiting']
   return tickets
-    .filter(
-      (t) =>
-        t.status !== 'closed' &&
-        mine(t.owner) &&
-        !todo.has(t.short_id) &&
-        (t.assignee_kind === 'agent' || (!!t.assignee && !mine(t.assignee))),
-    )
+    .filter((t) => !todo.has(t.short_id))
     .map((ticket) => ({ group: group(ticket), ticket }))
     .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
 }

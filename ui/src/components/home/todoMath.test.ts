@@ -130,7 +130,7 @@ describe('handedOff', () => {
       ...over,
     }) as TicketListItem
 
-  it('groups my open tickets that others have, and skips the rest', () => {
+  it('groups the handed-off tickets, and skips the ones in To do', () => {
     const rows = handedOff(
       [
         t({ assignee: 'pat@x.com', short_id: 'T-2', status: 'open' }),
@@ -141,12 +141,8 @@ describe('handedOff', () => {
           short_id: 'T-4',
           status: 'in_progress',
         }),
-        t({ assignee: 'me@x.com', short_id: 'T-5' }),
-        t({ assignee: 'pat@x.com', short_id: 'T-6', status: 'closed' }),
-        t({ assignee: 'pat@x.com', owner: 'pat@x.com', short_id: 'T-7' }),
         t({ assignee_kind: 'agent', short_id: 'T-8', status: 'queued' }),
       ],
-      'me@x.com',
       new Set(['T-8']),
     )
     expect(rows.map((r) => [r.group, r.ticket.short_id])).toEqual([
