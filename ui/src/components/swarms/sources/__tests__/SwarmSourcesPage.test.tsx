@@ -3,7 +3,7 @@ import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/api/swarmSources'
-import { render, screen } from '@/test/utils'
+import { fireEvent, render, screen } from '@/test/utils'
 
 import { treeUrl } from '../SourcedSwarm'
 import { SwarmSourcesPage } from '../SwarmSourcesPage'
@@ -73,7 +73,7 @@ function renderAt(path: string) {
     <Routes>
       <Route
         element={<SwarmSourcesPage />}
-        path="/agents/swarm-sources/:slug?/:action?/:tab?"
+        path="/settings/organization/swarm-sources/:slug?/:action?/:tab?"
       />
     </Routes>,
   )
@@ -86,14 +86,46 @@ describe('SwarmSourcesPage', () => {
   })
 
   it('lists the sources with their sync state', async () => {
-    renderAt('/agents/swarm-sources')
+    renderAt('/settings/organization/swarm-sources')
     expect(await screen.findByText('Acme swarms')).toBeInTheDocument()
     expect(screen.getByText('sync failed')).toBeInTheDocument()
     expect(screen.getByText('abcdef1')).toBeInTheDocument()
   })
 
+  it('filters sources by the State header facet', async () => {
+    vi.mocked(api.listSwarmSources).mockResolvedValue([
+      SOURCE,
+      { ...SOURCE, name: 'Other swarms', slug: 'other', sync_error: null },
+    ])
+    renderAt('/settings/organization/swarm-sources')
+    await screen.findByText('Other swarms')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by State' }))
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: /sync failed/ }),
+    )
+    expect(screen.getByText('Acme swarms')).toBeInTheDocument()
+    expect(screen.queryByText('Other swarms')).not.toBeInTheDocument()
+  })
+
+  it('hides a column from the column picker', async () => {
+    vi.mocked(localStorage.getItem).mockReturnValue(null)
+    renderAt('/settings/organization/swarm-sources')
+    await screen.findByText('Acme swarms')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'SHA' }),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.settings-swarm-sources',
+      '["sha"]',
+    )
+  })
+
   it('keeps a failed sync apart from a definition that is not valid', async () => {
-    renderAt('/agents/swarm-sources/acme')
+    renderAt('/settings/organization/swarm-sources/acme')
     expect(await screen.findByText('The last sync failed')).toBeInTheDocument()
     expect(
       screen.getByText('The last good commit, abcdef1, stays in use.'),
@@ -104,7 +136,7 @@ describe('SwarmSourcesPage', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'bump' })).toHaveAttribute(
       'href',
-      '/agents/swarm-sources/acme/swarms/bump',
+      '/settings/organization/swarm-sources/acme/swarms/bump',
     )
   })
 })

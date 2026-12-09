@@ -197,7 +197,7 @@ function Field({
 }
 
 function JobForm({ task }: { task: null | ScheduledTask }) {
-  const { goToDetail, goToList } = useAdminNav()
+  const { goToDetail, goToList } = useAdminNav('/schedules')
   const { selectedOrganization } = useOrganization()
   const queryClient = useQueryClient()
   const isSystem = task?.kind === 'system'

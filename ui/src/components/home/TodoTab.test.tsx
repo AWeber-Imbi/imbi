@@ -1,0 +1,369 @@
+import { toast } from 'sonner'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from '@/api/client'
+import * as endpoints from '@/api/endpoints'
+import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import type { TicketListItem, TicketTodoItem } from '@/types'
+
+import { TodoTab } from './TodoTab'
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/endpoints', () => ({
+  controlTicket: vi.fn(() => Promise.resolve({})),
+  getTicket: vi.fn(() => Promise.resolve({ labels: ['bug'] })),
+  handOffTicket: vi.fn(() => Promise.resolve({})),
+  listTickets: vi.fn(),
+  listTicketTodo: vi.fn(),
+  nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
+  rankTicket: vi.fn(() => Promise.resolve({})),
+  requestPullRequestReviewers: vi.fn(() => Promise.resolve()),
+  setTicketProgressNote: vi.fn(() => Promise.resolve({})),
+  setTicketStatus: vi.fn(() => Promise.resolve({})),
+  unrankTicket: vi.fn(() => Promise.resolve({})),
+  updateTicket: vi.fn(() => Promise.resolve({})),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: {
+      email: 'Me@x.com',
+      is_admin: true,
+      organizations: [{ organization_slug: 'acme', permissions: [] }],
+      permissions: [],
+    },
+  }),
+}))
+
+const todo = (over: Partial<TicketTodoItem>): TicketTodoItem => ({
+  assignee: 'me@x.com',
+  assignee_kind: 'person',
+  dependents: 0,
+  owner: 'me@x.com',
+  priority: 'normal',
+  projects: [],
+  pull_requests: [],
+  short_id: 'T-1',
+  since: '2026-12-01T00:00:00Z',
+  stage: 'go_no_go',
+  status: 'open',
+  target_hours: 168,
+  title: 'A ticket',
+  track: [],
+  waited_hours: 10,
+  ...over,
+})
+
+const listed = (over: Partial<TicketListItem>) =>
+  ({
+    assignee: null,
+    assignee_kind: 'person',
+    backlog_rank: null,
+    owner: 'me@x.com',
+    priority: 'normal',
+    projects: [],
+    short_id: 'T-90',
+    status: 'open',
+    title: 'Listed',
+    updated_at: '2026-12-08T00:00:00Z',
+    ...over,
+  }) as TicketListItem
+
+const TICKETS = [
+  todo({
+    priority: 'urgent',
+    projects: [{ id: 'p2', slug: 'api' }],
+    pull_requests: [
+      {
+        number: 7,
+        state: 'open',
+        unshipped: false,
+        url: 'https://github.com/o/api/pull/7',
+      },
+    ],
+    short_id: 'T-10',
+    stage: 'review',
+    status: 'needs_review',
+    target_hours: 24,
+    title: 'Review the result',
+  }),
+  todo({
+    projects: [{ id: 'p1', slug: 'avro' }],
+    pull_requests: [
+      {
+        merged_at: '2026-11-30T00:00:00Z',
+        number: 10,
+        project_id: 'p1',
+        release_version: '2.4.1',
+        state: 'merged',
+        unshipped: true,
+        url: 'https://github.com/o/avro/pull/10',
+      },
+    ],
+    short_id: 'T-11',
+    stage: 'ship',
+    target_hours: 24,
+    title: 'Ship it',
+    track: [
+      {
+        deployed_at: '2026-12-01T00:00:00Z',
+        has_change: true,
+        name: 'Testing',
+        slug: 'testing',
+        tag: '2.4.1',
+      },
+      {
+        deployed_at: '2026-12-01T00:00:00Z',
+        has_change: false,
+        name: 'Staging',
+        slug: 'staging',
+        tag: '2.3.0',
+      },
+    ],
+    waited_hours: 960,
+  }),
+  todo({ short_id: 'T-12', title: 'Decide on it' }),
+  todo({
+    assignee: 'me@x.com',
+    progress_note: 'reading logs',
+    short_id: 'T-14',
+    stage: 'verify',
+    status: 'in_progress',
+    target_hours: 24,
+    title: 'Check the fix',
+  }),
+  todo({
+    short_id: 'T-13',
+    stage: 'held',
+    target_hours: null,
+    title: 'Held one',
+  }),
+]
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+    targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+    tickets: TICKETS,
+  })
+  vi.mocked(endpoints.listTickets).mockImplementation((_org, params) =>
+    Promise.resolve(
+      // The owner filter is exact: the stored email, not lowercased.
+      params.owner?.[0] === 'Me@x.com'
+        ? [
+            listed({
+              assignee: 'pat@x.com',
+              progress_note: 'exploring',
+              return_step: 'verify',
+              short_id: 'T-20',
+              status: 'in_progress',
+              title: 'With Pat',
+            }),
+            listed({
+              assignee: 'sam@x.com',
+              short_id: 'T-22',
+              status: 'open',
+              title: 'With Sam',
+            }),
+            listed({
+              assignee_kind: 'agent',
+              short_id: 'T-21',
+              status: 'running',
+              title: 'With an agent',
+            }),
+          ]
+        : [
+            listed({
+              backlog_rank: 2,
+              priority: 'normal',
+              short_id: 'T-31',
+              title: 'Second',
+            }),
+            listed({
+              backlog_rank: 1,
+              priority: 'high',
+              short_id: 'T-30',
+              title: 'First',
+            }),
+            listed({
+              backlog_rank: 3,
+              owner: 'pat@x.com',
+              short_id: 'T-32',
+              title: 'Not mine',
+            }),
+          ],
+    ),
+  )
+})
+
+describe('TodoTab', () => {
+  it('shows Do next, the Then rows, Held and Handed off', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    const next = await screen.findByRole('region', { name: 'Do next' })
+    expect(within(next).getByText('Review the result')).toBeInTheDocument()
+    expect(within(next).getByText('urgent')).toBeInTheDocument()
+    expect(screen.getByText(/4 tickets wait/)).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'All 3' })).toBeInTheDocument()
+    expect(screen.getByText('40× its target')).toBeInTheDocument()
+    expect(
+      screen.getByText(/\. Promote 2.4.1 to staging\./),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Promote 2.4.1 to staging' }),
+    ).toHaveAttribute('href', '/projects/p1/deployments')
+    const held = screen.getByRole('region', { name: 'Held' })
+    expect(within(held).getByText('Held one')).toBeInTheDocument()
+    const off = await screen.findByRole('region', { name: 'Handed off' })
+    expect(within(off).getByText('In flight')).toBeInTheDocument()
+    expect(within(off).getByText('Coming back')).toBeInTheDocument()
+    expect(within(off).getByText('→ Verify · you')).toBeInTheDocument()
+    expect(within(off).getByText('exploring')).toBeInTheDocument()
+    expect(
+      screen.getByRole('radio', { name: 'Verify · you 1' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('radio', { name: /^Merge/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('filters the Then rows by stage', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Ship 1' }))
+    expect(screen.getByText('Ship it')).toBeInTheDocument()
+    expect(screen.queryByText('Decide on it')).not.toBeInTheDocument()
+  })
+
+  it('accepts and closes a ticket under review', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(
+      within(await screen.findByRole('region', { name: 'Do next' })).getByRole(
+        'button',
+        { name: 'Accept and close' },
+      ),
+    )
+    await waitFor(() =>
+      expect(endpoints.setTicketStatus).toHaveBeenCalledWith('acme', 'T-10', {
+        outcome: 'done_acted',
+        status: 'closed',
+      }),
+    )
+  })
+
+  it('ranks in my backlog after the ticket above the default slot', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Rank' }))
+    const panel = await screen.findByRole('group', {
+      name: 'Rank T-12 in your backlog',
+    })
+    expect(within(panel).queryByText('Not mine')).not.toBeInTheDocument()
+    // Normal priority goes after First (high) and Second (normal).
+    fireEvent.click(
+      await within(panel).findByRole('button', { name: 'Rank at #3' }),
+    )
+    await waitFor(() =>
+      expect(endpoints.rankTicket).toHaveBeenCalledWith('acme', 'T-12', 'T-31'),
+    )
+  })
+
+  it('takes back a ticket from a person', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Take back' }))[0],
+    )
+    await waitFor(() =>
+      expect(endpoints.handOffTicket).toHaveBeenCalledWith('acme', 'T-20', {
+        assignee: 'me@x.com',
+        assignee_kind: 'person',
+      }),
+    )
+  })
+
+  it('parks a Go / no-go ticket by adding the parked label', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Park' }))
+    await waitFor(() =>
+      expect(endpoints.updateTicket).toHaveBeenCalledWith('acme', 'T-12', {
+        labels: ['bug', 'parked'],
+      }),
+    )
+  })
+
+  it('nudges only a Waiting person, and says when to nudge again', async () => {
+    vi.mocked(endpoints.nudgeTicket).mockRejectedValue(
+      new ApiError(
+        429,
+        'Too Many Requests',
+        { detail: 'nudged recently' },
+        new Headers({ 'Retry-After': '7000' }),
+      ),
+    )
+    render(<TodoTab orgSlug="acme" />)
+    const nudges = await screen.findAllByRole('button', { name: 'Nudge' })
+    expect(nudges).toHaveLength(1)
+    fireEvent.click(nudges[0])
+    expect(
+      await screen.findByText('Nudged; you can nudge again in 2 h'),
+    ).toBeInTheDocument()
+    expect(endpoints.nudgeTicket).toHaveBeenCalledWith('acme', 'T-22')
+  })
+
+  it('offers Undo after a rank, which unranks only that ticket', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Rank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rank first' }))
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    const [message, options] = vi.mocked(toast).mock.calls[0] as unknown as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ]
+    expect(message).toBe('T-12 ranked #1 in your backlog')
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-12')
+  })
+
+  it('edits the progress note of a ticket assigned to me', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    expect(await screen.findByText('reading logs')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Progress note' }), {
+      target: { value: 'fix deployed' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(endpoints.setTicketProgressNote).toHaveBeenCalledWith(
+        'acme',
+        'T-14',
+        'fix deployed',
+      ),
+    )
+  })
+
+  it('requests reviewers on the open pull request of a review row', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    const next = await screen.findByRole('region', { name: 'Do next' })
+    fireEvent.click(
+      within(next).getByRole('button', { name: 'Request reviewer' }),
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: 'GitHub logins' }), {
+      target: { value: 'ann, bob' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Request review' }))
+    await waitFor(() =>
+      expect(endpoints.requestPullRequestReviewers).toHaveBeenCalledWith(
+        'acme',
+        'p2',
+        7,
+        ['ann', 'bob'],
+      ),
+    )
+    // Ship rows have a merged pull request: nothing to review.
+    expect(
+      screen.getAllByRole('button', { name: 'Request reviewer' }),
+    ).toHaveLength(1)
+  })
+})

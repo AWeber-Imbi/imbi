@@ -98,6 +98,21 @@ describe('ProjectPullRequestsTab', () => {
     expect(await screen.findByText('Merged PR')).toBeInTheDocument()
   })
 
+  it('sorts by a column header', async () => {
+    const user = userEvent.setup()
+    renderAt('/projects/p1/pull-requests')
+    await screen.findByText('Merged PR')
+    const titles = () =>
+      screen
+        .getAllByRole('link')
+        .map((a) => a.textContent)
+        .filter((t) => t?.endsWith('PR'))
+    await user.click(screen.getByRole('button', { name: '#' }))
+    expect(titles()).toEqual(['Their open PR', 'Merged PR', 'Open PR'])
+    await user.click(screen.getByRole('button', { name: '#' }))
+    expect(titles()).toEqual(['Open PR', 'Merged PR', 'Their open PR'])
+  })
+
   it('honours a ?state= deep link', async () => {
     renderAt('/projects/p1/pull-requests?state=open')
     expect(await screen.findByText('Open PR')).toBeInTheDocument()
@@ -114,11 +129,11 @@ describe('ProjectPullRequestsTab', () => {
     renderAt('/projects/p1/pull-requests')
     await screen.findByText('Merged PR')
 
-    await user.click(screen.getByRole('button', { name: /^Merged/ }))
+    await user.click(screen.getByRole('radio', { name: /^Merged/ }))
     expect(screen.getByTestId('search')).toHaveTextContent('?state=merged')
     expect(screen.queryByText('Open PR')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /^All/ }))
+    await user.click(screen.getByRole('radio', { name: /^All/ }))
     expect(screen.getByTestId('search')).toBeEmptyDOMElement()
   })
 
@@ -126,7 +141,7 @@ describe('ProjectPullRequestsTab', () => {
     renderAt('/projects/p1/pull-requests?state=open&author=me')
     expect(await screen.findByText('Open PR')).toBeInTheDocument()
     expect(screen.queryByText('Their open PR')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open 1' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Open 1' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Mine/ })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -161,7 +176,7 @@ describe('ProjectPullRequestsTab', () => {
     const user = userEvent.setup()
     renderAt('/projects/p1/pull-requests?state=open')
     expect(await screen.findByText('Their open PR')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open 2' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Open 2' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Mine/ }))
     expect(screen.getByTestId('search')).toHaveTextContent(
@@ -216,7 +231,7 @@ describe('ProjectPullRequestsTab', () => {
       expect(screen.getByTestId('search')).toHaveTextContent('?q=pr'),
     )
 
-    await user.click(screen.getByRole('button', { name: /^Open/ }))
+    await user.click(screen.getByRole('radio', { name: /^Open/ }))
     await user.click(screen.getByRole('button', { name: /Mine/ }))
     const params = new URLSearchParams(
       screen.getByTestId('search').textContent ?? '',

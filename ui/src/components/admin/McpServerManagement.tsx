@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
+
+import { Link } from 'react-router-dom'
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Server, ShieldCheck, Unlock } from 'lucide-react'
@@ -9,13 +11,18 @@ import {
   listMcpServers,
   updateMcpServer,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import { useTableFacets } from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -23,13 +30,38 @@ import { queryKeys } from '@/lib/queryKeys'
 import type { MCPServer, MCPServerCreate, MCPServerUpdate } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import {
   McpServerForm,
   type McpServerSaveData,
 } from './mcp-servers/McpServerForm'
-import { McpServerStatusPill } from './mcp-servers/McpServerStatusPill'
+import {
+  McpServerStatusPill,
+  mcpStatusLabel,
+} from './mcp-servers/McpServerStatusPill'
 
 type Filter = 'all' | 'disabled' | 'enabled' | 'issues'
+
+const FACET_KEYS = ['auth', 'status'] as const
+
+const SORT = {
+  auth: (srv: MCPServer) => authSummary(srv).text,
+  enabled: (srv: MCPServer) => Number(srv.enabled),
+  endpoint: (srv: MCPServer) => srv.url.replace(/^https?:\/\//, ''),
+  server: (srv: MCPServer) => srv.name,
+  status: mcpStatusLabel,
+  tools: (srv: MCPServer) => srv.tools_discovered,
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['endpoint', 'Endpoint'],
+  ['auth', 'Auth'],
+  ['tools', 'Tools'],
+  ['status', 'Status'],
+  ['enabled', 'Enabled'],
+]
 
 export function McpServerManagement() {
   const { selectedOrganization } = useOrganization()
@@ -43,6 +75,7 @@ export function McpServerManagement() {
   const queryClient = useQueryClient()
   const [searchQuery, setSearchQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  const [hidden, setHidden] = useHiddenColumns('settings-mcp-servers')
 
   const {
     createMutation,
@@ -78,9 +111,22 @@ export function McpServerManagement() {
     [servers, slug],
   )
 
-  const filtered = servers.filter(
-    (srv) => matchesFilter(srv, filter) && matchesQuery(srv, searchQuery),
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (srv: MCPServer, key) =>
+      key === 'auth' ? [authSummary(srv).text] : [mcpStatusLabel(srv)],
+    servers,
+    hidden,
   )
+  const filtered = servers.filter(
+    (srv) =>
+      matchesFilter(srv, filter) &&
+      matches(srv) &&
+      matchesQuery(srv, searchQuery),
+  )
+  const sort = useSort(filtered, SORT)
+  const header = (key: SortKey, label: string, control?: ReactNode) =>
+    sortHeader(sort, key, label, control)
 
   const handleSave = (payload: McpServerSaveData) => {
     if (payload.mode === 'create') {
@@ -127,9 +173,15 @@ export function McpServerManagement() {
         <McpEmptyState onCreate={goToCreate} />
       ) : (
         <AdminSection
-          createLabel="Add MCP Server"
           error={error}
           errorTitle="Failed to load MCP servers"
+          headerActions={
+            <ColumnPicker
+              columns={OPTIONAL_COLUMNS}
+              hidden={hidden}
+              onChange={setHidden}
+            />
+          }
           headerExtras={
             <SegmentedControl
               ariaLabel="Filter servers"
@@ -146,118 +198,119 @@ export function McpServerManagement() {
               ))}
             </SegmentedControl>
           }
-          onCreate={goToCreate}
           onSearchChange={setSearchQuery}
           search={searchQuery}
           searchPlaceholder="Search servers by name, slug, or URL..."
         >
+          <PageCreateButton label="New MCP server" onClick={goToCreate} />
           <AdminTable
-            columns={[
-              {
-                header: 'Server',
-                key: 'server',
-                render: (srv) => (
-                  <div className="flex items-center gap-3">
-                    <div className="bg-secondary text-secondary flex size-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-semibold">
-                      {monogram(srv.name)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-primary flex items-center gap-2 font-medium">
-                        {srv.name}
-                        <span className="text-tertiary font-mono text-xs">
-                          /{srv.slug}
-                        </span>
+            columns={
+              [
+                {
+                  ...header('server', 'Server'),
+                  render: (srv) => (
+                    <div className="flex items-center gap-3">
+                      <div className="bg-secondary text-secondary flex size-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-semibold">
+                        {monogram(srv.name)}
                       </div>
-                      {srv.description && (
-                        <div className="text-tertiary max-w-sm truncate text-sm">
-                          {srv.description}
+                      <div className="min-w-0">
+                        <div className="text-primary flex items-center gap-2 font-medium">
+                          {srv.name}
+                          <span className="text-tertiary font-mono text-xs">
+                            /{srv.slug}
+                          </span>
                         </div>
-                      )}
+                        {srv.description && (
+                          <div className="text-tertiary max-w-sm truncate text-sm">
+                            {srv.description}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ),
-              },
-              {
-                header: 'Endpoint',
-                key: 'endpoint',
-                render: (srv) => (
-                  <span
-                    className="text-secondary block max-w-[16rem] truncate font-mono text-xs"
-                    title={srv.url}
-                  >
-                    {srv.url.replace(/^https?:\/\//, '')}
-                  </span>
-                ),
-              },
-              {
-                header: 'Auth',
-                key: 'auth',
-                render: (srv) => {
-                  const { Icon, text } = authSummary(srv)
-                  return (
-                    <span className="text-secondary inline-flex items-center gap-1.5 text-sm">
-                      <Icon className="text-tertiary size-3.5" />
-                      {text}
-                    </span>
-                  )
+                  ),
                 },
-              },
-              {
-                cellAlign: 'right',
-                header: 'Tools',
-                headerAlign: 'right',
-                key: 'tools',
-                render: (srv) => (
-                  <span className="text-secondary font-mono text-sm tabular-nums">
-                    {srv.tools_discovered ?? '—'}
-                    {srv.ignored_tools.length > 0 && (
-                      <span className="text-tertiary">
-                        {' · '}
-                        {srv.ignored_tools.length} hidden
+                {
+                  ...header('endpoint', 'Endpoint'),
+                  // Above the row link, so the full-URL tooltip gets hover.
+                  interactive: true,
+                  render: (srv) => (
+                    <IconTooltip label={srv.url}>
+                      <Link
+                        className="text-secondary block max-w-[16rem] truncate font-mono text-xs"
+                        tabIndex={-1}
+                        to={editPath(srv.slug)}
+                      >
+                        {srv.url.replace(/^https?:\/\//, '')}
+                      </Link>
+                    </IconTooltip>
+                  ),
+                },
+                {
+                  ...header('auth', 'Auth', facet('auth', 'Auth')),
+                  render: (srv) => {
+                    const { Icon, text } = authSummary(srv)
+                    return (
+                      <span className="text-secondary inline-flex items-center gap-1.5 text-sm">
+                        <Icon className="text-tertiary size-3.5" />
+                        {text}
                       </span>
-                    )}
-                  </span>
-                ),
-              },
-              {
-                header: 'Status',
-                key: 'status',
-                render: (srv) => <McpServerStatusPill server={srv} />,
-              },
-              {
-                header: 'Enabled',
-                interactive: true,
-                key: 'enabled',
-                render: (srv) => (
-                  <span
-                    className="inline-flex"
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                  >
-                    <Switch
-                      aria-label={`${srv.enabled ? 'Disable' : 'Enable'} ${srv.name}`}
-                      checked={srv.enabled}
-                      disabled={toggleMutation.isPending}
-                      onCheckedChange={(enabled) =>
-                        toggleMutation.mutate({ enabled, id: srv.id })
-                      }
-                    />
-                  </span>
-                ),
-              },
-            ]}
+                    )
+                  },
+                },
+                {
+                  ...header('tools', 'Tools'),
+                  cellAlign: 'right',
+                  render: (srv) => (
+                    <span className="text-secondary font-mono text-sm tabular-nums">
+                      {srv.tools_discovered ?? '—'}
+                      {srv.ignored_tools.length > 0 && (
+                        <span className="text-tertiary">
+                          {' · '}
+                          {srv.ignored_tools.length} hidden
+                        </span>
+                      )}
+                    </span>
+                  ),
+                },
+                {
+                  ...header('status', 'Status', facet('status', 'Status')),
+                  render: (srv) => <McpServerStatusPill server={srv} />,
+                },
+                {
+                  ...header('enabled', 'Enabled'),
+                  interactive: true,
+                  render: (srv) => (
+                    <span
+                      className="inline-flex"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <Switch
+                        aria-label={`${srv.enabled ? 'Disable' : 'Enable'} ${srv.name}`}
+                        checked={srv.enabled}
+                        disabled={toggleMutation.isPending}
+                        onCheckedChange={(enabled) =>
+                          toggleMutation.mutate({ enabled, id: srv.id })
+                        }
+                      />
+                    </span>
+                  ),
+                },
+              ] satisfies AdminTableColumn<MCPServer>[]
+            }
             emptyMessage={
-              searchQuery || filter !== 'all'
+              filtered.length < servers.length
                 ? 'No servers match your filters.'
                 : 'No MCP servers configured yet.'
             }
             getDeleteLabel={(srv) => srv.name}
             getRowHref={(srv) => editPath(srv.slug)}
             getRowKey={(srv) => srv.slug}
+            hiddenColumns={hidden}
             isDeleting={deleteMutation.isPending}
             loading={isLoading}
             onDelete={(srv) => deleteMutation.mutate(srv.id)}
-            rows={filtered}
+            rows={sort.sorted}
           />
           <div className="text-tertiary flex items-center justify-between text-xs">
             <span>
@@ -326,13 +379,12 @@ function McpEmptyState({ onCreate }: { onCreate: () => void }) {
           to external tools — GitHub, SonarQube, code search, anything that
           speaks streamable-HTTP MCP.
         </p>
-        <button
-          className="bg-action text-action-foreground hover:bg-action-hover mt-5 inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium"
+        <Button
+          className="bg-action text-action-foreground hover:bg-action-hover mt-5"
           onClick={onCreate}
-          type="button"
         >
           Add your first server
-        </button>
+        </Button>
       </CardContent>
     </Card>
   )

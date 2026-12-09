@@ -8,7 +8,6 @@ import {
 
 import {
   Box,
-  Check,
   ChevronDown,
   Filter,
   GitBranch,
@@ -30,6 +29,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { sortEnvironments } from '@/lib/utils'
 import {
@@ -275,51 +275,38 @@ export function OperationsLogToolbar({
                 value={projectQuery}
               />
             </div>
-            <div className="max-h-72 overflow-y-auto py-1">
-              <button
-                className={cn(
-                  'flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm transition-colors',
-                  projectSlugs.length === 0 && 'bg-secondary text-primary',
-                  projectSlugs.length > 0 &&
-                    'text-secondary hover:bg-secondary',
-                )}
-                onClick={() => onProjectSlugs([])}
-                type="button"
+            <div className="max-h-72 overflow-y-auto p-1">
+              <DropdownMenuCheckboxItem
+                checked={projectSlugs.length === 0}
+                onSelect={(e) => {
+                  e.preventDefault()
+                  onProjectSlugs([])
+                }}
               >
-                <Check
-                  className={cn(
-                    'size-3.5',
-                    projectSlugs.length > 0 && 'invisible',
-                  )}
-                />
                 All projects
-              </button>
-              {projectEntries.map(([slug, c]) => {
-                const checked = projectSlugs.includes(slug)
-                return (
-                  <button
-                    className={cn(
-                      'flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm transition-colors',
-                      checked && 'bg-secondary text-primary',
-                      !checked && 'text-secondary hover:bg-secondary',
-                    )}
-                    key={slug}
-                    onClick={() => onProjectSlugs(toggle(projectSlugs, slug))}
-                    title={projectNames.get(slug) ?? slug}
-                    type="button"
+              </DropdownMenuCheckboxItem>
+              {projectEntries.map(([slug, c]) => (
+                <IconTooltip
+                  key={slug}
+                  label={projectNames.get(slug) ?? slug}
+                  side="right"
+                >
+                  <DropdownMenuCheckboxItem
+                    checked={projectSlugs.includes(slug)}
+                    onSelect={(e) => {
+                      e.preventDefault()
+                      onProjectSlugs(toggle(projectSlugs, slug))
+                    }}
                   >
-                    <Check
-                      className={cn('size-3.5', !checked && 'invisible')}
-                    />
                     <span className="flex-1 truncate font-mono text-[13px]">
                       {slug}
                     </span>
                     <span className="text-tertiary ml-3 text-xs">
                       {c.toLocaleString()}
                     </span>
-                  </button>
-                )
-              })}
+                  </DropdownMenuCheckboxItem>
+                </IconTooltip>
+              ))}
               {projectEntries.length === 0 ? (
                 <div className="text-tertiary px-3 py-2 text-xs">
                   No projects match.

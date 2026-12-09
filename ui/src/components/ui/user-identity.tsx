@@ -11,6 +11,7 @@ import { type IconComponent, useIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 
 import { useGravatarUrl } from './gravatar'
+import { IconTooltip } from './tooltip'
 
 type Size = 'floating' | 'large' | 'medium' | 'small'
 
@@ -124,7 +125,14 @@ export function UserIdentity({
   const gravatarUrl = useGravatarUrl(email ?? '', s.av * 2, '404')
   const explicitImage = image != null && image !== '' ? image : null
   const candidateImage = explicitImage ?? (!isBot && email ? gravatarUrl : null)
-  const tooltip = title ?? name ?? email ?? undefined
+  // An avatar alone or a caller's title gets the shadcn tooltip. A
+  // visible name can be truncated: it keeps the native title with the
+  // full name. `title=""` turns both off.
+  const tooltip = title ?? (hideName ? (name ?? email) : null) ?? null
+  const fullName =
+    title === undefined && !hideName ? (name ?? email ?? undefined) : undefined
+  const withTooltip = (el: React.ReactElement) =>
+    tooltip ? <IconTooltip label={tooltip}>{el}</IconTooltip> : el
 
   const body = (
     <>
@@ -148,30 +156,31 @@ export function UserIdentity({
   )
 
   if (profileEmail) {
-    return (
+    return withTooltip(
       <Link
+        aria-label={hideName ? (name ?? email ?? undefined) : undefined}
         className={cn(
           'inline-flex min-w-0 items-center hover:underline',
           className,
         )}
         onClick={(event) => event.stopPropagation()}
         style={{ gap: hideName ? 0 : s.gap }}
-        title={tooltip}
+        title={fullName}
         to={`/users/${encodeURIComponent(profileEmail)}`}
       >
         {body}
-      </Link>
+      </Link>,
     )
   }
 
-  return (
+  return withTooltip(
     <span
       className={cn('inline-flex min-w-0 items-center', className)}
       style={{ gap: hideName ? 0 : s.gap }}
-      title={tooltip}
+      title={fullName}
     >
       {body}
-    </span>
+    </span>,
   )
 }
 

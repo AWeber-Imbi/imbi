@@ -237,6 +237,10 @@ AgentActivity = typing.Literal[
     'working', 'subagent', 'approval', 'person', 'stalled'
 ]
 TicketType = typing.Literal['bug', 'task', 'feature']
+#: The step of the owner when a person ticket returns to them.
+ReturnStep = typing.Literal['verify', 'merge']
+#: The longest progress note of a person ticket.
+MAX_PROGRESS_NOTE_LENGTH = 120
 #: The longest label or role name, after normalization.
 MAX_LABEL_LENGTH = 50
 
@@ -339,6 +343,65 @@ _WAITING_COUNT: typing.LiteralString = (
     + _WAITING_HELD
     + ') AS count'
 )
+
+#: The open tickets that ``%(email)s`` owns or that are assigned to
+#: them as a person, with when each To do stage started for them (see
+#: :meth:`TicketStore.todo`).
+_TODO: typing.LiteralString = (
+    'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
+    ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
+    ' t.backlog_rank, t.labels, t.return_step, t.progress_note,'
+    ' r.id AS request_id,'
+    ' r.title AS request_title,'
+    ' r.opened_at AS answer_since,'
+    " CASE WHEN t.status = 'needs_review' THEN COALESCE("
+    ' (SELECT max(e.at) FROM tickets.events AS e'
+    " WHERE e.ticket_id = t.id AND e.type = 'state.changed'"
+    " AND e.payload->>'to' = 'needs_review'), t.updated_at)"
+    ' END AS review_since,'
+    " CASE WHEN t.status = 'held' AND lower(t.owner) = %(email)s THEN"
+    ' (SELECT max(p.closed_at) FROM tickets.ticket_dependencies AS d'
+    ' JOIN tickets.tickets AS p ON p.organization_id = d.organization_id'
+    ' AND p.id = d.prerequisite_ticket_id'
+    ' WHERE d.dependent_ticket_id = t.id AND d.gates'
+    " AND p.status = 'closed' AND NOT p.outcome = ANY(%(done)s))"
+    ' END AS held_since,'
+    ' GREATEST(t.created_at, (SELECT max(e.at) FROM tickets.events AS e'
+    ' WHERE e.ticket_id = t.id AND ('
+    " (e.type IN ('assignee.changed', 'owner.changed')"
+    " AND lower(e.payload->>'to') = %(email)s)"
+    " OR (e.type = 'handed_off'"
+    " AND lower(e.payload->'to'->>'assignee') = %(email)s))))"
+    ' AS assigned_since,'
+    ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
+    ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
+    ' AND dt.id = d.dependent_ticket_id'
+    ' WHERE d.organization_id = t.organization_id'
+    " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
+    ' AS dependents,'
+    ' ARRAY(SELECT l.url FROM tickets.ticket_links AS l'
+    ' WHERE l.organization_id = t.organization_id AND l.ticket_id = t.id'
+    " AND l.kind = 'pull_request' ORDER BY l.added_at, l.url)"
+    ' AS pr_urls,'
+    " ARRAY(SELECT json_build_object('id', tp.project_id,"
+    " 'slug', tp.project_slug) FROM tickets.ticket_projects AS tp"
+    ' WHERE tp.organization_id = t.organization_id'
+    ' AND tp.ticket_id = t.id ORDER BY tp.added_at, tp.project_id)'
+    ' AS projects'
+    ' FROM tickets.tickets AS t'
+    # The oldest open request, on a ticket that the caller owns.
+    ' LEFT JOIN LATERAL (SELECT r.id, r.title, r.opened_at'
+    ' FROM tickets.requests AS r WHERE r.ticket_id = t.id'
+    " AND r.status = 'open'"
+    ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
+    ' AND lower(t.owner) = %(email)s'
+    ' ORDER BY r.opened_at, r.id LIMIT 1) AS r ON TRUE'
+    ' WHERE t.organization_id = %(org)s'
+    " AND t.status <> 'closed'"
+    ' AND (lower(t.owner) = %(email)s'
+    " OR (t.assignee_kind = 'person' AND lower(t.assignee) = %(email)s))"
+)
+
 
 #: The inbox groups of the task list, in order.
 Group = typing.Literal['input', 'running', 'paused', 'queued', 'closed']
@@ -909,6 +972,9 @@ class HandOff:
     #: ``False`` asks the slackbot not to send the handoff message, so
     #: that a workflow can send its own. The event keeps it.
     notify: bool = True
+    #: ``verify`` or ``merge``: a done close by the new person returns
+    #: the ticket to its owner for that step (see :func:`_close`).
+    return_step: ReturnStep | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1915,6 +1981,31 @@ class TicketStore:
                 found[key] = await cursor.fetchall()
         return {'count': sum(map(len, found.values())), **found}
 
+    async def todo(self, organization_id: str, email: str) -> list[Row]:
+        """Return the open tickets that the person ``email`` owns or that
+        are assigned to them, for the To do list. Each row has when each
+        stage started for them, or ``NULL``: ``answer_since`` (the
+        oldest open request, on a ticket that they own),
+        ``review_since`` (the last change to ``needs_review``),
+        ``held_since`` (the last close of a gating prerequisite that
+        does not release a held ticket that they own), and
+        ``assigned_since`` (the creation, or the last time it was given
+        to them). ``dependents`` counts the open tickets that depend on
+        it. ``pr_urls`` and ``projects`` are its pull request links and
+        its projects. Emails match without case.
+        """
+        params = {
+            'org': organization_id,
+            'email': email.lower(),
+            'done': list(DONE_OUTCOMES),
+        }
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(_TODO, params)
+            return await cursor.fetchall()
+
     async def events(
         self, task_id: uuid.UUID, after_seq: int, limit: int
     ) -> list[Row]:
@@ -2768,6 +2859,73 @@ class TicketStore:
             elif old != write.task['backlog_rank']:
                 # A renumber moved the rank but not the position.
                 write.task = await _fetch_task(write.conn, write.task['id'])
+        return write.task
+
+    async def nudge(
+        self, organization_id: str, short_id: str, actor: Actor
+    ) -> tuple[Row, Row]:
+        """Write ``nudged`` (``to``: the person assignee) on an open
+        task, and return the task and the event.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            event = await write.event(
+                'nudged', {'to': write.task['assignee']}, actor
+            )
+        return write.task, event
+
+    async def set_progress_note(
+        self,
+        organization_id: str,
+        short_id: str,
+        note: str | None,
+        actor: Actor,
+    ) -> Row:
+        """Set or clear (``None``) the progress note of an open person
+        ticket, with ``progress_note.changed``. The same note changes
+        nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            WrongAssigneeKind: The task is an agent ticket.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            if write.task['assignee_kind'] != 'person':
+                raise WrongAssigneeKind(short_id)
+            old = write.task['progress_note']
+            if old != note:
+                await write.event(
+                    'progress_note.changed', {'from': old, 'to': note}, actor
+                )
+                await write.update({'progress_note': note})
+        return write.task
+
+    async def unrank(
+        self, organization_id: str, short_id: str, actor: Actor
+    ) -> Row:
+        """Take the rank of the task away, so it is unranked again, and
+        write ``rank.changed`` with ``to`` ``None``. Nothing changes and
+        no event is written when it has no rank. The other tickets keep
+        their ranks.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            old = write.task['backlog_rank']
+            if old is not None:
+                await write.event(
+                    'rank.changed', {'from': old, 'to': None}, actor
+                )
+                await write.update({'backlog_rank': None})
         return write.task
 
     async def label_counts(
@@ -4496,7 +4654,13 @@ class TicketStore:
                         },
                         actor,
                     )
-                    await write.update({'assignee': to.assignee})
+                    await write.update(
+                        {
+                            'assignee': to.assignee,
+                            'return_step': to.return_step,
+                            'progress_note': None,
+                        }
+                    )
             else:
                 await _hand_off(write, to, actor)
         # Every change of the hand-off writes an event.
@@ -4750,6 +4914,54 @@ async def _release_dependents(
     return released
 
 
+def _returns(task: Row, outcome: Outcome, actor: Actor) -> bool:
+    """Whether a close of ``task`` returns it to its owner instead: it
+    has a ``return_step``, is with a person who is not the owner, the
+    outcome is done, and the owner does not close it."""
+    owner = (task['owner'] or '').lower()
+    return bool(
+        task['return_step']
+        and owner
+        and outcome in DONE_OUTCOMES
+        and task['assignee_kind'] == 'person'
+        and (task['assignee'] or '').lower() != owner
+        and (actor.id or '').lower() != owner
+    )
+
+
+async def _return_to_owner(
+    write: _Write, reason: str | None, actor: Actor
+) -> None:
+    """Give a person ticket back to its owner as ``open`` for its
+    ``return_step``, with ``assignee.changed`` (reason ``returned``,
+    ``reason`` as the note), so the owner gets a handoff message. The
+    step stays until the owner closes the ticket. A ``held`` ticket
+    stays ``held``: its gate is still open. Each open request is
+    withdrawn, so the owner sees the ``return_step``."""
+    task = write.task
+    status: Status = 'held' if task['status'] == 'held' else 'open'
+    await _withdraw_requests(write, actor)
+    await write.event(
+        'assignee.changed',
+        {
+            'from': task['assignee'],
+            'to': task['owner'],
+            'note': reason,
+            'reason': 'returned',
+        },
+        actor,
+    )
+    if task['status'] != status:
+        await write.event(
+            'state.changed',
+            {'from': task['status'], 'to': status, 'reason': 'returned'},
+            actor,
+        )
+    await write.update(
+        {'assignee': task['owner'], 'status': status, 'progress_note': None}
+    )
+
+
 async def _close(
     write: _Write,
     outcome: Outcome,
@@ -4778,6 +4990,9 @@ async def _close(
             review=outcome,
         )
         return
+    if _returns(write.task, outcome, actor):
+        await _return_to_owner(write, reason, actor)
+        return
     await _close_sessions(write, 'task_closed', actor)
     await _withdraw_requests(write, actor)
     await write.event(
@@ -4798,6 +5013,8 @@ async def _close(
             'outcome': outcome,
             'outcome_reason': reason,
             'closed_at': datetime.datetime.now(datetime.UTC),
+            'return_step': None,
+            'progress_note': None,
         }
     )
     if outcome in DONE_OUTCOMES:
@@ -5010,6 +5227,8 @@ async def _hand_off(
         'control': 'run',
         'period_started_at': datetime.datetime.now(datetime.UTC),
         'runner_lost_count': 0,
+        'return_step': to.return_step,
+        'progress_note': None,
         **await _assignee_columns(write.conn, task, to),
     }
     if to.assignee_kind == 'agent':

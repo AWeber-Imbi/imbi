@@ -5,8 +5,9 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { listSecretAuditEvents } from '@/api/endpoints'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -17,6 +18,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 
 import { ResolutionChip } from './controls'
 import { AUDIT_CATEGORIES, type SecretAuditEvent } from './types'
@@ -29,6 +33,23 @@ const RESULT_VARIANT = {
 } as const
 
 const ALL = 'all'
+
+const AUDIT_FACETS = ['actor', 'purpose'] as const
+// The columns the user can hide; When always shows.
+const AUDIT_COLUMNS: [string, string][] = [
+  ['type', 'Event'],
+  ['result', 'Result'],
+  ['actor', 'Actor'],
+  ['purpose', 'Purpose'],
+  ['resolution', 'Resolution'],
+]
+const AUDIT_SORT = {
+  actor: (row: SecretAuditEvent) => row.actor,
+  at: (row: SecretAuditEvent) => new Date(row.at),
+  purpose: (row: SecretAuditEvent) => row.purpose,
+  result: (row: SecretAuditEvent) => row.result,
+  type: (row: SecretAuditEvent) => row.type,
+}
 
 /**
  * The newest 100 audit events, from ClickHouse: the history. The
@@ -53,6 +74,14 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
     queryFn: ({ signal }) => listSecretAuditEvents(orgSlug, filter, signal),
     queryKey: ['secret-audit-events', orgSlug, filter],
   })
+  const [hidden, setHidden] = useHiddenColumns('settings-secret-audit')
+  const { facet, matches } = useTableFacets(
+    AUDIT_FACETS,
+    (row: SecretAuditEvent, key) => [key === 'actor' ? row.actor : row.purpose],
+    auditQuery.data ?? [],
+    hidden,
+  )
+  const sort = useSort((auditQuery.data ?? []).filter(matches), AUDIT_SORT)
 
   return (
     <div className="space-y-4">
@@ -78,6 +107,13 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
             title="Show the events of all resolutions"
           />
         )}
+        <div className="ml-auto">
+          <ColumnPicker
+            columns={AUDIT_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+        </div>
       </div>
       {auditQuery.error ? (
         <ErrorBanner
@@ -86,57 +122,66 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
         />
       ) : (
         <AdminTable<SecretAuditEvent>
-          columns={[
-            {
-              header: 'When',
-              key: 'at',
-              render: (row) => <RelativeTime value={row.at} />,
-            },
-            {
-              header: 'Event',
-              key: 'type',
-              render: (row) => <span className="font-mono">{row.type}</span>,
-            },
-            {
-              header: 'Result',
-              key: 'result',
-              render: (row) => (
-                <Badge
-                  variant={
-                    RESULT_VARIANT[row.result as keyof typeof RESULT_VARIANT] ??
-                    'neutral'
-                  }
-                >
-                  {row.reason ? `${row.result}: ${row.reason}` : row.result}
-                </Badge>
-              ),
-            },
-            { header: 'Actor', key: 'actor', render: (row) => row.actor },
-            {
-              header: 'Purpose',
-              key: 'purpose',
-              render: (row) => row.purpose,
-            },
-            {
-              header: 'Resolution',
-              interactive: true,
-              key: 'resolution',
-              render: (row) =>
-                row.resolution_id && (
-                  <Link
-                    className="text-info font-mono text-xs hover:underline"
-                    title="Open the resolution"
-                    to={`${agentsPath('secrets', 'resolutions')}?resolution=${row.resolution_id}`}
+          columns={
+            [
+              {
+                ...sortHeader(sort, 'at', 'When'),
+                render: (row) => <RelativeTime value={row.at} />,
+              },
+              {
+                ...sortHeader(sort, 'type', 'Event'),
+                render: (row) => <span className="font-mono">{row.type}</span>,
+              },
+              {
+                ...sortHeader(sort, 'result', 'Result'),
+                render: (row) => (
+                  <Badge
+                    variant={
+                      RESULT_VARIANT[
+                        row.result as keyof typeof RESULT_VARIANT
+                      ] ?? 'neutral'
+                    }
                   >
-                    {row.resolution_id.slice(0, 8)}
-                  </Link>
+                    {row.reason ? `${row.result}: ${row.reason}` : row.result}
+                  </Badge>
                 ),
-            },
-          ]}
+              },
+              {
+                ...sortHeader(sort, 'actor', 'Actor', facet('actor', 'Actor')),
+                render: (row) => row.actor,
+              },
+              {
+                ...sortHeader(
+                  sort,
+                  'purpose',
+                  'Purpose',
+                  facet('purpose', 'Purpose'),
+                ),
+                render: (row) => row.purpose,
+              },
+              {
+                header: 'Resolution',
+                interactive: true,
+                key: 'resolution',
+                render: (row) =>
+                  row.resolution_id && (
+                    <IconTooltip label="Open the resolution">
+                      <Link
+                        className="text-info font-mono text-xs hover:underline"
+                        to={`${agentsPath('secrets', 'resolutions')}?resolution=${row.resolution_id}`}
+                      >
+                        {row.resolution_id.slice(0, 8)}
+                      </Link>
+                    </IconTooltip>
+                  ),
+              },
+            ] satisfies AdminTableColumn<SecretAuditEvent>[]
+          }
           emptyMessage="No audit events."
           getRowKey={(row) => row.event_id}
+          hiddenColumns={hidden}
           loading={auditQuery.isLoading}
-          rows={auditQuery.data ?? []}
+          rows={sort.sorted}
         />
       )}
     </div>

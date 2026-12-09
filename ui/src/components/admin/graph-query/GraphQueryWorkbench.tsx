@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Clock, Database, Play } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Keystroke } from '@/components/ui/keystroke'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useGraphQuery } from '@/contexts/GraphQueryContext'
 
 import { CypherEditor } from './CypherEditor'
@@ -86,16 +87,17 @@ export function GraphQueryWorkbench() {
             <span className="text-secondary text-xs font-medium">
               {active === 'schema' ? 'Schema' : 'History'}
             </span>
-            <Button
-              aria-label="Collapse sidebar"
-              className="text-secondary hover:text-primary size-6"
-              onClick={() => setSidebarOpen(false)}
-              size="icon"
-              title="Collapse sidebar"
-              variant="ghost"
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
+            <IconTooltip label="Collapse sidebar">
+              <Button
+                aria-label="Collapse sidebar"
+                className="text-secondary hover:text-primary size-6"
+                onClick={() => setSidebarOpen(false)}
+                size="icon"
+                variant="ghost"
+              >
+                <ChevronLeft className="size-4" />
+              </Button>
+            </IconTooltip>
           </div>
           <div className="flex-1 overflow-hidden">
             {active === 'schema' && (
@@ -113,16 +115,17 @@ export function GraphQueryWorkbench() {
           className="border-tertiary flex w-6 shrink-0 items-start border-r pt-2"
           style={{ borderRightWidth: '0.5px' }}
         >
-          <Button
-            aria-label="Expand sidebar"
-            className="text-secondary hover:text-primary mx-auto size-6"
-            onClick={() => setSidebarOpen(true)}
-            size="icon"
-            title="Expand sidebar"
-            variant="ghost"
-          >
-            <ChevronRight className="size-4" />
-          </Button>
+          <IconTooltip label="Expand sidebar">
+            <Button
+              aria-label="Expand sidebar"
+              className="text-secondary hover:text-primary mx-auto size-6"
+              onClick={() => setSidebarOpen(true)}
+              size="icon"
+              variant="ghost"
+            >
+              <ChevronRight className="size-4" />
+            </Button>
+          </IconTooltip>
         </div>
       )}
 
@@ -148,11 +151,9 @@ export function GraphQueryWorkbench() {
               <div className="flex shrink-0 items-center gap-2">
                 <Keystroke value="Ctrl+Enter" />
                 <Button
-                  className="border-amber-border bg-amber-bg text-amber-text h-8 gap-1.5 border font-medium"
                   disabled={!editorValue.trim() || isRunning}
                   onClick={handleRun}
                   size="sm"
-                  style={{ borderWidth: '0.5px' }}
                 >
                   <Play className="size-3.5" />
                   {isRunning ? 'Running…' : 'Run'}
@@ -193,19 +194,22 @@ export function GraphQueryWorkbench() {
 
 function RailButton({ icon, isActive, label, onClick }: RailButtonProps) {
   return (
-    <button
-      aria-label={label}
-      className={`flex size-9 items-center justify-center rounded-md border transition-colors ${
-        isActive
-          ? 'border-amber-border text-amber-text bg-amber-bg'
-          : 'text-secondary hover:bg-primary hover:text-primary border-transparent'
-      }`}
-      onClick={onClick}
-      style={isActive ? { borderWidth: '0.5px' } : undefined}
-      title={label}
-      type="button"
-    >
-      {icon}
-    </button>
+    <IconTooltip label={label} side="right">
+      <Button
+        aria-label={label}
+        aria-pressed={isActive}
+        className={`size-9 border ${
+          isActive
+            ? 'border-amber-border text-amber-text bg-amber-bg hover:bg-amber-bg hover:text-amber-text'
+            : 'hover:bg-primary border-transparent'
+        }`}
+        onClick={onClick}
+        size="icon"
+        style={isActive ? { borderWidth: '0.5px' } : undefined}
+        variant="ghost"
+      >
+        {icon}
+      </Button>
+    </IconTooltip>
   )
 }

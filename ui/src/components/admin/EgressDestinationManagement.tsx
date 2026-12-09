@@ -9,9 +9,12 @@ import {
   listEgressDestinations,
   updateEgressDestination,
 } from '@/api/endpoints'
-import { agentsPath } from '@/components/agents/agentsNav'
-import { AdminTable } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -19,6 +22,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import type { EgressDestination, EgressDestinationCreate } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { EgressDestinationForm } from './egress-destinations/EgressDestinationForm'
 import { formatPorts } from './egress-destinations/ports'
 
@@ -28,10 +32,9 @@ import { formatPorts } from './egress-destinations/ports'
  * makes the network policy of its current generation.
  */
 export function EgressDestinationManagement() {
-  const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav(
-    agentsPath('egress'),
-  )
+  const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav()
   const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-egress')
   const sync = useQuery({
     queryFn: ({ signal }) => getEgressSyncStatus(signal),
     queryKey: queryKeys.egressSyncStatus(),
@@ -63,6 +66,21 @@ export function EgressDestinationManagement() {
     updateFn: ({ slug, ...body }) => updateEgressDestination(slug, body),
   })
 
+  const query = search.toLowerCase()
+  const searched = items.filter(
+    (d) =>
+      d.slug.includes(query) ||
+      d.name.toLowerCase().includes(query) ||
+      [...d.cidrs, ...d.hostnames].some((c) => c.includes(query)),
+  )
+  const { facet, matches } = useTableFacets(
+    EGRESS_FACETS,
+    egressFacetValues,
+    searched,
+    hidden,
+  )
+  const sort = useSort(searched.filter(matches), EGRESS_SORT)
+
   if (viewMode === 'create' || viewMode === 'edit') {
     const mutation = viewMode === 'create' ? createMutation : updateMutation
     const destination = items.find((d) => d.slug === slug) ?? null
@@ -80,19 +98,17 @@ export function EgressDestinationManagement() {
     )
   }
 
-  const query = search.toLowerCase()
-  const rows = items.filter(
-    (d) =>
-      d.slug.includes(query) ||
-      d.name.toLowerCase().includes(query) ||
-      [...d.cidrs, ...d.hostnames].some((c) => c.includes(query)),
-  )
-
   return (
     <AdminSection
-      createLabel="New Destination"
       error={error}
       errorTitle="Failed to load egress destinations"
+      headerActions={
+        <ColumnPicker
+          columns={EGRESS_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       headerExtras={
         <span className="text-tertiary text-xs whitespace-nowrap">
           Last sync:{' '}
@@ -103,11 +119,11 @@ export function EgressDestinationManagement() {
               : 'never'}
         </span>
       }
-      onCreate={goToCreate}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search destinations..."
     >
+      <PageCreateButton label="New destination" onClick={goToCreate} />
       <AdminTable
         canDelete={(d) =>
           d.agents.length
@@ -119,83 +135,132 @@ export function EgressDestinationManagement() {
               }
             : { allowed: true }
         }
-        columns={[
-          {
-            header: 'Destination',
-            key: 'name',
-            render: (d) => (
-              <div>
-                <div className="text-primary">{d.name}</div>
-                <div className="text-tertiary font-mono text-xs">{d.slug}</div>
-              </div>
-            ),
-          },
-          {
-            header: 'CIDRs / host names',
-            key: 'cidrs',
-            render: (d) => (
-              <span className="font-mono text-xs">
-                {[...d.cidrs, ...d.hostnames].join(', ')}
-              </span>
-            ),
-          },
-          {
-            header: 'Ports',
-            key: 'ports',
-            render: (d) => (
-              <span className="font-mono text-xs">{formatPorts(d.ports)}</span>
-            ),
-          },
-          {
-            header: 'Scope',
-            key: 'scope',
-            render: (d) =>
-              d.global ? (
-                <Badge variant="info">global</Badge>
-              ) : (
-                <span className="text-secondary text-xs">
-                  {d.organizations.join(', ') || 'all organizations'}
+        columns={
+          [
+            {
+              ...sortHeader(sort, 'name', 'Destination'),
+              render: (d) => (
+                <div>
+                  <div className="text-primary">{d.name}</div>
+                  <div className="text-tertiary font-mono text-xs">
+                    {d.slug}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'cidrs', 'CIDRs / host names'),
+              render: (d) => (
+                <span className="font-mono text-xs">
+                  {[...d.cidrs, ...d.hostnames].join(', ')}
                 </span>
               ),
-          },
-          {
-            header: 'Generation',
-            key: 'generation',
-            render: (d) => (
-              <span className="flex items-center gap-2 font-mono text-xs">
-                g{d.generation}
-                {d.pending && (
-                  <Badge
-                    title={`Applied: ${d.applied_generation == null ? 'none' : `g${d.applied_generation}`}`}
-                    variant="warning"
-                  >
-                    pending
-                  </Badge>
-                )}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Agents',
-            headerAlign: 'right',
-            key: 'agents',
-            render: (d) => d.agents.length,
-          },
-        ]}
+            },
+            {
+              ...sortHeader(sort, 'ports', 'Ports'),
+              render: (d) => (
+                <span className="font-mono text-xs">
+                  {formatPorts(d.ports)}
+                </span>
+              ),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'scope',
+                'Scope',
+                facet('scope', 'Scope', (v) =>
+                  v === GLOBAL
+                    ? 'Global'
+                    : v === ALL_ORGS
+                      ? 'All organizations'
+                      : v,
+                ),
+              ),
+              render: (d) =>
+                d.global ? (
+                  <Badge variant="info">global</Badge>
+                ) : (
+                  <span className="text-secondary text-xs">
+                    {d.organizations.join(', ') || 'all organizations'}
+                  </span>
+                ),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'generation',
+                'Generation',
+                facet('generation', 'Sync state', (v) =>
+                  v === 'pending' ? 'Pending' : 'Applied',
+                ),
+              ),
+              render: (d) => (
+                <span className="flex items-center gap-2 font-mono text-xs">
+                  g{d.generation}
+                  {d.pending && (
+                    <IconTooltip
+                      label={`Applied: ${d.applied_generation == null ? 'none' : `g${d.applied_generation}`}`}
+                    >
+                      <Badge tabIndex={0} variant="warning">
+                        pending
+                      </Badge>
+                    </IconTooltip>
+                  )}
+                </span>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'agents', 'Agents'),
+              cellAlign: 'right',
+              render: (d) => d.agents.length,
+            },
+          ] satisfies AdminTableColumn<EgressDestination>[]
+        }
         emptyMessage={
-          search
-            ? 'No destinations match your search.'
+          items.length
+            ? 'No destinations match.'
             : 'No egress destinations yet.'
         }
         getDeleteLabel={(d) => d.name}
         getRowHref={(d) => editPath(d.slug)}
         getRowKey={(d) => d.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={(d) => deleteMutation.mutate(d.slug)}
-        rows={rows}
+        rows={sort.sorted}
       />
     </AdminSection>
   )
+}
+
+const GLOBAL = '__global'
+const ALL_ORGS = '__all'
+const EGRESS_FACETS = ['generation', 'scope'] as const
+// The columns the user can hide; Destination always shows.
+const EGRESS_COLUMNS: [string, string][] = [
+  ['cidrs', 'CIDRs / host names'],
+  ['ports', 'Ports'],
+  ['scope', 'Scope'],
+  ['generation', 'Generation'],
+  ['agents', 'Agents'],
+]
+const EGRESS_SORT = {
+  agents: (d: EgressDestination) => d.agents.length,
+  cidrs: (d: EgressDestination) => [...d.cidrs, ...d.hostnames].join(', '),
+  generation: (d: EgressDestination) => d.generation,
+  name: (d: EgressDestination) => d.name,
+  ports: (d: EgressDestination) => formatPorts(d.ports),
+  scope: (d: EgressDestination) =>
+    d.global ? '' : d.organizations.join(', ') || ALL_ORGS,
+}
+
+function egressFacetValues(
+  d: EgressDestination,
+  key: (typeof EGRESS_FACETS)[number],
+): string[] {
+  if (key === 'generation') return [d.pending ? 'pending' : 'applied']
+  if (d.global) return [GLOBAL]
+  return d.organizations.length ? d.organizations : [ALL_ORGS]
 }

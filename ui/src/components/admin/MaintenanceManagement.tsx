@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { getMaintenanceOperations } from '@/api/endpoints'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { settingsPath } from '@/lib/nav'
 
 import { MaintenanceActivityLog } from './MaintenanceActivityLog'
 import { MaintenanceOperations } from './MaintenanceOperations'
@@ -35,8 +36,8 @@ export function MaintenanceManagement() {
         onValueChange={(value) =>
           navigate(
             value === 'activity'
-              ? '/admin/maintenance/activity'
-              : '/admin/maintenance',
+              ? settingsPath('maintenance', 'activity')
+              : settingsPath('maintenance'),
           )
         }
         value={tab}

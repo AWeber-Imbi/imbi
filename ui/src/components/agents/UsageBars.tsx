@@ -1,3 +1,5 @@
+import { IconTooltip } from '@/components/ui/tooltip'
+
 import { formatDay } from './agentUsage'
 
 export interface UsageSeries {
@@ -66,25 +68,26 @@ export function UsageBars({
         >
           <div className="flex h-full items-end gap-1">
             {days.map((day, i) => (
-              <div
-                className="flex h-full flex-1 flex-col-reverse gap-px"
+              <IconTooltip
                 key={day}
-                title={`${formatDay(day)} · ${format(totals[i])}${line ? ` · ${line.values[i]} runs` : ''}`}
+                label={`${formatDay(day)} · ${format(totals[i])}${line ? ` · ${line.values[i]} runs` : ''}`}
               >
-                {series.map(
-                  (s) =>
-                    s.values[i] > 0 && (
-                      <div
-                        className="rounded-[1px]"
-                        key={s.key}
-                        style={{
-                          background: s.color,
-                          height: `${(s.values[i] / max) * 100}%`,
-                        }}
-                      />
-                    ),
-                )}
-              </div>
+                <div className="flex h-full flex-1 flex-col-reverse gap-px">
+                  {series.map(
+                    (s) =>
+                      s.values[i] > 0 && (
+                        <div
+                          className="rounded-[1px]"
+                          key={s.key}
+                          style={{
+                            background: s.color,
+                            height: `${(s.values[i] / max) * 100}%`,
+                          }}
+                        />
+                      ),
+                  )}
+                </div>
+              </IconTooltip>
             ))}
           </div>
           {line && (

@@ -37,6 +37,7 @@ import collections.abc
 import contextlib
 import datetime
 import hashlib
+import http
 import logging
 import re
 import time
@@ -66,7 +67,10 @@ from imbi.common.plugins.base import (
     TreeEntry,
     WorkflowFile,
 )
-from imbi.common.plugins.errors import PluginAuthenticationFailed
+from imbi.common.plugins.errors import (
+    PluginAuthenticationFailed,
+    PluginPermissionMissing,
+)
 from imbi.plugins.github import public
 from imbi.plugins.github._hosts import flavor_host, host_to_api_base
 from imbi.plugins.github._repos import (
@@ -128,6 +132,8 @@ SCOPE_DEPLOYMENTS_SURVEY: dict[str, str] = {
 #: ``on: deployment`` workflow reacts to.  Not ``actions: write``: Imbi
 #: never dispatches the deploy workflow directly.
 SCOPE_DEPLOYMENTS_WRITE: dict[str, str] = {'deployments': 'write'}
+#: Request reviewers on a pull request.
+SCOPE_PULL_REQUESTS_WRITE: dict[str, str] = {'pull_requests': 'write'}
 
 _HTTP_TIMEOUT_SECONDS = 10.0
 # Cap pagination so a pathological repo (10k+ branches/tags) can't pin
@@ -1622,6 +1628,41 @@ class GitHubDeployment(DeploymentCapability):
                 html_url=payload.get('html_url'),
                 prerelease=bool(payload.get('prerelease', prerelease)),
             )
+
+    async def request_reviewers(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        number: int,
+        reviewers: list[str],
+    ) -> None:
+        try:
+            async with self._client(
+                ctx, credentials, SCOPE_PULL_REQUESTS_WRITE, mutating=True
+            ) as client:
+                resp = await client.post(
+                    f'/pulls/{number}/requested_reviewers',
+                    json={'reviewers': reviewers},
+                )
+                resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            # An App installation without the permission: GitHub refuses
+            # the scoped token (422 on access_tokens) or the request
+            # (403). A rate limit is also a 403, but it is not a missing
+            # permission.
+            response = exc.response
+            status = response.status_code
+            rate_limited = (
+                response.headers.get('x-ratelimit-remaining') == '0'
+                or 'retry-after' in response.headers
+                or 'rate limit' in response.text.lower()
+            )
+            if (status == http.HTTPStatus.FORBIDDEN and not rate_limited) or (
+                status == http.HTTPStatus.UNPROCESSABLE_ENTITY
+                and exc.request.url.path.endswith('/access_tokens')
+            ):
+                raise PluginPermissionMissing('Pull requests: write') from exc
+            raise
 
     # -- Deployments --------------------------------------------------------
 

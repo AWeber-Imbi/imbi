@@ -1,45 +1,55 @@
 import { FileText, Pin } from 'lucide-react'
 
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { Button } from '@/components/ui/button'
 import {
   headerWithFilter as header,
   useTableFacets,
   useTableSort,
 } from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
+import { UserIdentity } from '@/components/ui/user-identity'
+import { cn } from '@/lib/utils'
 import type { Document } from '@/types'
 
-import { DocumentRowTail, DocumentTagsCell } from './DocumentRowCells'
-import { DocumentsFilterRail } from './DocumentsFilterRail'
+import { DocumentTagsCell } from './DocumentRowCells'
 import {
   ATTACHMENT_KIND_LABELS,
   attachmentDisplay,
   deriveExcerpt,
   documentTitle,
+  formatUpdated,
 } from './documentsHelpers'
-import { useTagFilter } from './useTagFilter'
 
-const GRID_COLUMNS =
-  'minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(0, 0.8fr) 110px 64px 56px'
+/** The columns the column picker can hide. */
+export const OPTIONAL_DOCUMENT_COLUMNS: [string, string][] = [
+  ['attached', 'Attached to'],
+  ['tags', 'Tags'],
+  ['author', 'Author'],
+  ['updated', 'Updated'],
+]
 
 interface Props {
   displayNames?: Map<string, string>
   documents: Document[]
-  onOpen: (documentId: string) => void
+  /** The optional columns the user hid. */
+  hidden: string[]
   onTogglePin: (document: Document) => void
 }
 
-const FACET_KEYS = ['author', 'kind'] as const
+const FACET_KEYS = ['author', 'kind', 'tag'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 type SortKey = 'attached' | 'author' | 'title' | 'updated'
 
 /**
- * The "Index" view of the org-wide Documents page — a flat table with
- * the attachment (project, project type, or user) as the first column
- * and a tag-filter rail alongside.
+ * The "Index" view of the org-wide Documents page: every document,
+ * with the attachment (project, project type, or user) as the first
+ * column. A row opens the document.
  */
 export function DocumentsIndexTable({
   displayNames,
   documents,
-  onOpen,
+  hidden,
   onTogglePin,
 }: Props) {
   const authorName = (d: Document) =>
@@ -55,149 +65,137 @@ export function DocumentsIndexTable({
   }
   const { sortButton, sorted } = useTableSort(sortValue)
   const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, documents)
-  const filter = useTagFilter(documents, indexHaystack)
-  const filtered = sorted(filter.filtered.filter(matches))
+  const rows = sorted(documents.filter(matches))
   const authorLabel = (email: string) => {
     const d = documents.find((n) => n.created_by === email)
     return d ? authorName(d) : email
   }
+  const tagNames = Object.fromEntries(
+    documents.flatMap((d) => d.tags.map((t) => [t.slug, t.name])),
+  )
 
-  return (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[220px_1fr]">
-      <DocumentsFilterRail
-        active={filter.active}
-        counts={filter.counts}
-        onClear={filter.clear}
-        onSearchChange={filter.setSearch}
-        onToggle={filter.toggle}
-        search={filter.search}
-        tags={filter.tags}
-        totalFiltered={filtered.length}
-      />
-
-      <div>
-        <div className="overflow-x-auto">
-          <div className="border-tertiary bg-primary min-w-180 overflow-hidden rounded-lg border">
-            <div
-              className="border-tertiary bg-secondary text-overline text-tertiary grid items-center gap-3.5 border-b px-3.5 py-2 uppercase"
-              style={{ gridTemplateColumns: GRID_COLUMNS }}
-            >
-              {header(
-                sortButton('attached', 'Attached to'),
-                facet(
-                  'kind',
-                  'Attached to',
-                  (s) =>
-                    ATTACHMENT_KIND_LABELS[
-                      s as keyof typeof ATTACHMENT_KIND_LABELS
-                    ] ?? s,
-                ),
-              )}
-              {sortButton('title', 'Document')}
-              <span>Tags</span>
-              {header(
-                sortButton('author', 'Author'),
-                facet('author', 'Author', authorLabel),
-              )}
-              <span className="text-right">
-                {sortButton('updated', 'Updated')}
-              </span>
-              <span />
+  const columns: AdminTableColumn<Document>[] = [
+    {
+      header: header(
+        sortButton('attached', 'Attached to'),
+        facet(
+          'kind',
+          'Attached to',
+          (s) =>
+            ATTACHMENT_KIND_LABELS[s as keyof typeof ATTACHMENT_KIND_LABELS] ??
+            s,
+        ),
+      ),
+      key: 'attached',
+      render: (d) => {
+        const attached = attachmentDisplay(d)
+        return (
+          <div className="min-w-0">
+            <div className="text-primary truncate font-medium">
+              {attached.name}
             </div>
-            {filtered.map((n) => (
-              <IndexRow
-                displayNames={displayNames}
-                document={n}
-                key={n.id}
-                onOpen={onOpen}
-                onTogglePin={onTogglePin}
-              />
-            ))}
-            {filtered.length === 0 && (
-              <div className="text-tertiary px-8 py-10 text-center text-sm">
-                No documents match.
+            {attached.sub && (
+              <div className="text-tertiary truncate text-xs">
+                {attached.sub}
               </div>
             )}
           </div>
+        )
+      },
+    },
+    {
+      header: sortButton('title', 'Document'),
+      key: 'title',
+      render: (d) => (
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="bg-info text-info mt-0.5 inline-flex size-5.5 shrink-0 items-center justify-center rounded-md">
+            <FileText className="size-3" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-primary flex items-center gap-1.5 font-medium">
+              <span className="truncate">{documentTitle(d)}</span>
+              {d.is_pinned && (
+                <Pin className="text-warning size-3 shrink-0 rotate-45" />
+              )}
+            </div>
+            <div className="text-tertiary truncate text-xs">
+              {deriveExcerpt(d.content)}
+            </div>
+          </div>
         </div>
-        <div className="text-tertiary mt-3 text-xs">
-          {filtered.length} {filtered.length === 1 ? 'document' : 'documents'}
-        </div>
-      </div>
-    </div>
+      ),
+    },
+    {
+      header: header(
+        'Tags',
+        facet('tag', 'Tags', (s) => tagNames[s] ?? s),
+      ),
+      key: 'tags',
+      render: (d) => <DocumentTagsCell document={d} />,
+    },
+    {
+      header: header(
+        sortButton('author', 'Author'),
+        facet('author', 'Author', authorLabel),
+      ),
+      key: 'author',
+      render: (d) => (
+        <UserIdentity
+          displayName={d.created_by_name ?? undefined}
+          displayNames={displayNames}
+          email={d.created_by}
+          size="small"
+        />
+      ),
+    },
+    {
+      cellAlign: 'right',
+      header: sortButton('updated', 'Updated'),
+      key: 'updated',
+      render: (d) => (
+        <span className="text-tertiary font-mono text-xs whitespace-nowrap">
+          {formatUpdated(d)}
+        </span>
+      ),
+    },
+  ]
+
+  return (
+    <AdminTable
+      actions={(d) => {
+        const label = d.is_pinned ? 'Unpin document' : 'Pin document'
+        return (
+          <IconTooltip label={label}>
+            <Button
+              aria-label={label}
+              className="size-7"
+              onClick={() => onTogglePin(d)}
+              size="icon"
+              variant="ghost"
+            >
+              <Pin
+                className={cn(
+                  'size-3.5',
+                  d.is_pinned ? 'text-warning' : 'text-tertiary',
+                )}
+              />
+            </Button>
+          </IconTooltip>
+        )
+      }}
+      columns={columns}
+      emptyMessage="No documents match."
+      getRowHref={(d) => `/documents/${encodeURIComponent(d.id)}`}
+      getRowKey={(d) => d.id}
+      getRowLabel={(d) => documentTitle(d)}
+      hiddenColumns={hidden}
+      rows={rows}
+    />
   )
 }
 
 function facetValues(d: Document, key: FacetKey): string[] {
   if (key === 'author') return [d.created_by]
+  if (key === 'tag') return d.tags.map((t) => t.slug)
   return d.attached_to ? [d.attached_to.kind] : []
-}
-
-function indexHaystack(document: Document): string {
-  const attached = attachmentDisplay(document)
-  return [
-    documentTitle(document),
-    document.content,
-    attached.name,
-    attached.sub,
-    document.attached_to?.team ?? '',
-    document.created_by,
-    document.created_by_name ?? '',
-  ].join(' ')
-}
-
-function IndexRow({
-  displayNames,
-  document,
-  onOpen,
-  onTogglePin,
-}: {
-  displayNames?: Map<string, string>
-  document: Document
-  onOpen: (documentId: string) => void
-  onTogglePin: (document: Document) => void
-}) {
-  const pinned = document.is_pinned
-  const title = documentTitle(document)
-  const excerpt = deriveExcerpt(document.content)
-  const attached = attachmentDisplay(document)
-  return (
-    <div
-      className="border-tertiary hover:bg-secondary grid cursor-pointer items-center gap-3.5 border-b px-3.5 py-3 last:border-b-0"
-      onClick={() => onOpen(document.id)}
-      style={{ gridTemplateColumns: GRID_COLUMNS }}
-    >
-      <div className="min-w-0">
-        <div className="text-primary truncate text-sm font-semibold">
-          {attached.name}
-        </div>
-        {attached.sub && (
-          <div className="text-tertiary mt-0.5 truncate text-xs">
-            {attached.sub}
-          </div>
-        )}
-      </div>
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span className="bg-info text-info mt-0.5 inline-flex size-5.5 shrink-0 items-center justify-center rounded-md">
-          <FileText className="size-3" />
-        </span>
-        <div className="min-w-0">
-          <div className="text-primary flex items-center gap-1.5 text-[13.5px] font-medium">
-            <span className="truncate">{title}</span>
-            {pinned && (
-              <Pin className="text-warning size-3 shrink-0 rotate-45" />
-            )}
-          </div>
-          <div className="text-tertiary mt-0.5 truncate text-xs">{excerpt}</div>
-        </div>
-      </div>
-      <DocumentTagsCell document={document} />
-      <DocumentRowTail
-        displayNames={displayNames}
-        document={document}
-        onOpen={onOpen}
-        onTogglePin={onTogglePin}
-      />
-    </div>
-  )
 }

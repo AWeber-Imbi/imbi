@@ -1,4 +1,4 @@
-// Admin · Overview · Iggy topics.
+// Reports › System Health › Iggy topics.
 //
 // One row per topic Imbi publishes, with the sink consumer group that
 // drains it. A group with more members than members that own a
@@ -12,6 +12,7 @@ import { ChevronDown, RefreshCw, Waypoints } from 'lucide-react'
 
 import { getDashboardIggy } from '@/api/endpoints'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
   DropdownMenu,
@@ -22,6 +23,20 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Sk } from '@/components/ui/skeleton'
+import { SortButton, type SortState } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import type { IggyTopic } from '@/types'
 
 type SortKey =
@@ -90,9 +105,21 @@ export function IggyTopicsCard() {
   const streams = new Set(topics.map((t) => t.stream)).size
   const total = topics.reduce((sum, t) => sum + t.messages, 0)
 
-  const sort = (key: SortKey) => {
-    setDir(sortKey === key ? -dir : key === 'name' ? 1 : -1)
-    setSortKey(key)
+  const { facet, matches } = useTableFacets(
+    ['stream'] as const,
+    (t: IggyTopic) => [t.stream],
+    topics,
+  )
+  const shown = rows.filter(matches)
+  const sortState: SortState<SortKey> = {
+    ariaSort: (key) =>
+      sortKey === key ? (dir > 0 ? 'ascending' : 'descending') : undefined,
+    dir: dir > 0 ? 'asc' : 'desc',
+    key: sortKey,
+    toggle: (key) => {
+      setDir(sortKey === key ? -dir : key === 'name' ? 1 : -1)
+      setSortKey(key)
+    },
   }
 
   return (
@@ -124,27 +151,33 @@ export function IggyTopicsCard() {
             </Badge>
           )}
           <div className="border-secondary bg-primary flex h-7.5 items-stretch rounded-md border">
-            <button
-              aria-label="Refresh now"
-              className="text-secondary hover:bg-secondary hover:text-primary flex w-8 items-center justify-center rounded-l-[5px]"
-              onClick={() => void refetch()}
-              title="Refresh now"
-              type="button"
-            >
-              <RefreshCw
-                className={`size-3.75 ${isFetching ? 'animate-spin' : ''}`}
-              />
-            </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className="border-secondary text-secondary hover:bg-secondary hover:text-primary flex min-w-13 items-center justify-between gap-1 rounded-r-[5px] border-l px-2 text-xs tabular-nums"
-                title="Auto-refresh interval"
+            <IconTooltip label="Refresh now">
+              <Button
+                aria-label="Refresh now"
+                className="text-secondary hover:bg-secondary hover:text-primary h-auto w-8 rounded-l-[5px] rounded-r-none p-0"
+                onClick={() => void refetch()}
+                variant="ghost"
               >
-                <span>
-                  {INTERVALS.find(([, sec]) => sec === interval)?.[0]}
-                </span>
-                <ChevronDown className="size-3" />
-              </DropdownMenuTrigger>
+                <RefreshCw
+                  className={`size-3.75 ${isFetching ? 'animate-spin' : ''}`}
+                />
+              </Button>
+            </IconTooltip>
+            <DropdownMenu>
+              <IconTooltip label="Auto-refresh interval">
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-label="Auto-refresh interval"
+                    className="border-secondary text-secondary hover:bg-secondary hover:text-primary h-auto min-w-13 justify-between gap-1 rounded-l-none rounded-r-[5px] border-l px-2 text-xs font-normal tabular-nums"
+                    variant="ghost"
+                  >
+                    <span>
+                      {INTERVALS.find(([, sec]) => sec === interval)?.[0]}
+                    </span>
+                    <ChevronDown className="size-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+              </IconTooltip>
               <DropdownMenuContent align="end" className="min-w-30">
                 <DropdownMenuLabel className="text-tertiary text-[11px] tracking-wider uppercase">
                   Auto-refresh
@@ -165,50 +198,53 @@ export function IggyTopicsCard() {
         </div>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full caption-bottom text-sm">
-          <thead className="[&_tr]:border-b">
-            <tr className="border-b">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
               {COLUMNS.map((c) => (
-                <th
-                  aria-sort={
-                    sortKey === c.key
-                      ? dir > 0
-                        ? 'ascending'
-                        : 'descending'
-                      : undefined
-                  }
-                  className={`text-muted-foreground h-9 cursor-pointer px-4 align-middle text-[11px] font-medium tracking-wider whitespace-nowrap uppercase select-none ${c.align === 'right' ? 'text-right' : 'text-left'}`}
+                <TableHead
+                  aria-sort={sortState.ariaSort(c.key)}
+                  className={`h-9 px-4 text-[11px] tracking-wider whitespace-nowrap uppercase ${c.align === 'right' ? 'text-right' : ''}`}
                   key={c.key}
-                  onClick={() => sort(c.key)}
                 >
-                  {c.label}
-                  {sortKey === c.key ? (dir > 0 ? ' ↑' : ' ↓') : ''}
-                </th>
+                  {c.key === 'name' ? (
+                    headerWithFilter(
+                      <SortButton column={c.key} sort={sortState}>
+                        {c.label}
+                      </SortButton>,
+                      facet('stream', 'Stream'),
+                    )
+                  ) : (
+                    <SortButton column={c.key} sort={sortState}>
+                      {c.label}
+                    </SortButton>
+                  )}
+                </TableHead>
               ))}
-            </tr>
-          </thead>
-          <tbody className="[&_tr:last-child]:border-0">
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {isLoading
               ? [0, 1, 2, 3].map((i) => (
-                  <tr aria-busy className="border-b" key={i}>
-                    <td className="px-4 py-1.5" colSpan={COLUMNS.length}>
+                  <TableRow aria-busy key={i}>
+                    <TableCell className="px-4 py-1.5" colSpan={COLUMNS.length}>
                       <Sk h={13} />
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))
-              : rows.map((t, i) => (
+              : shown.map((t, i) => (
                   <TopicRow
                     key={`${t.stream}/${t.topic}`}
                     repeatStream={
                       sortKey === 'name' &&
                       i > 0 &&
-                      rows[i - 1].stream === t.stream
+                      shown[i - 1].stream === t.stream
                     }
                     topic={t}
                   />
                 ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {isError && !data && (
           <p className="text-danger px-5 py-3 text-sm">Unavailable</p>
         )}
@@ -263,11 +299,10 @@ function TopicRow({
 }) {
   const state = topicState(t)
   const muted = t.messages === 0
-  const cell =
-    'px-4 py-1.5 align-middle text-right font-mono text-[13px] tabular-nums'
+  const cell = 'px-4 py-1.5 text-right font-mono text-[13px] tabular-nums'
   return (
-    <tr className="hover:bg-muted/50 border-b transition-colors">
-      <td className="px-4 py-1.5 align-middle">
+    <TableRow>
+      <TableCell className="px-4 py-1.5">
         <div className="flex items-center gap-2.5 font-mono text-[13px] whitespace-nowrap">
           <span
             className="size-1.75 flex-none rounded-full"
@@ -285,24 +320,30 @@ function TopicRow({
             </span>
           </span>
         </div>
-      </td>
-      <td className={`${cell} ${muted ? 'text-tertiary' : 'text-primary'}`}>
+      </TableCell>
+      <TableCell
+        className={`${cell} ${muted ? 'text-tertiary' : 'text-primary'}`}
+      >
         {fmt(t.messages)}
-      </td>
-      <td className={`${cell} text-secondary`}>{fmt(t.current_offset)}</td>
-      <td className={`${cell} text-tertiary`}>{fmt(t.stored_offset)}</td>
-      <td
+      </TableCell>
+      <TableCell className={`${cell} text-secondary`}>
+        {fmt(t.current_offset)}
+      </TableCell>
+      <TableCell className={`${cell} text-tertiary`}>
+        {fmt(t.stored_offset)}
+      </TableCell>
+      <TableCell
         className={`${cell} ${state === 'lagging' ? 'text-warning' : 'text-tertiary'}`}
       >
         {fmt(t.lag)}
-      </td>
-      <td className={cell}>{t.members}</td>
-      <td
+      </TableCell>
+      <TableCell className={cell}>{t.members}</TableCell>
+      <TableCell
         className={`${cell} ${state === 'unowned' ? 'text-danger' : 'text-primary'}`}
       >
         {t.members_owning}
-      </td>
-    </tr>
+      </TableCell>
+    </TableRow>
   )
 }
 

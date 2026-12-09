@@ -32,6 +32,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { cn } from '@/lib/utils'
 
@@ -112,7 +113,7 @@ export function PersonMark({
   name?: string
   title?: string
 }) {
-  return (
+  const mark = (
     <span aria-hidden className="flex shrink-0">
       <UserIdentity
         displayName={email ? undefined : name}
@@ -121,10 +122,11 @@ export function PersonMark({
         kind="user"
         linkToProfile={false}
         size="small"
-        title={title}
+        title=""
       />
     </span>
   )
+  return title ? <IconTooltip label={title}>{mark}</IconTooltip> : mark
 }
 
 /**
@@ -414,45 +416,48 @@ export function TaskFilterBar({
               className="border-secondary bg-secondary flex h-7 max-w-full items-center rounded-md border text-xs"
               key={f.key}
             >
-              <button
-                className="flex h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-l-md pr-1 pl-2"
-                onClick={() => {
-                  show(f.key)
-                  setOpen(true)
-                }}
-                title={`${f.label} is ${values
+              <IconTooltip
+                label={`${f.label} is ${values
                   .map((v) => optionOf(f, v).label)
                   .join(', ')}`}
-                type="button"
               >
-                <span className="text-tertiary shrink-0">{f.label} is</span>
-                {values.slice(0, CHIP_MAX).map((v, i) => (
-                  <span
-                    className={cn('flex min-w-0', i > 0 && 'hidden @xs:flex')}
-                    key={v}
-                  >
-                    <OptionLabel compact option={optionOf(f, v)} />
-                  </span>
-                ))}
-                {values.length > 1 && (
-                  <span className="text-secondary shrink-0 font-medium @xs:hidden">
-                    +{values.length - 1}
-                  </span>
-                )}
-                {values.length > CHIP_MAX && (
-                  <span className="text-secondary hidden shrink-0 font-medium @xs:inline">
-                    +{values.length - CHIP_MAX}
-                  </span>
-                )}
-              </button>
-              <button
+                <Button
+                  className="text-primary h-full min-w-0 justify-start gap-1.5 overflow-hidden rounded-none rounded-l-md pr-1 pl-2 text-xs font-normal hover:bg-transparent"
+                  onClick={() => {
+                    show(f.key)
+                    setOpen(true)
+                  }}
+                  variant="ghost"
+                >
+                  <span className="text-tertiary shrink-0">{f.label} is</span>
+                  {values.slice(0, CHIP_MAX).map((v, i) => (
+                    <span
+                      className={cn('flex min-w-0', i > 0 && 'hidden @xs:flex')}
+                      key={v}
+                    >
+                      <OptionLabel compact option={optionOf(f, v)} />
+                    </span>
+                  ))}
+                  {values.length > 1 && (
+                    <span className="text-secondary shrink-0 font-medium @xs:hidden">
+                      +{values.length - 1}
+                    </span>
+                  )}
+                  {values.length > CHIP_MAX && (
+                    <span className="text-secondary hidden shrink-0 font-medium @xs:inline">
+                      +{values.length - CHIP_MAX}
+                    </span>
+                  )}
+                </Button>
+              </IconTooltip>
+              <Button
                 aria-label={`Remove the ${f.label} filter`}
-                className="text-tertiary hover:text-primary flex size-6 shrink-0 items-center justify-center rounded-r-md"
+                className="text-tertiary size-6 rounded-none rounded-r-md hover:bg-transparent [&_svg]:size-3"
                 onClick={() => onChange(cleared(filters, f.key))}
-                type="button"
+                variant="ghost"
               >
-                <X className="size-3" />
-              </button>
+                <X />
+              </Button>
             </span>
           ))}
           <Button

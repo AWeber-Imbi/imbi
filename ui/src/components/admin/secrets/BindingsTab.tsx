@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -12,10 +12,15 @@ import {
   updateSecretBinding,
   validateSecretBinding,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { BindingDialog } from './BindingDialog'
@@ -53,8 +58,9 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
     queryFn: ({ signal }) => listSecretProviderTypes(orgSlug, signal),
     queryKey: ['secret-provider-types', orgSlug],
   })
-  const providerNames = new Map(
-    (providersQuery.data ?? []).map((p) => [p.id, p.name]),
+  const providerNames = useMemo(
+    () => new Map((providersQuery.data ?? []).map((p) => [p.id, p.name])),
+    [providersQuery.data],
   )
   // The GitHub host of each github_app provider, by provider id.
   const appProviders = new Map(
@@ -63,6 +69,36 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
       .map((p) => [p.id, String(p.config.host ?? 'github.com')]),
   )
   const bindings = bindingsQuery.data ?? []
+  const providerName = (id: string) => providerNames.get(id) ?? '—'
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-secret-bindings')
+  const q = search.trim().toLowerCase()
+  const searched = bindings.filter(
+    (b) =>
+      !q ||
+      `${b.reference} ${b.id} ${providerName(b.provider_id)}`
+        .toLowerCase()
+        .includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    BINDING_FACETS,
+    bindingFacetValues,
+    searched,
+    hidden,
+  )
+  const bindingSort = useMemo(
+    () => ({
+      class: (b: SecretBinding) => b.credential_class,
+      delivery: (b: SecretBinding) => titleList(b.allowed_delivery_modes),
+      enabled: (b: SecretBinding) => (b.enabled ? 1 : 0),
+      fields: (b: SecretBinding) => b.allowed_fields.join(', '),
+      provider: (b: SecretBinding) => providerNames.get(b.provider_id) ?? '',
+      reference: (b: SecretBinding) => b.reference,
+      ttl: (b: SecretBinding) => b.max_ttl_seconds,
+    }),
+    [providerNames],
+  )
+  const sort = useSort(searched.filter(matches), bindingSort)
   const refresh = () => queryClient.invalidateQueries({ queryKey })
 
   const saveMutation = useMutation({
@@ -115,10 +151,20 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
   })
 
   return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button onClick={() => open('new')}>New binding</Button>
-      </div>
+    <AdminSection
+      errorTitle="Failed to load secret bindings"
+      headerActions={
+        <ColumnPicker
+          columns={BINDING_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder="Search bindings..."
+    >
+      <PageCreateButton label="New binding" onClick={() => open('new')} />
       {unlinkedKeys(bindings, appProviders).map((link) => (
         <Alert
           key={link.app.id}
@@ -159,73 +205,82 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
             </Button>
           </>
         )}
-        columns={[
-          {
-            header: 'Reference',
-            key: 'reference',
-            render: (row) => (
-              <span className="font-mono text-xs">{row.reference}</span>
-            ),
-          },
-          {
-            header: 'Id',
-            interactive: true,
-            key: 'id',
-            render: (row) => <CopyId id={row.id} />,
-          },
-          {
-            header: 'Provider',
-            key: 'provider',
-            render: (row) => providerNames.get(row.provider_id) ?? '—',
-          },
-          {
-            header: 'Class',
-            key: 'class',
-            render: (row) => row.credential_class,
-          },
-          {
-            header: 'Fields',
-            key: 'fields',
-            render: (row) => row.allowed_fields.join(', ') || 'Whole value',
-          },
-          {
-            header: 'Delivery',
-            key: 'delivery',
-            render: (row) =>
-              titleList(row.allowed_delivery_modes) +
-              (row.allowed_delivery_targets.length
-                ? ` (${row.allowed_delivery_targets.join(', ')})`
-                : ''),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Max TTL',
-            headerAlign: 'right',
-            key: 'ttl',
-            render: (row) => `${row.max_ttl_seconds}s`,
-          },
-          {
-            header: 'Enabled',
-            interactive: true,
-            key: 'enabled',
-            render: (row) => (
-              <Switch
-                aria-label={`Enable ${row.reference}`}
-                checked={row.enabled}
-                onCheckedChange={(enabled) =>
-                  enableMutation.mutate({ enabled, id: row.id })
-                }
-              />
-            ),
-          },
-        ]}
-        emptyMessage="No secret bindings."
+        columns={
+          [
+            {
+              ...sortHeader(sort, 'reference', 'Reference'),
+              render: (row) => (
+                <span className="font-mono text-xs">{row.reference}</span>
+              ),
+            },
+            {
+              header: 'Id',
+              interactive: true,
+              key: 'id',
+              render: (row) => <CopyId id={row.id} />,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'provider',
+                'Provider',
+                facet('provider', 'Provider', providerName),
+              ),
+              render: (row) => providerName(row.provider_id),
+            },
+            {
+              ...sortHeader(sort, 'class', 'Class', facet('class', 'Class')),
+              render: (row) => row.credential_class,
+            },
+            {
+              ...sortHeader(sort, 'fields', 'Fields'),
+              render: (row) => row.allowed_fields.join(', ') || 'Whole value',
+            },
+            {
+              ...sortHeader(sort, 'delivery', 'Delivery'),
+              render: (row) =>
+                titleList(row.allowed_delivery_modes) +
+                (row.allowed_delivery_targets.length
+                  ? ` (${row.allowed_delivery_targets.join(', ')})`
+                  : ''),
+            },
+            {
+              ...sortHeader(sort, 'ttl', 'Max TTL'),
+              cellAlign: 'right',
+              render: (row) => `${row.max_ttl_seconds}s`,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'enabled',
+                'Enabled',
+                facet('enabled', 'Enabled', (e) =>
+                  e === 'yes' ? 'Enabled' : 'Disabled',
+                ),
+              ),
+              interactive: true,
+              render: (row) => (
+                <Switch
+                  aria-label={`Enable ${row.reference}`}
+                  checked={row.enabled}
+                  onCheckedChange={(enabled) =>
+                    enableMutation.mutate({ enabled, id: row.id })
+                  }
+                />
+              ),
+            },
+          ] satisfies AdminTableColumn<SecretBinding>[]
+        }
+        emptyMessage={
+          bindings.length ? 'No bindings match.' : 'No secret bindings.'
+        }
         getRowKey={(row) => row.id}
         getRowLabel={(row) => row.reference}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={bindingsQuery.isLoading}
         onDelete={(row) => deleteMutation.mutate(row.id)}
-        rows={bindings}
+        rows={sort.sorted}
       />
       {editing && (
         <BindingDialog
@@ -271,8 +326,29 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
           providerTypes={typesQuery.data ?? []}
         />
       )}
-    </div>
+    </AdminSection>
   )
+}
+
+const BINDING_FACETS = ['class', 'enabled', 'provider'] as const
+// The columns the user can hide; Reference always shows.
+const BINDING_COLUMNS: [string, string][] = [
+  ['id', 'Id'],
+  ['provider', 'Provider'],
+  ['class', 'Class'],
+  ['fields', 'Fields'],
+  ['delivery', 'Delivery'],
+  ['ttl', 'Max TTL'],
+  ['enabled', 'Enabled'],
+]
+
+function bindingFacetValues(
+  b: SecretBinding,
+  key: (typeof BINDING_FACETS)[number],
+): string[] {
+  if (key === 'class') return [b.credential_class]
+  if (key === 'enabled') return [b.enabled ? 'yes' : 'no']
+  return [b.provider_id]
 }
 
 /**

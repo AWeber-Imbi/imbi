@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link, useNavigate } from 'react-router-dom'
 
@@ -9,6 +9,7 @@ import { listAgentMarketplaces } from '@/api/endpoints'
 import { TagChips } from '@/components/tags/TagChip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { MarkdownPreview } from '@/components/ui/markdown-editor/MarkdownPreview'
 import {
   Table,
@@ -39,8 +40,10 @@ import {
   useAgentToolCatalog,
   useAgentUsage,
   usePromptResolution,
+  useToggleAgentEnabled,
 } from './agentQueries'
 import { agentsPath, ticketsPath } from './agentsNav'
+import { AgentStatusBadge } from './AgentStatusBadge'
 import { catalogTools, serverOf } from './agentTools'
 import {
   capStatus,
@@ -58,7 +61,7 @@ import {
   statusVariant,
   TRIGGERS,
 } from './taskEvents'
-import { useTickets } from './taskQueries'
+import { errorMessage, useTickets } from './taskQueries'
 import { UsageBars } from './UsageBars'
 import { useNow } from './useNow'
 
@@ -86,12 +89,18 @@ export function AgentDetail({ agent }: { agent: Agent }) {
   const canCreate = useHasPermission('agent:create', agent.organization.slug)
   const canWrite = useHasPermission('agent:write', agent.organization.slug)
   const Icon = useIcon(agent.icon, Bot)
+  const toggleEnabled = useToggleAgentEnabled(agent.organization.slug)
+  const [confirmDisable, setConfirmDisable] = useState(false)
+  const setEnabled = (enabled: boolean) =>
+    toggleEnabled.mutate({ enabled, slug: agent.slug })
   const prompt = usePromptResolution(agent.prompt_ref, agent.organization.slug)
   const version = prompt.data ?? null
   const settings: Partial<AgentSettings> = agent.settings ?? {}
-  const { data: usage } = useAgentUsage(agent.organization.slug, {
+  const canReadUsage = useHasPermission('ticket:read', agent.organization.slug)
+  const usageQuery = useAgentUsage(agent.organization.slug, {
     agent_id: agent.id,
   })
+  const usage = usageQuery.data
   const { displayNames } = useUserDisplayNames()
 
   const model = prompt.isLoading
@@ -186,9 +195,7 @@ export function AgentDetail({ agent }: { agent: Agent }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3">
             <h2 className="text-h2">{agent.name}</h2>
-            <Badge variant={agent.enabled ? 'success' : 'neutral'}>
-              {agent.enabled ? 'Enabled' : 'Disabled'}
-            </Badge>
+            <AgentStatusBadge enabled={agent.enabled} />
             <span className="text-tertiary font-mono text-sm tabular-nums">
               v{agent.version}
             </span>
@@ -216,6 +223,18 @@ export function AgentDetail({ agent }: { agent: Agent }) {
           )}
           {canWrite && (
             <Button
+              disabled={toggleEnabled.isPending}
+              onClick={() =>
+                agent.enabled ? setConfirmDisable(true) : setEnabled(true)
+              }
+              size="sm"
+              variant="outline"
+            >
+              {agent.enabled ? 'Disable' : 'Enable'}
+            </Button>
+          )}
+          {canWrite && (
+            <Button
               onClick={() => navigate(agentsPath('manage', agent.slug, 'edit'))}
               size="sm"
             >
@@ -225,11 +244,26 @@ export function AgentDetail({ agent }: { agent: Agent }) {
         </div>
       </div>
 
+      <ConfirmDialog
+        confirmLabel="Disable"
+        description="A disabled agent takes no new tasks. Its queued root tasks wait until it is enabled again. Queued child tasks in a running chain can continue."
+        onCancel={() => setConfirmDisable(false)}
+        onConfirm={() => {
+          setConfirmDisable(false)
+          setEnabled(false)
+        }}
+        open={confirmDisable}
+        title={`Disable ${agent.name}?`}
+      />
+
       <Tabs defaultValue="overview">
         <TabsList className="mb-6">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="subagents">Subagents</TabsTrigger>
           <TabsTrigger value="prompt">System prompt</TabsTrigger>
-          <TabsTrigger value="history">History</TabsTrigger>
+          <TabsTrigger value="tools">Tools and MCPs</TabsTrigger>
+          <TabsTrigger value="cost">Cost over time</TabsTrigger>
+          <TabsTrigger value="history">Run history</TabsTrigger>
         </TabsList>
 
         <TabsContent className="flex flex-col gap-6" value="overview">
@@ -247,13 +281,30 @@ export function AgentDetail({ agent }: { agent: Agent }) {
               ))}
             </dl>
           </div>
+        </TabsContent>
 
-          {usage && <CostOverTime usage={usage} />}
+        <TabsContent value="cost">
+          {usage ? (
+            <CostOverTime usage={usage} />
+          ) : !canReadUsage ? (
+            <p className="text-tertiary text-sm">
+              You need permission to read tickets to see agent cost.
+            </p>
+          ) : usageQuery.error ? (
+            <p className="text-danger text-sm" role="alert">
+              {errorMessage(usageQuery.error)}
+            </p>
+          ) : (
+            <p className="text-tertiary text-sm">Loading…</p>
+          )}
+        </TabsContent>
 
-          <div className="grid grid-cols-2 items-start gap-6">
-            <ToolAccessCard agent={agent} />
-            <SubagentsCard agent={agent} />
-          </div>
+        <TabsContent value="subagents">
+          <SubagentsCard agent={agent} />
+        </TabsContent>
+
+        <TabsContent value="tools">
+          <ToolAccessCard agent={agent} />
         </TabsContent>
 
         <TabsContent value="prompt">

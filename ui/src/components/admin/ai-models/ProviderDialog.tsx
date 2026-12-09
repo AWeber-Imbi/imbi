@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   Dialog,
@@ -356,21 +357,17 @@ export function ProviderDialog({
               onClick={() => setConfirmingDelete(true)}
             />
           )}
-          <button
-            className="text-secondary hover:text-primary text-sm font-medium"
-            onClick={onClose}
-            type="button"
-          >
+          <Button onClick={onClose} size="sm" variant="ghost">
             Cancel
-          </button>
-          <button
-            className="bg-action text-action-foreground hover:bg-action-hover rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+          </Button>
+          <Button
+            className="bg-action text-action-foreground hover:bg-action-hover"
             disabled={!canSubmit || isPending}
             onClick={handleSubmit}
-            type="button"
+            size="sm"
           >
             {editing ? 'Save changes' : 'Create provider'}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
 
@@ -397,14 +394,15 @@ function DeleteProviderButton({
   onClick: () => void
 }) {
   const button = (
-    <button
-      className="text-destructive mr-auto text-sm font-medium disabled:opacity-50"
+    <Button
+      className="text-destructive mr-auto"
       disabled={!!blockedReason}
       onClick={onClick}
-      type="button"
+      size="sm"
+      variant="ghost"
     >
       Delete provider
-    </button>
+    </Button>
   )
   if (!blockedReason) return button
   return (

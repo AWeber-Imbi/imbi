@@ -4,71 +4,10 @@ import {
   agentVersions,
   checksFrom,
   formatElapsed,
-  groupTasks,
   phaseTimeline,
   requestsFrom,
 } from '../taskEvents'
 import { event, task } from './taskFixtures'
-
-describe('groupTasks', () => {
-  it('groups waiting tasks, paused too, oldest block first (O2)', () => {
-    const groups = groupTasks([
-      task({ short_id: 'T-6', status: 'queued' }),
-      task({
-        blocked_since: '2026-10-08T12:05:00Z',
-        short_id: 'T-5',
-        status: 'blocked',
-      }),
-      task({ short_id: 'T-4', status: 'paused' }),
-      task({
-        blocked_since: '2026-10-08T11:30:00Z',
-        short_id: 'T-7',
-        status: 'paused',
-      }),
-      task({
-        blocked_since: '2026-10-08T11:00:00Z',
-        short_id: 'T-3',
-        status: 'blocked',
-      }),
-      task({ short_id: 'T-2', status: 'running' }),
-      task({
-        closed_at: '2026-10-08T10:00:00Z',
-        short_id: 'T-1',
-        status: 'closed',
-      }),
-      task({
-        closed_at: '2026-10-08T13:00:00Z',
-        short_id: 'T-0',
-        status: 'closed',
-      }),
-    ])
-    expect(
-      groups.map((g) => [g.label, g.tasks.map((t) => t.short_id)]),
-    ).toEqual([
-      ['Human input required', ['T-3', 'T-7', 'T-5']],
-      ['Running', ['T-2']],
-      ['Paused', ['T-4']],
-      ['Queued', ['T-6']],
-      ['Recently closed', ['T-0', 'T-1']],
-    ])
-  })
-
-  it('groups the statuses of a later release (ADR 0028)', () => {
-    const groups = groupTasks([
-      task({ short_id: 'T-3', status: 'held' }),
-      task({ short_id: 'T-2', status: 'open' }),
-      task({ short_id: 'T-1', status: 'in_progress' }),
-    ])
-    expect(groups.map((g) => [g.id, g.tasks.map((t) => t.short_id)])).toEqual([
-      ['running', ['T-1']],
-      ['queued', ['T-3', 'T-2']],
-    ])
-  })
-
-  it('leaves out empty groups', () => {
-    expect(groupTasks([task()]).map((g) => g.id)).toEqual(['queued'])
-  })
-})
 
 describe('requestsFrom', () => {
   const opened = (seq: number, id: string, extra = {}) =>

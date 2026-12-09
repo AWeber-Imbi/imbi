@@ -607,6 +607,14 @@ external_write_at = "TIMESTAMP WITH TIME ZONE"
 # the current agent period. At `RUNNER_LOST_LIMIT` the ticket closes as
 # `failed_external` (`runner_lost`) and does not go back to the queue.
 runner_lost_count = "INTEGER NOT NULL DEFAULT 0"
+# The step for the owner when a person ticket that went to another
+# person returns: `verify` or `merge`. A done close by that person hands
+# the ticket back to the owner, who then closes it. Another handoff or a
+# close clears it. NULL: the ticket does not return.
+return_step = "TEXT CHECK (return_step IN ('verify', 'merge'))"
+# A short note of the progress of a person ticket, by the owner or the
+# assignee. A handoff or a close clears it. NULL: no note.
+progress_note = "TEXT CHECK (char_length(progress_note) <= 120)"
 
 [tables.primary_key]
 columns = ["id"]

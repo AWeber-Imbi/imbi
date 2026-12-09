@@ -30,17 +30,19 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Prompt, PromptEvalSummary, PromptVersion } from '@/types'
 
 import { PromoteDialog, type PromoteValues } from './PromoteDialog'
-import { usePromptOrg } from './promptOrg'
+import { usePromptOrg, usePromptPermission } from './promptOrg'
 import { VersionWorkspace } from './VersionWorkspace'
 
 const HAIRLINE = { borderWidth: '0.5px' }
+
+/** The sections of a prompt: its labels, and its versions. */
+export type PromptSection = 'overview' | 'versions'
 
 interface PromptEditorProps {
   className?: string
@@ -49,7 +51,13 @@ interface PromptEditorProps {
   namespace: string
   /** Called after the prompt is deleted. */
   onDeleted?: () => void
+  /** Show only this section, under `tabs`. Unset: every section. */
+  section?: PromptSection
+  /** Unset or true: show the prompt ref as the h1. */
+  showTitle?: boolean
   slug: string
+  /** The section tabs, rendered under the prompt header. */
+  tabs?: ReactNode
 }
 
 /**
@@ -61,7 +69,10 @@ export function PromptEditor({
   emptyState,
   namespace,
   onDeleted,
+  section,
+  showTitle,
   slug,
+  tabs,
 }: PromptEditorProps) {
   const orgSlug = usePromptOrg()
   const promptQuery = useQuery({
@@ -93,6 +104,9 @@ export function PromptEditor({
       key={promptQuery.data.id}
       onDeleted={onDeleted}
       prompt={promptQuery.data}
+      section={section}
+      showTitle={showTitle}
+      tabs={tabs}
     />
   )
 }
@@ -129,7 +143,7 @@ function OrgPromptBanner({
   prompt: Prompt
 }) {
   const queryClient = useQueryClient()
-  const canCustomize = useHasPermission('prompt:create')
+  const canCustomize = usePromptPermission('prompt:create')
   // The default prompt, for its newest version.
   const defaultQuery = useQuery({
     enabled: isOverride,
@@ -197,20 +211,27 @@ function PromptView({
   className,
   onDeleted,
   prompt,
+  section,
+  showTitle = true,
+  tabs,
 }: {
   className?: string
   onDeleted?: () => void
   prompt: Prompt
+  section?: PromptSection
+  showTitle?: boolean
+  tabs?: ReactNode
 }) {
+  const shows = (s: PromptSection) => section === undefined || section === s
   const queryClient = useQueryClient()
   const orgSlug = usePromptOrg()
   // In an organization, a default prompt that it does not override is
   // read only: it changes only through an override (ADR 0035).
   const inherited = orgSlug != null && prompt.scope === 'default'
   const isOverride = prompt.scope === 'override'
-  const canUpdate = useHasPermission('prompt:update') && !inherited
-  const canPromote = useHasPermission('prompt:promote') && !inherited
-  const canDelete = useHasPermission('prompt:delete') && !inherited
+  const canUpdate = usePromptPermission('prompt:update') && !inherited
+  const canPromote = usePromptPermission('prompt:promote') && !inherited
+  const canDelete = usePromptPermission('prompt:delete') && !inherited
   const [selectedN, setSelectedN] = useState<null | number>(null)
   const [promoting, setPromoting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -299,9 +320,11 @@ function PromptView({
       <div className="mb-1.5 flex items-start gap-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-primary font-mono text-base font-medium">
-              {prompt.ref}
-            </h1>
+            {showTitle && (
+              <h1 className="text-primary font-mono text-base font-medium">
+                {prompt.ref}
+              </h1>
+            )}
             {prompt.type && <Badge variant="neutral">{prompt.type}</Badge>}
             {prompt.kind === 'decision' && (
               <Badge variant="info">decision</Badge>
@@ -362,94 +385,102 @@ function PromptView({
         />
       )}
 
-      <div
-        className="border-warning bg-warning text-warning my-3.5 flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-        style={HAIRLINE}
-      >
-        <TriangleAlert className="size-3.5 flex-none" />
-        {prompt.labels.length === 0 ? (
-          <span>
-            No label points at a version yet, so{' '}
-            <span className="font-mono">
-              {prompt.ref}@{prompt.default_label}
-            </span>{' '}
-            does not resolve. Promote a version to put it in use.
-          </span>
-        ) : (
-          <span>
-            Promoting {prompt.default_label} changes what every consumer of{' '}
-            <span className="font-mono">
-              {prompt.ref}@{prompt.default_label}
-            </span>{' '}
-            receives.
-          </span>
-        )}
-      </div>
+      {tabs && <div className="mt-4">{tabs}</div>}
 
-      {prompt.labels.length === 0 && (
-        <div
-          className="border-tertiary text-tertiary mb-4 rounded-lg border border-dashed px-3.5 py-3 text-sm"
-          style={HAIRLINE}
-        >
-          No labels yet.
-          {canPromote
-            ? ' Use Promote to point a label at a version.'
-            : ' Someone with promote permission must point a label at a version.'}
-        </div>
-      )}
+      {shows('overview') && (
+        <>
+          <div
+            className="border-warning bg-warning text-warning my-3.5 flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
+            style={HAIRLINE}
+          >
+            <TriangleAlert className="size-3.5 flex-none" />
+            {prompt.labels.length === 0 ? (
+              <span>
+                No label points at a version yet, so{' '}
+                <span className="font-mono">
+                  {prompt.ref}@{prompt.default_label}
+                </span>{' '}
+                does not resolve. Promote a version to put it in use.
+              </span>
+            ) : (
+              <span>
+                Promoting {prompt.default_label} changes what every consumer of{' '}
+                <span className="font-mono">
+                  {prompt.ref}@{prompt.default_label}
+                </span>{' '}
+                receives.
+              </span>
+            )}
+          </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-2.5 md:grid-cols-3">
-        {prompt.labels.map((label) => {
-          const isDefault = label.name === prompt.default_label
-          return (
+          {prompt.labels.length === 0 && (
             <div
-              className={cn(
-                'rounded-lg border bg-primary px-3.5 py-3',
-                isDefault ? 'border-amber-border' : 'border-tertiary',
-              )}
-              key={label.name}
+              className="border-tertiary text-tertiary mb-4 rounded-lg border border-dashed px-3.5 py-3 text-sm"
               style={HAIRLINE}
             >
-              <div className="flex items-center gap-1.5">
-                <Tag className="text-tertiary size-3.5" />
-                <span className="text-primary font-mono text-sm font-medium">
-                  {label.name}
-                </span>
-                {isDefault ? (
-                  <span className="bg-amber-bg text-amber-text ml-auto rounded px-1.5 py-px text-[10.5px] font-medium tracking-wide uppercase">
-                    default
-                  </span>
-                ) : (
-                  canPromote && (
-                    <button
-                      aria-label={`Remove label ${label.name}`}
-                      className="text-tertiary hover:text-primary ml-auto"
-                      onClick={() => removeLabel.mutate(label.name)}
-                      type="button"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  )
-                )}
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-primary font-mono text-lg font-medium tabular-nums">
-                  v{label.version}
-                </span>
-                <span className="text-tertiary font-mono text-xs">
-                  {shaFor(label.version)}
-                </span>
-              </div>
-              <div className="text-tertiary mt-0.5 text-xs">
-                promoted by {label.updated_by} ·{' '}
-                <RelativeTime value={label.updated_at} />
-              </div>
+              No labels yet.
+              {canPromote
+                ? ' Use Promote to point a label at a version.'
+                : ' Someone with promote permission must point a label at a version.'}
             </div>
-          )
-        })}
-      </div>
+          )}
 
-      <div className="flex items-start gap-3.5">
+          <div className="mb-4 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            {prompt.labels.map((label) => {
+              const isDefault = label.name === prompt.default_label
+              return (
+                <div
+                  className={cn(
+                    'rounded-lg border bg-primary px-3.5 py-3',
+                    isDefault ? 'border-amber-border' : 'border-tertiary',
+                  )}
+                  key={label.name}
+                  style={HAIRLINE}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Tag className="text-tertiary size-3.5" />
+                    <span className="text-primary font-mono text-sm font-medium">
+                      {label.name}
+                    </span>
+                    {isDefault ? (
+                      <span className="bg-amber-bg text-amber-text ml-auto rounded px-1.5 py-px text-[10.5px] font-medium tracking-wide uppercase">
+                        default
+                      </span>
+                    ) : (
+                      canPromote && (
+                        <Button
+                          aria-label={`Remove label ${label.name}`}
+                          className="text-tertiary hover:text-primary ml-auto size-auto p-0 hover:bg-transparent"
+                          onClick={() => removeLabel.mutate(label.name)}
+                          size="icon"
+                          variant="ghost"
+                        >
+                          <X className="size-3.5" />
+                        </Button>
+                      )
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="text-primary font-mono text-lg font-medium tabular-nums">
+                      v{label.version}
+                    </span>
+                    <span className="text-tertiary font-mono text-xs">
+                      {shaFor(label.version)}
+                    </span>
+                  </div>
+                  <div className="text-tertiary mt-0.5 text-xs">
+                    promoted by {label.updated_by} ·{' '}
+                    <RelativeTime value={label.updated_at} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Hidden, not unmounted, so an unsaved draft survives a tab switch. */}
+      <div className="flex items-start gap-3.5" hidden={!shows('versions')}>
         <VersionList
           onSelect={setSelectedN}
           selectedN={version?.n}
@@ -537,10 +568,10 @@ function VersionList({
           | PromptEvalSummary
           | undefined
         return (
-          <button
+          <Button
             aria-current={active ? 'true' : undefined}
             className={cn(
-              'block w-full border-b border-l-2 border-tertiary px-3 py-2.5 text-left last:border-b-0',
+              'block h-auto w-full rounded-none border-b border-l-2 border-tertiary px-3 py-2.5 text-left font-normal whitespace-normal last:border-b-0',
               active
                 ? 'border-l-amber-border bg-amber-bg'
                 : 'border-l-transparent hover:bg-secondary',
@@ -548,7 +579,7 @@ function VersionList({
             key={v.n}
             onClick={() => onSelect(v.n)}
             style={{ borderBottomWidth: '0.5px' }}
-            type="button"
+            variant="ghost"
           >
             <div className="flex items-center gap-2">
               <span className="text-primary font-mono text-sm font-medium">
@@ -581,7 +612,7 @@ function VersionList({
                 </span>
               ))}
             </div>
-          </button>
+          </Button>
         )
       })}
     </div>

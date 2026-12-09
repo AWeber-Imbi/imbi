@@ -1,4 +1,5 @@
 import { AgentMark } from '@/components/agents/TaskFilterBar'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import type { Agent } from '@/types'
 
@@ -16,11 +17,10 @@ export function OpsLogPerformer({
   displayName: null | string
   performer: null | string
 }) {
-  return (
+  const mark = (
     <span
       className="self-center justify-self-end"
       style={{ gridColumn: 7, gridRow: '1 / -1' }}
-      title={displayName ?? undefined}
     >
       {agent ? (
         <AgentMark agent={agent} />
@@ -36,5 +36,10 @@ export function OpsLogPerformer({
         />
       )}
     </span>
+  )
+  return displayName ? (
+    <IconTooltip label={displayName}>{mark}</IconTooltip>
+  ) : (
+    mark
   )
 }

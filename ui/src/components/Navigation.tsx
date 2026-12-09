@@ -1,20 +1,17 @@
-import { useMemo, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import {
   Activity,
-  BarChart3,
-  Bot,
   Building2,
   ChevronDown,
-  FileText,
+  Compass,
   FolderKanban,
   Inbox,
   LogOut,
   Moon,
   Plus,
-  ScrollText,
   Settings,
   Sparkles,
   Sun,
@@ -28,20 +25,18 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
-import { useLogSources } from '@/hooks/useOrgResources'
 import { useIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 import type { Organization } from '@/types'
-import { UserResponse } from '@/types'
 
-import { agentsPath, useAgentsNav } from './agents/agentsNav'
 import { NewTaskDialog } from './agents/NewTaskDialog'
 import { useWaitingTaskCount } from './agents/taskQueries'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { NewOpsLogDialog } from './NewOpsLogDialog'
 import { NewProjectDialog } from './NewProjectDialog'
 import { TopBarSearch } from './search/TopBarSearch'
+import { FirstLook } from './tour/FirstLook'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
@@ -50,93 +45,38 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
+import { IconTooltip } from './ui/tooltip'
 import { UserIdentity } from './ui/user-identity'
+import { ZoneNav } from './ZoneNav'
 
-interface NavigationProps {
-  currentView?: string
-}
-
-export function Navigation({ currentView }: NavigationProps) {
+export function Navigation() {
   const { isDarkMode, toggleTheme } = useTheme()
   const { logout, user } = useAuth()
   const { organizations, selectedOrganization, setSelectedOrganization } =
     useOrganization()
   const navigate = useNavigate()
-  const location = useLocation()
+  const { pathname } = useLocation()
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [newOpsEntryOpen, setNewOpsEntryOpen] = useState(false)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
+  // Each increment starts the First Look tour again.
+  const [replay, setReplay] = useState(0)
   const assistantOpen = useAssistantStore((s) => s.isExpanded)
   const setAssistantOpen = useAssistantStore((s) => s.setExpanded)
 
   // Check if user is admin (safely cast to UserResponse to access is_admin)
-  const isAdmin = (user as null | UserResponse)?.is_admin === true
+  // One Settings area replaces both in plan slice E2.
+  const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
+  // The dialog lists agents, so it needs agent:read too.
+  const canCreateTicket = useHasPermission(
+    'ticket:create',
+    selectedOrganization?.slug,
+  )
   const canReadAgents = useHasPermission(
     'agent:read',
     selectedOrganization?.slug,
   )
-  const canReadRunners = useHasPermission(
-    'harness_pool:read',
-    selectedOrganization?.slug,
-  )
-  const canReadTickets = useHasPermission(
-    'ticket:read',
-    selectedOrganization?.slug,
-  )
-  const canReadLogs = useHasPermission('logs:read', selectedOrganization?.slug)
-  const { data: logSources } = useLogSources(selectedOrganization?.slug ?? '', {
-    enabled: canReadLogs,
-  })
-  // A disabled query keeps its cached data, so check the permission too.
-  const showLogs = canReadLogs && !!logSources?.length
-  const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
-  // The dialog lists agents, so it needs agent:read too.
-  const canCreateTask =
-    useHasPermission('ticket:create', selectedOrganization?.slug) &&
-    canReadAgents
-
-  // Memoize navItems to avoid array mutation on every render
-  const navItems = useMemo(() => {
-    const items = [
-      {
-        icon: FolderKanban,
-        id: 'projects',
-        label: 'Projects',
-        path: '/projects',
-      },
-      ...(canReadTickets
-        ? [{ icon: Inbox, id: 'tickets', label: 'Tickets', path: '/tickets' }]
-        : []),
-      {
-        icon: FileText,
-        id: 'documents',
-        label: 'Documents',
-        path: '/documents',
-      },
-      ...(showLogs
-        ? [{ icon: ScrollText, id: 'logs', label: 'Logs', path: '/logs' }]
-        : []),
-      { icon: BarChart3, id: 'reports', label: 'Reports', path: '/reports' },
-    ]
-
-    // Add Admin nav item if user is admin
-    if (isAdmin) {
-      items.push({
-        icon: Settings,
-        id: 'admin',
-        label: 'Admin',
-        path: '/admin',
-      })
-    }
-
-    return items
-  }, [canReadTickets, isAdmin, showLogs])
-
-  // Determine active view from route if not explicitly provided
-  const activeView =
-    currentView ||
-    navItems.find((item) => location.pathname === item.path)?.id ||
-    'dashboard'
+  const canCreateTask = canCreateTicket && canReadAgents
 
   return (
     <>
@@ -144,65 +84,68 @@ export function Navigation({ currentView }: NavigationProps) {
         <div className="flex h-16 items-center justify-between px-6">
           {/* Logo and Brand */}
           <div className="flex items-center gap-8">
-            <Button
-              asChild
-              className="hover:bg-secondary h-auto shrink-0 rounded-lg px-2 py-1.5 transition-all"
-              variant="ghost"
-            >
-              <Link to="/dashboard">
-                <img
-                  alt="Imbi"
-                  className="size-8"
-                  src={isDarkMode ? logoDark : logoLight}
-                />
-                <span className="text-primary" style={{ fontWeight: 800 }}>
-                  Imbi
-                </span>
-              </Link>
-            </Button>
+            <IconTooltip label="Home">
+              <Button
+                asChild
+                className="hover:bg-secondary h-auto shrink-0 rounded-lg px-2 py-1.5 transition-all"
+                variant="ghost"
+              >
+                {/* The logo is the Home link; its badge counts what waits on you. */}
+                <Link
+                  aria-current={pathname === '/dashboard' ? 'page' : undefined}
+                  aria-label={
+                    waiting ? `Home, ${waiting} waiting on you` : 'Home'
+                  }
+                  data-tour="home"
+                  to="/dashboard"
+                >
+                  <span className="relative">
+                    <img
+                      alt=""
+                      className="size-8"
+                      src={isDarkMode ? logoDark : logoLight}
+                    />
+                    {waiting ? (
+                      <span className="border-amber-border bg-amber-bg text-amber-text absolute -top-1 -right-1.5 min-w-4 rounded-full border px-1 text-center font-mono text-[10px] leading-4 tabular-nums">
+                        {waiting}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-primary" style={{ fontWeight: 800 }}>
+                    Imbi
+                  </span>
+                </Link>
+              </Button>
+            </IconTooltip>
 
-            {/* Navigation Items */}
-            <div className="hidden items-center gap-1 md:flex">
-              {/* Admins reach Egress Destinations without membership.
-                  Runner readers reach Runners without agent:read. */}
-              {(canReadAgents || canReadRunners || isAdmin) && (
-                <AgentsMenu isActive={activeView === 'agents'} />
-              )}
-              {navItems.map((item) => {
-                const Icon = item.icon
-                const isActive = activeView === item.id
-                return (
-                  <Button
-                    asChild
-                    className={`h-auto rounded-lg px-4 py-2 transition-colors ${
-                      isActive
-                        ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
-                        : 'text-secondary hover:bg-secondary hover:text-primary'
-                    }`}
-                    key={item.id}
-                    variant="ghost"
-                  >
-                    <Link to={item.path}>
-                      <Icon className="size-4" />
-                      <span>{item.label}</span>
-                      {item.id === 'tickets' && waiting ? (
-                        <span
-                          className="font-mono text-xs tabular-nums opacity-70"
-                          title={`${waiting} waiting on you`}
-                        >
-                          {waiting}
-                        </span>
-                      ) : null}
-                    </Link>
-                  </Button>
-                )
-              })}
-            </div>
+            <ZoneNav />
           </div>
 
           {/* Right Side Actions */}
           <div className="flex items-center gap-3">
-            <TopBarSearch />
+            <TopBarSearch
+              actions={[
+                {
+                  icon: FolderKanban,
+                  label: 'New project',
+                  run: () => setNewProjectOpen(true),
+                },
+                {
+                  icon: Activity,
+                  label: 'New ops log entry',
+                  run: () => setNewOpsEntryOpen(true),
+                },
+                ...(canCreateTask
+                  ? [
+                      {
+                        icon: Inbox,
+                        label: 'New ticket',
+                        run: () => setNewTaskOpen(true),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
             {/* Organization Selector */}
             {organizations.length > 1 && selectedOrganization && (
               <DropdownMenu modal={false}>
@@ -264,53 +207,70 @@ export function Navigation({ currentView }: NavigationProps) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem onClick={() => setNewOpsEntryOpen(true)}>
-                  <Activity className="mr-2 size-4" />
-                  <span>New Ops Log Entry</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setNewProjectOpen(true)}>
-                  <FolderKanban className="mr-2 size-4" />
-                  <span>New Project</span>
-                </DropdownMenuItem>
                 {canCreateTask && (
                   <DropdownMenuItem onClick={() => setNewTaskOpen(true)}>
                     <Inbox className="mr-2 size-4" />
                     <span>New Ticket</span>
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onClick={() => setNewProjectOpen(true)}>
+                  <FolderKanban className="mr-2 size-4" />
+                  <span>New Project</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setNewOpsEntryOpen(true)}>
+                  <Activity className="mr-2 size-4" />
+                  <span>New Ops Log Entry</span>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button
-              aria-label="Assistant"
-              aria-pressed={assistantOpen}
-              className={cn(
-                'rounded-full',
-                assistantOpen
-                  ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
-                  : 'text-secondary hover:bg-secondary',
-              )}
-              onClick={() => setAssistantOpen(!assistantOpen)}
-              size="icon"
-              title="Assistant"
-              variant="ghost"
-            >
-              <Sparkles className="size-4" />
-            </Button>
+            <IconTooltip label="Assistant">
+              <Button
+                aria-label="Assistant"
+                aria-pressed={assistantOpen}
+                className={cn(
+                  'rounded-full',
+                  assistantOpen
+                    ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
+                    : 'text-secondary hover:bg-secondary',
+                )}
+                onClick={() => setAssistantOpen(!assistantOpen)}
+                size="icon"
+                variant="ghost"
+              >
+                <Sparkles className="size-4" />
+              </Button>
+            </IconTooltip>
 
             {/* Theme Toggle */}
-            <Button
-              className="text-secondary hover:bg-secondary rounded-full"
-              onClick={toggleTheme}
-              size="icon"
-              variant="ghost"
-            >
-              {isDarkMode ? (
-                <Sun className="size-4" />
-              ) : (
-                <Moon className="size-4" />
-              )}
-            </Button>
+            <IconTooltip label={isDarkMode ? 'Light mode' : 'Dark mode'}>
+              <Button
+                aria-label={isDarkMode ? 'Light mode' : 'Dark mode'}
+                className="text-secondary hover:bg-secondary rounded-full"
+                onClick={toggleTheme}
+                size="icon"
+                variant="ghost"
+              >
+                {isDarkMode ? (
+                  <Sun className="size-4" />
+                ) : (
+                  <Moon className="size-4" />
+                )}
+              </Button>
+            </IconTooltip>
+
+            <IconTooltip label="Settings">
+              <Button
+                asChild
+                className="text-secondary hover:bg-secondary rounded-full"
+                size="icon"
+                variant="ghost"
+              >
+                <Link aria-label="Settings" data-tour="settings" to="/settings">
+                  <Settings className="size-4" />
+                </Link>
+              </Button>
+            </IconTooltip>
 
             {/* User Profile Dropdown */}
             <DropdownMenu modal={false}>
@@ -354,6 +314,17 @@ export function Navigation({ currentView }: NavigationProps) {
                   <Settings className="mr-2 size-4" />
                   <span>Settings</span>
                 </DropdownMenuItem>
+                {selectedOrganization && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      navigate('/dashboard')
+                      setReplay((n) => n + 1)
+                    }}
+                  >
+                    <Compass className="mr-2 size-4" />
+                    <span>Replay the tour</span>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={logout}>
                   <LogOut className="mr-2 size-4" />
@@ -365,6 +336,14 @@ export function Navigation({ currentView }: NavigationProps) {
         </div>
       </nav>
       <AssistantPanel />
+      {selectedOrganization && (
+        <FirstLook
+          // A new organization has its own tour state.
+          key={selectedOrganization.slug}
+          orgSlug={selectedOrganization.slug}
+          replay={replay}
+        />
+      )}
       <NewProjectDialog
         isOpen={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
@@ -379,113 +358,6 @@ export function Navigation({ currentView }: NavigationProps) {
         onClose={() => setNewTaskOpen(false)}
       />
     </>
-  )
-}
-
-/** The Agents entry: links to the dashboard; hover shows the other pages. */
-function AgentsMenu({ isActive }: { isActive: boolean }) {
-  const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const hoverOpened = useRef(false)
-  const agentsNav = useAgentsNav().filter((item) => item.id !== 'dashboard')
-  const contentRef = useRef<HTMLDivElement>(null)
-  // Keep the menu open without changing how it was opened.
-  const keepOpen = () => {
-    clearTimeout(closeTimer.current)
-    setOpen(true)
-  }
-  const show = () => {
-    if (!open) hoverOpened.current = true
-    keepOpen()
-  }
-  // Pointer leave closes only a menu that hover opened.
-  const hide = () => {
-    clearTimeout(closeTimer.current)
-    if (!hoverOpened.current) return
-    closeTimer.current = setTimeout(() => setOpen(false), 100)
-  }
-  // A hover open must not move focus into the menu, or back to the trigger.
-  const skipFocusOnHover = (e: Event) => {
-    if (hoverOpened.current) e.preventDefault()
-  }
-  return (
-    <DropdownMenu
-      modal={false}
-      onOpenChange={(next) => {
-        // A Radix open or close replaces any pending hover close.
-        clearTimeout(closeTimer.current)
-        if (next) hoverOpened.current = false
-        setOpen(next)
-      }}
-      open={open}
-    >
-      <DropdownMenuTrigger
-        asChild
-        onClick={() => setOpen(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            navigate(agentsPath('dashboard'))
-          } else if (open && e.key === 'ArrowDown') {
-            // A hover open left focus on the trigger; move it into the menu.
-            e.preventDefault()
-            clearTimeout(closeTimer.current)
-            hoverOpened.current = false
-            contentRef.current
-              ?.querySelector<HTMLElement>('[role="menuitem"]')
-              ?.focus()
-          }
-        }}
-        onPointerEnter={show}
-        onPointerLeave={hide}
-      >
-        <Button
-          asChild
-          className={`h-auto rounded-lg px-4 py-2 transition-colors ${
-            isActive
-              ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
-              : 'text-secondary hover:bg-secondary hover:text-primary'
-          }`}
-          variant="ghost"
-        >
-          <Link to={agentsPath('dashboard')}>
-            <Bot className="size-4" />
-            <span>Agents</span>
-            <ChevronDown className="size-3" />
-          </Link>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="w-64"
-        onCloseAutoFocus={skipFocusOnHover}
-        onPointerEnter={keepOpen}
-        onPointerLeave={hide}
-        ref={contentRef}
-        // Radix omits onOpenAutoFocus from the public type, but forwards it.
-        {...{ onOpenAutoFocus: skipFocusOnHover }}
-      >
-        {agentsNav.map((item, i) => {
-          const Icon = item.icon
-          const newGroup = i > 0 && agentsNav[i - 1].group !== item.group
-          return (
-            <div key={item.id}>
-              {newGroup && <DropdownMenuSeparator />}
-              <DropdownMenuItem asChild className="gap-3 py-2">
-                <Link to={agentsPath(item.id)}>
-                  <Icon className="text-tertiary size-4" />
-                  <span className="flex flex-col">
-                    <span className="text-sm font-medium">{item.label}</span>
-                    <span className="text-tertiary text-xs">{item.note}</span>
-                  </span>
-                </Link>
-              </DropdownMenuItem>
-            </div>
-          )
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

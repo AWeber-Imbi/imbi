@@ -16,8 +16,17 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FilterPopover } from '@/components/ui/filter-popover'
 import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { StatCard } from '@/components/ui/stat-card'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { headerWithFilter } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useExpandedKeys } from '@/hooks/useExpandedKeys'
@@ -101,11 +110,23 @@ export function ProblemPackagesReport() {
           toggle={toggle}
           totalCount={rows.length}
         />
-        <FindingsTable
-          canWrite={canWrite}
-          onOpenNotes={setNotesFor}
-          rows={filtered}
-        />
+        {rows.length === 0 ? (
+          <EmptyState />
+        ) : (
+          <FindingsTable
+            canWrite={canWrite}
+            filterFor={(key) => (
+              <FilterPopover
+                activeFilters={facets[key]}
+                label={FACET_LABELS[key]}
+                onToggle={toggle(key)}
+                options={facetOptions(rows, facets, key)}
+              />
+            )}
+            onOpenNotes={setNotesFor}
+            rows={filtered}
+          />
+        )}
       </div>
 
       {data?.truncated && (
@@ -212,28 +233,30 @@ function FindingRow({
 }) {
   return (
     <>
-      <tr className="border-tertiary border-t align-top">
-        <td className="px-[18px] py-2">
-          <button
+      <TableRow className="border-tertiary border-t border-b-0 align-top">
+        <TableCell className="px-[18px] py-2">
+          <Button
             aria-label={`Toggle detail for ${row.project_name}`}
-            className="text-tertiary hover:text-primary flex items-center gap-2"
+            className="text-tertiary hover:text-primary h-auto gap-2 p-0 hover:bg-transparent [&_svg]:size-3.5"
             onClick={onToggle}
-            type="button"
+            variant="ghost"
           >
-            {expanded ? (
-              <ChevronDown className="size-3.5" />
-            ) : (
-              <ChevronRight className="size-3.5" />
-            )}
+            {expanded ? <ChevronDown /> : <ChevronRight />}
             <span className="text-primary text-xs font-medium">
               {row.project_name}
             </span>
-          </button>
-        </td>
-        <td className="text-secondary px-4 py-2 text-xs">{row.team ?? '—'}</td>
-        <td className="px-4 py-2 font-mono text-xs">{row.purl_name}</td>
-        <td className="px-4 py-2 font-mono text-xs">{row.version}</td>
-        <td className="px-4 py-2">
+          </Button>
+        </TableCell>
+        <TableCell className="text-secondary px-4 py-2 text-xs">
+          {row.team ?? '—'}
+        </TableCell>
+        <TableCell className="px-4 py-2 font-mono text-xs">
+          {row.purl_name}
+        </TableCell>
+        <TableCell className="px-4 py-2 font-mono text-xs">
+          {row.version}
+        </TableCell>
+        <TableCell className="px-4 py-2">
           {row.status ? (
             <Badge variant={statusVariant(row.status)}>
               {statusLabel(row.status)}
@@ -244,35 +267,38 @@ function FindingRow({
           {row.status_inherited && (
             <span className="text-tertiary ml-1 text-[11px]">inherited</span>
           )}
-        </td>
-        <td className="px-4 py-2">
+        </TableCell>
+        <TableCell className="px-4 py-2">
           <AdvisoryChips advisories={row.advisories ?? []} />
-        </td>
-        <td className="px-4 py-2">
+        </TableCell>
+        <TableCell className="px-4 py-2">
           <EnvironmentChips environments={row.environments ?? []} />
-        </td>
-        <td className="px-[18px] py-2 text-right">
-          <button
-            className="text-tertiary hover:text-primary text-xs"
+        </TableCell>
+        <TableCell className="px-[18px] py-2 text-right">
+          <Button
+            className="text-tertiary hover:text-primary h-auto p-0 text-xs font-normal hover:bg-transparent"
             onClick={() => onOpenNotes(row)}
-            type="button"
+            variant="ghost"
           >
             {row.note_count}
             {canWrite ? ' +' : ''}
-          </button>
-        </td>
-      </tr>
+          </Button>
+        </TableCell>
+      </TableRow>
       {expanded && (
-        <tr className="bg-secondary/40">
-          <td className="px-[18px] py-2 text-xs" colSpan={8}>
+        <TableRow className="border-b-0 hover:bg-transparent">
+          <TableCell
+            className="bg-secondary/40 px-[18px] py-2 text-xs"
+            colSpan={8}
+          >
             <span className="text-tertiary">Project types: </span>
             <span className="text-secondary">
               {(row.project_types ?? []).join(', ') || '—'}
             </span>
             {(row.advisories ?? []).length > 0 && (
-              <ul className="mt-1 space-y-0.5">
+              <div className="mt-1 space-y-0.5">
                 {(row.advisories ?? []).map((advisory) => (
-                  <li key={advisory.cve_id}>
+                  <div key={advisory.cve_id}>
                     <a
                       className="text-action"
                       href={advisory.url}
@@ -291,46 +317,71 @@ function FindingRow({
                           {advisory.description}
                         </p>
                       )}
-                  </li>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
-          </td>
-        </tr>
+          </TableCell>
+        </TableRow>
       )}
     </>
   )
 }
 
+// The facets with a column; Finding and Project type stay in the toolbar.
+const HEADER_FACETS: Partial<Record<FindingKey, FacetKey>> = {
+  environments: 'environments',
+  package: 'ecosystems',
+  team: 'teams',
+}
+
 function FindingsTable({
   canWrite,
+  filterFor,
   onOpenNotes,
   rows,
 }: {
   canWrite: boolean
+  filterFor: (key: FacetKey) => React.ReactNode
   onOpenNotes: (row: ProblemPackageRow) => void
   rows: ProblemPackageRow[]
 }) {
   const { isExpanded, toggle } = useExpandedKeys()
   const sort = useSort(rows, FINDING_SORT)
-  if (rows.length === 0) return <EmptyState />
   return (
-    <table className="w-full">
-      <thead>
-        <tr className="text-tertiary text-overline text-left tracking-wide uppercase">
-          {FINDING_COLUMNS.map((c) => (
-            <SortHeader
-              className={c.className}
-              column={c.key}
-              key={c.key}
-              sort={sort}
+    <Table>
+      <TableHeader>
+        <TableRow className="text-overline border-b-0 text-left tracking-wide uppercase hover:bg-transparent">
+          {FINDING_COLUMNS.map((c) => {
+            const facet = HEADER_FACETS[c.key]
+            const button = (
+              <SortButton column={c.key} sort={sort}>
+                {c.label}
+              </SortButton>
+            )
+            return (
+              <TableHead
+                aria-sort={sort.ariaSort(c.key)}
+                className={`text-tertiary h-auto ${c.className}`}
+                key={c.key}
+              >
+                {facet ? headerWithFilter(button, filterFor(facet)) : button}
+              </TableHead>
+            )
+          })}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.length === 0 && (
+          <TableRow className="hover:bg-transparent">
+            <TableCell
+              className="text-tertiary px-[18px] py-6 text-center text-xs"
+              colSpan={FINDING_COLUMNS.length}
             >
-              {c.label}
-            </SortHeader>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
+              No findings match these filters.
+            </TableCell>
+          </TableRow>
+        )}
         {sort.sorted.map((row) => {
           // Row identity, not array index: a filter change re-indexes
           // the list and would otherwise leave a different finding
@@ -347,8 +398,8 @@ function FindingsTable({
             />
           )
         })}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   )
 }
 
@@ -359,6 +410,8 @@ const FACET_LABELS: Record<FacetKey, string> = {
   projectTypes: 'project type',
   teams: 'team',
 }
+
+const TOOLBAR_FACETS: FacetKey[] = ['findings', 'projectTypes']
 
 function Toolbar({
   facets,
@@ -382,7 +435,7 @@ function Toolbar({
   )
   return (
     <div className="border-tertiary flex flex-wrap items-center gap-4 border-b px-[18px] py-2.5">
-      {(Object.keys(FACET_LABELS) as FacetKey[]).map((key) => (
+      {TOOLBAR_FACETS.map((key) => (
         <div className="flex items-center gap-1" key={key}>
           <span className="text-tertiary text-sm font-medium capitalize">
             {FACET_LABELS[key]}
@@ -400,13 +453,13 @@ function Toolbar({
       </span>
       <div className="ml-auto flex items-center gap-2">
         {active && (
-          <button
-            className="text-action text-xs"
+          <Button
+            className="text-action h-auto p-0 text-xs hover:bg-transparent"
             onClick={onReset}
-            type="button"
+            variant="ghost"
           >
             Reset
-          </button>
+          </Button>
         )}
         <Button onClick={onExport} size="sm" type="button" variant="ghost">
           <Download className="size-3.5" />

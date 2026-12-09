@@ -62,4 +62,22 @@ function IconTooltip({
   )
 }
 
-export { IconTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger }
+/** An IconTooltip when there is a label; the bare child when not. */
+function MaybeTooltip({
+  children,
+  label,
+}: {
+  children: React.ReactElement
+  label?: string
+}) {
+  return label ? <IconTooltip label={label}>{children}</IconTooltip> : children
+}
+
+export {
+  IconTooltip,
+  MaybeTooltip,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+}

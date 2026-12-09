@@ -13,6 +13,7 @@ import { Button } from '../../ui/button'
 import { Card, CardContent } from '../../ui/card'
 import { FormField } from '../../ui/form-field'
 import { Input } from '../../ui/input'
+import { FieldGroupsEditor } from './FieldGroupsEditor'
 
 interface OrganizationFormProps {
   error?: null | { message?: string; response?: { data?: { detail?: string } } }
@@ -41,6 +42,9 @@ export function OrganizationForm({
     organization?.slack_team_id || '',
   )
   const [timezone, setTimezone] = useState(organization?.timezone || 'UTC')
+  const [fieldGroups, setFieldGroups] = useState(
+    organization?.field_groups ?? [],
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   const validate = () => {
@@ -50,6 +54,13 @@ export function OrganizationForm({
     if (slackTeamId.trim() && !/^[A-Z0-9]+$/.test(slackTeamId.trim())) {
       newErrors.slackTeamId =
         'A Slack team ID has only capital letters and numbers, for example T012AB3CD'
+    }
+    if (fieldGroups.some((g) => !g.label.trim())) {
+      newErrors.fieldGroups = 'Every field group needs a label'
+    } else if (
+      new Set(fieldGroups.map((g) => g.slug)).size !== fieldGroups.length
+    ) {
+      newErrors.fieldGroups = 'Two field groups have the same slug'
     }
     if (slug && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) {
       newErrors.slug =
@@ -64,6 +75,9 @@ export function OrganizationForm({
     if (!validate()) return
 
     onSave({
+      ...(isEditing && {
+        field_groups: fieldGroups.map((g) => ({ ...g, label: g.label.trim() })),
+      }),
       description: description.trim() || null,
       icon: icon.trim() || null,
       name: name.trim(),
@@ -233,6 +247,21 @@ export function OrganizationForm({
                 value={timezone}
               />
             </FormField>
+
+            {isEditing && (
+              <FormField
+                description="Groups for the Project details card, in this order. A blueprint property names its group in its x-ui settings. Fields with no group show under Other."
+                error={errors.fieldGroups}
+                label="Field groups"
+                touched
+              >
+                <FieldGroupsEditor
+                  disabled={isLoading}
+                  onChange={setFieldGroups}
+                  value={fieldGroups}
+                />
+              </FormField>
+            )}
           </CardContent>
         </Card>
       </form>

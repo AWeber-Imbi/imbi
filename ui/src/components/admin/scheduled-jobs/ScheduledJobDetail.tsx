@@ -56,7 +56,7 @@ export function ScheduledJobDetail({
   orgSlug: string
   slug: string
 }) {
-  const { goToEdit, goToList } = useAdminNav()
+  const { goToEdit, goToList } = useAdminNav('/schedules')
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<string>()

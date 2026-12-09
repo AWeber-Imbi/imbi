@@ -15,6 +15,7 @@ import {
 } from '@/components/agents/agentUsage'
 import { UsageBars } from '@/components/agents/UsageBars'
 import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import {
   SegmentedControl,
@@ -27,7 +28,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { LABEL_SWATCHES } from '@/lib/chip-colors'
@@ -49,7 +59,18 @@ const SERIES_COLORS = [
 const OTHER_COLOR = 'var(--ds-text-tertiary)'
 const OTHER = 'other'
 
+type Column = 'agent' | 'cache' | 'cost' | 'tasks' | 'tokensIn' | 'tokensOut'
+
 type Metric = 'cost' | 'tokens'
+
+const COLUMNS: [Column, string][] = [
+  ['agent', 'Agent'],
+  ['tasks', 'Tickets'],
+  ['tokensIn', 'Tokens in'],
+  ['tokensOut', 'Tokens out'],
+  ['cache', 'Cache hit'],
+  ['cost', 'Cost'],
+]
 
 const metricOf: Record<Metric, (t: AgentUsageTotals) => number> = {
   cost: (t) => Number(t.cost),
@@ -123,19 +144,20 @@ export function AgentUsageReport() {
             ))}
           </SelectContent>
         </Select>
-        <button
-          className="text-action ml-1 text-xs hover:underline"
+        <Button
+          className="text-action h-8 text-xs"
           onClick={reset}
-          type="button"
+          size="sm"
+          variant="ghost"
         >
           Reset
-        </button>
+        </Button>
       </div>
 
       {usage.error ? (
         <ErrorBanner error={usage.error} title="Failed to load usage" />
       ) : !usage.data ? (
-        <p className="text-tertiary text-sm">Loading…</p>
+        <UsageSkeleton />
       ) : (
         <>
           <CapWarnings agents={agents} usage={usage.data} />
@@ -184,15 +206,13 @@ function CapWarnings({
   const over = rows.some((r) => r.status.level === 'over')
   return (
     <Alert title="Monthly cost cap" variant={over ? 'danger' : 'warning'}>
-      <ul>
-        {rows.map(({ agent, status }) => (
-          <li key={agent.id}>
-            {agent.name} spent {formatMoney(status.spent)} of{' '}
-            {formatMoney(status.cap)} this month ({formatShare(status.share)}
-            ).
-          </li>
-        ))}
-      </ul>
+      {rows.map(({ agent, status }) => (
+        <p key={agent.id}>
+          {agent.name} spent {formatMoney(status.spent)} of{' '}
+          {formatMoney(status.cap)} this month ({formatShare(status.share)}
+          ).
+        </p>
+      ))}
       <p className="mt-1 text-xs">
         The cap is advisory. Agents continue to run.
       </p>
@@ -286,18 +306,19 @@ function UsageChart({
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-2 px-5 py-4">
             {all.map((s) => (
-              <button
-                className={`flex items-center gap-2 text-xs ${!focus || focus === s.key ? 'text-secondary' : 'text-tertiary opacity-40'}`}
+              <Button
+                aria-pressed={focus === s.key}
+                className={`h-auto gap-2 p-0 text-xs font-normal hover:bg-transparent ${!focus || focus === s.key ? 'text-secondary' : 'text-tertiary opacity-40'}`}
                 key={s.key}
                 onClick={() => onFocus(focus === s.key ? null : s.key)}
-                type="button"
+                variant="ghost"
               >
                 <span
                   className="size-2.25 rounded-xs"
                   style={{ background: s.color }}
                 />
                 {label(s.key)}
-              </button>
+              </Button>
             ))}
             {focus && (
               <span className="text-tertiary ml-auto text-xs">
@@ -307,6 +328,51 @@ function UsageChart({
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/** The report while usage loads: tiles, chart and table at their size. */
+function UsageSkeleton() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-4">
+      <div className="grid grid-cols-3 gap-4">
+        {[0, 1, 2].map((i) => (
+          <div
+            className="border-border bg-card flex flex-col gap-2 rounded-lg border px-5 py-4"
+            key={i}
+          >
+            <Sk h={12} w={70} />
+            <Sk h={28} w={120} />
+            <Sk h={12} w={110} />
+          </div>
+        ))}
+      </div>
+      <div className="border-border bg-card rounded-lg border">
+        <div className="border-border flex items-end justify-between border-b px-5 py-4">
+          <Sk h={32} r={6} w={190} />
+          <Sk h={12} w={200} />
+        </div>
+        <div className="px-5 pt-5 pb-4">
+          <Sk h={200} r={4} w="100%" />
+          <Sk className="mt-6" h={12} w="50%" />
+        </div>
+      </div>
+      <div className="border-border bg-card rounded-lg border">
+        <div className="border-border flex items-center justify-between border-b px-5 py-4">
+          <Sk h={18} w={130} />
+          <Sk h={12} w={160} />
+        </div>
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            className="border-border flex items-center justify-between border-b px-5 py-3 last:border-0"
+            key={i}
+          >
+            <Sk h={14} w={140} />
+            <Sk h={14} w="45%" />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -324,7 +390,7 @@ function UsageTable({
   const keyOf = (id: string) => series.find((s) => s.ids.includes(id))?.key
   const total = sumTotals(usage.agents)
   const cell = 'px-5 py-2.5 text-right font-mono text-sm tabular-nums'
-  const head = 'text-overline text-tertiary px-5 py-2.5 text-right uppercase'
+  const head = 'text-overline text-tertiary h-auto px-5 py-2.5 uppercase'
   // ponytail: accessors close over nameOf (new each render), so the sort
   // reruns every render; fine for a per-agent table.
   const accessors = {
@@ -345,43 +411,32 @@ function UsageTable({
           Grouped by agent · last {range} days
         </span>
       </div>
-      <table className="w-full border-collapse">
-        <thead>
-          <tr className="border-border border-b">
-            <SortHeader
-              className={`${head} text-left`}
-              column="agent"
-              sort={sort}
-            >
-              Agent
-            </SortHeader>
-            <SortHeader className={head} column="tasks" sort={sort}>
-              Tickets
-            </SortHeader>
-            <SortHeader className={head} column="tokensIn" sort={sort}>
-              Tokens in
-            </SortHeader>
-            <SortHeader className={head} column="tokensOut" sort={sort}>
-              Tokens out
-            </SortHeader>
-            <SortHeader className={head} column="cache" sort={sort}>
-              Cache hit
-            </SortHeader>
-            <SortHeader className={head} column="cost" sort={sort}>
-              Cost
-            </SortHeader>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            {COLUMNS.map(([key, text]) => (
+              <TableHead
+                aria-sort={sort.ariaSort(key)}
+                className={`${head} ${key === 'agent' ? 'text-left' : 'text-right'}`}
+                key={key}
+              >
+                <SortButton column={key} sort={sort}>
+                  {text}
+                </SortButton>
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {sorted.map((row) => {
             const key = keyOf(row.agent_id) ?? row.agent_id
             return (
-              <tr
-                className={`border-border hover:bg-secondary cursor-pointer border-b ${focus && focus !== key ? 'opacity-45' : ''} ${focus === key ? 'bg-secondary' : ''}`}
+              <TableRow
+                className={`cursor-pointer ${focus && focus !== key ? 'opacity-45' : ''} ${focus === key ? 'bg-secondary' : ''}`}
                 key={row.agent_id}
                 onClick={() => onFocus(focus === key ? null : key)}
               >
-                <td className="px-5 py-2.5">
+                <TableCell className="px-5 py-2.5">
                   <span className="flex items-center gap-2">
                     <span
                       className="size-2.25 rounded-xs"
@@ -391,37 +446,43 @@ function UsageTable({
                       {nameOf(row.agent_id)}
                     </span>
                   </span>
-                </td>
-                <td className={cell}>{formatCount(row.tasks)}</td>
-                <td className={cell}>{formatCount(inputTokens(row))}</td>
-                <td className={cell}>{formatCount(row.tokens_out)}</td>
-                <td className={`${cell} text-secondary`}>
+                </TableCell>
+                <TableCell className={cell}>{formatCount(row.tasks)}</TableCell>
+                <TableCell className={cell}>
+                  {formatCount(inputTokens(row))}
+                </TableCell>
+                <TableCell className={cell}>
+                  {formatCount(row.tokens_out)}
+                </TableCell>
+                <TableCell className={`${cell} text-secondary`}>
                   {formatShare(cacheHit(row))}
-                </td>
-                <td className={cell}>{formatMoney(row.cost)}</td>
-              </tr>
+                </TableCell>
+                <TableCell className={cell}>{formatMoney(row.cost)}</TableCell>
+              </TableRow>
             )
           })}
-          <tr className="bg-secondary">
-            <td className="px-5 py-2.5 text-sm font-semibold">Total</td>
-            <td className={`${cell} font-semibold`}>
+          <TableRow className="bg-secondary hover:bg-secondary">
+            <TableCell className="px-5 py-2.5 text-sm font-semibold">
+              Total
+            </TableCell>
+            <TableCell className={`${cell} font-semibold`}>
               {formatCount(total.tasks)}
-            </td>
-            <td className={`${cell} font-semibold`}>
+            </TableCell>
+            <TableCell className={`${cell} font-semibold`}>
               {formatCount(inputTokens(total))}
-            </td>
-            <td className={`${cell} font-semibold`}>
+            </TableCell>
+            <TableCell className={`${cell} font-semibold`}>
               {formatCount(total.tokens_out)}
-            </td>
-            <td className={`${cell} text-secondary`}>
+            </TableCell>
+            <TableCell className={`${cell} text-secondary`}>
               {formatShare(cacheHit(total))}
-            </td>
-            <td className={`${cell} font-semibold`}>
+            </TableCell>
+            <TableCell className={`${cell} font-semibold`}>
               {formatMoney(total.cost)}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
     </div>
   )
 }

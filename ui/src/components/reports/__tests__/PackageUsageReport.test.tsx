@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -206,5 +207,47 @@ describe('PackageUsageReport search', () => {
     for (const el of screen.getAllByRole('option')) {
       expect(el).toHaveAttribute('aria-selected', 'false')
     }
+  })
+})
+
+describe('PackageUsageReport version table', () => {
+  it('narrows the versions by the Environments header filter', async () => {
+    const version = (id: string, env: string) => ({
+      advisories: [],
+      effective_status: null,
+      environments: [],
+      id,
+      note_count: 0,
+      project_count: 1,
+      projects: [{ environments: [env], id: `p-${id}`, name: `Project ${id}` }],
+      status: null,
+      status_inherited: false,
+      version: id,
+    })
+    vi.mocked(getComponentUsage).mockResolvedValue({
+      ...usageOf(ALPHA),
+      versions: [version('1.0.0', 'production'), version('2.0.0', 'staging')],
+    } as unknown as Awaited<ReturnType<typeof getComponentUsage>>)
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/?component=cmp_a']}>
+          <PackageUsageReport />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByText('Project 2.0.0')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Filter by Environment' }),
+    )
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByText('staging'),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Project 1.0.0')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Project 2.0.0')).toBeInTheDocument()
   })
 })

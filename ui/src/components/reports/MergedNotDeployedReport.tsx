@@ -1,17 +1,34 @@
+import { type ReactNode, useMemo, useState } from 'react'
+
 import { useSearchParams } from 'react-router-dom'
 
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { InfiniteData } from '@tanstack/react-query'
+import { GitMerge } from 'lucide-react'
 
 import { getOrgPendingDeployPullRequests } from '@/api/endpoints'
-import { PendingDeployList } from '@/components/dashboard/widgets/PendingDeployList'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ErrorBanner } from '@/components/ui/error-banner'
+import { RelativeTime } from '@/components/ui/RelativeTime'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
-import type { PendingDeployResponse } from '@/types'
+import type { PendingDeployPullRequest, PendingDeployResponse } from '@/types'
 
 const MINE = '@me'
 const PAGE_SIZE = 200
+const DAY_MS = 86_400_000
+const FACET_KEYS = ['author', 'project'] as const
 
 /**
  * Merged pull requests not yet deployed to a terminal environment.
@@ -28,6 +45,7 @@ export function MergedNotDeployedReport() {
 
   const {
     data,
+    error,
     fetchNextPage,
     hasNextPage,
     isError,
@@ -62,7 +80,47 @@ export function MergedNotDeployedReport() {
     staleTime: 60_000,
   })
   const { projectsById } = useProjectsSlimMap(orgSlug)
-  const prs = data?.pages.flatMap((p) => p.data) ?? []
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('waiting-to-ship')
+  const prs = useMemo(() => data?.pages.flatMap((p) => p.data) ?? [], [data])
+  const projectName = (pr: PendingDeployPullRequest) =>
+    projectsById.get(pr.project_id)?.name ?? ''
+  const q = search.trim().toLowerCase()
+  const searched = prs.filter(
+    (pr) =>
+      !q ||
+      `${pr.title} #${pr.pr_number} ${pr.author} ${projectName(pr)}`
+        .toLowerCase()
+        .includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (pr, key) => [key === 'author' ? pr.author : pr.project_id],
+    searched,
+    // Mine removes the Author column, so its facet must not filter.
+    author === MINE ? [...hidden, 'author'] : hidden,
+  )
+  const sortKeys = useMemo(
+    () => ({
+      author: (pr: PendingDeployPullRequest) => pr.author,
+      deployed: (pr: PendingDeployPullRequest) => new Date(pr.last_deployed_at),
+      merged: (pr: PendingDeployPullRequest) => new Date(pr.merged_at),
+      project: (pr: PendingDeployPullRequest) =>
+        projectsById.get(pr.project_id)?.name ?? '',
+      title: (pr: PendingDeployPullRequest) => pr.title,
+      waiting: (pr: PendingDeployPullRequest) => daysSince(pr.merged_at),
+    }),
+    [projectsById],
+  )
+  const sort = useSort(searched.filter(matches), sortKeys, {
+    dir: 'desc',
+    key: 'waiting',
+  })
+  const header = (
+    key: keyof typeof sortKeys,
+    label: string,
+    filter?: ReactNode,
+  ) => sortHeader(sort, key, label, filter)
   const first = data?.pages[0]
   // A failed next page keeps the loaded rows; only a failed first page
   // replaces the list with the error state.
@@ -80,70 +138,183 @@ export function MergedNotDeployedReport() {
     )
 
   return (
-    <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-      <div className="border-tertiary flex items-center gap-3 border-b px-4 py-3">
-        {[
-          { label: 'All', mine: false },
-          { label: 'Mine', mine: true },
-        ].map((o) => (
-          <button
-            aria-pressed={(author === MINE) === o.mine}
-            className="text-tertiary hover:text-primary aria-pressed:text-primary aria-pressed:border-action border-b-2 border-transparent pb-0.5 text-xs transition-colors"
-            key={o.label}
-            onClick={() => setParam('author', o.mine ? MINE : null)}
-            type="button"
-          >
-            {o.label}
-          </button>
-        ))}
-        <button
-          aria-pressed={showStale}
-          className="text-tertiary hover:text-primary aria-pressed:text-primary ml-auto text-xs transition-colors"
-          onClick={() => setParam('stale', showStale ? null : 'show')}
-          title="Show projects with no terminal deploy in the last 90 days"
-          type="button"
-        >
-          Show stale projects
-        </button>
-        {!isLoading && !initialError && (
-          <span className="text-tertiary text-xs">
-            {first?.total ?? prs.length}
-          </span>
-        )}
-      </div>
-      <div className="p-4">
-        <PendingDeployList
-          emptyMessage={
-            first?.github_identity_missing
-              ? 'No GitHub identity connected.'
-              : showStale
-                ? 'Every merged pull request has reached a terminal environment.'
-                : 'No recent pull requests are waiting. Stale projects are hidden; select Show stale projects to include them.'
-          }
-          isError={initialError}
-          isLoading={isLoading}
-          projectsById={projectsById}
-          prs={prs}
-          showAuthor={author !== MINE}
+    <AdminSection
+      errorTitle="Could not load the pull requests waiting to ship"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
         />
-        {hasNextPage && (
-          <div className="mt-3 flex items-center justify-center gap-3">
-            {isFetchNextPageError && (
-              <span className="text-danger text-xs">
-                Could not load more pull requests.
-              </span>
-            )}
+      }
+      headerExtras={
+        <>
+          <SegmentedControl
+            ariaLabel="Author"
+            onValueChange={(v) =>
+              setParam('author', v === 'mine' ? MINE : null)
+            }
+            value={author === MINE ? 'mine' : 'all'}
+          >
+            <SegmentedControlItem value="all">All</SegmentedControlItem>
+            <SegmentedControlItem value="mine">Mine</SegmentedControlItem>
+          </SegmentedControl>
+          <IconTooltip label="Show projects with no terminal deploy in the last 90 days">
             <Button
-              disabled={isFetchingNextPage}
-              onClick={() => void fetchNextPage()}
+              aria-pressed={showStale}
+              onClick={() => setParam('stale', showStale ? null : 'show')}
               size="sm"
-              variant="outline"
+              variant={showStale ? 'secondary' : 'ghost'}
             >
-              Load more
+              Show stale projects
             </Button>
-          </div>
-        )}
-      </div>
-    </div>
+          </IconTooltip>
+          {!isLoading && !initialError && (
+            <span className="text-tertiary text-xs">
+              {first?.total ?? prs.length}
+            </span>
+          )}
+        </>
+      }
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder="Search pull requests"
+    >
+      {initialError ? (
+        <ErrorBanner
+          error={error}
+          title="Could not load the pull requests waiting to ship"
+        />
+      ) : (
+        <AdminTable
+          columns={
+            [
+              {
+                ...header('title', 'Pull request'),
+                render: (pr) => (
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <GitMerge className="size-4 shrink-0 self-center text-purple-500" />
+                    <span className="text-primary truncate font-medium">
+                      {pr.title}
+                    </span>
+                    <span className="text-tertiary shrink-0 text-xs">
+                      #{pr.pr_number}
+                    </span>
+                  </span>
+                ),
+              },
+              {
+                ...header(
+                  'project',
+                  'Project',
+                  facet(
+                    'project',
+                    'Project',
+                    (id) => projectsById.get(id)?.name ?? id,
+                  ),
+                ),
+                render: (pr) => (
+                  <span className="text-secondary text-sm">
+                    {projectName(pr)}
+                  </span>
+                ),
+              },
+              ...(author === MINE
+                ? []
+                : [
+                    {
+                      ...header('author', 'Author', facet('author', 'Author')),
+                      render: (pr: PendingDeployPullRequest) => (
+                        <span className="text-secondary text-sm">
+                          {pr.author}
+                        </span>
+                      ),
+                    },
+                  ]),
+              {
+                ...header('waiting', 'Waiting'),
+                render: (pr) => <WaitingBadge mergedAt={pr.merged_at} />,
+              },
+              {
+                ...header('merged', 'Merged'),
+                cellAlign: 'right',
+                render: (pr) => (
+                  <span className="text-secondary text-sm">
+                    <RelativeTime value={pr.merged_at} />
+                  </span>
+                ),
+              },
+              {
+                ...header('deployed', 'Last terminal deploy'),
+                cellAlign: 'right',
+                render: (pr) => (
+                  <span className="text-secondary text-sm">
+                    <RelativeTime value={pr.last_deployed_at} />
+                  </span>
+                ),
+              },
+            ] satisfies AdminTableColumn<PendingDeployPullRequest>[]
+          }
+          emptyMessage={
+            prs.length > 0
+              ? 'No pull requests match these filters.'
+              : first?.github_identity_missing
+                ? 'No GitHub identity connected.'
+                : showStale
+                  ? 'Every merged pull request has reached a terminal environment.'
+                  : 'No recent pull requests are waiting. Stale projects are hidden; select Show stale projects to include them.'
+          }
+          getRowHref={(pr) => `/projects/${pr.project_id}/deployments`}
+          getRowKey={(pr) => pr.pr_id}
+          getRowLabel={(pr) => pr.title}
+          hiddenColumns={hidden}
+          loading={isLoading}
+          rows={sort.sorted}
+        />
+      )}
+      {hasNextPage && (
+        <div className="mt-3 flex items-center justify-center gap-3">
+          {isFetchNextPageError && (
+            <span className="text-danger text-xs">
+              Could not load more pull requests.
+            </span>
+          )}
+          <Button
+            disabled={isFetchingNextPage}
+            onClick={() => void fetchNextPage()}
+            size="sm"
+            variant="outline"
+          >
+            Load more
+          </Button>
+        </div>
+      )}
+    </AdminSection>
+  )
+}
+
+// The columns the user can hide; Pull request always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['project', 'Project'],
+  ['author', 'Author'],
+  ['waiting', 'Waiting'],
+  ['merged', 'Merged'],
+  ['deployed', 'Last terminal deploy'],
+]
+
+/** Whole days since the merge. */
+function daysSince(iso: string): number {
+  return Math.max(
+    0,
+    Math.floor((Date.now() - new Date(iso).getTime()) / DAY_MS),
+  )
+}
+
+function WaitingBadge({ mergedAt }: { mergedAt: string }) {
+  const days = daysSince(mergedAt)
+  return (
+    <Badge variant="warning">
+      {days === 0 ? 'Merged today' : `${days} day${days === 1 ? '' : 's'}`}
+    </Badge>
   )
 }

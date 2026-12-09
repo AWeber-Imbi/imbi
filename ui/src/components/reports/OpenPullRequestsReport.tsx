@@ -1,7 +1,5 @@
 import { type ReactNode, useMemo, useState } from 'react'
 
-import { useNavigate } from 'react-router-dom'
-
 import { useQuery } from '@tanstack/react-query'
 import {
   Check,
@@ -15,25 +13,27 @@ import {
 } from 'lucide-react'
 
 import { getOrgPullRequests, type ProjectListItem } from '@/api/endpoints'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { DiffBar } from '@/components/pull-requests/DiffBar'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import {
+  AuthorCell,
+  type AuthorInfo,
+  githubAuthor,
+} from '@/components/ui/author-cell'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, type SortState, useSort } from '@/components/ui/sortable'
-import {
+  IconTooltip,
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useLoginToEmail } from '@/hooks/useLoginToEmail'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
@@ -43,14 +43,6 @@ import type {
   PullRequestReviewerState,
 } from '@/types'
 
-interface AuthorInfo {
-  actor: string | undefined
-  displayNamesForUser: Map<string, string> | undefined
-  emailOrAuthor: string
-  linkToProfile: boolean
-  tooltip: string
-}
-
 interface EnrichedPR extends PullRequest {
   project_name: string
   project_slug: string
@@ -58,31 +50,6 @@ interface EnrichedPR extends PullRequest {
   team_name: string
   team_slug: string
 }
-
-interface ReportData {
-  enriched: EnrichedPR[]
-  hasError: boolean
-  isLoading: boolean
-  projectTypeOptions: SlugName[]
-  refreshAll: () => void
-  teamOptions: SlugName[]
-}
-
-interface ReportFilters {
-  projectTypeFilter: string
-  search: string
-  setProjectTypeFilter: (v: string) => void
-  setSearch: (v: string) => void
-  setTeamFilter: (v: string) => void
-  teamFilter: string
-}
-
-interface SlugName {
-  name: string
-  slug: string
-}
-
-const ALL = '__all__'
 
 // Reviewer state shown as a small badge on the avatar, plus its
 // tooltip wording.
@@ -117,12 +84,6 @@ const REVIEW_STATE: Record<
   },
 }
 
-const COLUMN_ALIGN: Record<'center' | 'left' | 'right', string> = {
-  center: 'text-center',
-  left: 'text-left',
-  right: 'text-right',
-}
-
 const PR_SORT = {
   author: (pr) => pr.author,
   diff: (pr) => pr.additions + pr.deletions,
@@ -130,9 +91,9 @@ const PR_SORT = {
   number: (pr) => pr.pr_number,
   opened: (pr) => Date.parse(pr.created_at),
   project: (pr) => pr.project_name,
-  project_type: (pr) => pr.project_types[0]?.slug,
+  project_type: (pr) => pr.project_types[0]?.name,
   reviewers: (pr) => (pr.reviewers ?? []).length,
-  team: (pr) => pr.team_slug,
+  team: (pr) => pr.team_name,
   title: (pr) => pr.title,
   updated: (pr) => Date.parse(pr.updated_at),
 } satisfies Record<
@@ -142,100 +103,230 @@ const PR_SORT = {
 
 type PrSortKey = keyof typeof PR_SORT
 
-const COLUMNS: {
-  align: 'center' | 'left' | 'right'
-  key: PrSortKey
-  label: string
-  width?: string
-}[] = [
-  { align: 'left', key: 'team', label: 'Team', width: 'w-20' },
-  { align: 'left', key: 'project_type', label: 'Project Type', width: 'w-32' },
-  { align: 'left', key: 'project', label: 'Project', width: 'w-44' },
-  { align: 'left', key: 'number', label: '#', width: 'w-16' },
-  { align: 'left', key: 'title', label: 'Title' },
-  { align: 'center', key: 'author', label: 'Author', width: 'w-10' },
-  { align: 'left', key: 'reviewers', label: 'Reviewers', width: 'w-36' },
-  { align: 'center', key: 'files', label: 'Files', width: 'w-14' },
-  { align: 'center', key: 'diff', label: 'Diff', width: 'w-36' },
-  { align: 'right', key: 'opened', label: 'Opened', width: 'w-20' },
-  { align: 'right', key: 'updated', label: 'Updated', width: 'w-20' },
+const FACET_KEYS = ['author', 'project', 'project_type', 'team'] as const
+
+// The columns the user can hide; Title always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['team', 'Team'],
+  ['project_type', 'Project type'],
+  ['project', 'Project'],
+  ['number', '#'],
+  ['author', 'Author'],
+  ['reviewers', 'Reviewers'],
+  ['files', 'Files'],
+  ['diff', 'Diff'],
+  ['opened', 'Opened'],
+  ['updated', 'Updated'],
 ]
+
+// Off until the user turns them on in the column picker.
+const DEFAULT_HIDDEN = ['reviewers', 'files', 'opened']
 
 export function OpenPullRequestsReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
-  const navigate = useNavigate()
-
-  const filters = useReportFilters()
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns(
+    'open-pull-requests',
+    DEFAULT_HIDDEN,
+  )
   const data = useOpenPrReportData(orgSlug)
   const { displayNames, loginToEmail } = useLoginToEmail()
-  const filtered = useOpenPrFilters(
-    data.enriched,
-    filters.teamFilter,
-    filters.projectTypeFilter,
-    filters.search,
+  const q = search.trim().toLowerCase()
+  const searched = useMemo(
+    () => data.enriched.filter((r) => !q || matchesSearch(r, q)),
+    [data.enriched, q],
   )
+  const labels = useMemo(() => facetLabels(data.enriched), [data.enriched])
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    searched,
+    hidden,
+  )
+  const filtered = searched.filter(matches)
   const sort = useSort(filtered, PR_SORT, { dir: 'desc', key: 'updated' })
+  const header = (key: PrSortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
+  const labelOf = (key: string) => (slug: string) =>
+    labels.get(`${key}:${slug}`) ?? slug
+
+  const columns = [
+    {
+      ...header('team', 'Team', facet('team', 'Team', labelOf('team'))),
+      render: (pr) => (
+        <span className="text-secondary text-sm">{pr.team_name}</span>
+      ),
+    },
+    {
+      ...header(
+        'project_type',
+        'Project type',
+        facet('project_type', 'Project type', labelOf('project_type')),
+      ),
+      // A min width: twice the 157px the column had at a 1176px window
+      // with the default columns. It still takes extra space.
+      render: (pr) => (
+        <span className="text-secondary block min-w-70 text-sm">
+          {pr.project_types.map((pt) => pt.name).join(', ')}
+        </span>
+      ),
+    },
+    {
+      ...header(
+        'project',
+        'Project',
+        facet('project', 'Project', labelOf('project')),
+      ),
+      render: (pr) => (
+        <span className="text-primary block max-w-44 truncate text-sm font-medium">
+          {pr.project_name}
+        </span>
+      ),
+    },
+    {
+      ...header('number', '#'),
+      render: (pr) => (
+        <span className="text-tertiary flex items-center gap-1.5 text-xs">
+          <GitPullRequest className="text-success size-3.5 shrink-0" />
+          {pr.pr_number}
+        </span>
+      ),
+    },
+    {
+      ...header('title', 'Title'),
+      // The title links to the pull request; it sits above the row link.
+      interactive: true,
+      render: (pr) => <PrTitleCell title={pr.title} url={pr.url} />,
+    },
+    {
+      ...header(
+        'author',
+        'Author',
+        facet(
+          'author',
+          'Author',
+          (a) => githubAuthor(a, loginToEmail, displayNames).tooltip,
+        ),
+      ),
+      cellAlign: 'center',
+      interactive: true,
+      render: (pr) => (
+        <div className="flex justify-center">
+          <AuthorCell
+            info={githubAuthor(pr.author, loginToEmail, displayNames)}
+          />
+        </div>
+      ),
+    },
+    {
+      ...header('reviewers', 'Reviewers'),
+      interactive: true,
+      render: (pr) => (
+        <PrReviewers
+          displayNames={displayNames}
+          loginToEmail={loginToEmail}
+          reviewers={pr.reviewers ?? []}
+        />
+      ),
+    },
+    {
+      ...header('files', 'Files'),
+      cellAlign: 'center',
+      render: (pr) => (
+        <span className="text-secondary text-sm">{pr.changed_files}</span>
+      ),
+    },
+    {
+      ...header('diff', 'Diff'),
+      cellAlign: 'center',
+      render: (pr) => (
+        <DiffBar additions={pr.additions} deletions={pr.deletions} />
+      ),
+    },
+    {
+      ...header('opened', 'Opened'),
+      cellAlign: 'right',
+      render: (pr) => (
+        <span className="text-tertiary text-xs tabular-nums">
+          <RelativeTime value={pr.created_at} variant="narrow" />
+        </span>
+      ),
+    },
+    {
+      ...header('updated', 'Updated'),
+      cellAlign: 'right',
+      render: (pr) => (
+        <span className="text-tertiary text-xs tabular-nums">
+          <RelativeTime value={pr.updated_at} variant="narrow" />
+        </span>
+      ),
+    },
+  ] satisfies AdminTableColumn<EnrichedPR>[]
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="border-tertiary bg-primary overflow-hidden rounded-lg border">
-        <ReportToolbar
-          data={data}
-          filteredCount={filtered.length}
-          filters={filters}
-        />
-        <ReportTable
-          data={data}
-          displayNames={displayNames}
-          filtered={sort.sorted}
-          loginToEmail={loginToEmail}
-          onOpenProject={(id) => navigate(`/projects/${id}`)}
-          sort={sort}
-        />
-      </div>
-    </TooltipProvider>
-  )
-}
-
-function bodyStatus({
-  filtered,
-  hasError,
-  showSkeleton,
-}: {
-  filtered: EnrichedPR[]
-  hasError: boolean
-  showSkeleton: boolean
-}): 'empty' | 'error' | 'loading' | 'ready' {
-  if (hasError) return 'error'
-  if (showSkeleton) return 'loading'
-  if (filtered.length === 0) return 'empty'
-  return 'ready'
-}
-
-function deriveSlugNameOptions(
-  rows: EnrichedPR[],
-  getPairs: (pr: EnrichedPR) => readonly (readonly [string, string])[],
-): SlugName[] {
-  const map = new Map<string, string>()
-  for (const pr of rows) {
-    for (const [slug, name] of getPairs(pr)) map.set(slug, name)
-  }
-  return [...map.entries()]
-    .map(([slug, name]) => ({ name, slug }))
-    .sort((a, b) => a.name.localeCompare(b.name))
-}
-
-function EmptyRow() {
-  return (
-    <tr>
-      <td
-        className="text-tertiary px-4 py-12 text-center"
-        colSpan={COLUMNS.length}
+      <AdminSection
+        errorTitle="Failed to load pull requests"
+        headerActions={
+          <>
+            <IconTooltip label="Refresh">
+              <Button
+                aria-label="Refresh"
+                disabled={data.isLoading}
+                onClick={data.refreshAll}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <RefreshCw
+                  className={`size-4 ${data.isLoading ? 'animate-spin' : ''}`}
+                />
+              </Button>
+            </IconTooltip>
+            <ColumnPicker
+              columns={OPTIONAL_COLUMNS}
+              hidden={hidden}
+              onChange={setHidden}
+            />
+          </>
+        }
+        headerExtras={
+          <span className="text-tertiary text-xs">
+            {filtered.length} of {data.enriched.length}
+          </span>
+        }
+        onSearchChange={setSearch}
+        search={search}
+        searchPlaceholder="Filter by title, author, reviewer, project, or #"
       >
-        No open pull requests match the current filters.
-      </td>
-    </tr>
+        {data.hasError ? (
+          <div className="border-tertiary bg-primary rounded-lg border px-4 py-8 text-center">
+            <div className="text-danger text-sm">
+              Failed to load pull requests.
+            </div>
+            <Button
+              className="mt-2"
+              onClick={data.refreshAll}
+              size="sm"
+              variant="outline"
+            >
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <AdminTable
+            columns={columns}
+            emptyMessage="No open pull requests match the current filters."
+            getRowHref={(pr) => `/projects/${pr.project_id}`}
+            getRowKey={(pr) => pr.pr_id}
+            getRowLabel={(pr) => pr.project_name}
+            hiddenColumns={hidden}
+            loading={data.isLoading && data.enriched.length === 0}
+            rows={sort.sorted}
+          />
+        )}
+      </AdminSection>
+    </TooltipProvider>
   )
 }
 
@@ -259,54 +350,26 @@ function enrichPullRequests(
   return out
 }
 
-function ErrorRow({ onRetry }: { onRetry: () => void }) {
-  return (
-    <tr>
-      <td className="px-4 py-8 text-center" colSpan={COLUMNS.length}>
-        <div className="text-danger text-sm">Failed to load pull requests.</div>
-        <button
-          className="text-action mt-2 text-xs hover:underline"
-          onClick={onRetry}
-          type="button"
-        >
-          Retry
-        </button>
-      </td>
-    </tr>
-  )
+/** The display name of each facet value, by `<facet>:<slug or id>`. */
+function facetLabels(rows: EnrichedPR[]): Map<string, string> {
+  const labels = new Map<string, string>()
+  for (const pr of rows) {
+    labels.set(`project:${pr.project_id}`, pr.project_name)
+    labels.set(`team:${pr.team_slug}`, pr.team_name)
+    for (const pt of pr.project_types)
+      labels.set(`project_type:${pt.slug}`, pt.name)
+  }
+  return labels
 }
 
-function FilterSelect({
-  label,
-  onValueChange,
-  options,
-  placeholder,
-  value,
-}: {
-  label: string
-  onValueChange: (v: string) => void
-  options: SlugName[]
-  placeholder: string
-  value: string
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <label className="text-tertiary text-xs">{label}</label>
-      <Select onValueChange={onValueChange} value={value}>
-        <SelectTrigger className="h-8 w-44 text-xs">
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>{placeholder}</SelectItem>
-          {options.map((o) => (
-            <SelectItem key={o.slug} value={o.slug}>
-              {o.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  )
+function facetValues(
+  pr: EnrichedPR,
+  key: (typeof FACET_KEYS)[number],
+): string[] {
+  if (key === 'author') return [pr.author]
+  if (key === 'project') return [pr.project_id]
+  if (key === 'team') return [pr.team_slug]
+  return pr.project_types.map((pt) => pt.slug)
 }
 
 function includePr(pr: PullRequest, p: ProjectListItem): boolean {
@@ -326,96 +389,7 @@ function matchesSearch(r: EnrichedPR, q: string): boolean {
   )
 }
 
-/** Small avatar with a name tooltip; ``children`` overlays a badge. */
-function PersonAvatar({
-  children,
-  info,
-  label,
-}: {
-  children?: ReactNode
-  info: AuthorInfo
-  label?: string
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span aria-label={label} className="relative inline-flex">
-          <UserIdentity
-            actor={info.actor}
-            displayNames={info.displayNamesForUser}
-            email={info.actor ? undefined : info.emailOrAuthor}
-            hideName
-            linkToProfile={info.linkToProfile}
-            size="small"
-            title=""
-          />
-          {children}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{label ?? info.tooltip}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-function PrAuthorCell({ info }: { info: AuthorInfo }) {
-  return (
-    <td className="px-4 py-3">
-      <div className="flex justify-center">
-        <PersonAvatar info={info} />
-      </div>
-    </td>
-  )
-}
-
-function PrNumberCell({ number }: { number: number }) {
-  return (
-    <td className="px-4 py-3">
-      <span className="text-tertiary flex items-center gap-1.5 text-xs">
-        <GitPullRequest className="text-success size-3.5 shrink-0" />
-        {number}
-      </span>
-    </td>
-  )
-}
-
-function PrProjectCell({ name, onOpen }: { name: string; onOpen: () => void }) {
-  return (
-    <td className="max-w-44 px-4 py-3">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            className="text-primary hover:text-action block w-full truncate text-left text-sm font-medium transition-colors"
-            onClick={onOpen}
-            type="button"
-          >
-            {name}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>{name}</TooltipContent>
-      </Tooltip>
-    </td>
-  )
-}
-
-function PrProjectTypesCell({
-  types,
-}: {
-  types: { name: string; slug: string }[]
-}) {
-  return (
-    <td className="px-4 py-3">
-      <div className="flex flex-wrap gap-1">
-        {types.map((pt) => (
-          <Badge key={pt.slug} variant="neutral">
-            {pt.slug}
-          </Badge>
-        ))}
-      </div>
-    </td>
-  )
-}
-
-function PrReviewersCell({
+function PrReviewers({
   displayNames,
   loginToEmail,
   reviewers,
@@ -424,101 +398,28 @@ function PrReviewersCell({
   loginToEmail: Map<string, string>
   reviewers: PullRequestReviewer[]
 }) {
-  return (
-    <td className="px-4 py-3">
-      {reviewers.length === 0 ? (
-        <span className="text-tertiary text-xs">—</span>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {reviewers.map((r) =>
-            r.team ? (
-              <TeamReviewer key={`team:${r.login}`} slug={r.login} />
-            ) : (
-              <UserReviewer
-                info={resolveAuthorInfo(r.login, loginToEmail, displayNames)}
-                key={r.login}
-                state={r.state}
-              />
-            ),
-          )}
-        </div>
+  return reviewers.length === 0 ? (
+    <span className="text-tertiary text-xs">—</span>
+  ) : (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {reviewers.map((r) =>
+        r.team ? (
+          <TeamReviewer key={`team:${r.login}`} slug={r.login} />
+        ) : (
+          <UserReviewer
+            info={githubAuthor(r.login, loginToEmail, displayNames)}
+            key={r.login}
+            state={r.state}
+          />
+        ),
       )}
-    </td>
-  )
-}
-
-function PrRow({
-  displayNames,
-  loginToEmail,
-  onOpenProject,
-  pr,
-}: {
-  displayNames: Map<string, string>
-  loginToEmail: Map<string, string>
-  onOpenProject: () => void
-  pr: EnrichedPR
-}) {
-  const authorInfo = resolveAuthorInfo(pr.author, loginToEmail, displayNames)
-  return (
-    <tr className="border-tertiary hover:bg-secondary/30 border-b transition-colors last:border-b-0">
-      <td className="text-secondary px-4 py-3 font-mono text-xs">
-        {pr.team_slug}
-      </td>
-      <PrProjectTypesCell types={pr.project_types} />
-      <PrProjectCell name={pr.project_name} onOpen={onOpenProject} />
-      <PrNumberCell number={pr.pr_number} />
-      <PrTitleCell title={pr.title} url={pr.url} />
-      <PrAuthorCell info={authorInfo} />
-      <PrReviewersCell
-        displayNames={displayNames}
-        loginToEmail={loginToEmail}
-        reviewers={pr.reviewers ?? []}
-      />
-      <td className="text-secondary px-4 py-3 text-center">
-        {pr.changed_files}
-      </td>
-      <td className="px-4 py-3 text-center">
-        <DiffBar additions={pr.additions} deletions={pr.deletions} />
-      </td>
-      <td className="text-tertiary px-4 py-3 text-right text-xs tabular-nums">
-        <RelativeTime value={pr.created_at} variant="narrow" />
-      </td>
-      <td className="text-tertiary px-4 py-3 text-right text-xs tabular-nums">
-        <RelativeTime value={pr.updated_at} variant="narrow" />
-      </td>
-    </tr>
-  )
-}
-
-function PrRows({
-  displayNames,
-  filtered,
-  loginToEmail,
-  onOpenProject,
-}: {
-  displayNames: Map<string, string>
-  filtered: EnrichedPR[]
-  loginToEmail: Map<string, string>
-  onOpenProject: (id: string) => void
-}) {
-  return (
-    <>
-      {filtered.map((pr) => (
-        <PrRow
-          displayNames={displayNames}
-          key={pr.pr_id}
-          loginToEmail={loginToEmail}
-          onOpenProject={() => onOpenProject(pr.project_id)}
-          pr={pr}
-        />
-      ))}
-    </>
+    </div>
   )
 }
 
 function PrTitleCell({ title, url }: { title: string; url: string }) {
   return (
-    <td className="max-w-0 px-4 py-3">
+    <div className="max-w-96 min-w-0">
       <Tooltip>
         <TooltipTrigger asChild>
           <a
@@ -533,232 +434,7 @@ function PrTitleCell({ title, url }: { title: string; url: string }) {
         </TooltipTrigger>
         <TooltipContent>{title}</TooltipContent>
       </Tooltip>
-    </td>
-  )
-}
-
-function ReportTable({
-  data,
-  displayNames,
-  filtered,
-  loginToEmail,
-  onOpenProject,
-  sort,
-}: {
-  data: ReportData
-  displayNames: Map<string, string>
-  filtered: EnrichedPR[]
-  loginToEmail: Map<string, string>
-  onOpenProject: (id: string) => void
-  sort: SortState<PrSortKey>
-}) {
-  const showSkeleton = data.isLoading && data.enriched.length === 0
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <ReportTableHead sort={sort} />
-        <tbody>
-          <ReportTableBody
-            displayNames={displayNames}
-            filtered={filtered}
-            hasError={data.hasError}
-            loginToEmail={loginToEmail}
-            onOpenProject={onOpenProject}
-            onRetry={data.refreshAll}
-            showSkeleton={showSkeleton}
-          />
-        </tbody>
-      </table>
     </div>
-  )
-}
-
-function ReportTableBody({
-  displayNames,
-  filtered,
-  hasError,
-  loginToEmail,
-  onOpenProject,
-  onRetry,
-  showSkeleton,
-}: {
-  displayNames: Map<string, string>
-  filtered: EnrichedPR[]
-  hasError: boolean
-  loginToEmail: Map<string, string>
-  onOpenProject: (id: string) => void
-  onRetry: () => void
-  showSkeleton: boolean
-}) {
-  const status = bodyStatus({ filtered, hasError, showSkeleton })
-  if (status === 'error') return <ErrorRow onRetry={onRetry} />
-  if (status === 'loading') return <SkeletonRows />
-  if (status === 'empty') return <EmptyRow />
-  return (
-    <PrRows
-      displayNames={displayNames}
-      filtered={filtered}
-      loginToEmail={loginToEmail}
-      onOpenProject={onOpenProject}
-    />
-  )
-}
-
-function ReportTableHead({ sort }: { sort: SortState<PrSortKey> }) {
-  return (
-    <thead>
-      <tr className="border-tertiary border-b">
-        {COLUMNS.map((c) => (
-          <SortHeader
-            className={`text-tertiary px-4 py-2 text-xs font-medium tracking-wide uppercase ${COLUMN_ALIGN[c.align]} ${c.width ?? ''}`}
-            column={c.key}
-            key={c.key}
-            sort={sort}
-          >
-            {c.label}
-          </SortHeader>
-        ))}
-      </tr>
-    </thead>
-  )
-}
-
-function ReportToolbar({
-  data,
-  filteredCount,
-  filters,
-}: {
-  data: ReportData
-  filteredCount: number
-  filters: ReportFilters
-}) {
-  return (
-    <div className="border-tertiary flex flex-wrap items-center gap-3 border-b px-4 py-3">
-      <FilterSelect
-        label="Team"
-        onValueChange={filters.setTeamFilter}
-        options={data.teamOptions}
-        placeholder="All teams"
-        value={filters.teamFilter}
-      />
-      <FilterSelect
-        label="Project type"
-        onValueChange={filters.setProjectTypeFilter}
-        options={data.projectTypeOptions}
-        placeholder="All types"
-        value={filters.projectTypeFilter}
-      />
-      <div className="flex flex-1 items-center justify-end gap-2">
-        <input
-          className="border-input bg-background text-primary focus:ring-action h-8 w-64 rounded border px-3 text-sm focus:ring-1 focus:outline-none"
-          onChange={(e) => filters.setSearch(e.target.value)}
-          placeholder="Filter by title, author, reviewer, project, or #"
-          type="text"
-          value={filters.search}
-        />
-        <span className="text-tertiary text-xs">
-          {filteredCount} of {data.enriched.length}
-        </span>
-        <button
-          aria-label="Refresh"
-          className="text-tertiary hover:text-primary rounded p-1.5 transition-colors"
-          disabled={data.isLoading}
-          onClick={data.refreshAll}
-          type="button"
-        >
-          <RefreshCw
-            className={`size-4 ${data.isLoading ? 'animate-spin' : ''}`}
-          />
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function resolveAuthorInfo(
-  author: string,
-  loginToEmail: Map<string, string>,
-  displayNames: Map<string, string>,
-): AuthorInfo {
-  const email = loginToEmail.get(author)
-  if (!email) {
-    return {
-      actor: author,
-      displayNamesForUser: undefined,
-      emailOrAuthor: author,
-      linkToProfile: false,
-      tooltip: author,
-    }
-  }
-  return {
-    actor: undefined,
-    displayNamesForUser: displayNames,
-    emailOrAuthor: email,
-    linkToProfile: true,
-    tooltip: displayNames.get(email) ?? author,
-  }
-}
-
-function SkeletonRow() {
-  return (
-    <tr className="border-tertiary border-b">
-      <td className="px-4 py-3">
-        <Sk line w={48} />
-      </td>
-      <td className="px-4 py-3">
-        <Sk h={18} r={4} w={56} />
-      </td>
-      <td className="px-4 py-3">
-        <Sk line w={120} />
-      </td>
-      <td className="px-4 py-3">
-        <Sk line w={32} />
-      </td>
-      <td className="px-4 py-3">
-        <Sk line w="80%" />
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-center">
-          <Sk circle h={24} w={24} />
-        </div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex gap-1.5">
-          <Sk circle h={20} w={20} />
-          <Sk circle h={20} w={20} />
-        </div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-center">
-          <Sk line w={20} />
-        </div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-center">
-          <Sk h={10} r={4} w={120} />
-        </div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-end">
-          <Sk line w={48} />
-        </div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-end">
-          <Sk line w={48} />
-        </div>
-      </td>
-    </tr>
-  )
-}
-
-function SkeletonRows() {
-  return (
-    <>
-      {Array.from({ length: 6 }).map((_, i) => (
-        <SkeletonRow key={i} />
-      ))}
-    </>
   )
 }
 
@@ -776,28 +452,6 @@ function TeamReviewer({ slug }: { slug: string }) {
       <TooltipContent>Team {slug}: review requested</TooltipContent>
     </Tooltip>
   )
-}
-
-function useOpenPrFilters(
-  enriched: EnrichedPR[],
-  teamFilter: string,
-  projectTypeFilter: string,
-  search: string,
-): EnrichedPR[] {
-  return useMemo(() => {
-    let rows = enriched
-    if (teamFilter !== ALL) {
-      rows = rows.filter((r) => r.team_slug === teamFilter)
-    }
-    if (projectTypeFilter !== ALL) {
-      rows = rows.filter((r) =>
-        r.project_types.some((pt) => pt.slug === projectTypeFilter),
-      )
-    }
-    const q = search.trim().toLowerCase()
-    if (q) rows = rows.filter((r) => matchesSearch(r, q))
-    return rows
-  }, [enriched, teamFilter, projectTypeFilter, search])
 }
 
 function useOpenPrReportData(orgSlug: string) {
@@ -826,8 +480,6 @@ function useOpenPrReportData(orgSlug: string) {
     [prData, projectsById],
   )
 
-  const { projectTypeOptions, teamOptions } = useReportOptions(enriched)
-
   function refreshAll() {
     void refetchPrs()
     void refetchProjects()
@@ -837,40 +489,8 @@ function useOpenPrReportData(orgSlug: string) {
     enriched,
     hasError: prsError || projectsError,
     isLoading: prsFetching || projectsFetching,
-    projectTypeOptions,
     refreshAll,
-    teamOptions,
   }
-}
-
-function useReportFilters(): ReportFilters {
-  const [teamFilter, setTeamFilter] = useState<string>(ALL)
-  const [projectTypeFilter, setProjectTypeFilter] = useState<string>(ALL)
-  const [search, setSearch] = useState('')
-  return {
-    projectTypeFilter,
-    search,
-    setProjectTypeFilter,
-    setSearch,
-    setTeamFilter,
-    teamFilter,
-  }
-}
-
-function useReportOptions(enriched: EnrichedPR[]) {
-  const teamOptions = useMemo(
-    () =>
-      deriveSlugNameOptions(enriched, (pr) => [[pr.team_slug, pr.team_name]]),
-    [enriched],
-  )
-  const projectTypeOptions = useMemo(
-    () =>
-      deriveSlugNameOptions(enriched, (pr) =>
-        pr.project_types.map((pt) => [pt.slug, pt.name] as const),
-      ),
-    [enriched],
-  )
-  return { projectTypeOptions, teamOptions }
 }
 
 function UserReviewer({
@@ -882,12 +502,12 @@ function UserReviewer({
 }) {
   const { className, Icon, label } = REVIEW_STATE[state]
   return (
-    <PersonAvatar info={info} label={`${info.tooltip}: ${label}`}>
+    <AuthorCell info={info} label={`${info.tooltip}: ${label}`}>
       <span
         className={`ring-primary absolute -right-1 -bottom-1 flex size-3 items-center justify-center rounded-full ring-2 ${className}`}
       >
         <Icon className="size-2" strokeWidth={3} />
       </span>
-    </PersonAvatar>
+    </AuthorCell>
   )
 }

@@ -206,21 +206,17 @@ export function DiscoverModelsDialog({
         </div>
 
         <DialogFooter>
-          <button
-            className="text-secondary hover:text-primary text-sm font-medium"
-            onClick={onClose}
-            type="button"
-          >
+          <Button onClick={onClose} size="sm" variant="ghost">
             Cancel
-          </button>
-          <button
-            className="bg-action text-action-foreground hover:bg-action-hover rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+          </Button>
+          <Button
+            className="bg-action text-action-foreground hover:bg-action-hover"
             disabled={selected.size === 0 || isImporting}
             onClick={handleImport}
-            type="button"
+            size="sm"
           >
             Import {selected.size} model{selected.size === 1 ? '' : 's'}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -53,9 +53,10 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import code_channel, custom_fields
+from imbi.api.tickets import code_channel, custom_fields, handoffs
 from imbi.api.tickets.store import (
     MAX_LABEL_LENGTH,
+    MAX_PROGRESS_NOTE_LENGTH,
     ActorKind,
     AgentActivity,
     AssigneeKind,
@@ -66,6 +67,7 @@ from imbi.api.tickets.store import (
     PersonOutcome,
     Priority,
     ResolvedStatus,
+    ReturnStep,
     Status,
     TicketType,
     normalize_label,
@@ -524,6 +526,11 @@ class AgentTaskResponse(pydantic.BaseModel):
     custom_fields: dict[str, typing.Any] = {}
     #: The place in the backlog, lower first. ``None``: not ranked.
     backlog_rank: float | None = None
+    #: The step of the owner when the ticket returns to them; see
+    #: ``TicketHandOff.return_step``.
+    return_step: ReturnStep | None = None
+    #: A short note of the progress of a person ticket.
+    progress_note: str | None = None
     phase: str | None = None
     outcome: str | None = None
     outcome_reason: str | None = None
@@ -902,6 +909,11 @@ class TicketHandOff(pydantic.BaseModel):
         max_length=MAX_TEXT_LENGTH,
         description='Why, for the new assignee.',
     )
+    return_step: ReturnStep | None = pydantic.Field(
+        default=None,
+        description='For a person: when that person closes the ticket as '
+        'done, it returns to its owner for this step instead of closing.',
+    )
 
     @pydantic.model_validator(mode='after')
     def _assignee(self) -> typing.Self:
@@ -910,7 +922,16 @@ class TicketHandOff(pydantic.BaseModel):
                 raise ValueError('send agent_slug only for an agent')
         elif self.agent_slug is not None:
             raise ValueError('send assignee (or null) for a person')
+        if self.return_step is not None and self.assignee is None:
+            raise ValueError('return_step needs a person assignee')
         return self
+
+
+class TicketProgressNote(pydantic.BaseModel):
+    #: ``null`` clears the note.
+    note: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=MAX_PROGRESS_NOTE_LENGTH
+    )
 
 
 class TicketReopen(pydantic.BaseModel):
@@ -3026,7 +3047,9 @@ async def hand_off_ticket(
             return await store.hand_off(
                 org_id,
                 task['short_id'],
-                dataclasses.replace(to, note=data.note),
+                dataclasses.replace(
+                    to, note=data.note, return_step=data.return_step
+                ),
                 _actor(auth),
                 check=check,
             )
@@ -3320,6 +3343,135 @@ async def rank_ticket(
             if after is None or str(e) != after:
                 raise
             raise _unprocessable(f'{after!r} is not in the backlog') from e
+
+
+@tickets_router.put(
+    '/{short_id}/progress-note', response_model=AgentTaskResponse
+)
+async def set_progress_note(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketProgressNote,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> dict[str, typing.Any]:
+    """Set or clear the progress note of an open person ticket, with
+    ``progress_note.changed``. The owner and the assignee set it; other
+    callers need ``ticket:manage``. A handoff or a close clears it.
+
+    Raises:
+        403: The caller is not the owner or the assignee and has no
+            ``ticket:manage``.
+        404: No such task.
+        409: The task is closed, or is an agent ticket
+            (``agent_ticket``).
+
+    """
+    task = await _get_task(store, org_id, short_id)
+    await _require_party_or_manage(auth, task)
+    try:
+        with write_errors(short_id):
+            return await store.set_progress_note(
+                org_id, task['short_id'], data.note, _actor(auth)
+            )
+    except tickets.WrongAssigneeKind as e:
+        raise _agent_ticket(short_id) from e
+
+
+@tickets_router.post('/{short_id}/nudge', status_code=204)
+async def nudge_ticket(
+    org_id: OrgId,
+    short_id: str,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> fastapi.Response:
+    """Remind the person assignee of an open ticket in Slack: a direct
+    message in the thread of the ticket, as a handoff is. The ticket
+    log gets ``nudged``. One nudge of a ticket is allowed every four
+    hours.
+
+    Raises:
+        403: The caller is not a member of the org.
+        404: No such task.
+        409: The task is closed (``ticket_closed``), is not assigned to
+            a person (``not_a_person_ticket``), or is assigned to the
+            caller (``own_ticket``).
+        429: The ticket was nudged in the last four hours. The
+            ``Retry-After`` header gives the seconds to wait.
+        503: Imbi cannot send messages now.
+
+    """
+    task = await _get_task(store, org_id, short_id)
+    if task['status'] == 'closed':
+        raise _conflict('ticket_closed', f'Task {short_id!r} is closed')
+    if task['assignee_kind'] != 'person' or not task['assignee']:
+        raise _conflict(
+            'not_a_person_ticket',
+            f'Task {short_id!r} is not assigned to a person',
+        )
+    if auth.user is not None and (
+        task['assignee'].lower() == auth.user.email.lower()
+    ):
+        raise _conflict('own_ticket', f'Task {short_id!r} is yours')
+    ticket_id = str(task['id'])
+    try:
+        wait = await handoffs.claim_nudge(ticket_id)
+    except RuntimeError as e:
+        raise fastapi.HTTPException(
+            status_code=503, detail='Messages are not available'
+        ) from e
+    if wait:
+        raise fastapi.HTTPException(
+            status_code=429,
+            detail=f'Task {short_id!r} was nudged recently',
+            headers={'Retry-After': str(wait)},
+        )
+    try:
+        with write_errors(short_id):
+            task, event = await store.nudge(
+                org_id, short_id.upper(), _actor(auth)
+            )
+        await handoffs.nudge(task, event)
+    except Exception:
+        # A failed release must not hide the original error.
+        try:
+            await handoffs.release_nudge(ticket_id)
+        except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                'Failed to release the nudge claim of %s',
+                short_id,
+                exc_info=True,
+            )
+        raise
+    return fastapi.Response(status_code=204)
+
+
+@tickets_router.delete('/{short_id}/rank', response_model=AgentTaskResponse)
+async def unrank_ticket(
+    org_id: OrgId,
+    short_id: str,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> dict[str, typing.Any]:
+    """Take the backlog rank of a ticket away, so it is unranked again
+    (the undo of a first rank). The other tickets keep their ranks.
+
+    Raises:
+        403: The caller is not a member of the org.
+        404: No such task.
+        409: The task is closed.
+
+    """
+    with write_errors(short_id):
+        return await store.unrank(org_id, short_id.upper(), _actor(auth))
 
 
 @tickets_router.post(

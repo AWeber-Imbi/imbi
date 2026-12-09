@@ -19,7 +19,6 @@ import {
   listTicketLinks,
   listTicketProjects,
   listTickets,
-  listWaitingTickets,
   replyTicket,
   type TicketListParams,
 } from '@/api/endpoints'
@@ -85,7 +84,10 @@ export function ticketPageQuery(
  * Whether the caller may change who works the ticket (hand off, reopen):
  * its owner, its assignee, or a holder of `ticket:manage`.
  */
-export function useCanChangeTicket(orgSlug: string, task: Ticket): boolean {
+export function useCanChangeTicket(
+  orgSlug: string,
+  task: Pick<Ticket, 'assignee' | 'owner'>,
+): boolean {
   const { user } = useAuth()
   const canManage = useHasPermission('ticket:manage', orgSlug)
   const email = user?.email?.toLowerCase()
@@ -333,17 +335,6 @@ export function useTickets(orgSlug: string, params: TicketListParams) {
   return useQuery({
     queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
     queryKey: queryKeys.tickets(orgSlug, params),
-    refetchInterval: LIST_POLL_MS,
-  })
-}
-
-/** What waits on the caller in the org (ADR 0028, Waiting on me). */
-export function useWaiting(orgSlug: string | undefined) {
-  const canRead = useHasPermission('ticket:read', orgSlug)
-  return useQuery({
-    enabled: !!orgSlug && canRead,
-    queryFn: ({ signal }) => listWaitingTickets(orgSlug!, signal),
-    queryKey: [...queryKeys.ticketsWaiting(orgSlug ?? ''), 'lists'],
     refetchInterval: LIST_POLL_MS,
   })
 }

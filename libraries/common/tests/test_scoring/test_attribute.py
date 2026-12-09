@@ -551,3 +551,124 @@ class ConditionScoreTests(unittest.TestCase):
         # (100*50 + 0*50) / 100 = 50
         self.assertEqual(50.0, score)
         self.assertEqual(2, len(contribs))
+
+
+class MaxScoreTests(unittest.TestCase):
+    def _max(self, policy: attribute.Policy) -> float:
+        return attribute.max_score(policy)
+
+    def test_attribute_value_map(self) -> None:
+        policy = _policy(
+            slug='a',
+            attribute_name='lang',
+            weight=1,
+            value_score_map={'py': 80, 'js': 20},
+        )
+        self.assertEqual(80.0, self._max(policy))
+
+    def test_attribute_range_map(self) -> None:
+        policy = _policy(
+            slug='a',
+            attribute_name='cov',
+            weight=1,
+            range_score_map={'0..49': 10, '50..100': 90},
+        )
+        self.assertEqual(90.0, self._max(policy))
+
+    def test_presence_and_link_presence(self) -> None:
+        presence = models.PresencePolicy(
+            name='p', slug='p', attribute_name='x', weight=1, present_score=70
+        )
+        link = models.LinkPresencePolicy(
+            name='l', slug='l', link_slug='repo', weight=1
+        )
+        self.assertEqual(70.0, self._max(presence))
+        self.assertEqual(100.0, self._max(link))
+
+    def test_age(self) -> None:
+        policy = models.AgePolicy(
+            name='a',
+            slug='a',
+            attribute_name='updated',
+            weight=1,
+            age_score_map={'<7d': 60, '>=7d': 0},
+        )
+        self.assertEqual(60.0, self._max(policy))
+
+    def test_age_skips_unreachable_entries(self) -> None:
+        """An entry that an earlier entry covers is never the score."""
+        for age_score_map, expected in (
+            ({'>0s': 20, '>=1d': 100}, 20.0),
+            ({'<1d': 20, '>=1d': 100}, 100.0),
+            ({'>=1d': 100, '>0s': 20}, 100.0),
+        ):
+            policy = models.AgePolicy(
+                name='a',
+                slug='a',
+                attribute_name='updated',
+                weight=1,
+                age_score_map=age_score_map,
+            )
+            with self.subTest(age_score_map=age_score_map):
+                self.assertEqual(expected, self._max(policy))
+
+    def test_status_maps(self) -> None:
+        analysis = models.AnalysisResultPolicy(
+            name='a',
+            slug='a',
+            result_slug='r',
+            weight=1,
+            status_score_map={'pass': 75, 'fail': 0},
+        )
+        deploy = models.DeploymentStatusPolicy(
+            name='d',
+            slug='d',
+            environment_slug='prod',
+            weight=1,
+            status_score_map={'success': 90, 'missing': 40},
+        )
+        self.assertEqual(75.0, self._max(analysis))
+        self.assertEqual(90.0, self._max(deploy))
+
+    def test_edge_attribute(self) -> None:
+        presence = models.EdgeAttributePolicy(
+            name='e', slug='e', attribute_name='x', weight=1, present_score=85
+        )
+        mapped = models.EdgeAttributePolicy(
+            name='e',
+            slug='e',
+            attribute_name='x',
+            weight=1,
+            value_score_map={'a': 30},
+            missing_score=50,
+        )
+        self.assertEqual(85.0, self._max(presence))
+        self.assertEqual(50.0, self._max(mapped))
+
+    def test_condition(self) -> None:
+        policy = models.ConditionPolicy.model_validate(
+            {
+                'name': 'c',
+                'slug': 'c',
+                'weight': 1,
+                'condition': {'attribute': 'x', 'op': 'present'},
+                'true_score': 65,
+                'false_score': 10,
+            }
+        )
+        self.assertEqual(65.0, self._max(policy))
+
+    def test_contribution_carries_max_score_and_hint(self) -> None:
+        policy = _policy(
+            slug='a',
+            attribute_name='lang',
+            weight=1,
+            value_score_map={'py': 80, 'js': 20},
+        )
+        policy.hint = 'Use Python'
+        _, contribs = attribute.compute_base_score(
+            types.SimpleNamespace(lang='js'), [policy]
+        )
+        self.assertEqual(80.0, contribs[0].max_score)
+        self.assertEqual(20.0, contribs[0].mapped_score)
+        self.assertEqual('Use Python', contribs[0].hint)

@@ -9,7 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketListItem } from '@/types'
 
 import { AgentsArea } from '../AgentsArea'
-import { groupOf, groupTasks } from '../taskEvents'
+import { groupOf } from '../taskEvents'
 import { EVENT_POLL_MS } from '../taskQueries'
 import { TasksPage } from '../TasksPage'
 import { agent, catalog, promptVersion } from './fixtures'
@@ -135,7 +135,12 @@ function inboxTitles() {
   return screen
     .getAllByRole('link')
     .filter((a) => a.getAttribute('href')?.startsWith('/tickets/acme/'))
-    .map((a) => a.querySelector('.font-medium[title]')?.getAttribute('title'))
+    .map((a) => {
+      // The title, less the workflow name that a unit row adds after it.
+      const el = a.querySelector('.text-sm.font-medium')
+      const extra = el?.querySelector('.ml-2')?.textContent ?? ''
+      return el?.textContent?.slice(0, el.textContent.length - extra.length)
+    })
 }
 
 function renderAt(path: string) {
@@ -172,8 +177,14 @@ function serve(tasks: TicketListItem[]) {
   vi.mocked(endpoints.listTickets).mockImplementation(async (_org, params) => {
     const found = matching(params)
     if (!params.group) return found
-    const group =
-      groupTasks(found).find((g) => g.id === params.group)?.tasks ?? []
+    const time = (value: null | string | undefined) =>
+      value ? Date.parse(value) : 0
+    const group = found.filter((t) => groupOf(t) === params.group)
+    // The API sorts waiting tasks oldest block first, closed newest first.
+    if (params.group === 'input')
+      group.sort((a, b) => time(a.blocked_since) - time(b.blocked_since))
+    if (params.group === 'closed')
+      group.sort((a, b) => time(b.closed_at) - time(a.closed_at))
     const offset = params.offset ?? 0
     return group.slice(offset, offset + (params.limit ?? 50))
   })
@@ -1069,13 +1080,15 @@ describe('Tasks', () => {
       async (_org, _id, afterSeq) => log.filter((e) => e.seq > afterSeq),
     )
     renderAt('/tickets/acme/T-3/checks')
-    const row = (await screen.findByText('p95 latency')).closest('li')!
+    const row = (await screen.findByText('p95 latency')).closest(
+      '[role="listitem"]',
+    )!
     expect(within(row).getByText('Failing')).toBeInTheDocument()
     expect(within(row).getByText('158ms')).toBeInTheDocument()
     expect(
       within(row).getByText('delta +38 · baseline 120ms · source grafana'),
     ).toBeInTheDocument()
-    const other = screen.getByText('tests').closest('li')!
+    const other = screen.getByText('tests').closest('[role="listitem"]')!
     expect(within(other).getByText('pending')).toBeInTheDocument()
     expect(within(other).getByText('—')).toBeInTheDocument()
     expect(
@@ -1321,7 +1334,9 @@ describe('Tasks', () => {
       )
       try {
         renderAt('/tickets/acme/T-3/overview')
-        fireEvent.click(await screen.findByRole('tab', { name: /^Activity/ }))
+        fireEvent.mouseDown(
+          await screen.findByRole('tab', { name: /^Activity/ }),
+        )
         await waitFor(() =>
           expect(window.location.pathname).toBe('/tickets/acme/T-3/statistics'),
         )

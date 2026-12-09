@@ -16,17 +16,21 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import http
 import json
 import logging
 import typing
 
 import fastapi
+import httpx
 import pydantic
 
+from imbi.api import plugins
 from imbi.api.auth import permissions
 from imbi.api.identity import repository as identity_repository
 from imbi.common import clickhouse, environments, graph
 from imbi.common import deployments as deployment_nodes
+from imbi.common.plugins import errors as plugin_errors
 
 LOGGER = logging.getLogger(__name__)
 
@@ -146,6 +150,34 @@ class PendingDeployResponse(pydantic.BaseModel):
     #: ``author=@me`` was asked for and the caller has no GitHub
     #: identity.
     github_identity_missing: bool = False
+
+
+class PullRequestCounts(pydantic.BaseModel):
+    """Open PRs and unshipped merges of one project or team."""
+
+    open: int = 0
+    unshipped: int = 0
+
+
+class ProjectPullRequestCounts(PullRequestCounts):
+    project_id: str
+
+
+class TeamPullRequestCounts(PullRequestCounts):
+    team_slug: str
+
+
+class PullRequestCountsResponse(pydantic.BaseModel):
+    """PR counts of the organization, by project and by team.
+
+    Projects and teams with no open PR and no unshipped merge are left
+    out.
+    """
+
+    # The terminal environments, as on ``pending-deploy``.
+    environments: list[str]
+    projects: list[ProjectPullRequestCounts]
+    teams: list[TeamPullRequestCounts]
 
 
 # Default look-back window for the activity report when ``since`` is absent.
@@ -807,6 +839,100 @@ async def list_pending_deploy_pull_requests(
     )
 
 
+async def _fetch_project_teams(
+    db: graph.Pool, org_slug: str
+) -> dict[str, str]:
+    """Map each project of the org that is not archived to its team
+    slug."""
+    query: typing.LiteralString = """
+    MATCH (p:Project)-[:OWNED_BY]->(t:Team)
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    WHERE coalesce(p.archived, false) = false
+    RETURN p.id AS id, t.slug AS team
+    """
+    records = await db.execute(query, {'org_slug': org_slug}, ['id', 'team'])
+    return {
+        str(graph.parse_agtype(r['id'])): str(graph.parse_agtype(r['team']))
+        for r in records
+    }
+
+
+@pull_requests_router.get('/counts', response_model=PullRequestCountsResponse)
+async def get_pull_request_counts(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('project:read'),
+        ),
+    ],
+) -> PullRequestCountsResponse:
+    """Count the open PRs and the unshipped merges of the organization,
+    by project and by team. Drafts and archived projects are left out.
+
+    An unshipped merge is a merged PR that is not yet deployed to a
+    terminal environment, by the rule of ``pending-deploy``, but with
+    no ``days`` window and with the stale projects included.
+    """
+    teams, envs = await asyncio.gather(
+        _fetch_project_teams(db, org_slug),
+        _fetch_terminal_environments(db, org_slug),
+    )
+    open_rows, deployed = await asyncio.gather(
+        clickhouse.query(
+            'SELECT project_id, count() AS c FROM pull_requests FINAL'
+            ' WHERE project_id IN (SELECT project_id FROM project_ids)'
+            " AND state = 'open' AND NOT draft"
+            ' GROUP BY project_id',
+            {},
+            project_ids=list(teams),
+        )
+        if teams
+        else _no_rows(),
+        _last_terminal_deploys(db, list(teams), list(envs)),
+    )
+    unshipped_rows = (
+        await clickhouse.query(
+            'SELECT pr.project_id AS project_id, count() AS c'
+            ' FROM pull_requests AS pr FINAL'
+            ' INNER JOIN project_ids AS d ON d.project_id = pr.project_id'
+            ' WHERE pr.project_id IN (SELECT project_id FROM project_ids)'
+            ' AND pr.merged AND NOT pr.draft'
+            ' AND d.last_deployed_at <= pr.merged_at'
+            ' GROUP BY pr.project_id',
+            {},
+            project_ids=deployed,
+            columns=_DEPLOYED_COLUMNS,
+        )
+        if deployed
+        else []
+    )
+    projects: dict[str, ProjectPullRequestCounts] = {}
+    for field, rows in (('open', open_rows), ('unshipped', unshipped_rows)):
+        for row in rows:
+            pid = str(row['project_id'])
+            counts = projects.setdefault(
+                pid, ProjectPullRequestCounts(project_id=pid)
+            )
+            setattr(counts, field, int(row['c']))
+    by_team: dict[str, TeamPullRequestCounts] = {}
+    for counts in projects.values():
+        slug = teams[counts.project_id]
+        team = by_team.setdefault(slug, TeamPullRequestCounts(team_slug=slug))
+        team.open += counts.open
+        team.unshipped += counts.unshipped
+    return PullRequestCountsResponse(
+        environments=list(envs),
+        projects=list(projects.values()),
+        teams=list(by_team.values()),
+    )
+
+
+async def _no_rows() -> list[dict[str, typing.Any]]:
+    return []
+
+
 def _parse_since(value: str | None) -> datetime.datetime:
     """Parse the ``since`` query param (inclusive lower bound, UTC).
 
@@ -999,3 +1125,81 @@ async def pull_request_activity(
         )
     rows.sort(key=lambda r: (r.merged, r.created, r.login), reverse=True)
     return PRActivityResponse(since=since_dt, members=len(rows), rows=rows)
+
+
+class ReviewersRequest(pydantic.BaseModel):
+    #: GitHub logins; GitHub allows 15 at most.
+    reviewers: list[
+        typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
+    ] = pydantic.Field(min_length=1, max_length=15)
+
+
+@pull_requests_project_router.post('/{number}/reviewers', status_code=204)
+async def request_pull_request_reviewers(
+    org_slug: str,
+    project_id: str,
+    number: int,
+    data: ReviewersRequest,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('project:write')),
+    ],
+) -> fastapi.Response:
+    """Ask people to review the pull request ``number`` of the project,
+    with the credential of the project's deployment Integration (the
+    GitHub App), so the request comes from Imbi.
+
+    Raises:
+        400: The plugin of the project cannot request reviewers.
+        403: The App is not installed on the repository, or a caller
+            with no user has no ``integration:act-as-service``
+            (``service_credential_forbidden``).
+        404: No deployment Integration for the project.
+        409: The App does not have ``Pull requests: write``
+            (``github_permission_missing``).
+        422: GitHub refused a reviewer (``reviewer_invalid``), for
+            example a login that is not a collaborator.
+
+    """
+    # Local import: project_deployments imports projects, which imports
+    # this module.
+    from imbi.api.endpoints import project_deployments
+
+    (
+        handler,
+        ctx,
+        credentials,
+    ) = await project_deployments.resolve_deployment_capability(
+        db, org_slug=org_slug, project_id=project_id, caller=auth
+    )
+    try:
+        await plugins.call_with_timeout(
+            handler.request_reviewers(ctx, credentials, number, data.reviewers)
+        )
+    except NotImplementedError as e:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail='The plugin of this project cannot request reviewers',
+        ) from e
+    except plugin_errors.PluginPermissionMissing as e:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'github_permission_missing',
+                'permission': e.permission,
+                'message': 'Ask an admin to grant '
+                f'{e.permission} to the GitHub App',
+            },
+        ) from e
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != http.HTTPStatus.UNPROCESSABLE_ENTITY:
+            raise
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={
+                'error': 'reviewer_invalid',
+                'message': 'GitHub refused a reviewer',
+            },
+        ) from e
+    return fastapi.Response(status_code=204)

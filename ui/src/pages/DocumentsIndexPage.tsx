@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { useParams } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
-import { Rss, Search, Table } from 'lucide-react'
+import { Search } from 'lucide-react'
 
 import {
   createProjectTypeDocument,
@@ -13,19 +13,24 @@ import {
   listProjectTypes,
   patchOrgDocument,
 } from '@/api/endpoints'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { DocumentsFeed } from '@/components/documents/DocumentsFeed'
 import {
   attachmentDisplay,
   documentTitle,
 } from '@/components/documents/documentsHelpers'
-import { DocumentsIndexTable } from '@/components/documents/DocumentsIndexTable'
+import {
+  DocumentsIndexTable,
+  OPTIONAL_DOCUMENT_COLUMNS,
+} from '@/components/documents/DocumentsIndexTable'
 import {
   type DocumentsListContext,
   DocumentsTab,
 } from '@/components/documents/DocumentsTab'
+import { DocumentTabs, type ListTab } from '@/components/documents/DocumentTabs'
 import { NewDocumentMenu } from '@/components/documents/NewDocumentMenu'
 import type { DocumentsScope } from '@/components/documents/useDocumentsController'
-import { Navigation } from '@/components/Navigation'
+import { useDocumentTabs } from '@/components/documents/useDocumentTabs'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -35,7 +40,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -59,27 +64,21 @@ export function DocumentsIndexPage() {
   }>()
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug || ''
-  const orgName = selectedOrganization?.name || orgSlug
 
+  // The list renders its own ZonePage (its New document menu needs the
+  // list context). The reader, editor and skeletons get the same
+  // padding here; the padding goes away when a ZonePage is inside.
   return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation currentView="documents" />
-      <main className="px-6 pt-20 pb-12">
-        {/* The reader lays out its own rail / content / margin columns and
-            wants the whole viewport for them, so the content column can grow;
-            every other view stays measured. */}
-        <div className="mx-auto max-w-7xl has-[[data-documents-reader]]:max-w-none">
-          {!orgSlug && <DocumentsIndexSkeleton />}
-          {orgSlug && (
-            <DocumentsIndexBody
-              initialAction={subAction}
-              initialDocumentId={subId}
-              orgName={orgName}
-              orgSlug={orgSlug}
-            />
-          )}
-        </div>
-      </main>
+    <div className="p-8 pt-24 has-[main]:p-0">
+      {!orgSlug && <DocumentsIndexSkeleton />}
+      {orgSlug && (
+        <DocumentsIndexBody
+          initialAction={subAction}
+          initialDocumentId={subId}
+          key={orgSlug}
+          orgSlug={orgSlug}
+        />
+      )}
     </div>
   )
 }
@@ -118,15 +117,13 @@ function AttachToPicker({
 function DocumentsIndexBody({
   initialAction,
   initialDocumentId,
-  orgName,
   orgSlug,
 }: {
   initialAction?: string
   initialDocumentId?: string
-  orgName: string
   orgSlug: string
 }) {
-  const [tab, setTab] = useState<'feed' | 'index'>('feed')
+  const [tab, setTab] = useState<ListTab>('feed')
   const [search, setSearch] = useState('')
   const [attachTo, setAttachTo] = useState<AttachTarget>('user')
 
@@ -135,6 +132,27 @@ function DocumentsIndexBody({
     queryFn: ({ signal }) => listProjectTypes(orgSlug, signal),
     queryKey: ['projectTypes', orgSlug],
   })
+
+  const { data: documents } = useQuery({
+    queryFn: ({ signal }) => listOrgDocuments(orgSlug, { limit: 500 }, signal),
+    queryKey: ['orgDocuments', orgSlug],
+  })
+  const tabs = useDocumentTabs(orgSlug, initialDocumentId, documents)
+  const searched = useMemo(
+    () => filterDocuments(sortByUpdated(documents ?? []), search),
+    [documents, search],
+  )
+  // One tab bar for the list and the reader; `content` is its panel.
+  const tabFrame = (content: ReactNode) => (
+    <DocumentTabs
+      {...tabs}
+      indexCount={searched.length}
+      listTab={tab}
+      onListTab={setTab}
+    >
+      {content}
+    </DocumentTabs>
+  )
 
   const { displayNames } = useUserDisplayNames()
   const { user } = useAuth()
@@ -175,12 +193,12 @@ function DocumentsIndexBody({
         presetAttachment(template)
         ctx.onCreate(template)
       }}
-      orgName={orgName}
       orgSlug={orgSlug}
       search={search}
+      searched={searched}
       setSearch={setSearch}
-      setTab={setTab}
       tab={tab}
+      tabFrame={tabFrame}
     />
   )
 
@@ -197,6 +215,11 @@ function DocumentsIndexBody({
       initialAction={initialAction}
       initialDocumentId={initialDocumentId}
       orgSlug={orgSlug}
+      readerFrame={(document, actions, body) => (
+        <ZonePage actions={actions} entity={documentTitle(document)}>
+          {tabFrame(body)}
+        </ZonePage>
+      )}
       renderList={renderList}
       scope={scope}
     />
@@ -206,89 +229,71 @@ function DocumentsIndexBody({
 function DocumentsIndexList({
   ctx,
   onCreate,
-  orgName,
   orgSlug,
   search,
+  searched,
   setSearch,
-  setTab,
   tab,
+  tabFrame,
 }: {
   ctx: DocumentsListContext
   onCreate: (template?: DocumentTemplate) => void
-  orgName: string
   orgSlug: string
   search: string
+  searched: Document[]
   setSearch: (value: string) => void
-  setTab: (value: 'feed' | 'index') => void
-  tab: 'feed' | 'index'
+  tab: ListTab
+  tabFrame: (content: ReactNode) => ReactNode
 }) {
-  const searched = useMemo(
-    () => filterDocuments(sortByUpdated(ctx.documents), search),
-    [ctx.documents, search],
-  )
-
+  const [hidden, setHidden] = useHiddenColumns('documents')
   return (
-    <>
-      {/* Header */}
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-primary m-0 text-2xl font-semibold tracking-[-0.02em]">
-            Documents
-          </h1>
-          <div className="text-tertiary mt-1 text-sm">
-            All documents across the {orgName} organization ·{' '}
-            {ctx.documents.length}{' '}
-            {ctx.documents.length === 1 ? 'document' : 'documents'}
+    <ZonePage
+      actions={
+        <NewDocumentMenu context="org" onCreate={onCreate} orgSlug={orgSlug} />
+      }
+    >
+      {tabFrame(
+        <>
+          <div className="mb-6 flex items-center gap-3">
+            <div className="relative max-w-md flex-1">
+              <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+              <Input
+                aria-label="Search all documents"
+                className="pl-10"
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search all documents"
+                value={search}
+              />
+            </div>
+            {tab === 'index' && (
+              <div className="ml-auto">
+                <ColumnPicker
+                  columns={OPTIONAL_DOCUMENT_COLUMNS}
+                  hidden={hidden}
+                  onChange={setHidden}
+                />
+              </div>
+            )}
           </div>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <div className="relative w-70">
-            <Search className="text-tertiary absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-            <Input
-              className="h-8 pl-8"
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search all documents…"
-              value={search}
+
+          {tab === 'feed' && (
+            <DocumentsFeed
+              displayNames={ctx.displayNames}
+              documents={searched}
+              onOpen={ctx.onOpen}
             />
-          </div>
-          <NewDocumentMenu
-            context="org"
-            onCreate={onCreate}
-            orgSlug={orgSlug}
-          />
-        </div>
-      </div>
-
-      {/* Feed | Index tabs */}
-      <Tabs onValueChange={(v) => setTab(v as 'feed' | 'index')} value={tab}>
-        <TabsList className="mb-5">
-          <TabsTrigger className="gap-1.5" value="feed">
-            <Rss className="size-3.5" />
-            Activity feed
-          </TabsTrigger>
-          <TabsTrigger className="gap-1.5" value="index">
-            <Table className="size-3.5" />
-            Index ({searched.length})
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      {tab === 'feed' && (
-        <DocumentsFeed
-          displayNames={ctx.displayNames}
-          documents={searched}
-          onOpen={ctx.onOpen}
-        />
+          )}
+          {tab === 'index' && (
+            <DocumentsIndexTable
+              displayNames={ctx.displayNames}
+              documents={searched}
+              hidden={hidden}
+              onTogglePin={ctx.onTogglePin}
+            />
+          )}
+        </>,
       )}
-      {tab === 'index' && (
-        <DocumentsIndexTable
-          displayNames={ctx.displayNames}
-          documents={searched}
-          onOpen={ctx.onOpen}
-          onTogglePin={ctx.onTogglePin}
-        />
-      )}
-    </>
+    </ZonePage>
   )
 }
 

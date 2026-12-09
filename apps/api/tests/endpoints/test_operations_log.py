@@ -870,6 +870,23 @@ class OrganizationScopeTests(support.SharedAppAsyncTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return {entry['id'] for entry in response.json()['data']}
 
+    async def test_deployment_metrics_count_one_organization(self) -> None:
+        await self._insert('a1', self.org_a)
+        await self._insert('a2', self.org_a)
+        await self._insert('a3', self.org_a, entry_type='Released')
+        await self._insert('a4', self.org_a, is_deleted=1)
+        await self._insert('b1', self.org_b)
+        response = await self.client.get(
+            f'{ORG_LOG}/deployment-metrics?days=3'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(3, len(body['days']))
+        self.assertEqual(
+            [{'slug': 'prod', 'total': 2, 'daily': [0, 0, 2]}],
+            body['environments'],
+        )
+
     async def test_a_member_never_reaches_another_organization(
         self,
     ) -> None:

@@ -8,7 +8,6 @@ import {
   AssistantComposer,
   AssistantThread,
 } from '@/components/assistant/AssistantThread'
-import { Navigation } from '@/components/Navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -91,89 +90,84 @@ export function AssistantPage() {
   }
 
   return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation currentView="assistant" />
-      <main className="flex h-screen pt-16">
-        <aside className="border-tertiary bg-primary flex w-80 shrink-0 flex-col gap-3 border-r p-4">
-          <Button
-            asChild
-            className="bg-action text-action-foreground hover:bg-action-hover"
-            onClick={() => orgSlug && newAssistantConversation(orgSlug)}
-          >
-            <Link to="/assistant">
-              <SquarePen className="size-4" />
-              New conversation
-            </Link>
-          </Button>
-          <div className="relative">
-            <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-            <Input
-              aria-label="Search conversations"
-              className="pl-9"
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Search conversations"
-              value={filter}
-            />
-          </div>
-          <nav className="-mx-2 min-h-0 flex-1 overflow-y-auto">
-            {isLoading && (
-              <p className="text-tertiary px-2 text-sm">Loading…</p>
-            )}
-            {!isLoading && groups.length === 0 && (
-              <p className="text-tertiary px-2 text-sm">
-                {filter ? 'No matching conversations.' : 'No conversations.'}
-              </p>
-            )}
-            {groups.map(([label, items]) => (
-              <section className="mb-4" key={label}>
-                <h2 className="text-tertiary mb-1 px-2 text-xs font-medium tracking-wide uppercase">
-                  {label}
-                </h2>
-                {items.map((c) => (
-                  <Link
-                    className={cn(
-                      'text-primary hover:bg-secondary block truncate rounded-md px-2 py-2 text-sm',
-                      c.id === currentId && 'bg-secondary font-medium',
-                    )}
-                    key={c.id}
-                    to={`/assistant/${c.id}`}
-                  >
-                    {c.title || 'Untitled'}
-                  </Link>
-                ))}
-              </section>
-            ))}
-          </nav>
-        </aside>
-        <section className="flex min-w-0 flex-1 flex-col">
-          <header className="border-tertiary bg-primary flex items-center gap-3 border-b px-6 py-3">
-            <h1 className="text-primary min-w-0 flex-1 truncate text-lg font-medium">
-              {title || 'New conversation'}
-            </h1>
-            <Button onClick={openInPanel} variant="ghost">
-              <Minimize2 className="size-4" />
-              Open in side panel
-            </Button>
-          </header>
-          {loadError ? (
-            <p className="text-danger flex-1 p-6 text-sm">
-              Failed to load this conversation.
+    <main className="flex h-[calc(100vh-var(--app-top))]">
+      <aside className="border-tertiary bg-primary flex w-80 shrink-0 flex-col gap-3 border-r p-4">
+        <Button
+          asChild
+          className="bg-action text-action-foreground hover:bg-action-hover"
+          onClick={() => orgSlug && newAssistantConversation(orgSlug)}
+        >
+          <Link to="/assistant">
+            <SquarePen className="size-4" />
+            New conversation
+          </Link>
+        </Button>
+        <div className="relative">
+          <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+          <Input
+            aria-label="Search conversations"
+            className="pl-9"
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Search conversations"
+            value={filter}
+          />
+        </div>
+        <nav className="-mx-2 min-h-0 flex-1 overflow-y-auto">
+          {isLoading && <p className="text-tertiary px-2 text-sm">Loading…</p>}
+          {!isLoading && groups.length === 0 && (
+            <p className="text-tertiary px-2 text-sm">
+              {filter ? 'No matching conversations.' : 'No conversations.'}
             </p>
-          ) : (
-            <AssistantThread className="px-6 py-6 [&>div]:mx-auto [&>div]:max-w-3xl" />
           )}
-          {/* After a failed load the store still holds the previous
+          {groups.map(([label, items]) => (
+            <section className="mb-4" key={label}>
+              <h2 className="text-tertiary mb-1 px-2 text-xs font-medium tracking-wide uppercase">
+                {label}
+              </h2>
+              {items.map((c) => (
+                <Link
+                  className={cn(
+                    'block truncate rounded-md px-2 py-2 text-sm text-primary hover:bg-secondary',
+                    c.id === currentId && 'bg-secondary font-medium',
+                  )}
+                  key={c.id}
+                  to={`/assistant/${c.id}`}
+                >
+                  {c.title || 'Untitled'}
+                </Link>
+              ))}
+            </section>
+          ))}
+        </nav>
+      </aside>
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="border-tertiary bg-primary flex items-center gap-3 border-b px-6 py-3">
+          <h1 className="text-primary min-w-0 flex-1 truncate text-lg font-medium">
+            {title || 'New conversation'}
+          </h1>
+          <Button onClick={openInPanel} variant="ghost">
+            <Minimize2 className="size-4" />
+            Open in side panel
+          </Button>
+        </header>
+        {loadError ? (
+          <p className="text-danger flex-1 p-6 text-sm">
+            Failed to load this conversation.
+          </p>
+        ) : (
+          <AssistantThread className="p-6 [&>div]:mx-auto [&>div]:max-w-3xl" />
+        )}
+        {/* After a failed load the store still holds the previous
               conversation; do not let a message go there unseen. */}
-          {!loadError && (
-            <div className="border-tertiary border-t px-6 py-4">
-              <div className="mx-auto max-w-3xl">
-                <AssistantComposer autoFocus />
-              </div>
+        {!loadError && (
+          <div className="border-tertiary border-t px-6 py-4">
+            <div className="mx-auto max-w-3xl">
+              <AssistantComposer autoFocus />
             </div>
-          )}
-        </section>
-      </main>
-    </div>
+          </div>
+        )}
+      </section>
+    </main>
   )
 }
 

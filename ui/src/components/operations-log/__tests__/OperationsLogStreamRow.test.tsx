@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { render, screen } from '@/test/utils'
@@ -18,7 +19,7 @@ vi.mock('@/contexts/ThemeContext', () => ({
 const AGENT_ID = 'QvTsepJiJD7g-5b-K5ehP'
 
 describe('OperationsLogStreamRow', () => {
-  it('shows the agent mark and name for an agent performer', () => {
+  it('shows the agent mark and name for an agent performer', async () => {
     const agent = { icon: null, id: AGENT_ID, name: 'Dependency Bot' } as Agent
     const entry = {
       description: 'Deployed 1.2.3',
@@ -42,9 +43,13 @@ describe('OperationsLogStreamRow', () => {
       />,
     )
 
-    const avatar = screen.getByTitle('Dependency Bot')
-    expect(avatar).toHaveTextContent('DB')
+    const avatar = screen.getByText('DB')
     // No Gravatar lookup for an agent id.
-    expect(avatar.querySelector('img')).toBeNull()
+    expect(avatar.parentElement?.querySelector('img')).toBeNull()
+    // The name is a tooltip on the mark.
+    await userEvent.hover(avatar)
+    expect(
+      (await screen.findAllByText('Dependency Bot')).length,
+    ).toBeGreaterThan(0)
   })
 })

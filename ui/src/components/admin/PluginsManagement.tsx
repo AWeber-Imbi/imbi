@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { useNavigate } from 'react-router-dom'
 
@@ -11,24 +11,24 @@ import {
   listPluginPackages,
   setPluginPackageEnabled,
 } from '@/api/endpoints'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EntityIcon } from '@/components/ui/entity-icon'
-import { Sk } from '@/components/ui/skeleton'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { capabilityMeta } from '@/lib/capabilities'
+import { settingsPath } from '@/lib/nav'
 import { queryKeys } from '@/lib/queryKeys'
 import type { PluginPackage } from '@/types'
 
@@ -40,11 +40,12 @@ export function PluginsManagement() {
   const orgSlug = selectedOrganization?.slug
 
   const [toDisable, setToDisable] = useState<null | PluginPackage>(null)
+  const [hidden, setHidden] = useHiddenColumns('settings-plugins')
+  const [search, setSearch] = useState('')
 
   const {
     data: plugins = [],
     error,
-    isError,
     isLoading,
   } = useQuery({
     queryFn: ({ signal }) => listPluginPackages(signal),
@@ -82,6 +83,31 @@ export function PluginsManagement() {
     },
   })
 
+  const q = search.trim().toLowerCase()
+  const searched = plugins.filter(
+    (p) => !q || `${p.name} ${p.slug}`.toLowerCase().includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    searched,
+    hidden,
+  )
+  const sortKeys = useMemo(
+    () => ({
+      integrations: (p: PluginPackage) => countByPlugin[p.slug] ?? 0,
+      name: (p: PluginPackage) => p.name,
+      status: (p: PluginPackage) => statusOf(p),
+    }),
+    [countByPlugin],
+  )
+  const sort = useSort(searched.filter(matches), sortKeys)
+  const header = (
+    key: keyof typeof sortKeys,
+    label: string,
+    filter?: ReactNode,
+  ) => sortHeader(sort, key, label, filter)
+
   return (
     <div className="space-y-6">
       <p className="text-secondary text-sm">
@@ -89,160 +115,147 @@ export function PluginsManagement() {
         deployment — there is no install or uninstall from here.
       </p>
 
-      {isError ? (
-        <Card>
-          <CardContent className="text-destructive py-8 text-center text-sm">
-            {extractApiErrorDetail(error) ?? 'Failed to load plugins'}
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Plugin</TableHead>
-                  <TableHead>Capabilities</TableHead>
-                  <TableHead>Integrations</TableHead>
-                  <TableHead className="text-center">Status</TableHead>
-                  <TableHead className="text-right">Enabled</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody aria-busy={isLoading || undefined}>
-                {isLoading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
-                    <TableRow key={`sk-${i}`}>
-                      <TableCell>
-                        <Sk line w="55%" />
-                      </TableCell>
-                      <TableCell>
-                        <Sk line w={80} />
-                      </TableCell>
-                      <TableCell>
-                        <Sk line w={40} />
-                      </TableCell>
-                      <TableCell>
-                        <Sk line w={60} />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-end">
-                          <Sk h={20} r={9999} w={40} />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : plugins.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      className="text-muted-foreground py-12 text-center"
-                      colSpan={5}
-                    >
-                      No plugins are installed.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  // fallow-ignore-next-line complexity
-                  plugins.map((plugin) => {
-                    const count = countByPlugin[plugin.slug] ?? 0
-                    return (
-                      <TableRow key={plugin.slug}>
-                        <TableCell>
-                          <div className="flex items-center gap-3">
-                            {plugin.icon ? (
-                              <EntityIcon
-                                className="text-tertiary size-6 shrink-0"
-                                icon={plugin.icon}
-                              />
-                            ) : (
-                              <Blocks className="text-tertiary size-6 shrink-0" />
-                            )}
-                            <div>
-                              <div className="text-primary font-semibold">
-                                {plugin.name}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-tertiary font-mono text-xs">
-                                  {plugin.slug}
-                                </span>
-                                <span className="text-muted-foreground font-mono text-xs">
-                                  {plugin.package_version}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-tertiary flex flex-wrap items-center gap-2">
-                            {plugin.capabilities.length === 0 ? (
-                              <span className="text-muted-foreground text-sm">
-                                —
-                              </span>
-                            ) : (
-                              plugin.capabilities.map((cap) => {
-                                const meta = capabilityMeta(cap.kind)
-                                if (!meta) return null
-                                const Icon = meta.icon
-                                return (
-                                  <IconTooltip key={cap.kind} label={cap.label}>
-                                    <span aria-label={cap.label}>
-                                      <Icon className="size-4" />
-                                    </span>
-                                  </IconTooltip>
-                                )
-                              })
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {count > 0 ? (
-                            <button
-                              className="text-amber-text-mid text-sm hover:underline"
-                              onClick={() => navigate('/admin/integrations')}
-                              type="button"
-                            >
-                              {count}
-                            </button>
-                          ) : (
-                            <span className="text-muted-foreground text-sm">
-                              None
+      <AdminSection
+        error={error}
+        errorTitle="Failed to load plugins"
+        headerActions={
+          <ColumnPicker
+            columns={OPTIONAL_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+        }
+        onSearchChange={setSearch}
+        search={search}
+        searchPlaceholder="Search plugins..."
+      >
+        <AdminTable
+          columns={
+            [
+              {
+                ...header('name', 'Plugin'),
+                render: (plugin) => (
+                  <div className="flex items-center gap-3">
+                    {plugin.icon ? (
+                      <EntityIcon
+                        className="text-tertiary size-6 shrink-0"
+                        icon={plugin.icon}
+                      />
+                    ) : (
+                      <Blocks className="text-tertiary size-6 shrink-0" />
+                    )}
+                    <div>
+                      <div className="text-primary font-semibold">
+                        {plugin.name}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-tertiary font-mono text-xs">
+                          {plugin.slug}
+                        </span>
+                        <span className="text-muted-foreground font-mono text-xs">
+                          {plugin.package_version}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                header: headerWithFilter(
+                  'Capabilities',
+                  facet(
+                    'capabilities',
+                    'Capabilities',
+                    (k) => capabilityMeta(k)?.label ?? k,
+                  ),
+                ),
+                key: 'capabilities',
+                render: (plugin) => (
+                  <div className="text-tertiary flex flex-wrap items-center gap-2">
+                    {plugin.capabilities.length === 0 ? (
+                      <span className="text-muted-foreground text-sm">—</span>
+                    ) : (
+                      plugin.capabilities.map((cap) => {
+                        const meta = capabilityMeta(cap.kind)
+                        if (!meta) return null
+                        const Icon = meta.icon
+                        return (
+                          <IconTooltip key={cap.kind} label={cap.label}>
+                            <span aria-label={cap.label}>
+                              <Icon className="size-4" />
                             </span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <Badge
-                            variant={plugin.enabled ? 'success' : 'warning'}
-                          >
-                            {plugin.enabled ? 'enabled' : 'disabled'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex justify-end">
-                            <Switch
-                              aria-label={`Toggle ${plugin.name}`}
-                              checked={plugin.enabled}
-                              disabled={setEnabled.isPending}
-                              onCheckedChange={(next) => {
-                                if (next) {
-                                  setEnabled.mutate({
-                                    enabled: true,
-                                    slug: plugin.slug,
-                                  })
-                                } else {
-                                  setToDisable(plugin)
-                                }
-                              }}
-                            />
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+                          </IconTooltip>
+                        )
+                      })
+                    )}
+                  </div>
+                ),
+              },
+              {
+                ...header('integrations', 'Integrations'),
+                interactive: (plugin) => (countByPlugin[plugin.slug] ?? 0) > 0,
+                render: (plugin) => {
+                  const count = countByPlugin[plugin.slug] ?? 0
+                  return count > 0 ? (
+                    <Button
+                      className="h-auto p-0 text-sm"
+                      onClick={() => navigate(settingsPath('integrations'))}
+                      variant="link"
+                    >
+                      {count}
+                    </Button>
+                  ) : (
+                    <span className="text-muted-foreground text-sm">None</span>
+                  )
+                },
+              },
+              {
+                ...header('status', 'Status', facet('status', 'Status')),
+                cellAlign: 'center',
+                render: (plugin) => (
+                  <Badge variant={plugin.enabled ? 'success' : 'warning'}>
+                    {statusOf(plugin)}
+                  </Badge>
+                ),
+              },
+              {
+                cellAlign: 'right',
+                header: 'Enabled',
+                interactive: true,
+                key: 'enabled',
+                render: (plugin) => (
+                  <div className="flex justify-end">
+                    <Switch
+                      aria-label={`Toggle ${plugin.name}`}
+                      checked={plugin.enabled}
+                      disabled={setEnabled.isPending}
+                      onCheckedChange={(next) => {
+                        if (next) {
+                          setEnabled.mutate({
+                            enabled: true,
+                            slug: plugin.slug,
+                          })
+                        } else {
+                          setToDisable(plugin)
+                        }
+                      }}
+                    />
+                  </div>
+                ),
+              },
+            ] satisfies AdminTableColumn<PluginPackage>[]
+          }
+          emptyMessage={
+            plugins.length === 0
+              ? 'No plugins are installed.'
+              : 'No plugins match these filters.'
+          }
+          getRowKey={(plugin) => plugin.slug}
+          hiddenColumns={hidden}
+          loading={isLoading}
+          rows={sort.sorted}
+        />
+      </AdminSection>
 
       <ConfirmDialog
         confirmLabel="Disable"
@@ -266,4 +279,26 @@ export function PluginsManagement() {
       />
     </div>
   )
+}
+
+const FACET_KEYS = ['capabilities', 'status'] as const
+
+// The columns the user can hide; Plugin always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['capabilities', 'Capabilities'],
+  ['integrations', 'Integrations'],
+  ['status', 'Status'],
+  ['enabled', 'Enabled'],
+]
+
+function facetValues(
+  p: PluginPackage,
+  key: (typeof FACET_KEYS)[number],
+): string[] {
+  if (key === 'status') return [statusOf(p)]
+  return p.capabilities.map((c) => c.kind)
+}
+
+function statusOf(p: PluginPackage) {
+  return p.enabled ? 'enabled' : 'disabled'
 }

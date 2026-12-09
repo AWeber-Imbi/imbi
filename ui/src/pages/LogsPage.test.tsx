@@ -19,6 +19,15 @@ vi.mock('@/api/endpoints', () => ({
 vi.mock('@/components/Navigation', () => ({ Navigation: () => null }))
 
 // fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useNavAccess', () => ({
+  useNavAccess: () => ({
+    can: () => true,
+    hasLogSources: true,
+    isAdmin: false,
+  }),
+}))
+
+// fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))

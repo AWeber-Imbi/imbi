@@ -15,7 +15,10 @@ from imbi.common.plugins.base import (
     DeploymentCapability,
     PluginContext,
 )
-from imbi.common.plugins.errors import PluginAuthenticationFailed
+from imbi.common.plugins.errors import (
+    PluginAuthenticationFailed,
+    PluginPermissionMissing,
+)
 from imbi.plugins.github.deployment import (
     GitHubDeployment,
     _active_scan_limit,
@@ -2984,6 +2987,33 @@ class TagAndReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info.id, '12345')
         self.assertEqual(info.tag, 'v1.0.0')
         self.assertFalse(info.prerelease)
+
+    @respx.mock
+    async def test_request_reviewers(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/pulls/7/requested_reviewers'
+        route = respx.post(url).mock(return_value=httpx.Response(201))
+        plugin = GitHubDeployment()
+        await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
+        self.assertEqual(
+            json.loads(route.calls.last.request.content),
+            {'reviewers': ['ada']},
+        )
+        # No Pull requests: write.
+        route.mock(return_value=httpx.Response(403))
+        with self.assertRaises(PluginPermissionMissing):
+            await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
+        # A rate limit is not a missing permission.
+        route.mock(
+            return_value=httpx.Response(
+                403, headers={'x-ratelimit-remaining': '0'}
+            )
+        )
+        with self.assertRaises(httpx.HTTPStatusError):
+            await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
+        # Not a collaborator: passed through.
+        route.mock(return_value=httpx.Response(422))
+        with self.assertRaises(httpx.HTTPStatusError):
+            await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
 
 
 class AuthenticationFailureTestCase(unittest.IsolatedAsyncioTestCase):

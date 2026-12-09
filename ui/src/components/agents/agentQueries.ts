@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import {
@@ -9,11 +10,13 @@ import {
   getAgentUsage,
   listAgents,
   listEnvironments,
+  patchAgent,
   resolvePrompt,
 } from '@/api/endpoints'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
-import type { PromptVersion } from '@/types'
+import type { Agent, PromptVersion } from '@/types'
 
 /** The agents of an org. Disabled when the user may not read agents. */
 export function useAgentList(orgSlug: string | undefined) {
@@ -113,5 +116,32 @@ export function usePromptResolution(
       }
     },
     queryKey: queryKeys.promptResolution(ref ?? '', orgSlug),
+  })
+}
+
+/** PATCH `enabled` with an optimistic list update; roll back on error. */
+export function useToggleAgentEnabled(orgSlug: string) {
+  const queryClient = useQueryClient()
+  const key = queryKeys.agents(orgSlug)
+  return useMutation({
+    mutationFn: ({ enabled, slug }: { enabled: boolean; slug: string }) =>
+      patchAgent(orgSlug, slug, [
+        { op: 'replace', path: '/enabled', value: enabled },
+      ]),
+    onError: (error, _vars, previous) => {
+      if (previous) queryClient.setQueryData(key, previous)
+      toast.error(
+        `Failed to change the agent status: ${extractApiErrorDetail(error)}`,
+      )
+    },
+    onMutate: async ({ enabled, slug }) => {
+      await queryClient.cancelQueries({ queryKey: key })
+      const previous = queryClient.getQueryData<Agent[]>(key)
+      queryClient.setQueryData<Agent[]>(key, (rows) =>
+        rows?.map((a) => (a.slug === slug ? { ...a, enabled } : a)),
+      )
+      return previous
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
   })
 }

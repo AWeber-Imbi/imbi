@@ -54,16 +54,19 @@ export const apiUrl = (path: string): string =>
 
 export class ApiError<T = unknown> extends Error {
   readonly data: T | undefined
+  /** The response headers, such as `Retry-After` on a 429. */
+  readonly headers: Headers | undefined
   readonly response: { data: T | undefined; status: number; statusText: string }
   readonly status: number
   readonly statusText: string
 
-  constructor(status: number, statusText: string, data?: T) {
+  constructor(status: number, statusText: string, data?: T, headers?: Headers) {
     super(`HTTP ${status}: ${statusText}`)
     this.name = 'ApiError'
     this.status = status
     this.statusText = statusText
     this.data = data
+    this.headers = headers
     // Provide a response shape compatible with existing AxiosError usage
     this.response = { data, status, statusText }
   }
@@ -248,7 +251,12 @@ export class ApiClient {
       } catch {
         /* no body */
       }
-      throw new ApiError(response.status, response.statusText, errorData)
+      throw new ApiError(
+        response.status,
+        response.statusText,
+        errorData,
+        response.headers,
+      )
     }
 
     const data = (await response.json()) as T
@@ -467,7 +475,12 @@ async function throwIfError(response: Response): Promise<void> {
   } catch {
     /* no body */
   }
-  throw new ApiError(response.status, response.statusText, errorData)
+  throw new ApiError(
+    response.status,
+    response.statusText,
+    errorData,
+    response.headers,
+  )
 }
 
 // Feeds the API-unavailable screen: a network failure or a gateway status

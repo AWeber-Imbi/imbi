@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { capabilityMeta } from '@/lib/capabilities'
+import { settingsPath } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import type { PluginOption } from '@/types'
 
@@ -429,7 +430,7 @@ export function CapabilityRow({
                   one under{' '}
                   <Link
                     className="text-amber-text-mid hover:underline"
-                    to="/admin/webhooks"
+                    to={settingsPath('webhooks')}
                   >
                     Admin → Webhooks
                   </Link>{' '}

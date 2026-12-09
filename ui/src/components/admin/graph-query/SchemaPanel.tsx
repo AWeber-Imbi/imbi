@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import { getGraphSchema } from '@/api/endpoints'
+import { Button } from '@/components/ui/button'
 import { useTheme } from '@/contexts/ThemeContext'
 import type { GraphSchema } from '@/types'
 
@@ -166,19 +167,19 @@ function SchemaChip({
   // theme toggles instead of reading `.dark` from the document at render time.
   const palette = isDarkMode ? chipColorsDark(label) : chipColors(label)
   return (
-    <button
-      className="hover:border-amber-border inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition-colors"
+    <Button
+      aria-label={`Insert MATCH for ${label}`}
+      className="hover:border-amber-border h-auto gap-1.5 border px-2 py-0.5 text-[11px] font-normal"
       onClick={onClick}
       style={{
         borderWidth: '0.5px',
         ...palette,
       }}
-      title={`Insert MATCH for ${label}`}
-      type="button"
+      variant="ghost"
     >
       <span className="font-medium">{label}</span>
       <span className="text-[10px] opacity-70">{count.toLocaleString()}</span>
-    </button>
+    </Button>
   )
 }
 

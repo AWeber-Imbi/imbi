@@ -1,4 +1,5 @@
 import { fireEvent, waitFor } from '@testing-library/react'
+import { Plus } from 'lucide-react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as search from '@/api/search'
@@ -60,10 +61,25 @@ describe('TopBarSearch', () => {
     })
     await screen.findByText('Account Playbook')
     const options = screen.getAllByRole('option').map((o) => o.textContent)
-    expect(options).toHaveLength(3)
-    expect(options[0]).toContain('Account')
-    expect(options[1]).toContain('Account Playbook')
-    expect(options[2]).toContain('Ask Imbi about “account”')
+    expect(options).toHaveLength(5)
+    // Go to: the Settings pages Account and Connected accounts.
+    expect(options[0]).toBe('AccountSettings › Personal')
+    expect(options[1]).toBe('Connected accountsSettings › Personal')
+    expect(options[2]).toContain('Account')
+    expect(options[3]).toContain('Account Playbook')
+    expect(options[4]).toContain('Ask Imbi about “account”')
+  })
+
+  it('offers the create actions that match', async () => {
+    const run = vi.fn()
+    render(
+      <TopBarSearch actions={[{ icon: Plus, label: 'New project', run }]} />,
+    )
+    fireEvent.change(screen.getByLabelText('Search Imbi'), {
+      target: { value: 'proj' },
+    })
+    fireEvent.click(await screen.findByRole('option', { name: /New project/ }))
+    expect(run).toHaveBeenCalledOnce()
   })
 
   it('hands the query to the assistant on Tab', async () => {
@@ -76,5 +92,30 @@ describe('TopBarSearch', () => {
     const [content, display] = send.mock.calls[0]
     expect(display).toBe('account')
     expect(content).toContain('<search_context>')
+  })
+
+  it('keeps a destination picked before the debounce ends', async () => {
+    render(<TopBarSearch />)
+    const input = screen.getByLabelText('Search Imbi')
+    fireEvent.change(input, { target: { value: 'account' } })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    await screen.findByText('Account Playbook')
+    expect(
+      screen.getByRole('option', { name: /Connected accounts/ }),
+    ).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps an action picked before hits arrive above it', async () => {
+    const run = vi.fn()
+    render(
+      <TopBarSearch actions={[{ icon: Plus, label: 'New account', run }]} />,
+    )
+    const input = screen.getByLabelText('Search Imbi')
+    fireEvent.change(input, { target: { value: 'account' } })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    await screen.findByText('Account Playbook')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(run).toHaveBeenCalledOnce()
   })
 })

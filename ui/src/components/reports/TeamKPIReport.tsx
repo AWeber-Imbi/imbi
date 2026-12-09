@@ -3,13 +3,29 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 
-import { getScoreRollup, listTeams, ScoreRollupRow } from '@/api/endpoints'
+import { listTeams, ScoreRollupRow } from '@/api/endpoints'
+import { useTeamScoreRollup } from '@/components/teams/teamData'
+import { Button } from '@/components/ui/button'
 import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { StatCard } from '@/components/ui/stat-card'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { parseServerTs } from '@/lib/formatDate'
 import { Team } from '@/types'
+
+import { ScorePill, scoreVariant } from './ScorePill'
 
 interface BarChartProps {
   rows: TeamRow[]
@@ -37,12 +53,7 @@ export function TeamKPIReport() {
     error: rollupError,
     isLoading: rollupLoading,
     refetch: refetchRollup,
-  } = useQuery({
-    enabled: !!orgSlug,
-    queryFn: ({ signal }) => getScoreRollup(orgSlug, 'team', signal),
-    queryKey: ['scoreRollup', orgSlug, 'team'],
-    staleTime: 60_000,
-  })
+  } = useTeamScoreRollup(orgSlug)
 
   const {
     data: teams,
@@ -79,6 +90,14 @@ export function TeamKPIReport() {
     dir: 'desc',
     key: 'avg',
   })
+  const { facet, matches } = useTableFacets(
+    ['team'] as const,
+    (r: TeamRow) => [r.key],
+    rows,
+  )
+  const teamName = (slug: string) =>
+    rows.find((r) => r.key === slug)?.name ?? slug
+  const shown = sorted.filter(matches)
   const top = rows.length > 0 ? Math.max(...rows.map((r) => r.avg_score)) : null
 
   const avgOfAvgs =
@@ -92,10 +111,12 @@ export function TeamKPIReport() {
       <div className="grid grid-cols-3 gap-4">
         <StatCard
           label="Teams tracked"
+          loading={isLoading}
           value={isLoading || hasError ? '—' : String(rows.length)}
         />
         <StatCard
           label="Org avg score"
+          loading={isLoading}
           value={
             isLoading || hasError || avgOfAvgs == null
               ? '—'
@@ -105,6 +126,7 @@ export function TeamKPIReport() {
         />
         <StatCard
           label="Top team score"
+          loading={isLoading}
           value={isLoading || hasError || top == null ? '—' : fmtScore(top)}
           valueColor={top != null ? scoreColor(top) : undefined}
         />
@@ -121,13 +143,10 @@ export function TeamKPIReport() {
               Bar = avg across all projects · tick = best project score
             </div>
           </div>
-          <button
-            className="border-tertiary text-primary hover:bg-secondary inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-xs transition-colors"
-            onClick={refetchAll}
-          >
-            <RefreshCw size={11} />
+          <Button onClick={refetchAll} size="sm" variant="outline">
+            <RefreshCw />
             Refresh
-          </button>
+          </Button>
         </div>
 
         {isLoading ? (
@@ -152,82 +171,89 @@ export function TeamKPIReport() {
             Team details
           </div>
         </div>
-
-        {isLoading ? (
-          <TeamRowsSkeleton />
-        ) : hasError ? (
-          <div className="text-danger py-10 text-center text-sm">
-            Failed to load report data.{' '}
-            <button className="underline" onClick={refetchAll}>
-              Retry
-            </button>
-          </div>
-        ) : sorted.length === 0 ? (
-          <div className="text-tertiary py-10 text-center text-sm">
-            No data available.
-          </div>
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-tertiary border-b">
-                <SortHeader
-                  className="text-overline text-tertiary px-[18px] py-2.5 text-left font-normal tracking-wide uppercase"
-                  column="team"
-                  sort={sort}
-                >
-                  Team
-                </SortHeader>
-                <SortHeader
-                  className="text-overline text-tertiary px-4 py-2.5 text-right font-normal tracking-wide uppercase"
-                  column="avg"
-                  sort={sort}
-                >
+        <Table aria-label="Team details">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead
+                aria-sort={sort.ariaSort('team')}
+                className="px-[18px]"
+              >
+                {headerWithFilter(
+                  <SortButton column="team" sort={sort}>
+                    Team
+                  </SortButton>,
+                  facet('team', 'team', teamName),
+                )}
+              </TableHead>
+              <TableHead
+                aria-sort={sort.ariaSort('avg')}
+                className="text-right"
+              >
+                <SortButton column="avg" sort={sort}>
                   Avg score
-                </SortHeader>
-                <SortHeader
-                  className="text-overline text-tertiary px-4 py-2.5 text-right font-normal tracking-wide uppercase"
-                  column="best"
-                  sort={sort}
-                >
+                </SortButton>
+              </TableHead>
+              <TableHead
+                aria-sort={sort.ariaSort('best')}
+                className="text-right"
+              >
+                <SortButton column="best" sort={sort}>
                   Best project
-                </SortHeader>
-                <SortHeader
-                  className="text-overline text-tertiary px-[18px] py-2.5 text-right font-normal tracking-wide uppercase"
-                  column="last"
-                  sort={sort}
-                >
+                </SortButton>
+              </TableHead>
+              <TableHead
+                aria-sort={sort.ariaSort('last')}
+                className="px-[18px] text-right"
+              >
+                <SortButton column="last" sort={sort}>
                   Last scored
-                </SortHeader>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((row, i) => (
-                <tr
-                  className={`border-tertiary hover:bg-secondary transition-colors ${
-                    i === sorted.length - 1 ? 'border-0' : 'border-b'
-                  }`}
-                  key={row.key}
+                </SortButton>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TeamRowsSkeleton />
+            ) : hasError ? (
+              <Message className="text-danger">
+                Failed to load report data.{' '}
+                <Button
+                  className="h-auto p-0 text-sm"
+                  onClick={refetchAll}
+                  variant="link"
                 >
-                  <td className="text-primary px-[18px] py-3 font-medium">
+                  Retry
+                </Button>
+              </Message>
+            ) : shown.length === 0 ? (
+              <Message>
+                {rows.length === 0
+                  ? 'No data available.'
+                  : 'No teams match these filters.'}
+              </Message>
+            ) : (
+              shown.map((row) => (
+                <TableRow key={row.key}>
+                  <TableCell className="text-primary px-[18px] font-medium">
                     {row.name}
                     <span className="text-tertiary ml-2 font-mono text-[11px]">
                       {row.key}
                     </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <ScorePill score={row.avg_score} />
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <ScorePill score={row.latest_score} />
-                  </td>
-                  <td className="text-tertiary px-[18px] py-3 text-right font-mono text-xs">
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <ScorePill value={row.avg_score} />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <ScorePill value={row.latest_score} />
+                  </TableCell>
+                  <TableCell className="text-tertiary px-[18px] text-right font-mono text-xs">
                     {fmtRelative(row.last_updated)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
       </div>
     </div>
   )
@@ -247,32 +273,39 @@ function fmtScore(n: number): string {
   return n.toFixed(1)
 }
 
-function scoreBgColor(score: number): string {
-  if (score >= 85) return 'var(--background-color-success)'
-  if (score >= 70) return 'var(--background-color-warning)'
-  return 'var(--background-color-danger)'
-}
-
-function scoreColor(score: number): string {
-  if (score >= 85) return 'var(--text-color-success)'
-  if (score >= 70) return 'var(--text-color-warning)'
-  return 'var(--text-color-danger)'
-}
-
-function ScorePill({ score }: { score: number }) {
+/** One line of text across the table: an error or the empty state. */
+function Message({
+  children,
+  className = 'text-tertiary',
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
   return (
-    <span
-      className="inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums"
-      style={{
-        background: scoreBgColor(score),
-        color: scoreColor(score),
-      }}
-    >
-      {fmtScore(score)}
-    </span>
+    <TableRow className="hover:bg-transparent">
+      <TableCell
+        className={`py-10 text-center text-sm ${className}`}
+        colSpan={4}
+      >
+        {children}
+      </TableCell>
+    </TableRow>
   )
 }
 
+// The thresholds come from scoreVariant, so bars match the badges.
+const SCORE_BG = {
+  danger: 'var(--background-color-danger)',
+  success: 'var(--background-color-success)',
+  warning: 'var(--background-color-warning)',
+}
+const SCORE_TEXT = {
+  danger: 'var(--text-color-danger)',
+  success: 'var(--text-color-success)',
+  warning: 'var(--text-color-warning)',
+}
+const scoreBgColor = (score: number) => SCORE_BG[scoreVariant(score)]
+const scoreColor = (score: number) => SCORE_TEXT[scoreVariant(score)]
 function TeamBarChart({ rows }: BarChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [W, setW] = useState(640)
@@ -406,32 +439,20 @@ function TeamBarChart({ rows }: BarChartProps) {
 }
 
 function TeamRowsSkeleton() {
-  return (
-    <table aria-busy className="w-full text-sm">
-      <tbody>
-        {Array.from({ length: 6 }, (_, i) => (
-          <tr className="border-tertiary border-b last:border-0" key={i}>
-            <td className="px-[18px] py-3">
-              <Sk line w={140} />
-            </td>
-            <td className="px-4 py-3">
-              <div className="flex justify-end">
-                <Sk h={24} r={4} w={48} />
-              </div>
-            </td>
-            <td className="px-4 py-3">
-              <div className="flex justify-end">
-                <Sk h={24} r={4} w={48} />
-              </div>
-            </td>
-            <td className="px-[18px] py-3">
-              <div className="flex justify-end">
-                <Sk line w={56} />
-              </div>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
+  return Array.from({ length: 6 }, (_, i) => (
+    <TableRow aria-busy className="hover:bg-transparent" key={i}>
+      <TableCell className="px-[18px]">
+        <Sk line w={140} />
+      </TableCell>
+      <TableCell>
+        <Sk className="ml-auto" h={26} r={6} w={48} />
+      </TableCell>
+      <TableCell>
+        <Sk className="ml-auto" h={26} r={6} w={48} />
+      </TableCell>
+      <TableCell className="px-[18px]">
+        <Sk className="ml-auto" line w={56} />
+      </TableCell>
+    </TableRow>
+  ))
 }

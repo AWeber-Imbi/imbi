@@ -5,8 +5,12 @@ import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight, FolderKanban, Workflow } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { EntityIcon } from '@/components/ui/entity-icon'
+import { ItemGroup } from '@/components/ui/item'
+import { ListRow } from '@/components/ui/list'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { TicketListItem, TicketUnit, TicketUnitItem } from '@/types'
 
@@ -80,38 +84,34 @@ export function TaskUnitRow({
           active ? 'bg-secondary' : 'hover:bg-secondary',
         )}
       >
-        <button
+        <Button
           aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title}`}
-          className="bg-tertiary text-secondary hover:text-primary mt-px flex size-5 shrink-0 items-center justify-center rounded transition-colors"
+          className="bg-tertiary mt-px size-5 shrink-0 rounded [&_svg]:size-3"
           onClick={onToggle}
-          type="button"
+          variant="ghost"
         >
           <ChevronRight
             aria-hidden
-            className={cn(
-              'size-3 transition-transform',
-              expanded && 'rotate-90',
-            )}
+            className={cn('transition-transform', expanded && 'rotate-90')}
           />
-        </button>
+        </Button>
         <Link
           aria-current={active ? 'page' : undefined}
           className="flex min-w-0 flex-1 flex-col gap-1"
           to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
         >
           <span className="flex items-baseline gap-2">
-            <span
-              className="min-w-0 flex-1 truncate text-sm font-medium"
-              title={title}
-            >
-              {title}
-              {unit.workflow_name && unit.workflow_name !== title && (
-                <span className="text-tertiary ml-2 font-normal">
-                  {unit.workflow_name}
-                </span>
-              )}
-            </span>
+            <IconTooltip label={title}>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                {title}
+                {unit.workflow_name && unit.workflow_name !== title && (
+                  <span className="text-tertiary ml-2 font-normal">
+                    {unit.workflow_name}
+                  </span>
+                )}
+              </span>
+            </IconTooltip>
             <RelativeTime
               className="text-tertiary shrink-0 font-mono text-xs"
               tooltip={false}
@@ -122,12 +122,15 @@ export function TaskUnitRow({
           <span className="text-tertiary flex items-center gap-2 text-xs">
             <span aria-hidden className="flex shrink-0 items-center gap-0.5">
               {bars.map((item) => (
-                <span
-                  className={cn('h-3 w-1.5 rounded-xs', barClass(item))}
-                  data-bar={item.short_id}
+                <IconTooltip
                   key={item.short_id}
-                  title={`${item.short_id}: ${statusLabel(item)}`}
-                />
+                  label={`${item.short_id}: ${statusLabel(item)}`}
+                >
+                  <span
+                    className={cn('h-3 w-1.5 rounded-xs', barClass(item))}
+                    data-bar={item.short_id}
+                  />
+                </IconTooltip>
               ))}
             </span>
             <span className="shrink-0">
@@ -149,17 +152,23 @@ export function TaskUnitRow({
                 </Fragment>
               ))}
             </span>
-            <span className="flex shrink-0" title={trigger.label}>
-              <TriggerIcon aria-hidden className="size-3" />
-              <span className="sr-only">{trigger.label}</span>
-            </span>
+            <IconTooltip label={trigger.label}>
+              <span className="flex shrink-0">
+                <TriggerIcon aria-hidden className="size-3" />
+                <span className="sr-only">{trigger.label}</span>
+              </span>
+            </IconTooltip>
             <PersonMark email={task.owner} title={task.owner} />
             <span className="sr-only">Owned by {task.owner}</span>
           </span>
         </Link>
       </div>
       {expanded && (
-        <ul aria-label={`Tickets of ${title}`} className="pb-2">
+        <ItemGroup
+          aria-label={`Tickets of ${title}`}
+          className="pb-2"
+          role="list"
+        >
           {tree.map(({ descendants, top }) => (
             <UnitTree
               descendants={descendants}
@@ -172,12 +181,12 @@ export function TaskUnitRow({
             />
           ))}
           {unit.truncated && (
-            <li className="text-tertiary py-1 pl-12 text-xs">
+            <ListRow className="text-tertiary py-1 pl-12 text-xs">
               Showing the first {unit.items.length} of {unit.tickets} tickets.
-            </li>
+            </ListRow>
           )}
           {unit.run_id && unit.workflow_slug && (
-            <li className="pt-1 pl-12">
+            <ListRow className="pt-1 pl-12">
               <Link
                 className="text-secondary hover:text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
                 to={agentsPath(
@@ -190,9 +199,9 @@ export function TaskUnitRow({
                 <Workflow aria-hidden className="size-3" />
                 Open run
               </Link>
-            </li>
+            </ListRow>
           )}
-        </ul>
+        </ItemGroup>
       )}
     </div>
   )
@@ -223,7 +232,7 @@ function UnitTree({
           d.short_id.toUpperCase() === selectedId,
       )
   const row = (item: TicketUnitItem, depth: 0 | 1) => (
-    <li key={item.short_id}>
+    <ListRow key={item.short_id}>
       <Link
         aria-current={
           item.short_id.toUpperCase() === selectedId ? 'page' : undefined
@@ -241,14 +250,16 @@ function UnitTree({
         <span className="text-tertiary shrink-0 font-mono">
           {item.short_id}
         </span>
-        <span className="min-w-0 flex-1 truncate" title={item.title}>
-          {item.node_key && (
-            <span className="text-tertiary mr-1.5 font-mono">
-              {item.node_key}
-            </span>
-          )}
-          {item.title}
-        </span>
+        <IconTooltip label={item.title}>
+          <span className="min-w-0 flex-1 truncate">
+            {item.node_key && (
+              <span className="text-tertiary mr-1.5 font-mono">
+                {item.node_key}
+              </span>
+            )}
+            {item.title}
+          </span>
+        </IconTooltip>
         {name(item) && (
           <span className="text-tertiary max-w-1/4 shrink-0 truncate">
             {name(item)}
@@ -258,21 +269,21 @@ function UnitTree({
           {statusLabel(item)}
         </Badge>
       </Link>
-    </li>
+    </ListRow>
   )
   return (
     <>
       {row(top, 0)}
       {descendants.length > shown.length && (
-        <li>
-          <button
-            className="text-secondary hover:text-primary py-1 pl-16 text-xs underline-offset-4 hover:underline"
+        <ListRow>
+          <Button
+            className="text-secondary hover:text-primary h-auto py-1 pr-0 pl-16 text-xs font-normal"
             onClick={() => setAll(true)}
-            type="button"
+            variant="link"
           >
             Show all {descendants.length} child tasks
-          </button>
-        </li>
+          </Button>
+        </ListRow>
       )}
       {shown.map((item) => row(item, 1))}
     </>

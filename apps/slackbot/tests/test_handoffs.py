@@ -305,6 +305,11 @@ class PostTests(HandOffTestCase):
                 handoffs.message(entry(by_kind=by_kind), 'acme'),
             )
 
+    def test_nudge_asks_how_it_goes(self) -> None:
+        text = handoffs.message(entry(nudge=True), 'acme')
+        self.assertIn('grace@example.com asks how this ticket is going.', text)
+        self.assertNotIn('handed this ticket', text)
+
 
 class ConsumeTests(HandOffTestCase):
     async def consume(self, org_id: str) -> mock.AsyncMock:

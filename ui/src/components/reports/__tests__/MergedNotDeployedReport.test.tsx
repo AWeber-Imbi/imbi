@@ -1,7 +1,13 @@
 import { MemoryRouter } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
@@ -67,8 +73,8 @@ describe('MergedNotDeployedReport', () => {
       { author: '@me', include_stale: false, limit: 200, offset: 0 },
       expect.anything(),
     )
-    expect(screen.getByRole('button', { name: 'Mine' })).toHaveAttribute(
-      'aria-pressed',
+    expect(screen.getByRole('radio', { name: 'Mine' })).toHaveAttribute(
+      'aria-checked',
       'true',
     )
   })
@@ -86,7 +92,7 @@ describe('MergedNotDeployedReport', () => {
     )
     expect(screen.getByText('gmr')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Mine' }))
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         'acme',
@@ -133,7 +139,7 @@ describe('MergedNotDeployedReport', () => {
     renderAt('/reports/merged-not-deployed?stale=show')
 
     await screen.findByText('Add the widget')
-    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Mine' }))
     await waitFor(() =>
       expect(spy).toHaveBeenLastCalledWith(
         'acme',
@@ -225,5 +231,87 @@ describe('MergedNotDeployedReport', () => {
     expect(
       screen.queryByText('Could not load more pull requests.'),
     ).not.toBeInTheDocument()
+  })
+
+  describe('table', () => {
+    const pr = (
+      n: number,
+      author: string,
+      project: string,
+      merged: string,
+    ) => ({
+      additions: 1,
+      author,
+      deletions: 0,
+      last_deployed_at: '2026-09-01T10:00:00Z',
+      merged_at: merged,
+      pr_id: `PR_${n}`,
+      pr_number: n,
+      project_id: project,
+      title: `Change ${n}`,
+      url: `https://github.example/org/repo/pull/${n}`,
+    })
+    const titles = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => within(r).getAllByRole('cell')[0].textContent)
+
+    beforeEach(() => {
+      spy.mockResolvedValue({
+        data: [
+          pr(1, 'ana', 'billing', '2026-09-10T12:00:00Z'),
+          pr(2, 'bo', 'search', '2026-08-01T12:00:00Z'),
+        ],
+        environments: ['production'],
+        since: '2026-06-18T00:00:00Z',
+      })
+    })
+
+    it('lists the longest wait first and sorts by title', async () => {
+      renderAt('/deployments/waiting-to-ship')
+      await screen.findByText('Change 1')
+      expect(titles()).toEqual(['Change 2#2', 'Change 1#1'])
+      fireEvent.click(screen.getByRole('button', { name: /^Pull request/ }))
+      await waitFor(() =>
+        expect(titles()).toEqual(['Change 1#1', 'Change 2#2']),
+      )
+    })
+
+    it.each([
+      ['Author', 'ana'],
+      ['Project', 'billing'],
+    ])('filters by %s from the header', async (label, option) => {
+      renderAt('/deployments/waiting-to-ship')
+      await screen.findByText('Change 1')
+      fireEvent.click(
+        screen.getByRole('button', { name: `Filter by ${label}` }),
+      )
+      fireEvent.click(
+        within(await screen.findByRole('dialog')).getByText(option),
+      )
+      await waitFor(() => expect(titles()).toEqual(['Change 1#1']))
+    })
+
+    it('hides a column from the column picker', async () => {
+      renderAt('/deployments/waiting-to-ship')
+      await screen.findByText('Change 1')
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+        button: 0,
+        ctrlKey: false,
+      })
+      fireEvent.click(
+        await screen.findByRole('menuitemcheckbox', { name: 'Author' }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('columnheader', { name: /Author/ }),
+        ).not.toBeInTheDocument(),
+      )
+      expect(localStorage.setItem).toHaveBeenCalledWith(
+        'columns.waiting-to-ship',
+        '["author"]',
+      )
+    })
   })
 })

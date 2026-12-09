@@ -1,15 +1,5 @@
-import { Dashboard } from '@/components/Dashboard'
-import { Navigation } from '@/components/Navigation'
-import { usePageTitle } from '@/hooks/usePageTitle'
+import { Home } from '@/components/home/Home'
 
 export function DashboardPage() {
-  usePageTitle('Dashboard')
-  return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation />
-      <main className="pt-16">
-        <Dashboard />
-      </main>
-    </div>
-  )
+  return <Home />
 }

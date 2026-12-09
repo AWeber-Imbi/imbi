@@ -339,6 +339,36 @@ class ScoringPolicyEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertGreaterEqual(self.mock_valkey.xadd.await_count, 1)
 
+    def test_update_policy_hint(self) -> None:
+        hinted = self._policy_props(hint='Upgrade to Python 3.12')
+        self.mock_db.execute = mock.AsyncMock(
+            side_effect=[
+                [{'sp': self._policy_props(), 'targets': []}],
+                [],
+                [{'sp': hinted, 'targets': []}],
+            ]
+        )
+        with mock.patch(
+            'imbi.api.endpoints.scoring_policies.score_queue.'
+            'affected_projects',
+            mock.AsyncMock(return_value=[]),
+        ):
+            response = self.client.patch(
+                '/scoring/policies/python-version',
+                json=[
+                    {
+                        'op': 'add',
+                        'path': '/hint',
+                        'value': 'Upgrade to Python 3.12',
+                    }
+                ],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual('Upgrade to Python 3.12', response.json()['hint'])
+        update_call = self.mock_db.execute.await_args_list[1]
+        self.assertIn('sp.hint = {hint}', update_call.args[0])
+        self.assertEqual('Upgrade to Python 3.12', update_call.args[1]['hint'])
+
     def test_delete_policy(self) -> None:
         self.mock_db.execute = mock.AsyncMock(
             side_effect=[

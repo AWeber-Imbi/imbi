@@ -8,8 +8,15 @@ import {
   listLinkDefinitions,
   updateLinkDefinition,
 } from '@/api/endpoints'
-import { AdminTable, type CanDeleteResult } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import {
+  AdminTable,
+  type AdminTableColumn,
+  type CanDeleteResult,
+  Count,
+} from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -22,7 +29,29 @@ import type {
 } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { LinkDefinitionForm } from './link-definitions/LinkDefinitionForm'
+
+const projectCount = (ld: LinkDefinition) =>
+  ld.relationships?.projects?.count ?? 0
+
+const SORT = {
+  name: (ld: LinkDefinition) => ld.name,
+  projects: projectCount,
+  slug: (ld: LinkDefinition) => ld.slug,
+  updated: (ld: LinkDefinition) =>
+    Date.parse(ld.updated_at ?? ld.created_at ?? ''),
+  url_template: (ld: LinkDefinition) => ld.url_template ?? '',
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['url_template', 'URL template'],
+  ['projects', 'Projects'],
+  ['updated', 'Last updated'],
+]
 
 export function LinkDefinitionManagement() {
   const { selectedOrganization } = useOrganization()
@@ -35,6 +64,7 @@ export function LinkDefinitionManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('link-definitions')
 
   const {
     createMutation,
@@ -71,6 +101,9 @@ export function LinkDefinitionManagement() {
     return true
   })
 
+  const sort = useSort(filteredLinkDefinitions, SORT)
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
+
   const selectedLinkDefinition = useMemo(
     () => linkDefinitions.find((ld) => ld.slug === selectedSlug) || null,
     [linkDefinitions, selectedSlug],
@@ -81,7 +114,7 @@ export function LinkDefinitionManagement() {
   }
 
   const canDeleteLinkDefinition = (ld: LinkDefinition): CanDeleteResult => {
-    const projects = ld.relationships?.projects?.count ?? 0
+    const projects = projectCount(ld)
     if (projects === 0) return { allowed: true }
     return {
       allowed: false,
@@ -148,103 +181,80 @@ export function LinkDefinitionManagement() {
 
   return (
     <AdminSection
-      createLabel="New Link Definition"
       error={error}
       errorTitle="Failed to load link definitions"
-      onCreate={goToCreate}
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search link definitions..."
     >
+      <PageCreateButton label="New link definition" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteLinkDefinition}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Name',
-            headerAlign: 'left',
-            key: 'name',
-            render: (ld) => (
-              <div className="flex items-center gap-3">
-                <div
-                  className={
-                    'bg-info flex size-8 shrink-0 items-center justify-center rounded-lg'
-                  }
-                >
-                  {ld.icon ? (
-                    <EntityIcon
-                      className="size-5 object-cover"
-                      icon={ld.icon}
-                    />
-                  ) : (
-                    <Link2 className="text-info size-4" />
-                  )}
+        columns={
+          [
+            {
+              ...header('name', 'Name'),
+              render: (ld) => (
+                <div className="flex items-center gap-3">
+                  <div className="bg-info flex size-8 shrink-0 items-center justify-center rounded-lg">
+                    {ld.icon ? (
+                      <EntityIcon
+                        className="size-5 object-cover"
+                        icon={ld.icon}
+                      />
+                    ) : (
+                      <Link2 className="text-info size-4" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-primary font-medium">{ld.name}</div>
+                    {ld.description && (
+                      <div className="text-tertiary text-sm">
+                        {ld.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-primary">{ld.name}</div>
-                  {ld.description && (
-                    <div className="text-tertiary text-sm">
-                      {ld.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Slug',
-            headerAlign: 'center',
-            key: 'slug',
-            render: (ld) => (
-              <code className="bg-secondary text-primary rounded px-2 py-1">
-                {ld.slug}
-              </code>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'URL Template',
-            headerAlign: 'left',
-            key: 'url_template',
-            render: (ld) =>
-              ld.url_template ? (
-                <code
-                  className={
-                    'bg-secondary text-primary rounded px-2 py-1 text-xs'
-                  }
-                >
-                  {ld.url_template}
-                </code>
-              ) : (
-                <span className="text-tertiary">--</span>
               ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Projects',
-            headerAlign: 'center',
-            key: 'projects',
-            render: (ld) => (
-              <span
-                className={
-                  (ld.relationships?.projects?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {ld.relationships?.projects?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Last Updated',
-            headerAlign: 'center',
-            key: 'updated',
-            render: (ld) => formatRelativeDate(ld.updated_at ?? ld.created_at),
-          },
-        ]}
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (ld) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {ld.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('url_template', 'URL template'),
+              render: (ld) =>
+                ld.url_template ? (
+                  <span className="text-secondary font-mono text-xs break-all">
+                    {ld.url_template}
+                  </span>
+                ) : (
+                  <span className="text-tertiary">—</span>
+                ),
+            },
+            {
+              ...header('projects', 'Projects'),
+              cellAlign: 'right',
+              render: (ld) => <Count value={projectCount(ld)} />,
+            },
+            {
+              ...header('updated', 'Last updated'),
+              render: (ld) =>
+                formatRelativeDate(ld.updated_at ?? ld.created_at),
+            },
+          ] satisfies AdminTableColumn<LinkDefinition>[]
+        }
         emptyMessage={
           searchQuery
             ? 'No link definitions found matching your search.'
@@ -255,10 +265,11 @@ export function LinkDefinitionManagement() {
         getDeleteLabel={(ld) => ld.name}
         getRowHref={(ld) => editPath(ld.slug)}
         getRowKey={(ld) => ld.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredLinkDefinitions}
+        rows={sort.sorted}
       />
     </AdminSection>
   )

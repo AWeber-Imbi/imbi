@@ -3,10 +3,15 @@ import { useMemo, useState } from 'react'
 import { Users } from 'lucide-react'
 
 import { createTeam, deleteTeam, listTeams, updateTeam } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
-import type { CanDeleteResult } from '@/components/ui/admin-table'
-import { Card, CardContent, CardDescription } from '@/components/ui/card'
+import { PageCreateButton } from '@/components/PageActions'
+import {
+  AdminTable,
+  type AdminTableColumn,
+  type CanDeleteResult,
+  Count,
+} from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -15,8 +20,29 @@ import { buildDiffPatch } from '@/lib/json-patch'
 import type { PatchOperation, Team, TeamCreate } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { TeamDetail } from './teams/TeamDetail'
 import { TeamForm } from './teams/TeamForm'
+
+const projectCount = (t: Team) => t.relationships?.projects?.count ?? 0
+const memberCount = (t: Team) => t.relationships?.members?.count ?? 0
+
+const SORT = {
+  members: memberCount,
+  name: (t: Team) => t.name,
+  projects: projectCount,
+  slug: (t: Team) => t.slug,
+  updated: (t: Team) => Date.parse(t.updated_at ?? t.created_at ?? ''),
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['projects', 'Projects'],
+  ['members', 'Members'],
+  ['updated', 'Last updated'],
+]
 
 export function TeamManagement() {
   const { selectedOrganization } = useOrganization()
@@ -29,6 +55,7 @@ export function TeamManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-teams')
 
   const orgSlug = selectedOrganization?.slug
 
@@ -67,6 +94,9 @@ export function TeamManagement() {
     return true
   })
 
+  const sort = useSort(filteredTeams, SORT)
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
+
   const selectedTeam = useMemo(
     () => teams.find((t) => t.slug === selectedTeamSlug) || null,
     [teams, selectedTeamSlug],
@@ -77,8 +107,8 @@ export function TeamManagement() {
   }
 
   const canDeleteTeam = (team: Team): CanDeleteResult => {
-    const projects = team.relationships?.projects?.count ?? 0
-    const members = team.relationships?.members?.count ?? 0
+    const projects = projectCount(team)
+    const members = memberCount(team)
     if (projects === 0 && members === 0) return { allowed: true }
     const blockedBy = [
       ...(projects > 0
@@ -146,139 +176,74 @@ export function TeamManagement() {
 
   return (
     <AdminSection
-      createLabel="New Team"
       error={error}
       errorTitle="Failed to load teams"
-      onCreate={goToCreate}
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search teams..."
     >
-      {/* Stats */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Teams
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredTeams.length}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Projects
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredTeams.reduce(
-                (sum, t) => sum + (t.relationships?.projects?.count ?? 0),
-                0,
-              )}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <CardDescription className="text-secondary">
-              Total Members
-            </CardDescription>
-            <div className="text-primary mt-1 text-2xl">
-              {filteredTeams.reduce(
-                (sum, t) => sum + (t.relationships?.members?.count ?? 0),
-                0,
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
+      <PageCreateButton label="New team" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteTeam}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Team',
-            headerAlign: 'left',
-            key: 'name',
-            render: (team) => (
-              <div className="flex items-center gap-3">
-                <div className="bg-info flex size-8 shrink-0 items-center justify-center rounded-lg">
-                  {team.icon ? (
-                    <EntityIcon
-                      className="size-5 rounded object-cover"
-                      icon={team.icon}
-                    />
-                  ) : (
-                    <Users className="text-info size-4" />
-                  )}
+        columns={
+          [
+            {
+              ...header('name', 'Team'),
+              render: (team) => (
+                <div className="flex items-center gap-3">
+                  <div className="bg-info flex size-8 shrink-0 items-center justify-center rounded-lg">
+                    {team.icon ? (
+                      <EntityIcon
+                        className="size-5 rounded object-cover"
+                        icon={team.icon}
+                      />
+                    ) : (
+                      <Users className="text-info size-4" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-primary font-medium">{team.name}</div>
+                    {team.description && (
+                      <div className="text-tertiary text-sm">
+                        {team.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-primary">{team.name}</div>
-                  {team.description && (
-                    <div className="text-tertiary text-sm">
-                      {team.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Slug',
-            headerAlign: 'center',
-            key: 'slug',
-            render: (team) => (
-              <code className="bg-secondary text-primary rounded px-2 py-1">
-                {team.slug}
-              </code>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Projects',
-            headerAlign: 'right',
-            key: 'projects',
-            render: (team) => (
-              <span
-                className={
-                  (team.relationships?.projects?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {team.relationships?.projects?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Members',
-            headerAlign: 'right',
-            key: 'members',
-            render: (team) => (
-              <span
-                className={
-                  (team.relationships?.members?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {team.relationships?.members?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Last Updated',
-            headerAlign: 'center',
-            key: 'updated',
-            render: (team) =>
-              formatRelativeDate(team.updated_at ?? team.created_at),
-          },
-        ]}
+              ),
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (team) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {team.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('projects', 'Projects'),
+              cellAlign: 'right',
+              render: (team) => <Count value={projectCount(team)} />,
+            },
+            {
+              ...header('members', 'Members'),
+              cellAlign: 'right',
+              render: (team) => <Count value={memberCount(team)} />,
+            },
+            {
+              ...header('updated', 'Last updated'),
+              render: (team) =>
+                formatRelativeDate(team.updated_at ?? team.created_at),
+            },
+          ] satisfies AdminTableColumn<Team>[]
+        }
         emptyMessage={
           searchQuery
             ? 'No teams found matching your search.'
@@ -289,10 +254,11 @@ export function TeamManagement() {
         getDeleteLabel={(team) => team.name}
         getRowHref={(team) => detailPath(team.slug)}
         getRowKey={(team) => team.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredTeams}
+        rows={sort.sorted}
       />
     </AdminSection>
   )

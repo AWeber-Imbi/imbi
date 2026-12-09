@@ -84,6 +84,20 @@ describe('AgentUsageReport', () => {
     expect(screen.queryByText(/had no price/)).not.toBeInTheDocument()
   })
 
+  it('shows a skeleton while usage loads', () => {
+    vi.mocked(endpoints.getAgentUsage).mockReturnValue(new Promise(() => {}))
+    const { container } = render(<AgentUsageReport />)
+    expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument()
+    expect(screen.queryByText('Usage by agent')).not.toBeInTheDocument()
+  })
+
+  it('sorts the agent table from its header', async () => {
+    render(<AgentUsageReport />)
+    const header = await screen.findByRole('columnheader', { name: /Cost/ })
+    fireEvent.click(screen.getByRole('button', { name: /Cost/ }))
+    expect(header).toHaveAttribute('aria-sort', 'descending')
+  })
+
   it('says so when the user may not read tickets', () => {
     auth.user = {
       is_admin: false,

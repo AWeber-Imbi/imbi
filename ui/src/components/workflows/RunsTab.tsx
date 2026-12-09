@@ -1,19 +1,22 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { Search } from 'lucide-react'
 
+import { FilterSelect } from '@/components/admin/FilterSelect'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { FilterPopover } from '@/components/ui/filter-popover'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
 
@@ -53,13 +56,14 @@ const SEGMENTS: {
 ]
 
 const WINDOWS = [1, 7, 30]
-const TRIGGERS = [
-  ['human', 'Manual'],
-  ['service_account', 'Service account'],
-  ['schedule', 'Schedule'],
-  ['webhook', 'Webhook'],
-  ['workflow', 'Workflow'],
-]
+const TRIGGERS: Record<string, string> = {
+  human: 'Manual',
+  schedule: 'Schedule',
+  service_account: 'Service account',
+  webhook: 'Webhook',
+  workflow: 'Workflow',
+}
+const FACETS = ['trigger'] as const
 const SORT = {
   duration: runMs,
   origin: originLabel,
@@ -86,7 +90,6 @@ export function RunsTab({
   const [params, setParams] = useSearchParams()
   const workflow = params.get('workflow') ?? ''
   const [days, setDays] = useState(7)
-  const [trigger, setTrigger] = useState('')
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
@@ -99,10 +102,16 @@ export function RunsTab({
     debounced || undefined,
   )
 
+  // The trigger filter also narrows the counts, so it takes both a run
+  // and a count group.
+  const { facet, matches } = useTableFacets<
+    (typeof FACETS)[number],
+    { origin_kind: string }
+  >(FACETS, (r) => [r.origin_kind], runs.data ?? [])
   const base = useMemo(() => {
     return (runs.data ?? []).filter(
       (r) =>
-        (!trigger || r.origin_kind === trigger) &&
+        matches(r) &&
         (!q ||
           [
             r.id,
@@ -116,16 +125,13 @@ export function RunsTab({
             .toLowerCase()
             .includes(q)),
     )
-  }, [q, runs.data, trigger])
+  }, [matches, q, runs.data])
   // The counts take every run (#769), also with a search (#1336).
   // Until they load for the current search, count the listed runs.
   const current = totals.data && debounced === q ? totals.data : null
   const groups = useMemo(
-    () =>
-      current
-        ? current.filter((g) => !trigger || g.origin_kind === trigger)
-        : base.map(asCount),
-    [base, current, trigger],
+    () => (current ? current.filter(matches) : base.map(asCount)),
+    [base, current, matches],
   )
   const causes = useMemo(() => failureCauses(groups), [groups])
   // A picked cause that the other filters left out filters nothing.
@@ -147,15 +153,8 @@ export function RunsTab({
     dir: 'desc',
     key: 'started',
   })
-  const header = (key: SortKey, label: string) => ({
-    ariaSort: sort.ariaSort(key),
-    header: (
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   const setWorkflow = (slug: string) => {
     const next = new URLSearchParams(params)
@@ -198,18 +197,6 @@ export function RunsTab({
           ))}
         </SegmentedControl>
         <FilterSelect
-          label="Workflow"
-          onChange={setWorkflow}
-          options={workflows.map((w) => [w.slug, w.name])}
-          value={workflow}
-        />
-        <FilterSelect
-          label="Trigger"
-          onChange={setTrigger}
-          options={TRIGGERS}
-          value={trigger}
-        />
-        <FilterSelect
           any={false}
           label="Time window"
           onChange={(v) => setDays(Number(v))}
@@ -247,7 +234,24 @@ export function RunsTab({
         <AdminTable
           columns={[
             {
-              ...header('run', 'Run'),
+              // The workflow filter is one workflow, sent to the API,
+              // and kept in the URL for links from the definitions.
+              ...header(
+                'run',
+                'Run',
+                <FilterPopover
+                  activeFilters={new Set(workflow ? [workflow] : [])}
+                  label="Workflow"
+                  onClear={() => setWorkflow('')}
+                  onToggle={(slug) =>
+                    setWorkflow(slug === workflow ? '' : slug)
+                  }
+                  options={workflows.map((w) => ({
+                    label: w.name,
+                    slug: w.slug,
+                  }))}
+                />,
+              ),
               render: (r) => (
                 <div className="flex min-w-0 flex-col gap-1">
                   <span className="flex items-center gap-2">
@@ -263,7 +267,18 @@ export function RunsTab({
               ),
             },
             {
-              ...header('origin', 'Origin'),
+              ...header(
+                'origin',
+                'Origin',
+                // The list is capped, so it can lack a trigger that the
+                // counts include: list every trigger.
+                facet(
+                  'trigger',
+                  'Trigger',
+                  (k) => TRIGGERS[k] ?? k,
+                  Object.keys(TRIGGERS),
+                ),
+              ),
               render: (r) => (
                 <span className="text-secondary text-sm">{originLabel(r)}</span>
               ),
@@ -310,7 +325,6 @@ export function RunsTab({
             {
               cellAlign: 'right',
               ...header('duration', 'Duration'),
-              headerAlign: 'right',
               render: (r) => <RunDuration run={r} />,
             },
           ]}
@@ -417,37 +431,6 @@ function CauseTable({
         </div>
       </div>
     </section>
-  )
-}
-
-function FilterSelect({
-  any = true,
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  /** Offer an empty "Any" option. */
-  any?: boolean
-  label: string
-  onChange: (value: string) => void
-  options: string[][]
-  value: string
-}) {
-  return (
-    <select
-      aria-label={label}
-      className="border-tertiary bg-primary text-primary h-9 rounded-md border px-2 text-sm"
-      onChange={(e) => onChange(e.target.value)}
-      value={value}
-    >
-      {any && <option value="">{label}: Any</option>}
-      {options.map(([v, text]) => (
-        <option key={v} value={v}>
-          {text}
-        </option>
-      ))}
-    </select>
   )
 }
 

@@ -7,7 +7,9 @@ import {
   CornerDownLeft,
   FileText,
   FolderKanban,
+  type LucideIcon,
   Search,
+  Settings,
   Sparkles,
 } from 'lucide-react'
 
@@ -20,10 +22,19 @@ import {
   useAssistantChat,
 } from '@/hooks/useAssistantChat'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { useNavAccess } from '@/hooks/useNavAccess'
 import {
   type EnrichedInfo,
   useSearchEnrichment,
 } from '@/hooks/useSearchEnrichment'
+import {
+  canSee,
+  type NavAccess,
+  PAGES,
+  REPORTS,
+  SETTINGS_PAGES,
+  ZONES,
+} from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 
@@ -39,18 +50,43 @@ const GROUP_TITLES: Record<string, string> = {
   ProjectType: 'Project types',
 }
 
+/** A create action that the top bar offers, for example New project. */
+export interface SearchAction {
+  icon: LucideIcon
+  label: string
+  run: () => void
+}
+
+interface Destination {
+  icon: LucideIcon
+  label: string
+  path: string
+  /** Where the page is, for example "Catalog" or "Settings › Personal". */
+  where: string
+}
+
 interface Hit {
   path: string
   result: SearchResult
 }
 
+/** One selectable row of the panel. */
+type Row =
+  | { action: SearchAction; kind: 'action' }
+  | { hit: Hit; kind: 'hit' }
+  | { kind: 'link'; link: Destination }
+
+const ASK_KEY = 'ask'
+
 /**
- * The search box in the top bar. Cmd/Ctrl+K focuses it from anywhere;
- * results drop down grouped by type, and Tab hands the query to the
- * assistant.
+ * The search box in the top bar. Cmd/Ctrl+K focuses it from anywhere.
+ * Results drop down: the pages that match ("Go to"), search hits
+ * grouped by type, then the create actions. Tab hands the query to the
+ * assistant; Cmd/Ctrl+Enter opens a page in a new tab.
  */
 // fallow-ignore-next-line complexity
-export function TopBarSearch() {
+export function TopBarSearch({ actions = [] }: { actions?: SearchAction[] }) {
+  const access = useNavAccess()
   const navigate = useNavigate()
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? null
@@ -59,7 +95,9 @@ export function TopBarSearch() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [input, setInput] = useState('')
   const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
+  // The key of the selected row, so a row that arrives later does not
+  // move the selection; `null` selects the first row.
+  const [selected, setSelected] = useState<null | string>(null)
   const query = useDebouncedValue(input.trim(), 200)
 
   useEffect(() => {
@@ -92,18 +130,47 @@ export function TopBarSearch() {
   const enrichment = useSearchEnrichment(shown, orgSlug)
   const groups = useMemo(() => groupHits(shown), [shown])
   const hits = groups.flatMap(([, items]) => items)
-  // The last row, after every hit, is "Ask Imbi".
-  const askIndex = hits.length
+  const text = input.trim().toLowerCase()
+  const sections: [string, Row[]][] = [
+    [
+      'Go to',
+      matchDestinations(text, access).map((link) => ({ kind: 'link', link })),
+    ],
+    ...groups.map(([label, items]): [string, Row[]] => [
+      GROUP_TITLES[label] ?? `${label}s`,
+      items.map((hit) => ({ hit, kind: 'hit' })),
+    ]),
+    [
+      'Actions',
+      actions
+        .filter((a) => a.label.toLowerCase().includes(text))
+        .map((action) => ({ action, kind: 'action' })),
+    ],
+  ].filter(([, rows]) => rows.length > 0) as [string, Row[]][]
+  const rows = sections.flatMap(([, items]) => items)
+  // The last row, after every other row, is "Ask Imbi".
+  const askIndex = rows.length
+  const keys = [...rows.map(rowKey), ASK_KEY]
+  const active = Math.max(0, keys.indexOf(selected ?? ''))
+  const setActive = (i: number) => setSelected(keys[i])
 
-  useEffect(() => setActive(0), [query, orgSlug])
+  // Reset on typing, not on the debounced query: the "Go to" rows show
+  // at once, and a pick made before the debounce ends must stay.
+  useEffect(() => setSelected(null), [input, orgSlug])
 
   const close = () => {
     setOpen(false)
     inputRef.current?.blur()
   }
 
-  const go = (hit: Hit) => {
-    navigate(hit.path)
+  const go = (row: Row, newTab = false) => {
+    if (row.kind === 'action') {
+      row.action.run()
+    } else {
+      const path = row.kind === 'hit' ? row.hit.path : row.link.path
+      if (newTab) window.open(path, '_blank', 'noopener')
+      else navigate(path)
+    }
     setInput('')
     close()
   }
@@ -132,16 +199,16 @@ export function TopBarSearch() {
       close()
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActive((i) => Math.min(i + 1, askIndex))
+      setActive(Math.min(active + 1, askIndex))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActive((i) => Math.max(i - 1, 0))
+      setActive(Math.max(active - 1, 0))
     } else if (e.key === 'Tab' && !e.shiftKey && showPanel) {
       e.preventDefault()
       ask()
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      if (active < hits.length) go(hits[active])
+      if (active < rows.length) go(rows[active], e.metaKey || e.ctrlKey)
       else ask()
     }
   }
@@ -182,7 +249,7 @@ export function TopBarSearch() {
           role="listbox"
         >
           <div className="max-h-[60vh] overflow-y-auto p-2">
-            {groups.length === 0 && (
+            {sections.length === 0 && (
               <p className="text-tertiary px-3 py-4 text-sm">
                 {isFetching || !current
                   ? 'Searching…'
@@ -191,23 +258,45 @@ export function TopBarSearch() {
                     : 'No results.'}
               </p>
             )}
-            {groups.map(([label, items]) => (
-              <div className="mb-1" key={label}>
+            {sections.map(([title, items]) => (
+              <div className="mb-1" key={title}>
                 <div className="text-tertiary px-3 pt-2 pb-1 text-xs font-medium tracking-wide uppercase">
-                  {GROUP_TITLES[label] ?? `${label}s`}
+                  {title}
                 </div>
-                {items.map((hit) => {
+                {items.map((row) => {
                   index += 1
                   const i = index
-                  return (
-                    <HitRow
-                      active={active === i}
-                      enriched={enrichment.get(hit.result.node_id)}
-                      hit={hit}
-                      id={optionId(i)}
-                      key={hit.result.node_id}
-                      onHover={() => setActive(i)}
-                      onSelect={() => go(hit)}
+                  const props = {
+                    active: active === i,
+                    id: optionId(i),
+                    onHover: () => setActive(i),
+                    onSelect: () => go(row),
+                  }
+                  if (row.kind === 'hit') {
+                    return (
+                      <HitRow
+                        {...props}
+                        enriched={enrichment.get(row.hit.result.node_id)}
+                        hit={row.hit}
+                        key={row.hit.result.node_id}
+                      />
+                    )
+                  }
+                  return row.kind === 'link' ? (
+                    <PlainRow
+                      {...props}
+                      icon={row.link.icon}
+                      key={row.link.path}
+                      label={row.link.label}
+                      note={row.link.where}
+                    />
+                  ) : (
+                    <PlainRow
+                      {...props}
+                      icon={row.action.icon}
+                      key={row.action.label}
+                      label={row.action.label}
+                      note="Create"
                     />
                   )
                 })}
@@ -241,6 +330,9 @@ export function TopBarSearch() {
               <Keystroke value="Enter" /> Open
             </span>
             <span className="flex items-center gap-1">
+              <Keystroke value="Ctrl+Enter" /> New tab
+            </span>
+            <span className="flex items-center gap-1">
               <Keystroke value="Tab" /> Ask Imbi
             </span>
             <span className="flex items-center gap-1">
@@ -270,6 +362,38 @@ function buildSearchContext(query: string, results: SearchResult[]): string {
     `</search_context>\n\n` +
     query
   )
+}
+
+/** The pages, reports and Settings pages whose name contains `text`. */
+function matchDestinations(text: string, access: NavAccess): Destination[] {
+  if (!text) return []
+  const zoneLabel = Object.fromEntries(ZONES.map((z) => [z.id, z.label]))
+  const all: (Destination & { gate?: (typeof PAGES)[number]['gate'] })[] = [
+    ...PAGES.map((p) => ({ ...p, where: zoneLabel[p.zone] })),
+    ...REPORTS.map((r) => ({
+      ...r,
+      icon: FileText,
+      where: `Reports › ${r.group}`,
+    })),
+    ...SETTINGS_PAGES.map((p) => ({
+      ...p,
+      icon: Settings,
+      where: ['Settings', SCOPE_LABELS[p.scope], p.group]
+        .filter(Boolean)
+        .join(' › '),
+    })),
+  ]
+  return all
+    .filter((d) => d.label.toLowerCase().includes(text))
+    .filter((d) => canSee(d.gate, access))
+    .slice(0, PER_GROUP)
+    .map(({ icon, label, path, where }) => ({ icon, label, path, where }))
+}
+
+const SCOPE_LABELS = {
+  organization: 'Organization',
+  personal: 'Personal',
+  platform: 'Platform',
 }
 
 function groupHits(results: SearchResult[]): [string, Hit[]][] {
@@ -342,10 +466,56 @@ function HitRow({
   )
 }
 
-/**
- * One hit per node (a node matches on several attributes), only the
- * confident and navigable ones, grouped by type with projects first.
- */
 function optionId(index: number) {
   return `top-bar-search-option-${index}`
+}
+
+function PlainRow({
+  active,
+  icon: Icon,
+  id,
+  label,
+  note,
+  onHover,
+  onSelect,
+}: {
+  active: boolean
+  icon: LucideIcon
+  id: string
+  label: string
+  note: string
+  onHover: () => void
+  onSelect: () => void
+}) {
+  return (
+    <button
+      aria-selected={active}
+      className={cn(
+        'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left',
+        active && 'bg-secondary',
+      )}
+      id={id}
+      onClick={onSelect}
+      onMouseEnter={onHover}
+      role="option"
+      type="button"
+    >
+      <Icon className="text-tertiary size-4 shrink-0" />
+      <span className="text-primary min-w-0 flex-1 truncate text-sm font-medium">
+        {label}
+      </span>
+      <span className="text-tertiary shrink-0 text-xs">{note}</span>
+      <CornerDownLeft
+        className={cn('size-4 text-tertiary', !active && 'invisible')}
+      />
+    </button>
+  )
+}
+
+/** The identity of a row, stable while other rows come and go. */
+function rowKey(row: Row): string {
+  if (row.kind === 'hit') return `hit:${row.hit.result.node_id}`
+  return row.kind === 'link'
+    ? `link:${row.link.path}`
+    : `action:${row.action.label}`
 }

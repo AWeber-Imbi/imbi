@@ -2619,3 +2619,23 @@ class DeliveryModeTestCase(unittest.TestCase):
             resolve('disabled', deployable=True, releasable=True),
             models.Delivery(deployable=False, releasable=False),
         )
+
+
+class OrganizationFieldGroupsTests(unittest.TestCase):
+    def _org(self, field_groups: object) -> models.Organization:
+        return models.Organization.model_validate(
+            {'name': 'Eng', 'slug': 'eng', 'field_groups': field_groups}
+        )
+
+    def test_parses_json_string(self) -> None:
+        org = self._org('[{"slug": "runtime", "label": "Runtime"}]')
+        self.assertEqual('runtime', org.field_groups[0].slug)
+
+    def test_rejects_duplicate_slugs(self) -> None:
+        groups = [{'slug': 'a', 'label': 'A'}, {'slug': 'a', 'label': 'B'}]
+        with self.assertRaises(pydantic.ValidationError):
+            self._org(groups)
+
+    def test_rejects_bad_slug(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            self._org([{'slug': 'Bad Slug', 'label': 'A'}])

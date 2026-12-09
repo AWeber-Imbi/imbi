@@ -53,6 +53,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
+import { ColumnPicker, useHiddenColumns } from './admin/ColumnPicker'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -67,6 +68,8 @@ import { Input } from './ui/input'
 import { Keystroke } from './ui/keystroke'
 import { ScoreBadge } from './ui/score-badge'
 import { Sk } from './ui/skeleton'
+import { IconTooltip, MaybeTooltip } from './ui/tooltip'
+import { ZonePage } from './ZonePage'
 
 // The dropdown filters, each backed by its own URL search param.
 type DriftCellProject = Pick<
@@ -97,6 +100,8 @@ interface FilterHeaderProps {
 }
 
 interface ProjectListRowProps {
+  /** The optional columns the user hid. */
+  hidden: string[]
   project: ProjectListItem
 }
 
@@ -183,6 +188,13 @@ function ProjectsSkeleton({
 
 const VIEW_MODE_STORAGE_KEY = 'imbi.projects.view-mode'
 
+// The table columns the column picker can hide.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['prs', 'PRs'],
+  ['deployments', 'Current Deployments & Releases'],
+  ['score', 'Score'],
+]
+
 // Trails the user by ~one settle so the URL ``?q=`` write (and the
 // downstream filter+render pass) doesn't fire on every keystroke.
 // 200ms is short enough to feel synchronous for the common
@@ -239,7 +251,6 @@ export function ProjectsView() {
   const hasOpenPRs = searchParams.get('has_open_prs') === '1'
   const hasMyOpenPRs = searchParams.get('has_my_open_prs') === '1'
   const hasMyTeams = searchParams.get('has_my_teams') === '1'
-  const hasStarred = searchParams.get('starred') === '1'
 
   const setViewMode = (v: 'grid' | 'list') => {
     storage.setItem(VIEW_MODE_STORAGE_KEY, v)
@@ -270,7 +281,6 @@ export function ProjectsView() {
   const toggleOpenPRs = toggleBoolParam('has_open_prs')
   const toggleMyOpenPRs = toggleBoolParam('has_my_open_prs')
   const toggleMyTeams = toggleBoolParam('has_my_teams')
-  const toggleStarred = toggleBoolParam('starred')
 
   const toggleFilter = (param: string, slug: string) =>
     setSearchParams(
@@ -289,6 +299,7 @@ export function ProjectsView() {
     )
 
   const [newProjectDialogOpen, setNewProjectDialogOpen] = useState(false)
+  const [hidden, setHidden] = useHiddenColumns('projects')
 
   const {
     data: projects,
@@ -410,9 +421,6 @@ export function ProjectsView() {
       if (hasMyTeams) {
         all = all.filter((p) => myTeamSlugs.has(p.team.slug))
       }
-      if (hasStarred) {
-        all = all.filter((p) => p.starred)
-      }
       if (hasDrift) {
         all = all.filter((p) => driftedProjectIds.has(p.id))
       }
@@ -430,7 +438,6 @@ export function ProjectsView() {
       hasOpenPRs,
       hasMyOpenPRs,
       hasMyTeams,
-      hasStarred,
       myTeamSlugs,
       driftedProjectIds,
     ],
@@ -517,10 +524,6 @@ export function ProjectsView() {
       ),
     [projects],
   )
-  const totalStarred = useMemo(
-    () => (projects ?? []).filter((p) => p.starred).length,
-    [projects],
-  )
   const totalMyTeamProjects = useMemo(
     () => (projects ?? []).filter((p) => myTeamSlugs.has(p.team.slug)).length,
     [projects, myTeamSlugs],
@@ -543,126 +546,124 @@ export function ProjectsView() {
   const scoreFilterOptions = withCounts(scoreOptions, facetCounts.scores)
 
   return (
-    <div className="mx-auto max-w-screen-2xl px-6 py-8">
+    <ZonePage
+      actions={
+        <Button
+          className="bg-action text-action-foreground hover:bg-action-hover"
+          disabled={isLoading}
+          onClick={() => setNewProjectDialogOpen(true)}
+          size="sm"
+        >
+          <Plus className="mr-2 size-4" />
+          New Project
+        </Button>
+      }
+    >
       <div className="mb-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h1 className="text-primary text-2xl font-semibold">Projects</h1>
-          <Button
-            className="bg-action text-action-foreground hover:bg-action-hover"
-            disabled={isLoading}
-            onClick={() => setNewProjectDialogOpen(true)}
-            size="sm"
-          >
-            <Plus className="mr-2 size-4" />
-            New Project
-          </Button>
-        </div>
-
         {/* Search and Filters */}
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="relative w-80 shrink-0">
-              <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-              <Input
-                className="pr-8 pl-9"
-                onBlur={() => setSearchFocused(false)}
-                onChange={(e) => setInputQuery(e.target.value)}
-                onFocus={() => setSearchFocused(true)}
-                placeholder="Search projects..."
-                ref={searchInputRef}
-                type="text"
-                value={inputQuery}
-              />
-              {!inputQuery && !searchFocused && (
-                <div className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2">
-                  <Keystroke value="/" />
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-1 items-center gap-2">
-              <StatBadge hidden label="Healthy" value={0} variant="success" />
-              <StatBadge hidden label="Deploying" value={0} variant="warning" />
-              <StatBadge hidden label="Failed" value={0} variant="danger" />
-              <StatBadge
-                active={hasDrift}
-                disabled={isLoading}
-                label="Drifted"
-                onClick={toggleDrift}
-                value={totalDriftProjects}
-                variant="amber"
-              />
-              <StatBadge
-                active={hasOpenPRs}
-                disabled={isLoading}
-                label="Open PRs"
-                onClick={toggleOpenPRs}
-                value={totalOpenPRs}
-                variant="accent"
-              />
-              <StatBadge
-                active={hasMyOpenPRs}
-                disabled={isLoading}
-                label="My PRs"
-                onClick={toggleMyOpenPRs}
-                value={totalMyOpenPRs}
-                variant="info"
-              />
-              <StatBadge
-                active={hasMyTeams}
-                disabled={isLoading}
-                label="My Teams"
-                onClick={toggleMyTeams}
-                value={totalMyTeamProjects}
-                variant="teal"
-              />
-              <StatBadge
-                active={hasStarred}
-                disabled={isLoading}
-                label="Starred"
-                onClick={toggleStarred}
-                value={totalStarred}
-              />
-            </div>
-
-            <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
-              <Button
-                aria-label="List view"
-                className={`rounded-r-none ${viewMode === 'list' ? 'bg-amber-bg text-amber-text' : ''}`}
-                disabled={isLoading}
-                onClick={() => setViewMode('list')}
-                size="sm"
-                variant="ghost"
-              >
-                <List className="size-4" />
-              </Button>
-              <Button
-                aria-label="Grid view"
-                className={`rounded-l-none ${viewMode === 'grid' ? 'bg-amber-bg text-amber-text' : ''}`}
-                disabled={isLoading}
-                onClick={() => setViewMode('grid')}
-                size="sm"
-                variant="ghost"
-              >
-                <Grid3x3 className="size-4" />
-              </Button>
-            </div>
-
-            <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
-              <Button
-                aria-label="Refresh"
-                disabled={isFetching || isLoading}
-                onClick={() => refetch()}
-                size="sm"
-                variant="ghost"
-              >
-                <RefreshCw
-                  className={`size-4${isFetching ? ' animate-spin' : ''}`}
-                />
-              </Button>
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="relative w-80 shrink-0">
+            <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+            <Input
+              className="pr-8 pl-9"
+              onBlur={() => setSearchFocused(false)}
+              onChange={(e) => setInputQuery(e.target.value)}
+              onFocus={() => setSearchFocused(true)}
+              placeholder="Search projects..."
+              ref={searchInputRef}
+              type="text"
+              value={inputQuery}
+            />
+            {!inputQuery && !searchFocused && (
+              <div className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2">
+                <Keystroke value="/" />
+              </div>
+            )}
           </div>
-        </Card>
+
+          <div className="flex flex-1 items-center gap-2">
+            <StatBadge hidden label="Healthy" value={0} variant="success" />
+            <StatBadge hidden label="Deploying" value={0} variant="warning" />
+            <StatBadge hidden label="Failed" value={0} variant="danger" />
+            <StatBadge
+              active={hasDrift}
+              disabled={isLoading}
+              label="Drifted"
+              onClick={toggleDrift}
+              value={totalDriftProjects}
+              variant="amber"
+            />
+            <StatBadge
+              active={hasOpenPRs}
+              disabled={isLoading}
+              label="Open PRs"
+              onClick={toggleOpenPRs}
+              value={totalOpenPRs}
+              variant="accent"
+            />
+            <StatBadge
+              active={hasMyOpenPRs}
+              disabled={isLoading}
+              label="My PRs"
+              onClick={toggleMyOpenPRs}
+              value={totalMyOpenPRs}
+              variant="info"
+            />
+            <StatBadge
+              active={hasMyTeams}
+              disabled={isLoading}
+              label="My Teams"
+              onClick={toggleMyTeams}
+              value={totalMyTeamProjects}
+              variant="teal"
+            />
+          </div>
+
+          <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
+            <Button
+              aria-label="List view"
+              className={`rounded-r-none ${viewMode === 'list' ? 'bg-amber-bg text-amber-text' : ''}`}
+              disabled={isLoading}
+              onClick={() => setViewMode('list')}
+              size="sm"
+              variant="ghost"
+            >
+              <List className="size-4" />
+            </Button>
+            <Button
+              aria-label="Grid view"
+              className={`rounded-l-none ${viewMode === 'grid' ? 'bg-amber-bg text-amber-text' : ''}`}
+              disabled={isLoading}
+              onClick={() => setViewMode('grid')}
+              size="sm"
+              variant="ghost"
+            >
+              <Grid3x3 className="size-4" />
+            </Button>
+          </div>
+
+          <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
+            <Button
+              aria-label="Refresh"
+              disabled={isFetching || isLoading}
+              onClick={() => refetch()}
+              size="sm"
+              variant="ghost"
+            >
+              <RefreshCw
+                className={`size-4${isFetching ? ' animate-spin' : ''}`}
+              />
+            </Button>
+          </div>
+
+          {viewMode === 'list' && (
+            <ColumnPicker
+              columns={OPTIONAL_COLUMNS}
+              hidden={hidden}
+              onChange={setHidden}
+            />
+          )}
+        </div>
       </div>
       {isLoading ? (
         <ProjectsSkeleton viewMode={viewMode === 'grid' ? 'grid' : 'table'} />
@@ -785,47 +786,53 @@ export function ProjectsView() {
             >
               Project
             </FilterHeader>
-            <SortHeader
-              className="w-40 shrink-0 px-6 text-center whitespace-nowrap"
-              onSort={() => setSort('prs')}
-              sortDir={sortDir}
-              sorted={sortKey === 'prs'}
-            >
-              PRs
-            </SortHeader>
-            <SortHeader
-              className="min-w-0 flex-1 px-6 text-center whitespace-nowrap"
-              filter={
-                <FilterPopover
-                  activeFilters={driftSet}
-                  label="drift"
-                  onToggle={(s) => toggleFilter('drifts', s)}
-                  options={driftFilterOptions}
-                />
-              }
-              onSort={() => setSort('drift')}
-              sortDir={sortDir}
-              sorted={sortKey === 'drift'}
-              title="Sort by the oldest change waiting to move on"
-            >
-              Current Deployments &amp; Releases
-            </SortHeader>
-            <SortHeader
-              className="w-28 shrink-0 px-6 text-center whitespace-nowrap"
-              filter={
-                <FilterPopover
-                  activeFilters={scoreSet}
-                  label="health score"
-                  onToggle={(s) => toggleFilter('scores', s)}
-                  options={scoreFilterOptions}
-                />
-              }
-              onSort={() => setSort('score')}
-              sortDir={sortDir}
-              sorted={sortKey === 'score'}
-            >
-              Score
-            </SortHeader>
+            {!hidden.includes('prs') && (
+              <SortHeader
+                className="w-40 shrink-0 px-6 text-center whitespace-nowrap"
+                onSort={() => setSort('prs')}
+                sortDir={sortDir}
+                sorted={sortKey === 'prs'}
+              >
+                PRs
+              </SortHeader>
+            )}
+            {!hidden.includes('deployments') && (
+              <SortHeader
+                className="min-w-0 flex-1 px-6 text-center whitespace-nowrap"
+                filter={
+                  <FilterPopover
+                    activeFilters={driftSet}
+                    label="drift"
+                    onToggle={(s) => toggleFilter('drifts', s)}
+                    options={driftFilterOptions}
+                  />
+                }
+                onSort={() => setSort('drift')}
+                sortDir={sortDir}
+                sorted={sortKey === 'drift'}
+                title="Sort by the oldest change waiting to move on"
+              >
+                Current Deployments &amp; Releases
+              </SortHeader>
+            )}
+            {!hidden.includes('score') && (
+              <SortHeader
+                className="w-28 shrink-0 px-6 text-center whitespace-nowrap"
+                filter={
+                  <FilterPopover
+                    activeFilters={scoreSet}
+                    label="health score"
+                    onToggle={(s) => toggleFilter('scores', s)}
+                    options={scoreFilterOptions}
+                  />
+                }
+                onSort={() => setSort('score')}
+                sortDir={sortDir}
+                sorted={sortKey === 'score'}
+              >
+                Score
+              </SortHeader>
+            )}
           </div>
           <div
             className="divide-tertiary divide-y overflow-y-auto"
@@ -834,7 +841,11 @@ export function ProjectsView() {
             }}
           >
             {filteredProjects.map((project) => (
-              <ProjectListRow key={`row-${project.id}`} project={project} />
+              <ProjectListRow
+                hidden={hidden}
+                key={`row-${project.id}`}
+                project={project}
+              />
             ))}
           </div>
         </Card>
@@ -851,7 +862,7 @@ export function ProjectsView() {
         onClose={() => setNewProjectDialogOpen(false)}
         onProjectCreated={(id) => navigate(`/projects/${id}`)}
       />
-    </div>
+    </ZonePage>
   )
 }
 
@@ -1528,9 +1539,9 @@ function ReleaseStamp({
 function WaitingAge({ since }: { since: null | string | undefined }) {
   if (!since) return null
   return (
-    <span className="ml-1 opacity-75" title={`Waiting since ${absTime(since)}`}>
-      {relTime(since)}
-    </span>
+    <IconTooltip label={`Waiting since ${absTime(since)}`}>
+      <span className="ml-1 opacity-75">{relTime(since)}</span>
+    </IconTooltip>
   )
 }
 
@@ -1559,6 +1570,30 @@ const LATEST_LABEL: Record<DeploymentStatus, string> = {
   pending: 'queued',
   rolled_back: 'rolled back',
   success: 'deployed',
+}
+
+// The environments of a deployable project, or the release of a
+// releasable one. The project list and Work › Deployments show it.
+// fallow-ignore-next-line complexity
+export function ProjectPipeline({ project }: { project: ProjectListItem }) {
+  const deployments = deploymentsHref(project)
+  if (isProjectDeployable(project)) {
+    return project.environments?.length > 0 ? (
+      <ScrollableDeployments environments={project.environments}>
+        <DeploymentCards deployments={deployments} project={project} />
+      </ScrollableDeployments>
+    ) : null
+  }
+  return isProjectReleasable(project) && project.release_summary ? (
+    <div className="min-w-0 overflow-x-auto">
+      <ReleaseCards
+        deployments={deployments}
+        projectName={project.name}
+        release_summary={project.release_summary}
+        releaseDrifted={project.release_drifted}
+      />
+    </div>
+  ) : null
 }
 
 // Status affordance for a deployment attempt newer than the release the
@@ -1644,13 +1679,15 @@ function ScrollableDeployments({
   return (
     <div className="relative flex w-full min-w-0 items-center">
       {canScrollLeft && (
-        <button
-          className="from-card/90 text-secondary hover:text-primary absolute left-0 z-20 flex h-full items-center bg-linear-to-r to-transparent pr-3 pl-0.5"
+        <Button
+          aria-label="Scroll left"
+          className="from-card/90 text-secondary hover:text-primary absolute left-0 z-20 h-full w-auto rounded-none bg-transparent bg-linear-to-r to-transparent pr-3 pl-0.5 hover:bg-transparent"
           onClick={() => scroll('left')}
-          type="button"
+          size="icon"
+          variant="ghost"
         >
           <ChevronLeft className="size-4" />
-        </button>
+        </Button>
       )}
       <div
         className="w-full overflow-x-auto"
@@ -1660,13 +1697,15 @@ function ScrollableDeployments({
         {children}
       </div>
       {canScrollRight && (
-        <button
-          className="from-card/90 text-secondary hover:text-primary absolute right-0 z-20 flex h-full items-center bg-linear-to-l to-transparent pr-0.5 pl-3"
+        <Button
+          aria-label="Scroll right"
+          className="from-card/90 text-secondary hover:text-primary absolute right-0 z-20 h-full w-auto rounded-none bg-transparent bg-linear-to-l to-transparent pr-0.5 pl-3 hover:bg-transparent"
           onClick={() => scroll('right')}
-          type="button"
+          size="icon"
+          variant="ghost"
         >
           <ChevronRight className="size-4" />
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -1684,23 +1723,24 @@ function SortHeader({
   return (
     <div className={`py-3${className ? ` ${className}` : ''}`}>
       <span className="inline-flex items-center gap-1">
-        <button
-          className="hover:text-primary inline-flex items-center gap-1"
-          onClick={onSort}
-          title={title}
-          type="button"
-        >
-          {children}
-          {sorted ? (
-            sortDir === 'asc' ? (
-              <ChevronUp className="size-3.5 shrink-0" />
+        <MaybeTooltip label={title}>
+          <button
+            className="hover:text-primary inline-flex items-center gap-1"
+            onClick={onSort}
+            type="button"
+          >
+            {children}
+            {sorted ? (
+              sortDir === 'asc' ? (
+                <ChevronUp className="size-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="size-3.5 shrink-0" />
+              )
             ) : (
-              <ChevronDown className="size-3.5 shrink-0" />
-            )
-          ) : (
-            <ChevronsUpDown className="text-tertiary/50 size-3.5 shrink-0" />
-          )}
-        </button>
+              <ChevronsUpDown className="text-tertiary/50 size-3.5 shrink-0" />
+            )}
+          </button>
+        </MaybeTooltip>
         {filter}
       </span>
     </div>
@@ -1784,15 +1824,15 @@ function StatBadge({
   const cls = `inline-flex h-10 items-center gap-1.5 rounded-md border p-3 text-xs ${variantCls} ${interactiveCls}`
   if (onClick) {
     return (
-      <button
+      <Button
         aria-pressed={active}
-        className={cls}
+        className={`font-normal ${cls}`}
         disabled={disabled}
         onClick={onClick}
-        type="button"
+        variant="ghost"
       >
         {content}
-      </button>
+      </Button>
     )
   }
   return <span className={cls}>{content}</span>
@@ -1814,9 +1854,9 @@ function withCounts(
 // returns the same array between renders), the row skips its render.
 // fallow-ignore-next-line complexity
 const ProjectListRow = React.memo(function ProjectListRow({
+  hidden,
   project,
 }: ProjectListRowProps) {
-  const deployments = deploymentsHref(project)
   return (
     <div className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors">
       <Link
@@ -1836,57 +1876,45 @@ const ProjectListRow = React.memo(function ProjectListRow({
         )}
         <p className="text-tertiary text-xs">{project.team.name}</p>
       </div>
-      <div className="w-40 shrink-0 px-6 py-4 whitespace-nowrap">
-        <div className="flex items-center justify-center gap-1.5">
-          {(project.open_pr_count ?? 0) > 0 && (
-            <Link
-              aria-label={`View pull requests for ${project.name}`}
-              className="border-accent bg-accent text-accent relative z-10 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs"
-              to={`${projectPath(project)}/pull-requests?state=open`}
-            >
-              <GitPullRequest className="size-3.5" />
-              <span>{project.open_pr_count}</span>
-            </Link>
-          )}
-          {(project.viewer_open_pr_count ?? 0) > 0 && (
-            <Link
-              aria-label={`View your pull requests for ${project.name}`}
-              className="border-info bg-info text-info relative z-10 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs"
-              to={`${projectPath(project)}/pull-requests?state=open&author=me`}
-            >
-              <User className="size-3.5" />
-              <span>{project.viewer_open_pr_count}</span>
-            </Link>
-          )}
+      {!hidden.includes('prs') && (
+        <div className="w-40 shrink-0 px-6 py-4 whitespace-nowrap">
+          <div className="flex items-center justify-center gap-1.5">
+            {(project.open_pr_count ?? 0) > 0 && (
+              <Link
+                aria-label={`View pull requests for ${project.name}`}
+                className="border-accent bg-accent text-accent relative z-10 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs"
+                to={`${projectPath(project)}/pull-requests?state=open`}
+              >
+                <GitPullRequest className="size-3.5" />
+                <span>{project.open_pr_count}</span>
+              </Link>
+            )}
+            {(project.viewer_open_pr_count ?? 0) > 0 && (
+              <Link
+                aria-label={`View your pull requests for ${project.name}`}
+                className="border-info bg-info text-info relative z-10 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs"
+                to={`${projectPath(project)}/pull-requests?state=open&author=me`}
+              >
+                <User className="size-3.5" />
+                <span>{project.viewer_open_pr_count}</span>
+              </Link>
+            )}
+          </div>
         </div>
-      </div>
-      <div
-        className="flex min-w-0 flex-1 px-6 py-4"
-        style={{ justifyContent: 'safe center' }}
-      >
-        {isProjectDeployable(project) &&
-          project.environments &&
-          project.environments.length > 0 && (
-            <ScrollableDeployments environments={project.environments}>
-              <DeploymentCards deployments={deployments} project={project} />
-            </ScrollableDeployments>
-          )}
-        {!isProjectDeployable(project) &&
-          isProjectReleasable(project) &&
-          project.release_summary && (
-            <div className="min-w-0 overflow-x-auto">
-              <ReleaseCards
-                deployments={deployments}
-                projectName={project.name}
-                release_summary={project.release_summary}
-                releaseDrifted={project.release_drifted}
-              />
-            </div>
-          )}
-      </div>
-      <div className="flex w-28 shrink-0 justify-center px-6 py-4 whitespace-nowrap">
-        <ScoreBadge score={project.score} size="md" variant="circle" />
-      </div>
+      )}
+      {!hidden.includes('deployments') && (
+        <div
+          className="flex min-w-0 flex-1 px-6 py-4"
+          style={{ justifyContent: 'safe center' }}
+        >
+          <ProjectPipeline project={project} />
+        </div>
+      )}
+      {!hidden.includes('score') && (
+        <div className="flex w-28 shrink-0 justify-center px-6 py-4 whitespace-nowrap">
+          <ScoreBadge score={project.score} size="md" variant="circle" />
+        </div>
+      )}
     </div>
   )
 })

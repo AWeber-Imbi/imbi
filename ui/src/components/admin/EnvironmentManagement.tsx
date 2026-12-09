@@ -8,10 +8,17 @@ import {
   listEnvironments,
   updateEnvironment,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
-import type { CanDeleteResult } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import {
+  AdminTable,
+  type AdminTableColumn,
+  type CanDeleteResult,
+  Count,
+} from '@/components/ui/admin-table'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { LabelChip } from '@/components/ui/label-chip'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -20,14 +27,34 @@ import { buildDiffPatch } from '@/lib/json-patch'
 import type { Environment, EnvironmentCreate, PatchOperation } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { EnvironmentDetail } from './environments/EnvironmentDetail'
 import { EnvironmentForm } from './environments/EnvironmentForm'
+
+const projectCount = (e: Environment) => e.relationships?.projects?.count ?? 0
+
+const SORT = {
+  name: (e: Environment) => e.name,
+  order: (e: Environment) => e.sort_order ?? 0,
+  projects: projectCount,
+  slug: (e: Environment) => e.slug,
+  updated: (e: Environment) => Date.parse(e.updated_at ?? e.created_at ?? ''),
+}
+
+type SortKey = keyof typeof SORT
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['order', 'Order'],
+  ['projects', 'Projects'],
+  ['updated', 'Last updated'],
+]
 
 export function EnvironmentManagement() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
   const {
-    editPath,
+    detailPath,
     goToCreate,
     goToEdit,
     goToList,
@@ -35,6 +62,7 @@ export function EnvironmentManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('environments')
 
   const {
     createMutation,
@@ -71,6 +99,9 @@ export function EnvironmentManagement() {
     return true
   })
 
+  const sort = useSort(filteredEnvironments, SORT)
+  const header = (key: SortKey, label: string) => sortHeader(sort, key, label)
+
   const selectedEnvironment = useMemo(
     () => environments.find((e) => e.slug === selectedEnvSlug) || null,
     [environments, selectedEnvSlug],
@@ -81,7 +112,7 @@ export function EnvironmentManagement() {
   }
 
   const canDeleteEnvironment = (env: Environment): CanDeleteResult => {
-    const projects = env.relationships?.projects?.count ?? 0
+    const projects = projectCount(env)
     if (projects === 0) return { allowed: true }
     return {
       allowed: false,
@@ -162,114 +193,93 @@ export function EnvironmentManagement() {
 
   return (
     <AdminSection
-      createLabel="New Environment"
       error={error}
       errorTitle="Failed to load environments"
-      onCreate={goToCreate}
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search environments..."
     >
+      <PageCreateButton label="New environment" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteEnvironment}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Environment',
-            headerAlign: 'left',
-            key: 'name',
-            render: (env) => (
-              <div className="flex items-center gap-3">
-                <div
-                  className={
-                    'bg-success flex size-8 shrink-0 items-center justify-center rounded-lg'
-                  }
-                >
-                  {env.icon ? (
-                    <EntityIcon
-                      className="size-5 rounded object-cover"
-                      icon={env.icon}
-                    />
-                  ) : (
-                    <Globe className="text-success size-4" />
-                  )}
+        columns={
+          [
+            {
+              ...header('name', 'Environment'),
+              render: (env) => (
+                <div className="flex items-center gap-3">
+                  <div className="bg-success flex size-8 shrink-0 items-center justify-center rounded-lg">
+                    {env.icon ? (
+                      <EntityIcon
+                        className="size-5 rounded object-cover"
+                        icon={env.icon}
+                      />
+                    ) : (
+                      <Globe className="text-success size-4" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-primary font-medium">{env.name}</div>
+                    {env.description && (
+                      <div className="text-tertiary text-sm">
+                        {env.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-primary">{env.name}</div>
-                  {env.description && (
-                    <div className="text-tertiary text-sm">
-                      {env.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Slug',
-            headerAlign: 'center',
-            key: 'slug',
-            render: (env) =>
-              env.label_color ? (
-                <LabelChip className="font-mono" hex={env.label_color}>
-                  {env.slug}
-                </LabelChip>
-              ) : (
-                <code
-                  className={
-                    'bg-secondary text-primary rounded px-2 py-1 whitespace-nowrap'
-                  }
-                >
-                  {env.slug}
-                </code>
               ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Order',
-            headerAlign: 'center',
-            key: 'order',
-            render: (env) => (
-              <span className="text-secondary">
-                {env.sort_order ?? 0}
-                {env.terminal ? (
-                  <span
-                    className="text-tertiary ml-1"
-                    title="Terminal environment — ends the promotion pipeline"
-                  >
-                    ⊣
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (env) =>
+                env.label_color ? (
+                  <LabelChip className="font-mono" hex={env.label_color}>
+                    {env.slug}
+                  </LabelChip>
+                ) : (
+                  <span className="text-tertiary font-mono text-xs">
+                    {env.slug}
                   </span>
-                ) : null}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Projects',
-            headerAlign: 'right',
-            key: 'projects',
-            render: (env) => (
-              <span
-                className={
-                  (env.relationships?.projects?.count ?? 0) === 0
-                    ? 'text-tertiary'
-                    : 'text-secondary'
-                }
-              >
-                {env.relationships?.projects?.count ?? 0}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Last Updated',
-            headerAlign: 'center',
-            key: 'updated',
-            render: (env) =>
-              formatRelativeDate(env.updated_at ?? env.created_at),
-          },
-        ]}
+                ),
+            },
+            {
+              ...header('order', 'Order'),
+              cellAlign: 'right',
+              render: (env) => (
+                <span className="text-secondary">
+                  {env.sort_order ?? 0}
+                  {env.terminal ? (
+                    <IconTooltip label="Terminal environment: ends the promotion pipeline">
+                      <span
+                        aria-label="Terminal environment"
+                        className="text-tertiary ml-1"
+                      >
+                        ⊣
+                      </span>
+                    </IconTooltip>
+                  ) : null}
+                </span>
+              ),
+            },
+            {
+              ...header('projects', 'Projects'),
+              cellAlign: 'right',
+              render: (env) => <Count value={projectCount(env)} />,
+            },
+            {
+              ...header('updated', 'Last updated'),
+              render: (env) =>
+                formatRelativeDate(env.updated_at ?? env.created_at),
+            },
+          ] satisfies AdminTableColumn<Environment>[]
+        }
         emptyMessage={
           searchQuery
             ? 'No environments found matching your search.'
@@ -278,12 +288,13 @@ export function EnvironmentManagement() {
               : 'No environments created yet.'
         }
         getDeleteLabel={(env) => env.name}
-        getRowHref={(env) => editPath(env.slug)}
+        getRowHref={(env) => detailPath(env.slug)}
         getRowKey={(env) => env.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredEnvironments}
+        rows={sort.sorted}
       />
     </AdminSection>
   )

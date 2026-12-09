@@ -189,51 +189,52 @@ export function CredentialsDialog({
 
         <DialogFooter>
           {wif && (
-            <button
-              className="text-destructive mr-auto text-sm font-medium"
+            <Button
+              className="text-destructive mr-auto"
               disabled={isPending}
               onClick={onRemoveWorkloadIdentity}
-              type="button"
+              size="sm"
+              variant="ghost"
             >
               Stop using workload identity
-            </button>
+            </Button>
           )}
           {provider.has_credentials && (
-            <button
-              className="text-destructive mr-auto text-sm font-medium"
+            <Button
+              className="text-destructive mr-auto"
               disabled={isPending}
               onClick={() => setConfirmingRemove(true)}
+              size="sm"
               type="button"
+              variant="ghost"
             >
               Remove key
-            </button>
+            </Button>
           )}
-          <button
-            className="text-secondary hover:text-primary text-sm font-medium"
-            onClick={onClose}
-            type="button"
-          >
+          <Button onClick={onClose} size="sm" variant="ghost">
             Cancel
-          </button>
+          </Button>
           {canUseWif && selectedOrganization && (
-            <button
-              className="border-tertiary text-primary rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-50"
+            <Button
               disabled={isPending || target === null}
               onClick={() => target && onSaveWorkloadIdentity({ target })}
+              size="sm"
               type="button"
+              variant="outline"
             >
               Use workload identity
-            </button>
+            </Button>
           )}
           {!wif && (
-            <button
-              className="bg-action text-action-foreground hover:bg-action-hover rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+            <Button
+              className="bg-action text-action-foreground hover:bg-action-hover"
               disabled={isPending || apiKey.trim() === ''}
               onClick={() => onSave(apiKey.trim())}
+              size="sm"
               type="button"
             >
               Save key
-            </button>
+            </Button>
           )}
         </DialogFooter>
       </DialogContent>

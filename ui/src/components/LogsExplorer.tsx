@@ -27,6 +27,7 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import type { LogHistogramParams, LogSearchParams } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -733,17 +734,19 @@ export function LogsExplorer({
         <div className="flex items-center gap-2">
           <span className="text-tertiary text-xs">Source:</span>
           {sources.map((s) => (
-            <button
-              className={`rounded border px-2.5 py-1 text-xs transition-colors ${
+            <Button
+              aria-pressed={activeSource === s.id}
+              className={`h-auto rounded border px-2.5 py-1 text-xs font-normal transition-colors ${
                 activeSource === s.id
                   ? 'border-action bg-amber-bg text-amber-text'
                   : 'border-secondary text-secondary hover:border-primary hover:text-primary'
               }`}
               key={s.id}
               onClick={() => setSource(s.id)}
+              variant="ghost"
             >
               {s.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -753,8 +756,10 @@ export function LogsExplorer({
         {/* Search box */}
         <div className="bg-primary focus-within:border-action focus-within:ring-action/20 flex min-w-48 flex-1 items-center gap-2 rounded border px-2.5 py-1.5 focus-within:ring-1">
           <Search className="text-tertiary" size={13} />
-          <input
-            className="text-primary placeholder:text-tertiary flex-1 bg-transparent font-mono text-xs outline-none"
+          <Input
+            aria-label="Search logs"
+            className="text-primary h-auto flex-1 rounded-none border-0 bg-transparent p-0 font-mono text-xs focus-visible:ring-0 focus-visible:ring-offset-0"
+            keepLeadingSpace
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSearch()
@@ -852,8 +857,9 @@ export function LogsExplorer({
                   }
                 : undefined
             return (
-              <button
-                className={`rounded border px-2 py-1 font-mono text-[10px] transition-colors ${
+              <Button
+                aria-pressed={active}
+                className={`h-auto rounded border px-2 py-1 font-mono text-[10px] font-normal transition-colors ${
                   active && !c
                     ? 'border-secondary bg-secondary text-primary'
                     : !active
@@ -869,10 +875,10 @@ export function LogsExplorer({
                   )
                 }
                 style={activeStyle}
-                type="button"
+                variant="ghost"
               >
                 {opt.name}
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -883,8 +889,9 @@ export function LogsExplorer({
         {/* Level toggles */}
         <div className="flex items-center gap-1">
           {['ERROR', 'WARN', 'INFO', 'DEBUG'].map((lv) => (
-            <button
-              className={`rounded border px-2 py-1 font-mono text-[10px] transition-colors ${
+            <Button
+              aria-pressed={!!levels[lv]}
+              className={`h-auto rounded border px-2 py-1 font-mono text-[10px] font-normal transition-colors ${
                 levels[lv]
                   ? lv === 'ERROR'
                     ? 'border-danger bg-danger text-danger'
@@ -897,9 +904,10 @@ export function LogsExplorer({
               }`}
               key={lv}
               onClick={() => setLevels({ ...levels, [lv]: !levels[lv] })}
+              variant="ghost"
             >
               {lv}
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -987,12 +995,13 @@ export function LogsExplorer({
               </Button>
             </span>
           ))}
-          <button
-            className="text-tertiary hover:text-secondary text-[11px]"
+          <Button
+            className="text-tertiary hover:text-secondary h-auto p-0 text-[11px] font-normal hover:bg-transparent"
             onClick={() => setFieldFilters([])}
+            variant="ghost"
           >
             Clear all
-          </button>
+          </Button>
         </div>
       )}
 
@@ -1141,6 +1150,29 @@ export function LogsExplorer({
   )
 }
 
+/**
+ * The explorer while its sources and environments load: the query bar,
+ * the histogram strip and the log table.
+ */
+export function LogsExplorerSkeleton() {
+  return (
+    <div aria-busy className="space-y-3">
+      <div className="bg-tertiary rounded-lg border px-3 py-2.5">
+        <Sk h={30} r={4} />
+      </div>
+      <HistogramSkeleton />
+      <div className="bg-primary overflow-hidden rounded-lg border">
+        <div className="bg-secondary border-b px-3 py-2">
+          <Sk line w={240} />
+        </div>
+        <LogTableSkeleton showService />
+      </div>
+    </div>
+  )
+}
+
+// ── Internal helpers & components ──────────────────────────────────────────
+
 /** The empty state of a Logs view that cannot search. */
 export function LogsUnavailable({
   body,
@@ -1156,8 +1188,6 @@ export function LogsUnavailable({
     </div>
   )
 }
-
-// ── Internal helpers & components ──────────────────────────────────────────
 
 function extractEnv(entry: LogEntryResponse): string {
   const r = entry.raw
@@ -1357,52 +1387,54 @@ function Histogram({
           ).some((lv) => levels[lv] && b[lv] > 0)
           const label = `${new Date(b.t).toUTCString().slice(5, 22)} · ${b.count.toLocaleString()} events`
           return (
-            <button
-              aria-label={label}
-              aria-pressed={selectedBucket === i}
-              className="focus-visible:ring-action outline-none focus-visible:ring-1"
-              key={i}
-              onClick={() => onBucketSelect(selectedBucket === i ? null : i)}
-              style={{
-                cursor: 'crosshair',
-                display: 'flex',
-                flex: '1 1 0%',
-                flexDirection: 'column-reverse',
-                height: `${colH}px`,
-                opacity:
-                  selectedBucket !== null && selectedBucket !== i ? 0.4 : 1,
-                transition: 'opacity 150ms',
-              }}
-              title={label}
-              type="button"
-            >
-              {sum === 0 ? (
-                <div
-                  style={{
-                    background: 'var(--background-color-secondary)',
-                    flex: 1,
-                  }}
-                />
-              ) : !hasLevelData ? (
-                <div style={{ background: SEV_BAR_COLORS['INFO'], flex: 1 }} />
-              ) : (
-                (['ERROR', 'WARN', 'INFO', 'DEBUG'] as const).map((lv) => {
-                  if (!levels[lv] || !b[lv] || !sum) return null
-                  const segH = Math.max(1, Math.round((b[lv] / sum) * colH))
-                  return (
-                    <div
-                      key={lv}
-                      style={{
-                        background: SEV_BAR_COLORS[lv],
-                        flexShrink: 0,
-                        height: `${segH}px`,
-                        width: '100%',
-                      }}
-                    />
-                  )
-                })
-              )}
-            </button>
+            <IconTooltip key={i} label={label}>
+              <Button
+                aria-label={label}
+                aria-pressed={selectedBucket === i}
+                className="focus-visible:ring-action h-auto min-w-0 items-stretch justify-start gap-0 rounded-none p-0 outline-none hover:bg-transparent focus-visible:ring-1 focus-visible:ring-offset-0"
+                onClick={() => onBucketSelect(selectedBucket === i ? null : i)}
+                style={{
+                  cursor: 'crosshair',
+                  display: 'flex',
+                  flex: '1 1 0%',
+                  flexDirection: 'column-reverse',
+                  height: `${colH}px`,
+                  opacity:
+                    selectedBucket !== null && selectedBucket !== i ? 0.4 : 1,
+                  transition: 'opacity 150ms',
+                }}
+                variant="ghost"
+              >
+                {sum === 0 ? (
+                  <div
+                    style={{
+                      background: 'var(--background-color-secondary)',
+                      flex: 1,
+                    }}
+                  />
+                ) : !hasLevelData ? (
+                  <div
+                    style={{ background: SEV_BAR_COLORS['INFO'], flex: 1 }}
+                  />
+                ) : (
+                  (['ERROR', 'WARN', 'INFO', 'DEBUG'] as const).map((lv) => {
+                    if (!levels[lv] || !b[lv] || !sum) return null
+                    const segH = Math.max(1, Math.round((b[lv] / sum) * colH))
+                    return (
+                      <div
+                        key={lv}
+                        style={{
+                          background: SEV_BAR_COLORS[lv],
+                          flexShrink: 0,
+                          height: `${segH}px`,
+                          width: '100%',
+                        }}
+                      />
+                    )
+                  })
+                )}
+              </Button>
+            </IconTooltip>
           )
         })}
       </div>
@@ -1579,21 +1611,21 @@ function LogRow({
         className="grid items-start gap-2.5 px-3 py-2"
         style={{ gridTemplateColumns: gridColumns(showService) }}
       >
-        <button
+        <Button
           aria-expanded={expanded}
           aria-label={expanded ? 'Hide details' : 'Show details'}
-          className="focus-visible:ring-action mt-0.5 rounded-sm outline-none focus-visible:ring-1"
+          className="focus-visible:ring-action mt-0.5 h-auto justify-start rounded-sm p-0 outline-none hover:bg-transparent focus-visible:ring-1 focus-visible:ring-offset-0 [&_svg]:size-3"
           onClick={(e) => {
             e.stopPropagation()
             onToggle()
           }}
-          type="button"
+          variant="ghost"
         >
           <ChevronRight
             className={`text-tertiary transition-transform duration-100 ${expanded ? 'text-primary rotate-90' : ''}`}
             size={12}
           />
-        </button>
+        </Button>
         <div className="text-secondary font-mono text-xs tabular-nums">
           {t.date} {t.hms}
           <span className="text-tertiary">.{t.ms}</span>
@@ -1604,34 +1636,37 @@ function LogRow({
             if (!slug) return null
             const c = envChipColors[slug]
             return (
-              <span
-                className="inline-flex h-5 max-w-full items-center overflow-hidden rounded px-1.5 font-mono text-[10px] font-medium text-ellipsis whitespace-nowrap"
-                style={
-                  c
-                    ? {
-                        backgroundColor: c.bg,
-                        color: c.fg,
-                      }
-                    : undefined
-                }
-                title={envNames[slug] ?? slug}
-              >
-                {envNames[slug] ?? slug}
-              </span>
+              <IconTooltip label={envNames[slug] ?? slug}>
+                <span
+                  className="inline-flex h-5 max-w-full items-center overflow-hidden rounded px-1.5 font-mono text-[10px] font-medium text-ellipsis whitespace-nowrap"
+                  style={
+                    c
+                      ? {
+                          backgroundColor: c.bg,
+                          color: c.fg,
+                        }
+                      : undefined
+                  }
+                >
+                  {envNames[slug] ?? slug}
+                </span>
+              </IconTooltip>
             )
           })()}
         </div>
         <div className="flex justify-center">
           <SevBadge level={entry.level} />
         </div>
-        {showService && (
-          <div
-            className="text-secondary min-w-0 truncate font-mono text-xs"
-            title={entry.service ?? undefined}
-          >
-            {entry.service}
-          </div>
-        )}
+        {showService &&
+          (entry.service ? (
+            <IconTooltip label={entry.service}>
+              <div className="text-secondary min-w-0 truncate font-mono text-xs">
+                {entry.service}
+              </div>
+            </IconTooltip>
+          ) : (
+            <div />
+          ))}
         <div
           className={`text-primary min-w-0 font-mono text-xs ${wrap ? 'break-all' : 'overflow-hidden text-ellipsis whitespace-nowrap'}`}
         >
@@ -1674,16 +1709,17 @@ function LogRow({
               </TabsList>
             </Tabs>
             <div className="flex-1" />
-            <button
-              className="text-tertiary hover:text-secondary flex items-center gap-1 pt-1 pb-2 text-xs"
+            <Button
+              className="text-tertiary hover:text-secondary h-auto gap-1 px-0 pt-1 pb-2 text-xs font-normal hover:bg-transparent [&_svg]:size-2.5"
               onClick={() =>
                 navigator.clipboard.writeText(
                   `${entry.timestamp} ${source} ${entry.message}`,
                 )
               }
+              variant="ghost"
             >
               <Copy size={10} /> Copy
-            </button>
+            </Button>
           </div>
 
           {detailTab === 'table' && (

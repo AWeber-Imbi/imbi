@@ -5,7 +5,6 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { getProject } from '@/api/endpoints'
-import { Navigation } from '@/components/Navigation'
 import { ProjectDetail } from '@/components/ProjectDetail'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -57,38 +56,35 @@ export function ProjectDetailPage() {
   }, [canonical, hash, navigate, needsRedirect, search])
 
   return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation currentView="projects" />
-      <main className="pt-16">
-        {!orgSlug && (
-          <div className="mx-auto max-w-7xl px-6 py-8">
-            <div className="py-12 text-center text-amber-600">
-              Select an organization to view this project.
-            </div>
+    <main>
+      {!orgSlug && (
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <div className="py-12 text-center text-amber-600">
+            Select an organization to view this project.
           </div>
-        )}
-        {isLoading && <ProjectDetailHeaderSkeleton />}
-        {error && (
-          <div className="mx-auto max-w-7xl px-6 py-8">
-            <div className="py-12 text-center text-red-600">
-              Failed to load project
-            </div>
+        </div>
+      )}
+      {isLoading && <ProjectDetailHeaderSkeleton />}
+      {error && (
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <div className="py-12 text-center text-red-600">
+            Failed to load project
           </div>
-        )}
-        {project && (
-          // Key by ID, so another cached project does not reuse the
-          // per-project state (for example the resync watchers). A slug
-          // edit keeps the ID, so it keeps the state.
-          <ProjectDetail
-            initialSubAction={subAction}
-            initialSubId={subId}
-            initialTab={tab}
-            key={project.id}
-            project={project}
-          />
-        )}
-      </main>
-    </div>
+        </div>
+      )}
+      {project && (
+        // Key by ID, so another cached project does not reuse the
+        // per-project state (for example the resync watchers). A slug
+        // edit keeps the ID, so it keeps the state.
+        <ProjectDetail
+          initialSubAction={subAction}
+          initialSubId={subId}
+          initialTab={tab}
+          key={project.id}
+          project={project}
+        />
+      )}
+    </main>
   )
 }
 

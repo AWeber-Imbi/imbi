@@ -124,6 +124,61 @@ describe('ScheduledJobsManagement list', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('starts without Calls and shows it from the column picker', async () => {
+    const api = await mockLists()
+    vi.mocked(api.listScheduledTaskRuns).mockResolvedValue([])
+    const { ScheduledJobsManagement } =
+      await import('../ScheduledJobsManagement')
+    render(<ScheduledJobsManagement />)
+    await screen.findByText('Weekly scoring webhook')
+    expect(
+      screen.queryByRole('columnheader', { name: /Calls/ }),
+    ).not.toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Calls' }),
+    )
+    expect(
+      await screen.findByText('gateway → nightly-scoring'),
+    ).toBeInTheDocument()
+    expect(localStorage.setItem).toHaveBeenCalledWith('columns.schedules', '[]')
+  })
+
+  it.each([
+    ['Kind', /^Custom/, 'Weekly scoring webhook', 'Sync agent marketplaces'],
+    [
+      'Schedule',
+      /^Every 6 hours/,
+      'Sync agent marketplaces',
+      'Weekly scoring webhook',
+    ],
+    ['Method', /^POST/, 'Sync agent marketplaces', 'Weekly scoring webhook'],
+    [
+      'Last run',
+      /^Paused/,
+      'Weekly scoring webhook',
+      'Sync agent marketplaces',
+    ],
+    ['On', /^Off/, 'Weekly scoring webhook', 'Sync agent marketplaces'],
+  ])('filters by the %s header facet', async (label, option, kept, gone) => {
+    // Show every column, Calls too.
+    vi.mocked(localStorage.getItem).mockReturnValue('[]')
+    const api = await mockLists()
+    vi.mocked(api.listScheduledTaskRuns).mockResolvedValue([])
+    const { ScheduledJobsManagement } =
+      await import('../ScheduledJobsManagement')
+    render(<ScheduledJobsManagement />)
+    await screen.findByText(gone)
+    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: option }))
+    expect(screen.getByText(kept)).toBeInTheDocument()
+    expect(screen.queryByText(gone)).not.toBeInTheDocument()
+    vi.mocked(localStorage.getItem).mockReset()
+  })
+
   it('renders jobs with schedule, system badge, and last state', async () => {
     const api = await mockLists()
     vi.mocked(api.listScheduledTaskRuns).mockImplementation(async (slug) =>
@@ -162,13 +217,21 @@ describe('ScheduledJobsManagement list', () => {
     expect(screen.getByText('system')).toBeInTheDocument()
     expect(screen.getByText('Every 6 hours')).toBeInTheDocument()
     expect(screen.getByText('Weekdays at 02:00')).toBeInTheDocument()
-    expect(screen.getByText('gateway → nightly-scoring')).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getAllByText('Already running').length).toBeGreaterThan(0),
     )
     // The paused job shows Paused in the next-run and last-run columns.
     expect(screen.getAllByText('Paused').length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: /new job/i })).toBeInTheDocument()
+
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.textContent ?? '')
+    fireEvent.click(screen.getByRole('button', { name: 'Job' }))
+    expect(names()[0]).toContain('Sync agent marketplaces')
+    fireEvent.click(screen.getByRole('button', { name: 'Job' }))
+    expect(names()[0]).toContain('Weekly scoring webhook')
   })
 })
 
@@ -188,7 +251,7 @@ describe('ScheduledJobsManagement detail', () => {
           <Routes>
             <Route
               element={<ScheduledJobsManagement />}
-              path="/admin/:section/:slug/:action?"
+              path="/schedules/:slug/:action?"
             />
           </Routes>,
         ),
@@ -210,7 +273,7 @@ describe('ScheduledJobsManagement detail', () => {
   ])('opens its own job: %#', async (job, shown, hidden) => {
     const api = await import('@/api/scheduler')
     const { jobKey } = await import('../scheduled-jobs/scheduledJobs')
-    await mountAt(`/admin/scheduled-jobs/${encodeURIComponent(jobKey(job))}`)
+    await mountAt(`/schedules/${encodeURIComponent(jobKey(job))}`)
 
     await waitFor(() => expect(screen.getByText(shown)).toBeInTheDocument())
     expect(screen.queryByText(hidden)).not.toBeInTheDocument()
@@ -223,7 +286,7 @@ describe('ScheduledJobsManagement detail', () => {
 
   it('uses the selected org for an old link without one', async () => {
     const api = await import('@/api/scheduler')
-    await mountAt('/admin/scheduled-jobs/shared')
+    await mountAt('/schedules/shared')
 
     await waitFor(() =>
       expect(screen.getByText('Acme shared')).toBeInTheDocument(),

@@ -28,6 +28,7 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import _local_time
 from imbi.api.endpoints._helpers import (
     DEPLOYED_TO_ENVIRONMENT,
     HAS_ENVIRONMENT,
@@ -80,6 +81,22 @@ class OperationLogMetrics(pydantic.BaseModel):
     environments: int
     team_members: int
     deploys_by_environment: dict[str, int]
+
+
+class EnvironmentDeploySeries(pydantic.BaseModel):
+    """Deploys to one environment, per day (oldest day first)."""
+
+    slug: str
+    total: int
+    daily: list[int]
+
+
+class DeploymentMetrics(pydantic.BaseModel):
+    """Per-day deploy counts of one organization, by environment."""
+
+    since: datetime.datetime
+    days: list[datetime.date]
+    environments: list[EnvironmentDeploySeries]
 
 
 class OperationLogListResponse(pydantic.BaseModel):
@@ -631,6 +648,56 @@ async def list_operation_logs(
         has_environment=has_environment,
         include_metrics=include_metrics,
     )
+
+
+@operations_log_org_router.get('/deployment-metrics')
+async def get_deployment_metrics(
+    org_id: organizations.MemberOrgId,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('operations_log:read'),
+        ),
+    ],
+    zone: _local_time.LocalZone,
+    days: typing.Annotated[int, fastapi.Query(ge=1, le=90)] = 7,
+) -> DeploymentMetrics:
+    """Count the deploys of the organization per day and environment
+    over the last ``days`` calendar days in the requester's ``tz``.
+    Environments are sorted by total, most first."""
+    start = datetime.datetime.now(zone).date() - datetime.timedelta(
+        days=days - 1
+    )
+    since = datetime.datetime.combine(start, datetime.time.min, zone)
+    grid = [start + datetime.timedelta(days=n) for n in range(days)]
+    rows = await clickhouse.query(
+        'SELECT toDate(occurred_at, {tz:String}) AS day,'  # noqa: S608
+        ' environment_slug AS slug, count() AS c'
+        ' FROM operations_log FINAL'
+        ' WHERE is_deleted = 0 AND '
+        + DEPLOYED_TO_ENVIRONMENT
+        + ' AND organization_id = {org_id:String}'
+        ' AND occurred_at >= {since:DateTime64(3)}'
+        ' GROUP BY day, environment_slug',
+        {'tz': zone.key, 'org_id': org_id, 'since': since},
+    )
+    counts: dict[str, dict[str, int]] = {}
+    for row in rows:
+        by_day = counts.setdefault(str(row['slug']), {})
+        by_day[str(row['day'])[:10]] = int(row.get('c') or 0)
+    # The total counts only the days of the grid: a row dated after
+    # today is not in a bar, so it is not in the total either.
+    series: list[EnvironmentDeploySeries] = []
+    for slug, by_day in counts.items():
+        daily = [by_day.get(day.isoformat(), 0) for day in grid]
+        if any(daily):
+            series.append(
+                EnvironmentDeploySeries(
+                    slug=slug, total=sum(daily), daily=daily
+                )
+            )
+    series.sort(key=lambda item: item.total, reverse=True)
+    return DeploymentMetrics(since=since, days=grid, environments=series)
 
 
 @operations_log_project_router.get(

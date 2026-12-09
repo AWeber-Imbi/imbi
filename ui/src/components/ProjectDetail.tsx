@@ -1,5 +1,5 @@
 import {
-  Fragment,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -13,13 +13,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
 import {
   Check,
-  ChevronDown,
   Copy,
   Stethoscope as DoctorIcon,
   RefreshCw,
   Rocket,
   Settings2 as SettingsIcon,
-  TrendingDown,
 } from 'lucide-react'
 
 import {
@@ -39,9 +37,9 @@ import {
   listProjectPlugins,
   listScoringPolicies,
   previewProjectLifecycle,
-  type ProjectSchemaResponse,
   type ScoreTrend,
 } from '@/api/endpoints'
+import { Breadcrumb } from '@/components/Breadcrumb'
 import { DependenciesTab } from '@/components/dependencies/DependenciesTab'
 import { ConnectIdentityPrompt } from '@/components/deploy/ConnectIdentityPrompt'
 import {
@@ -56,14 +54,29 @@ import { useAdoptInFlightPromote } from '@/components/deploy/useAdoptInFlightPro
 import { DeploymentsTab } from '@/components/deployments/DeploymentsTab'
 import { ProjectDocumentsTab } from '@/components/documents/ProjectDocumentsTab'
 import { OperationsLog } from '@/components/OperationsLog'
+import { CardBar, CardBarLink } from '@/components/project/CardBar'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
+import {
+  HealthCard,
+  HealthCardSkeleton,
+  scoreContributions,
+  type ScoredContribution,
+} from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
+import { projectMetaLine } from '@/components/project/projectMeta'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
 import { ProjectActivityLog } from '@/components/ProjectActivityLog'
-import { ProjectAttributesSection } from '@/components/ProjectAttributesSection'
+import {
+  GENERAL,
+  ProjectAttributesSection,
+  withGeneral,
+} from '@/components/ProjectAttributesSection'
 import { ProjectDoctorTab } from '@/components/ProjectDoctorTab'
-import { ProjectEnvironmentsCard } from '@/components/ProjectEnvironmentsCard'
+import {
+  EnvironmentCount,
+  ProjectEnvironmentsCard,
+} from '@/components/ProjectEnvironmentsCard'
 import { ProjectRelationshipsTab } from '@/components/ProjectRelationshipsTab'
 import { ProjectSettingsTab } from '@/components/ProjectSettingsTab'
 import {
@@ -76,20 +89,14 @@ import { ReleasesTab } from '@/components/releases/ReleasesTab'
 import { useReleaseBlockMutation } from '@/components/releases/useReleaseBlockMutation'
 import { RelocatePreviewDialog } from '@/components/RelocatePreviewDialog'
 import { ScoreHistoryTab } from '@/components/ScoreHistoryTab'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { InlineMultiSelect } from '@/components/ui/inline-edit/InlineMultiSelect'
 import { InlineSelect } from '@/components/ui/inline-edit/InlineSelect'
 import { InlineText } from '@/components/ui/inline-edit/InlineText'
 import { InlineTextarea } from '@/components/ui/inline-edit/InlineTextarea'
-import { ScoreBadge } from '@/components/ui/score-badge'
-import { Sk, SkText, Swap } from '@/components/ui/skeleton'
+import { Sk, Swap } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   IconTooltip,
@@ -102,6 +109,8 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { ProjectRepoProvider } from '@/contexts/ProjectRepoContext'
 import { useBalancedEnvLayout } from '@/hooks/useBalancedEnvLayout'
 import { useClipboard } from '@/hooks/useClipboard'
+import { useFitsBeside } from '@/hooks/useFitsBeside'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectTypes, useTeams } from '@/hooks/useOrgResources'
 import { useProjectDriftVerdicts } from '@/hooks/useProjectDriftVerdicts'
 import { useProjectPatch } from '@/hooks/useProjectPatch'
@@ -109,16 +118,11 @@ import { resolveDelivery } from '@/lib/delivery'
 import { formatDateTime } from '@/lib/formatDate'
 import { projectRepoUrl } from '@/lib/github-refs'
 import { getIcon, useIconRegistryVersion } from '@/lib/icons'
-import { formatFieldKey } from '@/lib/project-field-formatting'
+import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { treatNotFoundAsNull } from '@/lib/queryHelpers'
 import { sanitizeHttpUrl, sortEnvironments } from '@/lib/utils'
-import type {
-  LatestDeployment,
-  LifecyclePreviewEntry,
-  Project,
-  ScoringPolicy,
-} from '@/types'
+import type { LatestDeployment, LifecyclePreviewEntry, Project } from '@/types'
 
 // ponytail: a deploy attempt still pending after this long is treated as
 // stuck, so a lost status update cannot disable deploys forever. Raise it
@@ -149,6 +153,21 @@ const VALID_TABS = [
 ] as const
 
 type TabType = (typeof VALID_TABS)[number]
+
+// The tab row shows these groups; a group with more than one visible tab
+// shows its tabs in a second row. Each tab keeps its own URL.
+const TAB_GROUPS: { id: string; label: string; tabs: TabType[] }[] = [
+  { id: 'overview', label: 'Overview', tabs: ['overview'] },
+  { id: 'graph', label: 'Graph', tabs: ['relationships', 'dependencies'] },
+  { id: 'delivery', label: 'Delivery', tabs: ['deployments', 'pull-requests'] },
+  {
+    id: 'operations',
+    label: 'Operations',
+    tabs: ['configuration', 'logs', 'incidents', 'operations-log'],
+  },
+  { id: 'documents', label: 'Documents', tabs: ['documents'] },
+  { id: 'health', label: 'Health', tabs: ['score-history', 'doctor'] },
+]
 
 const VALID_TAB_SET: Set<string> = new Set(VALID_TABS)
 
@@ -213,6 +232,14 @@ export function ProjectDetail({
     healthRef,
     spanFull: envSpanFull,
   } = useBalancedEnvLayout()
+  const titleRowRef = useRef<HTMLDivElement>(null)
+  const nameRef = useRef<HTMLDivElement>(null)
+  const descriptionMeasureRef = useRef<HTMLSpanElement>(null)
+  const descriptionBeside = useFitsBeside(
+    titleRowRef,
+    nameRef,
+    descriptionMeasureRef,
+  )
 
   // Declared here, ahead of its comment below, so the poll can read it.
   const [activeRuns, setActiveRuns] = useState<
@@ -348,7 +375,7 @@ export function ProjectDetail({
     staleTime: 5 * 60 * 1000,
   })
 
-  const { data: projectWithBreakdown } = useQuery({
+  const { data: projectWithBreakdown, isLoading: breakdownLoading } = useQuery({
     enabled:
       !!orgSlug &&
       !!project.id &&
@@ -359,14 +386,57 @@ export function ProjectDetail({
     staleTime: 5 * 60 * 1000,
   })
   const scoreBreakdown = projectWithBreakdown?.breakdown
-  const [breakdownOpen, setBreakdownOpen] = useState(false)
-
-  const { data: scoringPolicies = [] } = useQuery({
-    enabled: breakdownOpen,
+  // The policies give "Update to X" text where a policy has no hint.
+  // Only some roles can read them; the card works without them.
+  const canReadPolicies = useHasPermission('scoring_policy:read', orgSlug)
+  const { data: scoringPolicies } = useQuery({
+    enabled: canReadPolicies && activeTab === 'overview',
     queryFn: ({ signal }) => listScoringPolicies(signal),
     queryKey: ['scoringPolicies'],
     staleTime: 5 * 60 * 1000,
   })
+  const policiesHref = canReadPolicies
+    ? settingsPath('scoring-policies')
+    : undefined
+  const policyBySlug = useMemo(
+    () => new Map((scoringPolicies ?? []).map((p) => [p.slug, p])),
+    [scoringPolicies],
+  )
+  // Two policies can score one field: the field shows their sum.
+  const fieldScores = useMemo(() => {
+    const byField = new Map<string, ScoredContribution>()
+    for (const sc of scoreContributions(
+      scoreBreakdown?.attribute_contributions ?? [],
+    )) {
+      const name = sc.contribution.attribute_name
+      if (!name) continue
+      const prev = byField.get(name)
+      byField.set(
+        name,
+        prev
+          ? {
+              ...prev,
+              atMax: prev.atMax && sc.atMax,
+              earned: prev.earned + sc.earned,
+              full: prev.full + sc.full,
+              gain: prev.gain + sc.gain,
+            }
+          : sc,
+      )
+    }
+    return byField
+  }, [scoreBreakdown])
+  const showScoredField = (c: AttributeContribution) => {
+    // No link to show: open the links editor in Settings.
+    if (c.link_slug && externalLinks.length === 0) {
+      handleTabChange('settings')
+      return
+    }
+    const id = c.link_slug ? 'project-links' : `field-${c.attribute_name}`
+    document
+      .getElementById(id)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
 
   // Drives the Doctor tab icon color. A 404 from the API means no
   // report has been generated yet — render that as null instead of
@@ -779,7 +849,7 @@ export function ProjectDetail({
     return 'the identity provider'
   })()
 
-  const { data: openPrCountData } = useQuery({
+  const { data: openPrCountData, isLoading: openPrLoading } = useQuery({
     enabled: hasLifecyclePlugin && !!orgSlug && !!project.id,
     queryFn: ({ signal }) =>
       getProjectPullRequests(
@@ -792,6 +862,12 @@ export function ProjectDetail({
     staleTime: 60_000,
   })
   const openPrCount = openPrCountData?.total ?? 0
+  // Type, team and open PRs, on the right of the Overview links row.
+  const overviewMeta = projectMetaLine(
+    (project.project_types ?? []).map((pt) => pt.name),
+    project.team.name,
+    openPrLoading ? 'loading' : hasLifecyclePlugin ? openPrCount : null,
+  )
 
   // Drift marks the tab with a rocket: something is ready to ship. The
   // verdict is the projects list's, so the tab and the list agree.
@@ -947,9 +1023,8 @@ export function ProjectDetail({
     [projectTypes],
   )
 
-  const label = 'text-tertiary'
+  const label = 'text-secondary'
   const value = 'text-primary'
-  const muted = 'text-tertiary'
   const divider = 'border-tertiary'
 
   const handleCommitName = useCallback(
@@ -1009,7 +1084,7 @@ export function ProjectDetail({
   )
 
   const renderNameValue = useCallback(
-    (v: string) => <span className={`text-[1.75rem] ${value}`}>{v}</span>,
+    (v: string) => <span className={value}>{v}</span>,
     [value],
   )
   const renderSlugValue = useCallback(
@@ -1043,7 +1118,7 @@ export function ProjectDetail({
       ? [{ id: 'incidents' as const, label: 'Incidents' }]
       : []),
     ...(hasLogsPlugin ? [{ id: 'logs' as const, label: 'Logs' }] : []),
-    { id: 'operations-log', label: 'Operations Log' },
+    { id: 'operations-log', label: 'Operations log' },
     ...(hasLifecyclePlugin
       ? [
           {
@@ -1051,7 +1126,7 @@ export function ProjectDetail({
             label:
               openPrCount > 0
                 ? `Pull Requests (${openPrCount})`
-                : 'Pull Requests',
+                : 'Pull requests',
           },
         ]
       : []),
@@ -1064,25 +1139,129 @@ export function ProjectDetail({
         return `Relationships (${total})`
       })(),
     },
-    { id: 'score-history', label: 'Score History' },
-    { id: 'doctor', label: '' },
-    { id: 'settings', label: '' },
+    { id: 'score-history', label: 'Score history' },
+    { id: 'doctor', label: 'Doctor' },
   ]
+  const visible = new Map(tabs.map((t) => [t.id, t]))
+  const tabGroups = TAB_GROUPS.map((g) => ({
+    id: g.id,
+    label:
+      g.id === 'documents' ? (visible.get('documents')?.label ?? '') : g.label,
+    tabs: g.tabs
+      .flatMap((id) => visible.get(id) ?? [])
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  }))
+    .filter((g) => g.tabs.length > 0)
+    // Overview first, then A-Z.
+    .sort((a, b) =>
+      a.id === 'overview'
+        ? -1
+        : b.id === 'overview'
+          ? 1
+          : a.label.localeCompare(b.label),
+    )
+  const activeGroup =
+    tabGroups.find((g) => g.tabs.some((t) => t.id === activeTab))?.tabs ?? []
+
+  // Team, Slug, Project types and Created: first in the first group.
+  const coreRows = (
+    <>
+      <div
+        className={`flex items-center justify-between border-b py-2.5 ${divider}`}
+      >
+        <span className={`text-sm ${label}`}>Team</span>
+        <InlineSelect
+          onCommit={handleCommitTeamSlug}
+          options={teamOptions}
+          pending={pendingPaths.has('/team_slug')}
+          value={project.team.slug}
+        />
+      </div>
+
+      <div
+        className={`flex items-center justify-between border-b py-2.5 ${divider}`}
+      >
+        <span className={`text-sm ${label}`}>Slug</span>
+        <InlineText
+          onCommit={handleCommitSlug}
+          pending={pendingPaths.has('/slug')}
+          renderValue={renderSlugValue}
+          value={project.slug}
+        />
+      </div>
+
+      <div
+        className={`flex items-center justify-between border-b py-2.5 ${divider}`}
+      >
+        <span className={`text-sm ${label}`}>Project types</span>
+        <InlineMultiSelect
+          onCommit={handleCommitProjectTypeSlugs}
+          options={projectTypeOptions}
+          pending={pendingPaths.has('/project_type_slugs')}
+          values={(project.project_types || []).map((pt) => pt.slug)}
+        />
+      </div>
+
+      {project.created_at && (
+        <div
+          className={`flex items-center justify-between border-b py-2.5 ${divider}`}
+        >
+          <span className={`text-sm ${label}`}>Created</span>
+          <TooltipProvider delayDuration={200}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  className={`text-sm ${value} cursor-help underline decoration-dotted`}
+                >
+                  {formatDistanceToNow(new Date(project.created_at), {
+                    addSuffix: true,
+                  })}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>{formatDateTime(project.created_at)}</p>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </div>
+      )}
+    </>
+  )
+
+  const description = (
+    <InlineTextarea
+      onCommit={handleCommitDescription}
+      pending={pendingPaths.has('/description')}
+      placeholder="Add a description…"
+      rows={2}
+      value={project.description ?? null}
+    />
+  )
 
   const content = (
     <div className="max-w-project-detail mx-auto px-6 py-8">
       {/* Project Header */}
       <div className="mb-6">
-        <div className="flex items-start justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="mb-1 ml-[-18px] flex items-center gap-3">
-              <InlineText
-                className="text-[1.75rem]"
-                onCommit={handleCommitName}
-                pending={pendingPaths.has('/name')}
-                renderValue={renderNameValue}
-                value={project.name}
-              />
+        <Breadcrumb entity={project.name} />
+        <div className="flex items-center gap-4">
+          {/* The description stays beside the name while it fits on one
+              line; else it goes below, full width (useFitsBeside). */}
+          <div
+            className="relative flex min-w-0 flex-1 items-baseline gap-3"
+            ref={titleRowRef}
+          >
+            <div
+              className="ml-[-18px] flex shrink-0 items-center gap-3"
+              ref={nameRef}
+            >
+              <h1 className="text-h1 m-0">
+                <InlineText
+                  onCommit={handleCommitName}
+                  pending={pendingPaths.has('/name')}
+                  renderValue={renderNameValue}
+                  value={project.name}
+                />
+              </h1>
               <IconTooltip label="Copy project ID">
                 <Button
                   aria-label="Copy project ID"
@@ -1103,133 +1282,114 @@ export function ProjectDetail({
                 </span>
               )}
             </div>
+            {descriptionBeside && (
+              <div className="text-secondary -ml-3 min-w-0 flex-1 text-sm">
+                {description}
+              </div>
+            )}
+            <span
+              aria-hidden
+              className="invisible absolute top-0 left-0 text-sm whitespace-nowrap"
+              ref={descriptionMeasureRef}
+            >
+              {project.description || 'Add a description…'}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <IconTooltip label="Refresh">
+              <Button
+                aria-label="Refresh"
+                disabled={isRefreshing}
+                onClick={() => void handleRefresh()}
+                size="icon"
+                variant="outline"
+              >
+                <RefreshCw
+                  className={`size-4 ${isRefreshing ? 'animate-spin' : ''}`}
+                />
+              </Button>
+            </IconTooltip>
+            <IconTooltip label="Project settings">
+              <Button
+                aria-current={activeTab === 'settings' ? 'page' : undefined}
+                aria-label="Project settings"
+                onClick={() => handleTabChange('settings')}
+                size="icon"
+                variant="outline"
+              >
+                <SettingsIcon className="size-4" />
+              </Button>
+            </IconTooltip>
           </div>
         </div>
-
-        <div className="text-secondary mt-3 ml-[-18px]">
-          <InlineTextarea
-            onCommit={handleCommitDescription}
-            pending={pendingPaths.has('/description')}
-            placeholder="Add a description…"
-            rows={2}
-            value={project.description ?? null}
-          />
-        </div>
-
-        {/* External Links — reveal once link definitions land so labels and
-            icons resolve, rather than flashing raw keys first. */}
-        {externalLinks.length > 0 && (
-          <Swap
-            className="mt-3"
-            ready={!linkDefsPending && !orgIntegrationsPending}
-            skeleton={<LinksSkeleton count={externalLinks.length} />}
-          >
-            <div className="flex flex-wrap items-center gap-3">
-              {externalLinks.map(
-                ({ Icon, key, label: linkLabel, url }, index) => (
-                  <span className="flex items-center gap-1.5" key={key}>
-                    {index > 0 && (
-                      <span className="text-tertiary mr-1.5">|</span>
-                    )}
-                    <a
-                      className={
-                        'text-warning flex items-center gap-1.5 text-sm hover:underline'
-                      }
-                      href={url}
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      <Icon className="size-4" />
-                      <span>{linkLabel}</span>
-                    </a>
-                  </span>
-                ),
-              )}
-            </div>
-          </Swap>
+        {!descriptionBeside && (
+          <div className="text-secondary mt-2 ml-[-18px] text-sm">
+            {description}
+          </div>
         )}
       </div>
 
       {/* Tabs */}
       <Tabs onValueChange={handleTabChange} value={activeTab}>
-        <TabsList className="mb-6">
-          {tabs.map((tab) => {
-            if (tab.id === 'doctor') {
-              return (
-                <TooltipProvider delayDuration={200} key={tab.id}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <TabsTrigger
-                        aria-label="Project Doctor"
-                        className="ml-auto"
-                        value={tab.id}
-                      >
-                        <DoctorIcon className={`size-4 ${doctorIconClass}`} />
-                      </TabsTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>Project Doctor</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )
-            }
-            if (tab.id === 'settings') {
-              return (
-                <Fragment key={tab.id}>
-                  <TooltipProvider delayDuration={200}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <button
-                          aria-label="Refresh project data"
-                          className="text-muted-foreground hover:text-primary -mb-px inline-flex items-center justify-center border-b-2 border-transparent px-1 pt-1 pb-2 transition-colors disabled:opacity-50"
-                          disabled={isRefreshing}
-                          onClick={() => void handleRefresh()}
-                          type="button"
-                        >
-                          <RefreshCw
-                            className={
-                              isRefreshing ? 'size-4 animate-spin' : 'size-4'
-                            }
-                          />
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p>Refresh project data</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  <TooltipProvider delayDuration={200}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <TabsTrigger
-                          aria-label="Project Settings"
-                          value={tab.id}
-                        >
-                          <SettingsIcon className="size-4" />
-                        </TabsTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p>Project Settings</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                </Fragment>
-              )
-            }
-            return (
-              <TabsTrigger key={tab.id} value={tab.id}>
+        <TabsList className={activeGroup.length > 1 ? 'mb-3' : 'mb-6'}>
+          {tabGroups.map((group) => (
+            <TabsTrigger
+              key={group.id}
+              value={
+                group.tabs.some((t) => t.id === activeTab)
+                  ? activeTab
+                  : group.tabs[0].id
+              }
+            >
+              {group.label}
+              {group.tabs.some((t) => t.drift) ? (
+                <Rocket
+                  aria-label="Ready to ship"
+                  className="text-action ml-1.5 size-3.5"
+                />
+              ) : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {activeGroup.length > 1 && (
+          <nav aria-label="Section" className="mb-6 flex flex-wrap gap-1">
+            {activeGroup.map((tab) => (
+              <Button
+                aria-current={tab.id === activeTab ? 'page' : undefined}
+                className={`h-auto gap-1.5 px-2.5 py-1 font-normal [&_svg]:size-3.5 ${
+                  tab.id === activeTab
+                    ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text font-medium'
+                    : ''
+                }`}
+                key={tab.id}
+                onClick={() => handleTabChange(tab.id)}
+                variant="ghost"
+              >
+                {tab.id === 'doctor' && (
+                  <DoctorIcon className={`size-3.5 ${doctorIconClass}`} />
+                )}
                 {tab.label}
                 {tab.drift ? (
                   <Rocket
                     aria-label="Ready to ship"
-                    className="text-action ml-1.5 size-3.5"
+                    className="text-action size-3.5"
                   />
                 ) : null}
-              </TabsTrigger>
-            )
-          })}
-        </TabsList>
+              </Button>
+            ))}
+            {/* Errors is coming: shown disabled to signal it. */}
+            {activeGroup.some((t) => t.id === 'operations-log') && (
+              <Button
+                className="h-auto gap-1.5 px-2.5 py-1 font-normal"
+                disabled
+                variant="ghost"
+              >
+                Errors
+                <Badge variant="secondary">Soon</Badge>
+              </Button>
+            )}
+          </nav>
+        )}
 
         {releaseInFlight.phase === 'idle' ? null : (
           <div className="mb-6">
@@ -1255,87 +1415,79 @@ export function ProjectDetail({
         ) : null}
 
         <TabsContent className="space-y-6" value="overview">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
+          {/* Links on the left; type, team and open PRs on the right. */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
+              {/* Reveal once link definitions land so labels and icons
+                  resolve, rather than flashing raw keys first. */}
+              {externalLinks.length > 0 && (
+                <Swap
+                  ready={!linkDefsPending && !orgIntegrationsPending}
+                  skeleton={<LinksSkeleton count={externalLinks.length} />}
+                >
+                  <nav
+                    aria-label="Project links"
+                    className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm font-medium"
+                    id="project-links"
+                  >
+                    {externalLinks.map(
+                      ({ Icon, key, label: linkLabel, url }, index) => (
+                        <span className="flex items-center gap-3.5" key={key}>
+                          {index > 0 && (
+                            <span aria-hidden="true" className="text-tertiary">
+                              |
+                            </span>
+                          )}
+                          <a
+                            className="text-warning flex items-center gap-1.5 hover:underline"
+                            href={url}
+                            rel="noopener noreferrer"
+                            target="_blank"
+                          >
+                            <Icon className="size-4" />
+                            <span>{linkLabel}</span>
+                          </a>
+                        </span>
+                      ),
+                    )}
+                  </nav>
+                </Swap>
+              )}
+            </div>
+            <span className="text-tertiary text-sm">
+              {overviewMeta}
+              {openPrLoading && (
+                <span className="ml-1 inline-block align-middle">
+                  <Sk h={13} w={72} />
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
             {/* Left column: Details */}
             <div className="space-y-6">
               <Card ref={detailsRef}>
-                <CardHeader>
-                  <CardTitle>Project details</CardTitle>
-                </CardHeader>
-                <CardContent>
+                <CardBar title="Project details" />
+                <CardContent className="pt-2 pb-5">
                   <div className="space-y-0">
-                    <div
-                      className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                    >
-                      <span className={`text-sm ${label}`}>Team</span>
-                      <InlineSelect
-                        onCommit={handleCommitTeamSlug}
-                        options={teamOptions}
-                        pending={pendingPaths.has('/team_slug')}
-                        value={project.team.slug}
-                      />
-                    </div>
-
-                    <div
-                      className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                    >
-                      <span className={`text-sm ${label}`}>Slug</span>
-                      <InlineText
-                        onCommit={handleCommitSlug}
-                        pending={pendingPaths.has('/slug')}
-                        renderValue={renderSlugValue}
-                        value={project.slug}
-                      />
-                    </div>
-
-                    <div
-                      className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                    >
-                      <span className={`text-sm ${label}`}>Project Types</span>
-                      <InlineMultiSelect
-                        onCommit={handleCommitProjectTypeSlugs}
-                        options={projectTypeOptions}
-                        pending={pendingPaths.has('/project_type_slugs')}
-                        values={(project.project_types || []).map(
-                          (pt) => pt.slug,
-                        )}
-                      />
-                    </div>
-
-                    {project.created_at && (
-                      <div
-                        className={`flex items-center justify-between border-b py-1.5 ${divider}`}
-                      >
-                        <span className={`text-sm ${label}`}>Created</span>
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span
-                                className={`text-sm ${value} cursor-help underline decoration-dotted`}
-                              >
-                                {formatDistanceToNow(
-                                  new Date(project.created_at),
-                                  { addSuffix: true },
-                                )}
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <p>{formatDateTime(project.created_at)}</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </div>
-                    )}
-
                     <Swap
                       ready={!projectSchemaPending}
-                      skeleton={<AttributesSkeleton />}
+                      skeleton={
+                        <AttributesSkeleton
+                          groups={selectedOrganization?.field_groups}
+                          leading={coreRows}
+                        />
+                      }
                     >
                       <ProjectAttributesSection
+                        groups={selectedOrganization?.field_groups}
+                        leading={coreRows}
                         patch={patch}
                         pendingPaths={pendingPaths}
                         project={project}
                         projectSchema={projectSchema}
+                        scores={fieldScores}
                       />
                     </Swap>
                   </div>
@@ -1365,19 +1517,18 @@ export function ProjectDetail({
 
             {/* Right column: Health score + Activity. */}
             <div className="flex flex-col gap-6">
-              <Card ref={healthRef}>
-                <CardHeader>
-                  <CardTitle>Health &amp; compliance</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-center gap-3">
-                    <ScoreBadge
-                      score={projectWithBreakdown?.score ?? project.score}
-                      size="lg"
-                      variant="square"
-                    />
-                    <div>
-                      <p className={`text-xs ${muted}`}>Health score</p>
+              <div ref={healthRef}>
+                <Swap
+                  ready={!breakdownLoading}
+                  skeleton={<HealthCardSkeleton policiesHref={policiesHref} />}
+                >
+                  <HealthCard
+                    contributions={scoreBreakdown?.attribute_contributions}
+                    onShowField={showScoredField}
+                    policies={policyBySlug}
+                    policiesHref={policiesHref}
+                    score={projectWithBreakdown?.score ?? project.score}
+                    trend={
                       <Swap
                         ready={!scoreTrendPending}
                         skeleton={<Sk className="mt-1" h={12} w={90} />}
@@ -1390,40 +1541,22 @@ export function ProjectDetail({
                           sessionBaseScore={sessionBaseScore}
                         />
                       </Swap>
-                    </div>
-                  </div>
-                </CardContent>
-                {scoreBreakdown &&
-                  scoreBreakdown.attribute_contributions.length > 0 && (
-                    <CardFooter className="border-tertiary flex-col items-start gap-0 border-t p-0">
-                      <button
-                        className="text-tertiary hover:text-primary flex w-full items-center justify-between px-6 py-3 text-xs font-medium"
-                        onClick={() => setBreakdownOpen((o) => !o)}
-                        type="button"
-                      >
-                        Score breakdown
-                        <ChevronDown
-                          className={`size-3.5 transition-transform ${breakdownOpen ? 'rotate-180' : ''}`}
-                        />
-                      </button>
-                      {breakdownOpen && (
-                        <ScoreBreakdownDetail
-                          contributions={scoreBreakdown.attribute_contributions}
-                          policies={scoringPolicies}
-                          projectSchema={projectSchema}
-                        />
-                      )}
-                    </CardFooter>
-                  )}
-              </Card>
+                    }
+                  />
+                </Swap>
+              </div>
 
               <Card
                 className="flex min-h-0 flex-col"
                 style={{ maxHeight: `${activityMaxHeightPx}px` }}
               >
-                <CardHeader ref={activityHeaderRef}>
-                  <CardTitle>Recent activity</CardTitle>
-                </CardHeader>
+                <div ref={activityHeaderRef}>
+                  <CardBar title="Recent activity">
+                    <CardBarLink to={`${projectBase}/operations-log`}>
+                      All activity
+                    </CardBarLink>
+                  </CardBar>
+                </div>
                 <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
                   <div ref={activityInnerRef}>
                     <ProjectActivityLog
@@ -1528,10 +1661,10 @@ export function ProjectDetail({
                     label={deploymentConnectLabel}
                     onConnect={() =>
                       navigate(
-                        `/settings/connections?connect=${encodeURIComponent(resolvedIdentityPlugin.plugin_slug)}`,
+                        `${settingsPath('connections')}?connect=${encodeURIComponent(resolvedIdentityPlugin.plugin_slug)}`,
                       )
                     }
-                    onManage={() => navigate('/settings/connections')}
+                    onManage={() => navigate(settingsPath('connections'))}
                     serviceIcon={deploymentPlugin?.service_icon ?? null}
                   />
                 </div>
@@ -1633,56 +1766,47 @@ export function ProjectDetail({
   return <ProjectRepoProvider repoUrl={repoUrl}>{content}</ProjectRepoProvider>
 }
 
-function AttributesSkeleton() {
+/** Project details while the schema loads: the same groups and grid. */
+function AttributesSkeleton({
+  groups,
+  leading,
+}: {
+  groups?: { label: string; slug: string }[]
+  leading: ReactNode
+}) {
+  const rows = [60, 80, 70].map((w, i) => (
+    <div
+      className="border-tertiary flex items-center justify-between border-b py-2.5"
+      key={i}
+    >
+      <Sk h={13} w={90} />
+      <Sk className="max-w-40" h={13} w={`${w}%`} />
+    </div>
+  ))
+  if (!groups?.length) {
+    return (
+      <>
+        {leading}
+        {rows}
+      </>
+    )
+  }
   return (
-    <div className="space-y-0">
-      {[60, 80, 70].map((w, i) => (
-        <div
-          className="border-tertiary flex items-center justify-between border-b py-1.5"
-          key={i}
-        >
-          <Sk h={13} w={90} />
-          <Sk className="max-w-40" h={13} w={`${w}%`} />
-        </div>
+    <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+      {withGeneral(groups).map((g) => (
+        <section key={g.slug}>
+          <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">
+            {g.label}
+          </h3>
+          {g.slug === GENERAL.slug && leading}
+          {rows}
+        </section>
       ))}
     </div>
   )
 }
 
 // fallow-ignore-next-line complexity
-function buildRecommendation(
-  c: AttributeContribution,
-  policy: ScoringPolicy,
-  allowedValues?: Set<string>,
-): null | string {
-  if (policy.category !== 'attribute') return null
-  const current = c.mapped_score
-  if (policy.value_score_map) {
-    let better = entriesAbove(policy.value_score_map, current)
-    // Clip to values the blueprint actually allows for this attribute, so we
-    // don't suggest frameworks (or whatever) that aren't pickable anymore.
-    // Skip the clip when the blueprint defines no enum for this attribute.
-    if (allowedValues && allowedValues.size > 0) {
-      better = better.filter(([name]) => allowedValues.has(name))
-    }
-    if (better.length === 0) return null
-    const topScore = better[0][1]
-    const top = better
-      .filter(([, score]) => score === topScore)
-      .map(([name]) => name)
-    if (top.length === 1) return `Update to ${top[0]}`
-    if (top.length === 2) return `Update to ${top[0]} or ${top[1]}`
-    return `Update to ${top.slice(0, -1).join(', ')}, or ${top[top.length - 1]}`
-  }
-  if (policy.range_score_map) {
-    const better = entriesAbove(policy.range_score_map, current)
-    if (better.length === 0) return null
-    const [target] = better[0]
-    return `Update to reach ${target}`
-  }
-  return null
-}
-
 /** When unsettled `latest` counts as stuck, or null if it is settled. */
 function deployDeadline(latest: LatestDeployment | null | undefined) {
   if (latest?.status !== 'pending' && latest?.status !== 'in_progress') {
@@ -1693,49 +1817,37 @@ function deployDeadline(latest: LatestDeployment | null | undefined) {
   return Number.isFinite(at) ? at + DEPLOY_STUCK_MS : null
 }
 
-function entriesAbove(
-  map: Record<string, number>,
-  current: number,
-): [string, number][] {
-  return Object.entries(map)
-    .filter(([, score]) => score > current)
-    .sort(([, a], [, b]) => b - a)
-}
-
 function EnvironmentsSkeleton({ count }: { count: number }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Environments</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-0">
-          {Array.from({ length: count }).map((_, i) => (
-            <div
-              className="border-tertiary border-b py-4 last:border-0"
-              key={i}
-            >
-              <div className="mb-3 flex items-center justify-between">
-                <Sk h={16} r={4} w={120} />
-                <Sk h={13} w={72} />
-              </div>
-              <div className="flex gap-6">
-                <SkText className="w-28" widths={['50%', '80%']} />
-                <SkText className="w-28" widths={['50%', '70%']} />
-              </div>
-            </div>
-          ))}
-        </div>
+      <CardBar
+        className="py-3"
+        title={
+          <>
+            Environments
+            <EnvironmentCount count={count} />
+          </>
+        }
+      >
+        <Sk h={32} r={6} w={150} />
+      </CardBar>
+      <CardContent className="pt-1 pb-2">
+        {Array.from({ length: count }).map((_, i) => (
+          <div
+            className="border-tertiary flex items-center gap-x-4 border-b py-3 last:border-0"
+            key={i}
+          >
+            <Sk h={16} r={4} w={16} />
+            <Sk h={28} r={6} w={96} />
+            <Sk h={13} w={72} />
+            <Sk h={13} w={56} />
+            <Sk h={13} w={90} />
+            <Sk className="ml-auto" h={13} w={220} />
+          </div>
+        ))}
       </CardContent>
     </Card>
   )
-}
-
-function fmtAttributeValue(value: unknown): string {
-  const n = Number(value)
-  return isFinite(n) && String(value).trim() !== ''
-    ? String(Math.round(n))
-    : String(value)
 }
 
 // Label for an integration dashboard link in the header bar: prefer the org
@@ -1801,225 +1913,6 @@ async function previewRelocations(
   }
 }
 
-function ScoreBreakdownDetail({
-  contributions,
-  policies,
-  projectSchema,
-}: {
-  contributions: AttributeContribution[]
-  policies: ScoringPolicy[]
-  projectSchema?: ProjectSchemaResponse
-}) {
-  const totalWeight = contributions.reduce((s, c) => s + c.weight, 0)
-  const policyBySlug = useMemo(() => {
-    const map = new Map<string, ScoringPolicy>()
-    for (const p of policies) map.set(p.slug, p)
-    return map
-  }, [policies])
-
-  // attribute_name -> the set of values the blueprint declares as valid for
-  // that attribute. Used to clip score recommendations down to choices the
-  // user can actually pick — a policy may score a wider universe than the
-  // current blueprint enum (e.g. legacy frameworks that have been pruned).
-  // fallow-ignore-next-line complexity
-  const allowedValuesByAttribute = useMemo(() => {
-    const map = new Map<string, Set<string>>()
-    if (!projectSchema) return map
-    for (const section of projectSchema.sections) {
-      for (const [key, def] of Object.entries(section.properties)) {
-        if (def.enum && def.enum.length > 0) {
-          map.set(key, new Set(def.enum))
-        }
-      }
-    }
-    return map
-  }, [projectSchema])
-
-  const enriched = contributions.map((c) => {
-    const maxPts = totalWeight > 0 ? (c.weight / totalWeight) * 100 : 0
-    return {
-      contribution: c,
-      isPerfect:
-        c.category === 'condition'
-          ? c.condition_result === true
-          : c.mapped_score >= 100,
-      maxPts,
-      policy: policyBySlug.get(c.policy_slug),
-    }
-  })
-  const improve = enriched
-    .filter((e) => !e.isPerfect)
-    .sort(
-      (a, b) =>
-        b.maxPts -
-        b.contribution.weighted_contribution -
-        (a.maxPts - a.contribution.weighted_contribution),
-    )
-  const perfect = enriched
-    .filter((e) => e.isPerfect)
-    .sort((a, b) => b.maxPts - a.maxPts)
-
-  return (
-    <div className="flex w-full flex-col gap-5 px-6 pb-4">
-      <p className="text-tertiary text-[11px]">
-        {contributions.length} policies
-      </p>
-      {improve.length > 0 && (
-        <section>
-          <div className="text-tertiary mb-2.5 flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase">
-            <span>To improve</span>
-            <span className="font-mono">{improve.length}</span>
-          </div>
-          <div className="flex flex-col gap-3">
-            {/* fallow-ignore-next-line complexity */}
-            {improve.map(({ contribution: c, maxPts, policy }) => {
-              const fillPct =
-                maxPts > 0 ? (c.weighted_contribution / maxPts) * 100 : 0
-              const lost = Math.round(maxPts - c.weighted_contribution)
-              const isCondition = c.category === 'condition'
-              const policyName = isCondition
-                ? policy?.name || formatFieldKey(c.policy_slug)
-                : formatFieldKey(c.attribute_name) ||
-                  policy?.name ||
-                  formatFieldKey(c.policy_slug)
-              const recommendation =
-                policy && !isCondition
-                  ? buildRecommendation(
-                      c,
-                      policy,
-                      allowedValuesByAttribute.get(c.attribute_name),
-                    )
-                  : null
-              return (
-                <div
-                  className="border-tertiary bg-primary rounded-md border p-3.5"
-                  key={c.policy_slug}
-                >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="text-primary text-[14px] font-semibold">
-                        {policyName}
-                      </span>
-                      <span className="text-tertiary font-mono text-[11px]">
-                        w{c.weight}
-                      </span>
-                    </div>
-                    <div className="shrink-0 font-mono text-[13px] tabular-nums">
-                      <span className="text-primary font-semibold">
-                        {Math.round(c.weighted_contribution)}
-                      </span>
-                      <span className="text-tertiary">
-                        {' '}
-                        / {Math.round(maxPts)}
-                      </span>
-                    </div>
-                  </div>
-                  {isCondition ? (
-                    <div className="text-secondary mt-1 mb-2.5 text-[13px]">
-                      <p>
-                        {policy?.description || 'Condition'}{' '}
-                        <span className="text-danger font-medium">
-                          {c.condition_result === false
-                            ? '· not met'
-                            : '· not evaluated'}
-                        </span>
-                      </p>
-                      {c.matched_neighbours &&
-                        c.matched_neighbours.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            {c.matched_neighbours.map((n) => (
-                              <span
-                                className="bg-danger text-danger inline-flex items-center rounded px-1.5 py-0.5 text-[12px] font-medium"
-                                key={n.id}
-                              >
-                                {n.name || n.slug || n.id}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                    </div>
-                  ) : (
-                    <p className="text-secondary mt-1 mb-2.5 text-[13px]">
-                      Currently{' '}
-                      <span className="text-amber-text font-medium">
-                        {c.value != null
-                          ? fmtAttributeValue(c.value)
-                          : 'Not set'}
-                      </span>
-                    </p>
-                  )}
-                  <div className="bg-secondary relative h-1.5 rounded-full">
-                    {fillPct > 0 && (
-                      <div
-                        className="bg-action absolute inset-y-0 left-0 rounded-full"
-                        style={{ width: `${fillPct}%` }}
-                      />
-                    )}
-                  </div>
-                  <div className="text-secondary mt-2 flex items-center gap-1.5 text-[12.5px]">
-                    <TrendingDown className="text-tertiary size-3 shrink-0" />
-                    <span>
-                      Losing{' '}
-                      <span className="text-danger font-mono font-medium">
-                        {lost} pts
-                      </span>
-                      {recommendation ? ` · ${recommendation}` : ''}
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
-      {perfect.length > 0 && (
-        <section>
-          <div className="text-tertiary mb-2.5 flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase">
-            <span>At maximum</span>
-            <span className="font-mono">{perfect.length}</span>
-          </div>
-          <div className="border-tertiary overflow-hidden rounded-md border">
-            {/* fallow-ignore-next-line complexity */}
-            {perfect.map(({ contribution: c, maxPts, policy }, idx) => {
-              const isCondition = c.category === 'condition'
-              const policyName = isCondition
-                ? policy?.name || formatFieldKey(c.policy_slug)
-                : formatFieldKey(c.attribute_name) ||
-                  policy?.name ||
-                  formatFieldKey(c.policy_slug)
-              return (
-                <div
-                  className={`bg-primary grid grid-cols-[auto_1fr_auto] items-center gap-2.5 px-3 py-2.5 ${
-                    idx > 0 ? 'border-tertiary border-t' : ''
-                  }`}
-                  key={c.policy_slug}
-                >
-                  <span className="bg-success text-success inline-flex size-4 items-center justify-center rounded-full">
-                    <Check className="size-2.5" strokeWidth={3} />
-                  </span>
-                  <span className="text-primary text-[13.5px] font-medium">
-                    {policyName}
-                    <span className="text-tertiary ml-1.5 font-normal">
-                      {isCondition
-                        ? 'met'
-                        : c.value != null
-                          ? fmtAttributeValue(c.value)
-                          : 'Not set'}
-                    </span>
-                  </span>
-                  <span className="text-tertiary font-mono text-[12px] tabular-nums">
-                    {Math.round(c.weighted_contribution)}/{Math.round(maxPts)}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
-    </div>
-  )
-}
-
 // fallow-ignore-next-line complexity
 function ScoreTrendPill({
   liveScore,
@@ -2050,10 +1943,16 @@ function ScoreTrendPill({
     return null
   }
 
+  const pts = Math.abs(Math.round(delta))
+  const when =
+    trendLabel === 'session'
+      ? 'since you opened the page'
+      : `in the last ${trendLabel.replace('d', ' days')}`
   return (
-    <p className="text-tertiary font-mono text-xs">
-      {delta > 0 ? '+' : ''}
-      {Math.round(delta)} pts / {trendLabel}
+    <p>
+      {pts === 0
+        ? `Unchanged ${when}`
+        : `${delta > 0 ? 'Up' : 'Down'} ${pts} pts ${when}`}
     </p>
   )
 }

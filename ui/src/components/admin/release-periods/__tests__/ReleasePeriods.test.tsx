@@ -11,6 +11,7 @@ import type { Environment } from '@/types'
 
 import { ApprovalsTab } from '../ApprovalsTab'
 import { PeriodFormDialog } from '../PeriodFormDialog'
+import { PeriodsTab } from '../PeriodsTab'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/releasePeriods', async (original) => ({
@@ -204,5 +205,70 @@ describe('ApprovalsTab', () => {
         'incident fix',
       ),
     )
+  })
+
+  it('filters pending rows by the Team header facet', () => {
+    withQuery(
+      <ApprovalsTab
+        approved={[]}
+        canWrite
+        counts={() => ({ approved: 0, pending: 0 })}
+        error={null}
+        includeUpcoming={false}
+        invalidate={vi.fn()}
+        loading={false}
+        onIncludeUpcoming={vi.fn()}
+        orgSlug="acme"
+        pending={[
+          { ...row('api', 'aaaaaaa'), team: { name: 'Core', slug: 'core' } },
+          { ...row('web', 'bbbbbbb'), team: { name: 'Web', slug: 'web' } },
+        ]}
+        periods={[]}
+        projectId={null}
+        timezone="UTC"
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Team' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Core/ }))
+    expect(screen.getByRole('checkbox', { name: 'Select api' })).toBeVisible()
+    expect(
+      screen.queryByRole('checkbox', { name: 'Select web' }),
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe('PeriodsTab', () => {
+  const period = (name: string, state: string): ReleasePeriod =>
+    ({
+      end_date: '2026-12-31',
+      environments: ['production'],
+      id: name,
+      name,
+      slug: name.toLowerCase(),
+      start_date: '2026-12-01',
+      state,
+    }) as ReleasePeriod
+
+  it('filters periods by the State header facet', () => {
+    withQuery(
+      <PeriodsTab
+        canWrite
+        counts={() => ({ approved: 0, pending: 0 })}
+        environments={environments}
+        error={null}
+        invalidate={vi.fn()}
+        loading={false}
+        orgSlug="acme"
+        periods={[period('Freeze', 'active'), period('Holiday', 'past')]}
+        timezone="UTC"
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: /New release period/ }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by State' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Ended/ }))
+    expect(screen.getByText('Holiday')).toBeInTheDocument()
+    expect(screen.queryByText('Freeze')).not.toBeInTheDocument()
   })
 })

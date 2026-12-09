@@ -1,0 +1,567 @@
+import { Fragment, type ReactNode, useState } from 'react'
+
+import { Link } from 'react-router-dom'
+
+import { ticketsPath } from '@/components/agents/agentsNav'
+import { ProgressNote } from '@/components/agents/ProgressNote'
+import { formatElapsed, statusLabel } from '@/components/agents/taskEvents'
+import { ErrorBanner } from '@/components/ui/error-banner'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { useAuth } from '@/hooks/useAuth'
+import { useHasPermission } from '@/hooks/useHasPermission'
+import { cn } from '@/lib/utils'
+import type { TicketTodoItem } from '@/types'
+
+import { useOwnedTickets, useTodo } from './queries'
+import { RankPanel } from './RankPanel'
+import { HandedOffActions, TodoActions } from './TodoActions'
+import {
+  formatWait,
+  handedOff,
+  isLate,
+  isUrgent,
+  logWidth,
+  overLabel,
+  returnLabel,
+  type Stage,
+  STAGE_ORDER,
+  STAGES,
+  targetsLine,
+  todoLine,
+} from './todoMath'
+
+const DAY_MS = 86_400_000
+const head =
+  'text-overline text-tertiary bg-secondary border-border h-auto border-b px-2.5 py-2 text-left font-medium uppercase'
+
+/** Home › To do: the tickets that wait on the user, in order. */
+export function TodoTab({ orgSlug }: { orgSlug: string }) {
+  const canRead = useHasPermission('ticket:read', orgSlug)
+  const { user } = useAuth()
+  const me = user?.email?.toLowerCase() ?? ''
+  const todo = useTodo(orgSlug, canRead)
+  const owned = useOwnedTickets(orgSlug, user?.email ?? '', canRead && !!me)
+  const [stage, setStage] = useState<'all' | Stage>('all')
+  const [ranking, setRanking] = useState<null | string>(null)
+
+  if (!canRead)
+    return (
+      <p className="text-tertiary text-sm">
+        You do not have permission to read tickets.
+      </p>
+    )
+  if (todo.error)
+    return <ErrorBanner error={todo.error} title="Failed to load To do" />
+  if (!todo.data) return <p className="text-tertiary text-sm">Loading…</p>
+
+  const active = todo.data.tickets.filter((t) => t.stage !== 'held')
+  const held = todo.data.tickets.filter((t) => t.stage === 'held')
+  const [next, ...rest] = active
+  const counts = { all: rest.length } as Record<'all' | Stage, number>
+  for (const s of STAGE_ORDER)
+    counts[s] = rest.filter((t) => t.stage === s).length
+  const rows = rest.filter((t) => stage === 'all' || t.stage === stage)
+  const others = handedOff(
+    owned.data ?? [],
+    me,
+    new Set(todo.data.tickets.map((t) => t.short_id)),
+  )
+  const rankPanel = (t: TicketTodoItem) =>
+    ranking === t.short_id ? (
+      <RankPanel
+        me={me}
+        onClose={() => setRanking(null)}
+        orgSlug={orgSlug}
+        t={t}
+      />
+    ) : null
+  const toggleRank = (id: string) => () =>
+    setRanking((r) => (r === id ? null : id))
+
+  return (
+    <section aria-label="To do" className="flex flex-col gap-4">
+      <p className="text-secondary text-base">
+        {active.length === 0 ? (
+          <strong className="text-primary font-medium">
+            Nothing waits on you.
+          </strong>
+        ) : (
+          <>
+            <strong className="text-primary font-medium">
+              {active.length}{' '}
+              {active.length === 1 ? 'ticket waits' : 'tickets wait'} on you,
+            </strong>{' '}
+            in the order to do them: urgent first, then by how far each is past
+            its target time.
+          </>
+        )}
+      </p>
+
+      {next && (
+        <>
+          <p className="text-overline text-tertiary -mb-1 uppercase">Do next</p>
+          <DoNext
+            me={me}
+            onRank={toggleRank(next.short_id)}
+            orgSlug={orgSlug}
+            rank={rankPanel(next)}
+            t={next}
+          />
+        </>
+      )}
+
+      {rest.length > 0 && (
+        <>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-2.5">
+            <p className="text-overline text-tertiary uppercase">Then</p>
+            <Filters counts={counts} onPick={setStage} value={stage} />
+            <span className="text-tertiary ml-auto text-[12.5px]">
+              Targets: {targetsLine(todo.data.targets)}
+            </span>
+          </div>
+          <div className="border-border bg-card overflow-x-auto rounded-lg border">
+            <Table className="w-full min-w-275 border-collapse text-[13.5px]">
+              <TableHeader>
+                <TableRow className="border-0 hover:bg-transparent">
+                  <TableHead className={`${head} w-10 pl-4.5 text-right`}>
+                    #
+                  </TableHead>
+                  <TableHead className={`${head} w-32`}>Waited</TableHead>
+                  <TableHead className={`${head} w-28`}>Stage</TableHead>
+                  <TableHead className={`${head} w-[28%]`}>Ticket</TableHead>
+                  <TableHead className={head}>What to do</TableHead>
+                  <TableHead className={`${head} w-82.5 pr-4.5 text-right`}>
+                    Actions
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((t) => (
+                  <Fragment key={t.short_id}>
+                    <TableRow className="border-border border-t border-b-0 align-top first:border-t-0">
+                      <TableCell className="text-tertiary p-0 py-2.5 pr-2.5 pl-4.5 text-right align-[inherit] tabular-nums">
+                        {rest.indexOf(t) + 2}
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                        <Waited t={t} />
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                        <StageMark stage={t.stage} />
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                        <div className="font-medium">{t.title}</div>
+                        <Meta orgSlug={orgSlug} t={t} />
+                      </TableCell>
+                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                        <WhatToDo me={me} orgSlug={orgSlug} t={t} />
+                      </TableCell>
+                      <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
+                        <TodoActions
+                          onRank={toggleRank(t.short_id)}
+                          orgSlug={orgSlug}
+                          t={t}
+                        />
+                      </TableCell>
+                    </TableRow>
+                    {ranking === t.short_id && (
+                      <TableRow className="bg-amber-bg/40 hover:bg-amber-bg/40 border-b-0">
+                        <TableCell
+                          className="p-0 px-4 pb-5 align-[inherit]"
+                          colSpan={6}
+                        >
+                          {rankPanel(t)}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </>
+      )}
+
+      {held.length > 0 && (
+        <TableCard
+          count={held.length}
+          note="A gating prerequisite closed without releasing these."
+          title="Held"
+        >
+          <TableBody>
+            {held.map((t) => (
+              <TableRow
+                className="border-border border-t border-b-0 first:border-t-0"
+                key={t.short_id}
+              >
+                <TableCell className="w-32 p-0 py-2.5 pl-4.5 align-[inherit]">
+                  <Waited t={t} />
+                </TableCell>
+                <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                  <div className="font-medium">{t.title}</div>
+                  <Meta orgSlug={orgSlug} t={t} />
+                </TableCell>
+                <TableCell className="p-0 py-2.5 pr-4.5 align-[inherit]">
+                  <TodoActions onRank={() => {}} orgSlug={orgSlug} t={t} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </TableCard>
+      )}
+
+      {others.length > 0 && (
+        <>
+          <p className="text-overline text-tertiary mt-3 -mb-1 uppercase">
+            Not your turn
+          </p>
+          <TableCard
+            count={others.length}
+            note="Your tickets that someone or something else has now."
+            title="Handed off"
+          >
+            <TableHeader>
+              <TableRow className="border-0 hover:bg-transparent">
+                <TableHead className={`${head} w-28 pl-4.5`}>Where</TableHead>
+                <TableHead className={`${head} w-[30%]`}>Ticket</TableHead>
+                <TableHead className={head}>With</TableHead>
+                <TableHead className={`${head} w-24 text-right`}>
+                  Updated
+                </TableHead>
+                <TableHead className={`${head} w-52 pr-4.5 text-right`}>
+                  Actions
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {others.map(({ group, ticket: t }, i) => (
+                <TableRow
+                  className="border-border border-t border-b-0 first:border-t-0"
+                  key={t.short_id}
+                >
+                  <TableCell className="text-secondary p-0 py-2.5 pl-4.5 align-[inherit]">
+                    {others[i - 1]?.group === group ? '' : group}
+                  </TableCell>
+                  <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                    <div className="font-medium">{t.title}</div>
+                    <div className="text-tertiary text-xs">
+                      <Link
+                        className="font-mono hover:underline"
+                        to={ticketsPath(orgSlug, t.short_id)}
+                      >
+                        {t.short_id}
+                      </Link>
+                      {t.projects[0] &&
+                        ` · ${t.projects.map((p) => p.project_slug).join(' · ')}`}
+                    </div>
+                  </TableCell>
+                  <TableCell className="p-0 px-2.5 py-2.5 align-[inherit] text-[13px]">
+                    {t.assignee_kind === 'agent' ? 'An agent' : t.assignee}{' '}
+                    <span className="text-tertiary">
+                      {statusLabel(t).toLowerCase()}
+                    </span>
+                    {returnLabel(t.return_step) && (
+                      <span className="bg-amber-bg text-amber-text ml-1.5 rounded-lg px-2 py-px font-medium">
+                        → {returnLabel(t.return_step)}
+                      </span>
+                    )}
+                    {t.progress_note && (
+                      <div className="text-secondary mt-0.5 italic">
+                        {t.progress_note}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-tertiary p-0 px-2.5 py-2.5 text-right align-[inherit] tabular-nums">
+                    {
+                      formatElapsed(
+                        Date.now() - Date.parse(t.updated_at),
+                      ).split(' ')[0]
+                    }
+                  </TableCell>
+                  <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
+                    <HandedOffActions
+                      group={group}
+                      me={me}
+                      orgSlug={orgSlug}
+                      t={t}
+                    />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </TableCard>
+        </>
+      )}
+    </section>
+  )
+}
+
+function DoNext({
+  me,
+  onRank,
+  orgSlug,
+  rank,
+  t,
+}: {
+  me: string
+  onRank: () => void
+  orgSlug: string
+  rank: ReactNode
+  t: TicketTodoItem
+}) {
+  const why = isUrgent(t)
+    ? t.dependents
+      ? `Urgent, and ${t.dependents} waiting on it`
+      : 'Urgent'
+    : isLate(t)
+      ? `${Math.round(t.waited_hours / (t.target_hours ?? 1))}× past its target`
+      : ''
+  return (
+    <section
+      aria-label="Do next"
+      className="border-border bg-card flex flex-col gap-4 rounded-lg border border-t-[3px] px-5.5 py-5"
+      style={{ borderTopColor: STAGES[t.stage].color }}
+    >
+      <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+        <div className="flex min-w-0 flex-[1_1_560px] flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
+            <StageMark stage={t.stage} />
+            {why && <span className="text-danger font-medium">{why}</span>}
+          </div>
+          <h2 className="text-[21px] leading-snug font-medium">{t.title}</h2>
+          <Meta orgSlug={orgSlug} t={t} />
+          <div className="mt-1.5 text-[15px]">
+            <WhatToDo me={me} orgSlug={orgSlug} t={t} />
+          </div>
+        </div>
+        <div className="flex flex-col items-end gap-3">
+          <div className="text-right">
+            <div
+              className={cn(
+                'text-[28px] leading-tight font-medium tabular-nums',
+                (isLate(t) || isUrgent(t)) && 'text-danger',
+              )}
+            >
+              {formatWait(t.waited_hours)}
+            </div>
+            <div className="text-tertiary text-xs">{overLabel(t)}</div>
+          </div>
+          <TodoActions onRank={onRank} orgSlug={orgSlug} t={t} />
+        </div>
+      </div>
+      {rank}
+    </section>
+  )
+}
+
+function Filters({
+  counts,
+  onPick,
+  value,
+}: {
+  counts: Record<'all' | Stage, number>
+  onPick: (s: 'all' | Stage) => void
+  value: 'all' | Stage
+}) {
+  // Verify and Merge show only when a row has them.
+  const items: ('all' | Stage)[] = [
+    'all',
+    ...STAGE_ORDER.filter(
+      (s) => counts[s] > 0 || (s !== 'verify' && s !== 'merge'),
+    ),
+  ]
+  return (
+    <SegmentedControl
+      ariaLabel="Filter by stage"
+      onValueChange={(v) => onPick(v as 'all' | Stage)}
+      value={value}
+    >
+      {items.map((s) => (
+        <SegmentedControlItem key={s} value={s}>
+          {s === 'all' ? 'All' : STAGES[s].label} {counts[s]}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  )
+}
+
+function Meta({ orgSlug, t }: { orgSlug: string; t: TicketTodoItem }) {
+  const projects =
+    t.projects.length === 1
+      ? t.projects[0].slug
+      : t.projects.length > 1
+        ? `${t.projects.length} projects`
+        : null
+  return (
+    <div className="text-tertiary text-xs">
+      <Link
+        className="font-mono hover:underline"
+        to={ticketsPath(orgSlug, t.short_id)}
+      >
+        {t.short_id}
+      </Link>
+      {projects && ` · ${projects}`}
+    </div>
+  )
+}
+
+function StageMark({ stage }: { stage: Stage }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 font-medium">
+      <span
+        aria-hidden="true"
+        className="size-2 rounded-full"
+        style={{ background: STAGES[stage].color }}
+      />
+      {STAGES[stage].label}
+    </span>
+  )
+}
+
+function TableCard({
+  children,
+  count,
+  note,
+  title,
+}: {
+  children: ReactNode
+  count: number
+  note: string
+  title: string
+}) {
+  return (
+    <section
+      aria-label={title}
+      className="border-border bg-card overflow-hidden rounded-lg border"
+    >
+      <div className="flex flex-wrap items-center gap-2 px-4.5 pt-3.5 pb-3">
+        <h2 className="text-base font-medium">{title}</h2>
+        <span className="bg-secondary text-secondary rounded-full px-2 text-[12.5px] font-medium">
+          {count}
+        </span>
+        <span className="text-tertiary ml-1.5 text-[13px]">{note}</span>
+      </div>
+      <div className="overflow-x-auto">
+        <Table className="w-full min-w-225 border-collapse text-[13.5px]">
+          {children}
+        </Table>
+      </div>
+    </section>
+  )
+}
+
+function Waited({ t }: { t: TicketTodoItem }) {
+  const hot = isLate(t) || isUrgent(t)
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            'w-8 text-right font-medium tabular-nums',
+            hot && 'text-danger',
+          )}
+        >
+          {formatWait(t.waited_hours)}
+        </span>
+        <span
+          aria-hidden="true"
+          className="h-0.75"
+          style={{
+            background: hot
+              ? 'var(--ds-text-danger)'
+              : 'var(--ds-text-tertiary)',
+            width: logWidth(t.waited_hours),
+          }}
+        />
+      </div>
+      <div
+        className={cn(
+          'text-[11.5px] tabular-nums',
+          hot ? 'text-danger' : 'text-tertiary',
+        )}
+      >
+        {overLabel(t)}
+      </div>
+    </>
+  )
+}
+
+/** The sentence, the PR line and the env track of a row. */
+function WhatToDo({
+  me,
+  orgSlug,
+  t,
+}: {
+  me: string
+  orgSlug: string
+  t: TicketTodoItem
+}) {
+  const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
+  return (
+    <>
+      <div className="text-secondary">{todoLine(t)}</div>
+      {t.assignee?.toLowerCase() === me && (
+        <div className="mt-0.5">
+          <ProgressNote orgSlug={orgSlug} task={t} />
+        </div>
+      )}
+      {pr && (
+        <div className="mt-0.5 text-[12.5px]">
+          <a
+            className="text-info font-mono hover:underline"
+            href={pr.url}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {pr.url.split('/')[4] ?? 'PR'}#{pr.number}
+          </a>{' '}
+          <span className="text-tertiary">
+            {pr.state === 'open' && pr.created_at
+              ? `open ${Math.round((Date.now() - Date.parse(pr.created_at)) / DAY_MS)} days`
+              : pr.state}
+          </span>
+        </div>
+      )}
+      {t.track.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-3.5">
+          {t.track.map((e) => {
+            const on = e.has_change
+            return (
+              <span
+                className="flex items-center gap-1.5 text-[12.5px]"
+                key={e.slug}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-2.25 rounded-xs border',
+                    on ? 'border-success bg-success' : 'border-secondary',
+                  )}
+                />
+                <span className="text-tertiary">{e.name}</span>
+                <span
+                  className={cn(
+                    'font-mono',
+                    on ? 'font-medium' : 'text-tertiary',
+                  )}
+                >
+                  {e.tag ?? '—'}
+                </span>
+              </span>
+            )
+          })}
+        </div>
+      )}
+    </>
+  )
+}

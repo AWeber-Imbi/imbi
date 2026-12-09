@@ -48,6 +48,7 @@ export interface AdminTableColumn<T> {
   cellAlign?: 'center' | 'left' | 'right'
   // A node, so a header can hold a control such as a FilterPopover.
   header: ReactNode
+  /** Defaults to ``cellAlign``. */
   headerAlign?: 'center' | 'left' | 'right'
   // When the cell renders its own interactive content (links, buttons,
   // toggles), set this so the cell stacks above the row link overlay and
@@ -74,6 +75,11 @@ interface AdminTableProps<T> {
   actions?: (row: T) => ReactNode
   canDelete?: (row: T) => CanDeleteResult
   columns: AdminTableColumn<T>[]
+  /**
+   * Render the table flush inside its container (a titled section
+   * card), with no card border, radius or margin of its own.
+   */
+  embedded?: boolean
   emptyMessage?: string
   /** The delete confirmation text. Defaults to "cannot be undone". */
   getDeleteDescription?: (row: T) => string
@@ -86,6 +92,8 @@ interface AdminTableProps<T> {
   getRowLabel?: (row: T) => string
   /** Text shown in a tooltip when the pointer is over a linked row. */
   getRowTooltip?: (row: T) => string | undefined
+  /** Keys of the columns to leave out (a ColumnPicker's choice). */
+  hiddenColumns?: string[]
   isDeleting?: boolean
   isRowClickable?: (row: T) => boolean
   /** Render footprint-matched skeleton rows instead of data while loading. */
@@ -159,7 +167,8 @@ interface AdminTableRowProps<T> {
 export function AdminTable<T>({
   actions,
   canDelete,
-  columns,
+  columns: allColumns,
+  embedded = false,
   emptyMessage = 'No items found.',
   getDeleteDescription,
   getDeleteLabel,
@@ -167,6 +176,7 @@ export function AdminTable<T>({
   getRowKey,
   getRowLabel,
   getRowTooltip,
+  hiddenColumns,
   isDeleting = false,
   isRowClickable,
   loading = false,
@@ -174,6 +184,9 @@ export function AdminTable<T>({
   rows,
   skeletonRows = 5,
 }: AdminTableProps<T>) {
+  const columns = hiddenColumns
+    ? allColumns.filter((c) => !hiddenColumns.includes(c.key))
+    : allColumns
   const navigate = useNavigate()
   const [deleteTarget, setDeleteTarget] = useState<null | T>(null)
   const [blockedTarget, setBlockedTarget] = useState<null | {
@@ -327,93 +340,102 @@ export function AdminTable<T>({
         </AlertDialogContent>
       </AlertDialog>
 
-      <Card>
-        <CardContent className="p-0">
-          {/* One provider, so moving between rows skips the delay. */}
-          <TooltipProvider delayDuration={400}>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {columns.map((col) => (
-                    <TableHead
-                      aria-sort={col.ariaSort}
-                      className={HEADER_ALIGN[col.headerAlign ?? 'left']}
-                      key={col.key}
-                    >
-                      {col.header}
-                    </TableHead>
-                  ))}
-                  {showActions && (
-                    <TableHead className="text-right">Actions</TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody aria-busy={loading || undefined}>
-                {loading ? (
-                  Array.from({ length: skeletonRows }).map((_, i) => (
-                    <TableRow key={`skeleton-${i}`}>
-                      {columns.map((col) => (
-                        <TableCell
-                          className={CELL_ALIGN[col.cellAlign ?? 'left']}
-                          key={col.key}
-                        >
-                          <div
-                            className={cn(
-                              'flex',
-                              CELL_JUSTIFY[col.cellAlign ?? 'left'],
-                            )}
-                          >
-                            <Sk
-                              line
-                              w={SKELETON_WIDTH[col.cellAlign ?? 'left']}
-                            />
-                          </div>
-                        </TableCell>
-                      ))}
-                      {showActions && (
-                        <TableCell className="text-right">
-                          <div className="flex justify-end">
-                            <Sk h={20} r={4} w={20} />
-                          </div>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  ))
-                ) : rows.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      className="text-muted-foreground py-12 text-center"
-                      colSpan={columns.length + (showActions ? 1 : 0)}
-                    >
-                      {emptyMessage}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  rows.map((row) => (
-                    <AdminTableRow
-                      actions={actions}
-                      canDelete={canDelete}
-                      columns={columns}
-                      getDeleteLabel={getDeleteLabel}
-                      getRowHref={getRowHref}
-                      getRowLabel={getRowLabel}
-                      getRowTooltip={getRowTooltip}
-                      isDeleting={isDeleting}
-                      isRowClickable={isRowClickable}
-                      key={getRowKey(row)}
-                      onDelete={onDelete}
-                      onDeleteClick={handleDeleteClick}
-                      row={row}
-                      showActions={showActions}
-                    />
-                  ))
+      <TableFrame embedded={embedded}>
+        {/* One provider, so moving between rows skips the delay. */}
+        <TooltipProvider delayDuration={400}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {columns.map((col) => (
+                  <TableHead
+                    aria-sort={col.ariaSort}
+                    className={
+                      HEADER_ALIGN[col.headerAlign ?? col.cellAlign ?? 'left']
+                    }
+                    key={col.key}
+                  >
+                    {col.header}
+                  </TableHead>
+                ))}
+                {showActions && (
+                  <TableHead className="text-right">Actions</TableHead>
                 )}
-              </TableBody>
-            </Table>
-          </TooltipProvider>
-        </CardContent>
-      </Card>
+              </TableRow>
+            </TableHeader>
+            <TableBody aria-busy={loading || undefined}>
+              {loading ? (
+                Array.from({ length: skeletonRows }).map((_, i) => (
+                  <TableRow key={`skeleton-${i}`}>
+                    {columns.map((col) => (
+                      <TableCell
+                        className={CELL_ALIGN[col.cellAlign ?? 'left']}
+                        key={col.key}
+                      >
+                        <div
+                          className={cn(
+                            'flex',
+                            CELL_JUSTIFY[col.cellAlign ?? 'left'],
+                          )}
+                        >
+                          <Sk
+                            line
+                            w={SKELETON_WIDTH[col.cellAlign ?? 'left']}
+                          />
+                        </div>
+                      </TableCell>
+                    ))}
+                    {showActions && (
+                      <TableCell className="text-right">
+                        <div className="flex justify-end">
+                          <Sk h={20} r={4} w={20} />
+                        </div>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))
+              ) : rows.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    className="text-muted-foreground py-12 text-center"
+                    colSpan={columns.length + (showActions ? 1 : 0)}
+                  >
+                    {emptyMessage}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rows.map((row) => (
+                  <AdminTableRow
+                    actions={actions}
+                    canDelete={canDelete}
+                    columns={columns}
+                    getDeleteLabel={getDeleteLabel}
+                    getRowHref={getRowHref}
+                    getRowLabel={getRowLabel}
+                    getRowTooltip={getRowTooltip}
+                    isDeleting={isDeleting}
+                    isRowClickable={isRowClickable}
+                    key={getRowKey(row)}
+                    onDelete={onDelete}
+                    onDeleteClick={handleDeleteClick}
+                    row={row}
+                    showActions={showActions}
+                  />
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </TooltipProvider>
+      </TableFrame>
     </>
+  )
+}
+
+/** A count, muted at zero. */
+export function Count({ value }: { value: number }) {
+  return (
+    <span className={value === 0 ? 'text-tertiary' : 'text-secondary'}>
+      {value}
+    </span>
   )
 }
 
@@ -494,19 +516,28 @@ function AdminTableRow<T>({
     />
   )
 
+  const isInteractive = (col: AdminTableColumn<T>) =>
+    typeof col.interactive === 'function'
+      ? col.interactive(row)
+      : col.interactive
+  // An interactive cell is positioned, so a link inside it would cover
+  // only that cell. Mount the link in the first plain cell instead.
+  const linkIndex = Math.max(
+    0,
+    columns.findIndex((col) => !isInteractive(col)),
+  )
+
   return (
     <TableRow className={cn(href && 'relative cursor-pointer')}>
       {columns.map((col, colIndex) => (
         <TableCell
           className={cn(
             CELL_ALIGN[col.cellAlign ?? 'left'],
-            (typeof col.interactive === 'function'
-              ? col.interactive(row)
-              : col.interactive) && 'relative z-10',
+            isInteractive(col) && 'relative z-10',
           )}
           key={col.key}
         >
-          {colIndex === 0 &&
+          {colIndex === linkIndex &&
             (tooltip ? (
               // The link overlay covers the row, so the tooltip shows on
               // a hover anywhere on the row except an interactive cell.
@@ -545,4 +576,20 @@ function resolveLabel<T>(
   if (getRowLabel) return getRowLabel(row)
   if (getDeleteLabel) return getDeleteLabel(row)
   return ''
+}
+
+/** The card around the table, or nothing for an embedded table. */
+function TableFrame({
+  children,
+  embedded,
+}: {
+  children: ReactNode
+  embedded: boolean
+}) {
+  if (embedded) return <>{children}</>
+  return (
+    <Card>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
+  )
 }

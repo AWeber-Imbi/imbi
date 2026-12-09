@@ -405,11 +405,18 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
                 ],
             }
 
+        data = drifted(self.project)
+        # The slim project list reads the same rule as the queue.
+        inputs = await projects._held_inputs(self.graph, self.org)
+        self.assertEqual(
+            ['production'],
+            [p.base.slug for p in projects.held_pairs(data, *inputs)],
+        )
         with (
             mock.patch.object(
                 projects,
                 'promotion_drift',
-                return_value=[drifted(self.project)],
+                return_value=[data],
             ),
             mock.patch.object(
                 projects,
@@ -431,6 +438,8 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await endpoints._pending(self.graph, self.org, org), []
             )
+        inputs = await projects._held_inputs(self.graph, self.org)
+        self.assertEqual([], projects.held_pairs(data, *inputs))
 
     async def test_status_reads_the_same_approvals_as_the_gate(
         self,

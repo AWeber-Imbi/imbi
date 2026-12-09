@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDashboardIggy } from '@/api/endpoints'
-import { render, screen } from '@/test/utils'
+import { fireEvent, render, screen } from '@/test/utils'
 import type { IggyTopic } from '@/types'
 
 import { IggyTopicsCard } from '../IggyTopicsCard'
@@ -76,5 +76,25 @@ describe('IggyTopicsCard', () => {
       await screen.findByText('1 stream · 1 topic · 45,875 messages'),
     ).toBeInTheDocument()
     expect(screen.getByText('1 unowned')).toBeInTheDocument()
+  })
+
+  it('filters by the Stream header facet and sorts from a header', async () => {
+    vi.mocked(getDashboardIggy).mockResolvedValue({
+      checked_at: '2026-09-23T20:00:00Z',
+      topics: [
+        topic({}),
+        topic({ messages: 5, stream: 'events', topic: 'audit' }),
+      ],
+    })
+    render(<IggyTopicsCard />)
+    await screen.findByText('audit')
+    fireEvent.click(screen.getByRole('button', { name: /Messages/ }))
+    expect(
+      screen.getByRole('columnheader', { name: /Messages/ }),
+    ).toHaveAttribute('aria-sort', 'descending')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Stream' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /events/ }))
+    expect(screen.getByText('audit')).toBeInTheDocument()
+    expect(screen.queryByText('github')).not.toBeInTheDocument()
   })
 })

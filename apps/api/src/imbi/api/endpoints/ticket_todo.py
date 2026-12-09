@@ -1,0 +1,496 @@
+"""The To do list of the caller: the tickets that wait on them.
+
+Each ticket is in one stage, the first that applies:
+
+- ``answer``: a ticket that the caller owns has an open request. The
+  clock starts when the oldest open request opened.
+- ``review``: the ticket is ``needs_review``. The clock starts at the
+  last change to ``needs_review`` in the event log (the last update when
+  the log has no such event).
+- ``verify`` / ``merge``: a person ticket that the caller handed to
+  another person with a ``return_step`` came back to them (the other
+  person closed it as done). The clock starts when it came back. The
+  target is the ``review`` target.
+- ``ship``: a pull request linked to the ticket is merged and its
+  project has not deployed to a terminal environment since, by the rule
+  of ``GET …/pull-requests/pending-deploy``. The clock starts at the
+  oldest such merge.
+- ``held``: a held ticket that the caller owns has a gating prerequisite
+  that closed with an outcome that does not release it. The clock starts
+  at the last such close.
+- ``go_no_go``: the ticket is ``open`` or ``queued``, not ranked, and
+  not parked (no ``parked`` label). The clock starts when the ticket was
+  created or given to the caller, whichever is later.
+
+Park and unpark are label changes (``PATCH …/tickets/{short_id}`` with
+``labels``): a parked ticket stays in the backlog, but it no longer asks
+for a go / no-go decision.
+
+Other tickets (ranked, in progress, running) do not wait on the caller
+and are left out. Tickets are ordered by the design rule: ``(urgent ?
+1e6 : 0) + hours waited / stage target x (dependents ? 2 : 1)``, most
+first. ``held`` has no target and follows the other stages, oldest
+first.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import typing
+
+import fastapi
+import pydantic
+
+from imbi.api import tickets
+from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import projects, pull_requests
+from imbi.common import clickhouse, graph, models
+
+ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
+
+Stage = typing.Literal[
+    'answer', 'review', 'verify', 'merge', 'ship', 'go_no_go', 'held'
+]
+
+#: The label of a parked ticket: it leaves Go / no-go.
+PARKED_LABEL = 'parked'
+
+#: The score of an urgent ticket, above any late one.
+_URGENT = 1e6
+
+
+class TodoProject(pydantic.BaseModel):
+    id: str
+    slug: str
+
+
+class TodoPullRequest(pydantic.BaseModel):
+    """A pull request linked to the ticket, as ClickHouse has it.
+
+    ``state`` is ``unknown`` when the PR is not synced. ``unshipped``:
+    merged, and not deployed to a terminal environment since.
+    ``release_version``: the tag of the first release of its project
+    made after the merge (see :func:`_release_index`); ``None`` until
+    there is one.
+    """
+
+    url: str
+    number: int | None = None
+    state: typing.Literal['open', 'closed', 'merged', 'unknown']
+    created_at: datetime.datetime | None = None
+    merged_at: datetime.datetime | None = None
+    unshipped: bool = False
+    project_id: str | None = None
+    release_version: str | None = None
+
+
+class TodoEnvironment(pydantic.BaseModel):
+    """The release that one environment of the project runs."""
+
+    slug: str
+    name: str
+    tag: str | None = None
+    committish: str | None = None
+    deployed_at: datetime.datetime
+    #: The environment runs the release of each merged PR of the
+    #: ticket, or a later one.
+    has_change: bool = False
+
+
+class TodoTicket(pydantic.BaseModel):
+    short_id: str
+    title: str
+    status: str
+    priority: str
+    assignee_kind: str
+    assignee: str | None = None
+    owner: str
+    stage: Stage
+    #: When the stage clock started.
+    since: datetime.datetime
+    waited_hours: float
+    #: ``None`` for ``held``.
+    target_hours: int | None = None
+    #: The sort key; ``None`` for ``held``.
+    score: float | None = None
+    #: Open tickets that depend on this one.
+    dependents: int
+    #: The oldest open request, for ``answer``.
+    request_id: str | None = None
+    request_title: str | None = None
+    #: ``verify`` or ``merge`` while the ticket waits to return to its
+    #: owner, and after it returned.
+    return_step: str | None = None
+    progress_note: str | None = None
+    projects: list[TodoProject]
+    pull_requests: list[TodoPullRequest]
+    #: The releases of the project by environment, in pipeline order;
+    #: empty unless the ticket has exactly one project.
+    track: list[TodoEnvironment]
+
+
+class TodoResponse(pydantic.BaseModel):
+    targets: models.StageTargets
+    tickets: list[TodoTicket]
+
+
+_ORG_QUERY: typing.LiteralString = """
+MATCH (o:Organization {{id: {org_id}}})
+OPTIONAL MATCH (e:Environment)-[:BELONGS_TO]->(o)
+RETURN o.stage_targets AS targets,
+       collect({{slug: e.slug, name: e.name,
+                 sort_order: coalesce(e.sort_order, 0),
+                 terminal: coalesce(e.terminal, false)}}) AS envs
+"""
+
+
+async def _org_settings(
+    db: graph.Graph, org_id: str
+) -> tuple[models.StageTargets, list[dict[str, typing.Any]]]:
+    """The stage targets and the environments (by sort order)."""
+    rows = await db.execute(
+        _ORG_QUERY, {'org_id': org_id}, ['targets', 'envs']
+    )
+    if not rows:
+        return models.StageTargets(), []
+    targets = models.StageTargets.model_validate(
+        graph.parse_agtype(rows[0]['targets']) or {}
+    )
+    raw = typing.cast(
+        'list[dict[str, typing.Any]]',
+        graph.parse_agtype(rows[0]['envs']) or [],
+    )
+    envs = sorted(
+        (e for e in raw if e.get('slug')),
+        key=lambda e: (e['sort_order'], e['slug']),
+    )
+    return targets, envs
+
+
+async def _pull_requests(
+    db: graph.Graph,
+    org_slug: str,
+    urls: list[str],
+    envs: list[dict[str, typing.Any]],
+) -> dict[str, TodoPullRequest]:
+    """The synced state of each PR url, with ``unshipped`` set.
+
+    ``envs`` are the environments of the organization, from
+    :func:`_org_settings`. Only the PRs of the projects of the
+    organization count: a link to the PR of another organization is
+    ``unknown``, like a PR that is not synced.
+    """
+    found = {url: TodoPullRequest(url=url, state='unknown') for url in urls}
+    fetch_projects = pull_requests._fetch_org_projects  # pyright: ignore[reportPrivateUsage]
+    org_projects = list(await fetch_projects(db, org_slug)) if urls else []
+    if not org_projects:
+        return found
+    rows = await clickhouse.query(
+        'SELECT url, project_id, pr_number, state, merged,'
+        ' created_at, merged_at FROM pull_requests FINAL'
+        ' WHERE url IN {urls:Array(String)}'
+        ' AND project_id IN (SELECT project_id FROM project_ids)',
+        {'urls': urls},
+        project_ids=org_projects,
+    )
+    merged_projects: set[str] = set()
+    for row in rows:
+        merged = bool(row['merged'])
+        if merged:
+            merged_projects.add(str(row['project_id']))
+        found[str(row['url'])] = TodoPullRequest(
+            url=str(row['url']),
+            project_id=str(row['project_id']),
+            number=int(row['pr_number']),
+            state='merged' if merged else row['state'],
+            created_at=clickhouse.as_utc_or_none(row['created_at']),
+            merged_at=clickhouse.as_utc_or_none(row['merged_at']),
+        )
+    if not merged_projects:
+        return found
+    deployed = await pull_requests._last_terminal_deploys(  # pyright: ignore[reportPrivateUsage]
+        db,
+        sorted(merged_projects),
+        pull_requests.terminal_environment_slugs(envs),
+    )
+    # A merge is unshipped when its project's last terminal deploy
+    # started at or before it. A project with no such deploy has none.
+    last_deployed = {
+        project_id: datetime.datetime.fromisoformat(started_at).replace(
+            tzinfo=datetime.UTC
+        )
+        for project_id, started_at, _ in deployed
+    }
+    for pr in found.values():
+        at = last_deployed.get(pr.project_id or '')
+        if pr.state == 'merged' and pr.merged_at and at and at <= pr.merged_at:
+            pr.unshipped = True
+    return found
+
+
+_RELEASES: typing.LiteralString = """
+MATCH (p:Project)-[:OWNED_BY]->(:Team)
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+WHERE p.id IN {ids}
+MATCH (p)-[:HAS_RELEASE]->(r:Release)
+WHERE r.tag IS NOT NULL
+RETURN p.id AS project_id, r.tag AS tag, r.created_at AS created_at
+"""
+
+_TIMESTAMP = pydantic.TypeAdapter(datetime.datetime)
+
+#: A project's tagged releases, oldest first: (created_at, tag).
+type Releases = list[tuple[datetime.datetime, str]]
+
+
+async def _releases(
+    db: graph.Graph, org_slug: str, project_ids: list[str]
+) -> dict[str, Releases]:
+    """The tagged releases of each project of the org, oldest first."""
+    if not project_ids:
+        return {}
+    rows = await db.execute(
+        _RELEASES,
+        {'org_slug': org_slug, 'ids': project_ids},
+        ['project_id', 'tag', 'created_at'],
+    )
+    out: dict[str, Releases] = {}
+    for row in rows:
+        created = graph.parse_agtype(row['created_at'])
+        if not created:
+            continue
+        out.setdefault(str(graph.parse_agtype(row['project_id'])), []).append(
+            (
+                _TIMESTAMP.validate_python(created),
+                str(graph.parse_agtype(row['tag'])),
+            )
+        )
+    for releases in out.values():
+        releases.sort()
+    return out
+
+
+def _release_index(
+    releases: Releases, merged_at: datetime.datetime
+) -> int | None:
+    """The index of the release that shipped a merge: the first one made
+    at or after ``merged_at``; ``None`` when none is.
+
+    ponytail: time rule, assumes releases are cut from the default
+    branch head. Wrong for a release cut from an older commit after the
+    merge (a hotfix or a re-tag) and for a PR merged into another
+    branch. Upgrade: keep merge_commit_sha at PR sync and map PRs to
+    releases with one GitHub compare per release (F7 option 2).
+    """
+    return next(
+        (i for i, (at, _) in enumerate(releases) if at >= merged_at), None
+    )
+
+
+def _classify(
+    row: dict[str, typing.Any], prs: list[TodoPullRequest]
+) -> tuple[Stage, datetime.datetime] | None:
+    """The stage of a ticket and when its clock started; ``None`` when
+    it does not wait on the caller."""
+    if row['answer_since'] is not None:
+        return 'answer', row['answer_since']
+    if row['review_since'] is not None:
+        return 'review', row['review_since']
+    if row['return_step'] and row['assignee'] == row['owner']:
+        return row['return_step'], row['assigned_since']
+    merges = [p.merged_at for p in prs if p.unshipped and p.merged_at]
+    if merges:
+        return 'ship', min(merges)
+    if row['held_since'] is not None:
+        return 'held', row['held_since']
+    if (
+        row['status'] in ('open', 'queued')
+        and row['backlog_rank'] is None
+        and PARKED_LABEL not in row['labels']
+    ):
+        return 'go_no_go', row['assigned_since']
+    return None
+
+
+def _needed_release(indexes: list[int | None]) -> int | None:
+    """The release index that an environment needs for every merged PR
+    of a ticket: the latest one. ``None`` when there is no merged PR,
+    or one has no release yet."""
+    if not indexes or None in indexes:
+        return None
+    return max(typing.cast(list[int], indexes))
+
+
+def _order(ticket: TodoTicket) -> tuple[int, float, datetime.datetime]:
+    """Scored tickets by score, most first; then ``held``, oldest
+    first."""
+    if ticket.score is None:
+        return 1, 0.0, ticket.since
+    return 0, -ticket.score, ticket.since
+
+
+@ticket_todo_router.get('/todo', response_model=TodoResponse)
+async def list_ticket_todo(
+    org_slug: str,
+    org_id: organizations.MemberOrgId,
+    store: tickets.Store,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:read')),
+    ],
+) -> TodoResponse:
+    """List the tickets that wait on the caller, in the order to do
+    them, each in one To do stage (``answer``, ``review``, ``verify``,
+    ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
+    started, the open tickets that depend on it, its pull requests, and
+    the releases of its project. ``targets`` are the stage targets of
+    the organization, in hours. A caller that is not a person has none.
+
+    Raises:
+        403: The caller is not a member of the org.
+
+    """
+    (targets, envs), rows = await asyncio.gather(
+        _org_settings(db, org_id),
+        store.todo(org_id, auth.user.email)
+        if auth.user is not None
+        else asyncio.sleep(0, []),
+    )
+    urls = sorted({url for row in rows for url in row['pr_urls']})
+    single = sorted(
+        {
+            str(row['projects'][0]['id'])
+            for row in rows
+            if len(row['projects']) == 1
+        }
+    )
+    prs, releases = await asyncio.gather(
+        _pull_requests(db, org_slug, urls, envs),
+        projects._fetch_current_releases(db, single)  # pyright: ignore[reportPrivateUsage]
+        if single
+        else asyncio.sleep(
+            0, projects.CurrentReleaseState(current={}, latest={})
+        ),
+    )
+    # Releases count only for merged PRs: their own projects, and the
+    # one project of a ticket that has a merged PR (its track).
+    merged = {
+        url
+        for url, pr in prs.items()
+        if pr.state == 'merged' and pr.merged_at and pr.project_id
+    }
+    tagged = await _releases(
+        db,
+        org_slug,
+        sorted(
+            {str(prs[url].project_id) for url in merged}
+            | {
+                str(row['projects'][0]['id'])
+                for row in rows
+                if len(row['projects']) == 1
+                and merged.intersection(row['pr_urls'])
+            }
+        ),
+    )
+    # The release of each merged PR, by index in its project's list.
+    shipped_in: dict[str, int | None] = {}
+    for pr in prs.values():
+        if pr.state == 'merged' and pr.merged_at and pr.project_id:
+            index = _release_index(tagged.get(pr.project_id, []), pr.merged_at)
+            shipped_in[pr.url] = index
+            if index is not None:
+                pr.release_version = tagged[pr.project_id][index][1]
+    target_by_stage: dict[Stage, int | None] = {
+        'answer': targets.answer,
+        'review': targets.review,
+        'verify': targets.review,
+        'merge': targets.review,
+        'ship': targets.ship,
+        'go_no_go': targets.go_no_go,
+        'held': None,
+    }
+    now = datetime.datetime.now(datetime.UTC)
+    found: list[TodoTicket] = []
+    for row in rows:
+        linked = [prs[url] for url in row['pr_urls']]
+        classified = _classify(row, linked)
+        if classified is None:
+            continue
+        stage, since = classified
+        waited = max((now - since).total_seconds() / 3600, 0.0)
+        target = target_by_stage[stage]
+        score = None
+        if target is not None:
+            score = (_URGENT if row['priority'] == 'urgent' else 0) + (
+                waited / target * (2 if row['dependents'] else 1)
+            )
+        ticket_projects = [TodoProject(**p) for p in row['projects']]
+        current = (
+            releases.current.get(ticket_projects[0].id, {})
+            if len(ticket_projects) == 1
+            else {}
+        )
+        # A release index counts in the list of the PR's own project,
+        # so only the PRs of the track's project can compare to it.
+        track_id = (
+            str(ticket_projects[0].id) if len(ticket_projects) == 1 else None
+        )
+        needed = _needed_release(
+            [
+                shipped_in[p.url]
+                for p in linked
+                if p.url in shipped_in and str(p.project_id) == track_id
+            ]
+        )
+        order = (
+            {
+                tag: i
+                for i, (_, tag) in enumerate(
+                    tagged.get(ticket_projects[0].id, [])
+                )
+            }
+            if len(ticket_projects) == 1
+            else {}
+        )
+        found.append(
+            TodoTicket(
+                short_id=row['short_id'],
+                title=row['title'],
+                status=row['status'],
+                priority=row['priority'],
+                assignee_kind=row['assignee_kind'],
+                assignee=row['assignee'],
+                owner=row['owner'],
+                stage=stage,
+                since=since,
+                waited_hours=waited,
+                target_hours=target,
+                score=score,
+                dependents=row['dependents'],
+                request_id=str(row['request_id'])
+                if row['request_id']
+                else None,
+                request_title=row['request_title'],
+                return_step=row['return_step'],
+                progress_note=row['progress_note'],
+                projects=ticket_projects,
+                pull_requests=linked,
+                track=[
+                    TodoEnvironment(
+                        slug=env['slug'],
+                        name=env['name'] or env['slug'],
+                        tag=release.tag,
+                        committish=release.committish,
+                        deployed_at=release.deployed_at,
+                        has_change=needed is not None
+                        and order.get(release.tag or '', -1) >= needed,
+                    )
+                    for env in envs
+                    if (release := current.get(env['slug'])) is not None
+                ],
+            )
+        )
+    found.sort(key=_order)
+    return TodoResponse(targets=targets, tickets=found)

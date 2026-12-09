@@ -90,6 +90,27 @@ def _validation_errors(
     return redacted
 
 
+def _upstream_rate_limited(response: httpx.Response) -> bool:
+    """Whether an upstream refusal is a rate limit and not a denial.
+
+    GitHub can send a secondary rate limit as a 403 that only its body
+    identifies.
+    """
+    if response.status_code == 429:
+        return True
+    if response.status_code != 403:
+        return False
+    if (
+        response.headers.get('x-ratelimit-remaining') == '0'
+        or 'retry-after' in response.headers
+    ):
+        return True
+    try:
+        return 'rate limit' in response.text.lower()
+    except httpx.ResponseNotRead:
+        return False
+
+
 def create_app() -> fastapi.FastAPI:
     # Agent API tokens (harness plan P7) work here, and nowhere else;
     # agent_api.guard refuses them on the sensitive routes.
@@ -163,7 +184,7 @@ def create_app() -> fastapi.FastAPI:
         allow_credentials=True,
         allow_methods=['*'],
         allow_headers=['authorization'],
-        expose_headers=['Link'],
+        expose_headers=['Link', 'Retry-After'],
     )
 
     # Honor X-Forwarded-For from trusted proxies so rate limiting keys
@@ -234,16 +255,9 @@ def create_app() -> fastapi.FastAPI:
             upstream,
         )
         headers: dict[str, str] = {}
-        rate_limited = upstream == 429 or (
-            upstream == 403
-            and (
-                exc.response.headers.get('x-ratelimit-remaining') == '0'
-                or 'retry-after' in exc.response.headers
-            )
-        )
         if upstream in (404, 422):
             status = 422
-        elif rate_limited:
+        elif _upstream_rate_limited(exc.response):
             status = 503
             headers['Retry-After'] = plugins.host_retry_after(exc.response)
         elif upstream == 403:

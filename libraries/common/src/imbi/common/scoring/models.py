@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import itertools
 import json
 import re
 import typing
@@ -30,6 +31,7 @@ class _PolicyBase(pydantic.BaseModel):
     name: str
     slug: str
     description: str | None = None
+    hint: str | None = None
     weight: int = pydantic.Field(ge=0, le=100)
     enabled: bool = True
     priority: int = 0
@@ -376,6 +378,36 @@ class AgePolicy(_PolicyBase):
             if _compare(op, elapsed, threshold):
                 return float(score)
         return None
+
+    def reachable_scores(self) -> list[int]:
+        """The scores that :meth:`evaluate` can return.
+
+        The first matching entry wins, so an entry that the earlier
+        entries cover is never reached. The match changes only at a
+        threshold, so each threshold, each midpoint between two of them,
+        and one point past each end test every region.
+        """
+        entries = [
+            (entry, score)
+            for key, score in self.age_score_map.items()
+            if (entry := _parse_age_key(key)) is not None
+        ]
+        points = sorted({threshold for (_, threshold), _ in entries})
+        if not points:
+            return []
+        samples = [
+            points[0] - 1,
+            *points,
+            *((a + b) / 2 for a, b in itertools.pairwise(points)),
+            points[-1] + 1,
+        ]
+        reachable: set[int] = set()
+        for elapsed in samples:
+            for (op, threshold), score in entries:
+                if _compare(op, elapsed, threshold):
+                    reachable.add(score)
+                    break
+        return sorted(reachable)
 
 
 #: Maximum nesting depth of a condition tree. Bounds evaluation work and
@@ -787,6 +819,8 @@ class PolicyContribution(pydantic.BaseModel):
     matched_neighbours: list[MatchedNeighbour] = []
     value: typing.Any | None = None
     mapped_score: float
+    max_score: float = 100.0
+    hint: str | None = None
     weight: int
     weighted_contribution: float
 

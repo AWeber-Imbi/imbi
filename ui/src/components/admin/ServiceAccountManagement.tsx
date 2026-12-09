@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { Power } from 'lucide-react'
@@ -10,16 +10,12 @@ import {
   listServiceAccounts,
   updateServiceAccount,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -34,9 +30,26 @@ import type {
 import { Badge } from '../ui/badge'
 import { UserIdentity } from '../ui/user-identity'
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { ServiceAccountForm } from './service-accounts/ServiceAccountForm'
 
-type StatusFilter = 'active' | 'all' | 'inactive'
+const SORT = {
+  last_auth: (a: ServiceAccount) =>
+    a.last_authenticated ? Date.parse(a.last_authenticated) : 0,
+  name: (a: ServiceAccount) => a.display_name,
+  slug: (a: ServiceAccount) => a.slug,
+  status: (a: ServiceAccount) => (a.is_active ? 'Active' : 'Inactive'),
+}
+
+type SortKey = keyof typeof SORT
+
+const FACET_KEYS = ['status'] as const
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['status', 'Status'],
+  ['last_auth', 'Last authenticated'],
+]
 
 export function ServiceAccountManagement() {
   const {
@@ -47,7 +60,7 @@ export function ServiceAccountManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [hidden, setHidden] = useHiddenColumns('service-accounts')
   // The Admin page renders an organization section only with a
   // selected organization.
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
@@ -75,21 +88,22 @@ export function ServiceAccountManagement() {
       updateServiceAccount(orgSlug, slug, operations),
   })
 
-  // Filter service accounts
-  const filteredAccounts = serviceAccounts.filter((account: ServiceAccount) => {
-    if (statusFilter === 'active' && !account.is_active) return false
-    if (statusFilter === 'inactive' && account.is_active) return false
-
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase()
-      return (
-        account.display_name.toLowerCase().includes(query) ||
-        account.slug.toLowerCase().includes(query)
-      )
-    }
-
-    return true
-  })
+  const query = searchQuery.toLowerCase()
+  const searched = serviceAccounts.filter(
+    (account) =>
+      account.display_name.toLowerCase().includes(query) ||
+      account.slug.toLowerCase().includes(query),
+  )
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (account) => [SORT.status(account)],
+    searched,
+    hidden,
+  )
+  const filteredAccounts = searched.filter(matches)
+  const sort = useSort(filteredAccounts, SORT)
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   // Fetch full SA detail (with orgs) when viewing/editing a specific account
   const { data: selectedAccount = null, error: selectedAccountError } =
@@ -164,106 +178,88 @@ export function ServiceAccountManagement() {
 
   return (
     <AdminSection
-      createLabel="New Service Account"
       error={error}
       errorTitle="Failed to load service accounts"
-      headerExtras={
-        <Select
-          onValueChange={(v) => setStatusFilter(v as StatusFilter)}
-          value={statusFilter}
-        >
-          <SelectTrigger
-            aria-label="Filter service accounts by status"
-            className="w-36"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Status</SelectItem>
-            <SelectItem value="active">Active</SelectItem>
-            <SelectItem value="inactive">Inactive</SelectItem>
-          </SelectContent>
-        </Select>
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search service accounts..."
     >
+      <PageCreateButton label="New service account" onClick={goToCreate} />
       {/* Service Accounts Table */}
       <AdminTable
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Service Account',
-            headerAlign: 'left',
-            key: 'name',
-            render: (account) => (
-              <UserIdentity
-                displayName={account.display_name}
-                image={account.avatar_url}
-                kind="bot"
-                secondary={account.description}
-                size="medium"
-              />
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Slug',
-            headerAlign: 'left',
-            key: 'slug',
-            render: (account) => (
-              <code
-                className={
-                  'bg-secondary text-secondary rounded px-2 py-0.5 text-xs'
-                }
-              >
-                {account.slug}
-              </code>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Status',
-            headerAlign: 'center',
-            key: 'status',
-            render: (account) => (
-              <Badge
-                className="gap-1.5"
-                variant={account.is_active ? 'success' : 'neutral'}
-              >
-                <Power className="size-3" />
-                {account.is_active ? 'Active' : 'Inactive'}
-              </Badge>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Last Authenticated',
-            headerAlign: 'left',
-            key: 'last_auth',
-            render: (account) => (
-              <span className="text-secondary text-xs">
-                {formatDateTime(account.last_authenticated, {
-                  fallback: 'Never',
-                })}
-              </span>
-            ),
-          },
-        ]}
+        columns={
+          [
+            {
+              ...header('name', 'Service account'),
+              // A max width, so a long description truncates instead of
+              // pushing the table past the page.
+              render: (account) => (
+                <div className="flex max-w-sm">
+                  <UserIdentity
+                    displayName={account.display_name}
+                    image={account.avatar_url}
+                    kind="bot"
+                    secondary={account.description}
+                    size="medium"
+                  />
+                </div>
+              ),
+            },
+            {
+              ...header('slug', 'Slug'),
+              // A min width (twice the old column at a 1691px window) so
+              // the slug fits on one line; the column still takes extra space.
+              render: (account) => (
+                <span className="text-tertiary block min-w-85 font-mono text-xs">
+                  {account.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('status', 'Status', facet('status', 'Status')),
+              render: (account) => (
+                <Badge
+                  className="gap-1.5"
+                  variant={account.is_active ? 'success' : 'neutral'}
+                >
+                  <Power className="size-3" />
+                  {account.is_active ? 'Active' : 'Inactive'}
+                </Badge>
+              ),
+            },
+            {
+              ...header('last_auth', 'Last authenticated'),
+              // A min width (twice the old column at a 1691px window).
+              render: (account) => (
+                <span className="text-secondary block min-w-74 text-xs">
+                  {formatDateTime(account.last_authenticated, {
+                    fallback: 'Never',
+                  })}
+                </span>
+              ),
+            },
+          ] satisfies AdminTableColumn<ServiceAccount>[]
+        }
         emptyMessage={
-          searchQuery || statusFilter !== 'all'
+          searchQuery || filteredAccounts.length < serviceAccounts.length
             ? 'No service accounts match your filters'
             : 'No service accounts created yet'
         }
         getDeleteLabel={(account) => account.display_name}
         getRowHref={(account) => editPath(account.slug)}
         getRowKey={(account) => account.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredAccounts}
+        rows={sort.sorted}
       />
 
       {/* Summary */}

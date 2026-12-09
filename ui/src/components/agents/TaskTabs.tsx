@@ -23,6 +23,8 @@ import { resolveTicketRequest } from '@/api/endpoints'
 import { StageCardShell } from '@/components/deployments/StageCardShell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ItemGroup } from '@/components/ui/item'
+import { ListRow } from '@/components/ui/list'
 import {
   Questionnaire,
   QuestionnaireChoice,
@@ -35,6 +37,7 @@ import {
 } from '@/components/ui/questionnaire'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Textarea } from '@/components/ui/textarea'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { apiErrorDetail } from '@/lib/apiError'
@@ -84,7 +87,7 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
       <p className="border-tertiary text-tertiary border-b px-6 py-3 text-xs">
         Signals the agent and its subagents report against this ticket
       </p>
-      <ul>
+      <ItemGroup role="list">
         {checks.map((e) => {
           // Only the payload fields that ADR 0020 names. Who ran the
           // check (its provenance) comes later, from the harness plan.
@@ -98,14 +101,16 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
             p.source != null && `source ${label(p.source)}`,
           ].filter(Boolean)
           return (
-            <li
+            <ListRow
               className="border-tertiary flex items-center gap-3 border-b px-6 py-3"
               key={e.event_id}
             >
               <Activity className="text-tertiary size-4 shrink-0" />
-              <div className="min-w-0">
+              <div className="min-w-0 whitespace-normal">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{label(p.name)}</span>
+                  <span className="text-sm font-medium wrap-break-word">
+                    {label(p.name)}
+                  </span>
                   <Badge variant={verdict?.variant ?? 'neutral'}>
                     {verdict?.label ?? label(p.verdict ?? 'No verdict')}
                   </Badge>
@@ -119,10 +124,10 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
               <span className="text-secondary ml-auto font-mono text-xs whitespace-nowrap tabular-nums">
                 {p.value == null ? '—' : label(p.value)}
               </span>
-            </li>
+            </ListRow>
           )
         })}
-      </ul>
+      </ItemGroup>
     </div>
   )
 }
@@ -196,28 +201,30 @@ export function Composer({
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <Button
-              className="h-8 rounded-full px-3"
-              disabled={!ready}
-              onClick={() => send(true)}
-              size="sm"
-              title="Reply and pause the ticket"
-              type="button"
-              variant="outline"
-            >
-              <Pause className="size-3.5" />
-              Reply and hold
-            </Button>
-            <Button
-              aria-label="Send reply"
-              className="rounded-full"
-              disabled={!ready}
-              size="icon-sm"
-              title="Reply (Enter). Shift+Enter for a new line."
-              type="submit"
-            >
-              <ArrowUp className="size-4" />
-            </Button>
+            <IconTooltip label="Reply and pause the ticket">
+              <Button
+                className="h-8 rounded-full px-3"
+                disabled={!ready}
+                onClick={() => send(true)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Pause className="size-3.5" />
+                Reply and hold
+              </Button>
+            </IconTooltip>
+            <IconTooltip label="Reply (Enter). Shift+Enter for a new line.">
+              <Button
+                aria-label="Send reply"
+                className="rounded-full"
+                disabled={!ready}
+                size="icon-sm"
+                type="submit"
+              >
+                <ArrowUp className="size-4" />
+              </Button>
+            </IconTooltip>
           </div>
         </div>
       </form>
@@ -368,7 +375,7 @@ export function RequestCard({
           <p className="text-tertiary mb-2 text-xs tracking-wider uppercase">
             Artifacts
           </p>
-          <div className="border-tertiary divide-tertiary divide-y overflow-hidden rounded-md border">
+          <div className="divide-tertiary border-tertiary divide-y overflow-hidden rounded-md border">
             {r.artifacts.map((a, i) => (
               <div className="truncate px-3 py-2 font-mono text-xs" key={i}>
                 {label(a)}

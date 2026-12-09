@@ -19,9 +19,20 @@ import { ComponentNotesDialog } from '@/components/packages/ComponentNotesDialog
 import { ComponentStatusMenu } from '@/components/packages/ComponentStatusMenu'
 import { EnvironmentChips } from '@/components/packages/EnvironmentChips'
 import { useComponentGovernance } from '@/components/packages/useComponentGovernance'
+import { Button } from '@/components/ui/button'
 import { FilterPopover } from '@/components/ui/filter-popover'
+import { Input } from '@/components/ui/input'
 import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { headerWithFilter } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useExpandedKeys } from '@/hooks/useExpandedKeys'
@@ -53,7 +64,9 @@ const FACET_LABEL: Record<UsageFacetKey, string> = {
   team: 'Team',
 }
 
-const FACET_KEYS: UsageFacetKey[] = ['project_type', 'team', 'environment']
+// Environment filters from its column header; the other two describe
+// deployments the table has no column for.
+const FACET_KEYS: UsageFacetKey[] = ['project_type', 'team']
 
 /** One row of the search dropdown, whether a hit or a recent package. */
 interface Option {
@@ -189,6 +202,19 @@ export function PackageUsageReport() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        <div className="w-96 shrink-0">
+          <PackageSearch
+            hits={hits}
+            isSearching={results.isFetching}
+            onSearch={runSearch}
+            onSelect={select}
+            query={query}
+            recent={recent}
+            search={search}
+            setSearch={setSearch}
+            total={total}
+          />
+        </div>
         <FilterPopover
           activeFilters={ecosystems}
           label="Package type"
@@ -212,13 +238,9 @@ export function PackageUsageReport() {
             variant="button"
           />
         ))}
-        <button
-          className="text-secondary hover:bg-secondary hover:text-primary h-8 rounded-lg px-3 text-xs"
-          onClick={reset}
-          type="button"
-        >
+        <Button className="h-8 text-xs" onClick={reset} variant="ghost">
           Reset
-        </button>
+        </Button>
         <div className="text-tertiary ml-auto text-xs">
           <CatalogSummary
             ecosystems={ecosystems}
@@ -227,18 +249,6 @@ export function PackageUsageReport() {
           />
         </div>
       </div>
-
-      <PackageSearch
-        hits={hits}
-        isSearching={results.isFetching}
-        onSearch={runSearch}
-        onSelect={select}
-        query={query}
-        recent={recent}
-        search={search}
-        setSearch={setSearch}
-        total={total}
-      />
 
       {!componentId && <EmptyPrompt />}
       {componentId && usage.isLoading && <UsageSkeleton />}
@@ -251,6 +261,17 @@ export function PackageUsageReport() {
         // package that was on screen, not the one replacing it.
         <PackageDetail
           canWrite={canWrite}
+          environmentFilter={
+            <FilterPopover
+              activeFilters={facets.environment}
+              label={FACET_LABEL.environment}
+              onClear={() =>
+                setFacets((prev) => ({ ...prev, environment: new Set() }))
+              }
+              onToggle={(slug) => toggleFacet('environment', slug)}
+              options={usageFacetOptions(rows, facets, 'environment')}
+            />
+          }
           facets={facets}
           key={usage.data.id}
           orgSlug={orgSlug}
@@ -309,19 +330,19 @@ function NoteButton({
   onClick: () => void
 }) {
   return (
-    <button
+    <Button
       aria-label={`Notes (${count})`}
-      className={`inline-flex h-5 items-center gap-1 rounded border px-1.5 font-mono text-[10px] ${
+      className={`h-5 gap-1 rounded border px-1.5 font-mono text-[10px] [&_svg]:size-2.5 ${
         count > 0
-          ? 'border-action text-action bg-warning'
+          ? 'border-action text-action bg-warning hover:bg-warning'
           : 'border-tertiary text-tertiary hover:text-secondary'
       }`}
       onClick={onClick}
-      type="button"
+      variant="ghost"
     >
-      <SquarePen className="size-2.5" />
+      <SquarePen />
       {count > 0 ? count : ''}
-    </button>
+    </Button>
   )
 }
 
@@ -343,16 +364,16 @@ function OptionRow({
   onSelect: () => void
 }) {
   return (
-    <button
+    <Button
       aria-selected={active}
-      className={`flex w-full items-center gap-2.5 px-4 py-2 text-left ${
-        active ? 'bg-secondary' : 'hover:bg-secondary'
+      className={`h-auto w-full justify-start gap-2.5 rounded-none px-4 py-2 text-left font-normal ${
+        active ? 'bg-secondary' : ''
       }`}
       id={id}
       onClick={onSelect}
       onMouseEnter={onHover}
       role="option"
-      type="button"
+      variant="ghost"
     >
       {ecosystem && (
         <span className="bg-secondary text-secondary shrink-0 rounded px-1.5 font-mono text-[10px]">
@@ -367,17 +388,19 @@ function OptionRow({
           {meta}
         </span>
       )}
-    </button>
+    </Button>
   )
 }
 
 function PackageDetail({
   canWrite,
+  environmentFilter,
   facets,
   orgSlug,
   pkg,
 }: {
   canWrite: boolean
+  environmentFilter: React.ReactNode
   facets: UsageFacets
   orgSlug: string
   pkg: ComponentUsage
@@ -452,6 +475,7 @@ function PackageDetail({
 
       <VersionTable
         canWrite={canWrite}
+        environmentFilter={environmentFilter}
         filtered={filtered}
         governance={governance}
         onOpenAdvisory={setAdvisoryFor}
@@ -602,15 +626,15 @@ function PackageSearch({
       }}
       onFocus={() => setOpen(true)}
     >
-      <Search className="text-tertiary absolute top-4 left-3.5 size-4" />
-      <input
+      <Search className="text-tertiary absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+      <Input
         aria-activedescendant={
           open && active >= 0 ? optionId(active) : undefined
         }
         aria-controls={LIST_ID}
         aria-expanded={open}
         aria-label="Search packages"
-        className="border-tertiary bg-primary text-primary placeholder:text-tertiary focus:border-action h-12 w-full rounded-lg border pr-24 pl-10 text-sm outline-none"
+        className="pr-24 pl-10"
         onChange={(e) => {
           setSearch(e.target.value)
           setActive(-1)
@@ -623,12 +647,12 @@ function PackageSearch({
         // click has to reopen the list itself.
         onClick={() => setOpen(true)}
         onKeyDown={onKeyDown}
-        placeholder="Search packages by name, then press Enter — jsonschema, react, axios…"
+        placeholder="Search packages, then press Enter"
         role="combobox"
         value={search}
       />
       {isSearching && (
-        <span className="text-tertiary absolute top-3.5 right-3.5 flex items-center gap-1.5 text-xs">
+        <span className="text-tertiary absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-1.5 text-xs">
           <Loader2 className="size-3.5 animate-spin" />
           Searching…
         </span>
@@ -639,7 +663,7 @@ function PackageSearch({
         // blur's relatedTarget is null there and the container check
         // above would unmount the option under the pointer.
         <div
-          className="border-tertiary bg-primary absolute z-10 mt-1 max-h-80 w-full overflow-y-auto rounded-lg border py-2 shadow-lg"
+          className="border-tertiary bg-primary absolute z-10 mt-1 max-h-80 w-[min(48rem,calc(100vw-4rem))] overflow-y-auto rounded-lg border py-2 shadow-lg"
           id={LIST_ID}
           onMouseDown={(e) => e.preventDefault()}
           role="listbox"
@@ -784,23 +808,23 @@ function VersionRow({
   const preview = projects.slice(0, 3).map((p) => p.name)
   return (
     <>
-      <tr
-        className="border-tertiary hover:bg-secondary/40 cursor-pointer border-t"
+      <TableRow
+        className="border-tertiary hover:bg-secondary/40 cursor-pointer border-t border-b-0"
         onClick={onToggle}
       >
-        <td className="px-[18px] py-2.5">
+        <TableCell className="px-[18px] py-2.5">
           <span className="text-primary font-mono text-xs font-semibold tabular-nums">
             {version.version}
           </span>
-        </td>
-        <td className="text-secondary truncate px-4 py-2.5 text-xs">
+        </TableCell>
+        <TableCell className="text-secondary truncate px-4 py-2.5 text-xs">
           {preview.join(', ')}
           {projects.length > preview.length &&
             `, +${projects.length - preview.length} more`}
-        </td>
+        </TableCell>
         {/* The menu and the notes button open their own surfaces, so
             this cell must not also toggle the row underneath them. */}
-        <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
+        <TableCell className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
           <span className="flex items-center gap-1.5">
             <ComponentStatusMenu
               disabled={!canWrite || governance.isPending}
@@ -818,78 +842,85 @@ function VersionRow({
               inherited from package
             </span>
           )}
-        </td>
-        <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
+        </TableCell>
+        <TableCell className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
           <AdvisoryChips advisories={version.advisories ?? []} />
           {canWrite && (
-            <button
-              className="text-tertiary hover:text-primary ml-1 inline-flex items-center gap-0.5 text-[11px]"
+            <Button
+              className="text-tertiary hover:text-primary ml-1 h-auto gap-0.5 p-0 text-[11px] font-normal hover:bg-transparent [&_svg]:size-3"
               onClick={() => onOpenAdvisory(version)}
-              type="button"
+              variant="ghost"
             >
-              <Plus className="size-3" />
+              <Plus />
               Advisory
-            </button>
+            </Button>
           )}
-        </td>
-        <td className="px-4 py-2.5">
+        </TableCell>
+        <TableCell className="px-4 py-2.5">
           <EnvironmentChips
             environments={version.environments ?? []}
             showCounts
           />
-        </td>
-        <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold tabular-nums">
+        </TableCell>
+        <TableCell className="px-4 py-2.5 text-right font-mono text-xs font-semibold tabular-nums">
           {version.project_count}
-        </td>
-        <td className="px-[18px] py-2.5">
-          <button
+        </TableCell>
+        <TableCell className="px-[18px] py-2.5">
+          <Button
             aria-expanded={expanded}
             aria-label={`Toggle projects on ${version.version}`}
-            className="text-tertiary hover:text-primary flex"
+            className="text-tertiary hover:text-primary size-6 hover:bg-transparent"
             onClick={(e) => {
               e.stopPropagation()
               onToggle()
             }}
-            type="button"
+            size="icon"
+            variant="ghost"
           >
             <ChevronDown
-              className={`size-4 transition-transform ${expanded ? 'rotate-180' : ''}`}
+              className={`transition-transform ${expanded ? 'rotate-180' : ''}`}
             />
-          </button>
-        </td>
-      </tr>
+          </Button>
+        </TableCell>
+      </TableRow>
       {expanded &&
         (projects.length === 0 ? (
-          <tr className="bg-secondary/40">
-            <td className="text-tertiary px-[18px] py-2.5 text-xs" colSpan={7}>
+          <TableRow className="bg-secondary/40 border-b-0">
+            <TableCell
+              className="text-tertiary px-[18px] py-2.5 text-xs"
+              colSpan={7}
+            >
               No project currently deploys this version.
-            </td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ) : (
           projects.map((project) => (
-            <tr
-              className="border-tertiary bg-secondary/40 border-t"
+            <TableRow
+              className="border-tertiary bg-secondary/40 border-t border-b-0"
               key={project.id}
             >
-              <td className="py-2.5 pr-4 pl-9" colSpan={2}>
+              <TableCell className="py-2.5 pr-4 pl-9" colSpan={2}>
                 <Link
                   className="text-primary hover:text-action truncate text-xs font-medium"
                   to={`/projects/${project.id}`}
                 >
                   {project.name}
                 </Link>
-              </td>
-              <td
+              </TableCell>
+              <TableCell
                 className="text-secondary truncate px-4 py-2.5 text-xs"
                 colSpan={2}
               >
                 {(project.project_types ?? []).join(', ')}
                 {project.team ? ` · ${project.team}` : ''}
-              </td>
-              <td className="text-secondary px-4 py-2.5 text-xs" colSpan={3}>
+              </TableCell>
+              <TableCell
+                className="text-secondary px-4 py-2.5 text-xs"
+                colSpan={3}
+              >
                 {(project.environments ?? []).join(', ')}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))
         ))}
     </>
@@ -946,6 +977,7 @@ const VERSION_COLUMNS: { className: string; key: VersionKey; label: string }[] =
 
 function VersionTable({
   canWrite,
+  environmentFilter,
   filtered,
   governance,
   onOpenAdvisory,
@@ -953,6 +985,7 @@ function VersionTable({
   versions,
 }: {
   canWrite: boolean
+  environmentFilter: React.ReactNode
   filtered: boolean
   governance: ReturnType<typeof useComponentGovernance>
   onOpenAdvisory: (version: ComponentUsageVersion) => void
@@ -979,28 +1012,42 @@ function VersionTable({
             ? 'Clear a filter, or check whether the projects you expect have deployed since the last index.'
             : 'Check whether the projects you expect have deployed since the last index.'}
         </p>
+        {/* The table header holds the only Environment filter control. */}
+        {filtered && (
+          <div className="mt-3 inline-flex items-center gap-1 text-xs">
+            Environment {environmentFilter}
+          </div>
+        )}
       </div>
     )
   }
   return (
     <div className="border-tertiary bg-primary overflow-x-auto rounded-lg border">
-      <table className="w-full min-w-260">
-        <thead>
-          <tr className="bg-secondary text-overline text-secondary text-left tracking-wide uppercase">
-            {VERSION_COLUMNS.map((c) => (
-              <SortHeader
-                className={c.className}
-                column={c.key}
-                key={c.key}
-                sort={sort}
-              >
-                {c.label}
-              </SortHeader>
-            ))}
-            <th className="w-11 px-[18px] py-2.5" />
-          </tr>
-        </thead>
-        <tbody>
+      <Table className="min-w-260">
+        <TableHeader className="bg-secondary">
+          <TableRow className="text-overline text-secondary border-b-0 text-left tracking-wide uppercase hover:bg-transparent">
+            {VERSION_COLUMNS.map((c) => {
+              const button = (
+                <SortButton column={c.key} sort={sort}>
+                  {c.label}
+                </SortButton>
+              )
+              return (
+                <TableHead
+                  aria-sort={sort.ariaSort(c.key)}
+                  className={`text-secondary h-auto ${c.className}`}
+                  key={c.key}
+                >
+                  {c.key === 'environments'
+                    ? headerWithFilter(button, environmentFilter)
+                    : button}
+                </TableHead>
+              )
+            })}
+            <TableHead className="h-auto w-11 px-[18px] py-2.5" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {sort.sorted.map((version) => (
             <VersionRow
               canWrite={canWrite}
@@ -1013,8 +1060,8 @@ function VersionTable({
               version={version}
             />
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

@@ -1,6 +1,10 @@
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
+import { Plus } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
 import { Sk } from '@/components/ui/skeleton'
+import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 
@@ -28,9 +32,11 @@ export function AgentsManagement() {
 
   if (!orgSlug) {
     return (
-      <div className="text-tertiary p-8 text-center">
-        Select an organization to manage agents.
-      </div>
+      <ZonePage>
+        <div className="text-tertiary text-center">
+          Select an organization to manage agents.
+        </div>
+      </ZonePage>
     )
   }
 
@@ -82,13 +88,24 @@ export function AgentsManagement() {
   if (agent) return <AgentDetail agent={agent} />
 
   return (
-    <div className="p-8">
+    <ZonePage
+      actions={
+        canCreate && (
+          <Button asChild>
+            <Link to={agentsPath('manage', 'new')}>
+              <Plus className="mr-2 size-4" />
+              New agent
+            </Link>
+          </Button>
+        )
+      }
+    >
       <AgentList
         agents={agents}
         error={list.error}
         loading={list.isLoading}
         orgSlug={orgSlug}
       />
-    </div>
+    </ZonePage>
   )
 }

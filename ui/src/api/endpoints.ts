@@ -109,6 +109,7 @@ import type {
   DashboardStatus,
   DefaultAIModel,
   DeploymentCompareResult,
+  DeploymentMetrics,
   DeploymentPromoteRequest,
   DeploymentRun,
   DeploymentTriggerRequest,
@@ -239,6 +240,7 @@ import type {
   TicketStatus,
   TicketStatusSet,
   TicketSubject,
+  TicketTodo,
   TicketUpdate,
   TicketWaiting,
   TokenResponse,
@@ -461,8 +463,13 @@ export interface AttributeContribution {
   attribute_name: string
   category?: ScoringPolicyCategory
   condition_result?: boolean | null
+  /** A short fix hint set on the policy. */
+  hint?: null | string
+  link_slug?: null | string
   mapped_score: number
   matched_neighbours?: MatchedNeighbour[]
+  /** The best mapped score the policy can give. */
+  max_score: number
   policy_slug: string
   value: unknown
   weight: number
@@ -541,9 +548,13 @@ export interface ProjectSchemaSectionProperty {
     'color-map'?: Record<string, string>
     'color-range'?: Record<string, string>
     editable?: boolean
+    /** The slug of an organization field group. */
+    group?: string
     'icon-age'?: Record<string, string>
     'icon-map'?: Record<string, string>
     'icon-range'?: Record<string, string>
+    /** The position of the field in its group; A to Z after these. */
+    order?: number
   }
 }
 
@@ -833,6 +844,18 @@ export const getOperationsLogEntry = (
   apiClient.get<OperationsLogRecord>(
     `/organizations/${encodeURIComponent(orgSlug)}/operations-log/${encodeURIComponent(entryId)}`,
     undefined,
+    signal,
+  )
+
+/** Deploys per day and environment over the last `days` days in `tz`. */
+export const getDeploymentMetrics = (
+  orgSlug: string,
+  params: { days?: number; tz: string },
+  signal?: AbortSignal,
+) =>
+  apiClient.get<DeploymentMetrics>(
+    `/organizations/${encodeURIComponent(orgSlug)}/operations-log/deployment-metrics`,
+    params,
     signal,
   )
 
@@ -4297,6 +4320,14 @@ export const listTickets = (
     signal,
   )
 
+/** The tickets that wait on the caller, by stage, in the order to do them. */
+export const listTicketTodo = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<TicketTodo>(
+    `${ticketsApiPath(orgSlug)}/todo`,
+    undefined,
+    signal,
+  )
+
 /** The number of tasks in each inbox group that the same filters find. */
 export const countTickets = (
   orgSlug: string,
@@ -4324,18 +4355,6 @@ export const countWaitingTickets = (orgSlug: string, signal?: AbortSignal) =>
   apiClient.get<TicketWaiting>(
     `${ticketsApiPath(orgSlug)}/waiting`,
     undefined,
-    signal,
-  )
-
-/**
- * What waits on the caller (ADR 0028): open requests on their tickets,
- * person tickets assigned to them, and their held tickets whose gate
- * failed. A previous-release API sends `count` only.
- */
-export const listWaitingTickets = (orgSlug: string, signal?: AbortSignal) =>
-  apiClient.get<TicketWaiting>(
-    `${ticketsApiPath(orgSlug)}/waiting`,
-    { lists: true },
     signal,
   )
 
@@ -4380,10 +4399,6 @@ export const controlTicket = (
  */
 export const startTicketSlackChannel = (orgSlug: string, shortId: string) =>
   apiClient.post<void>(`${ticketPath(orgSlug, shortId)}/slack-channel/start`)
-
-/** Mark a closed task as needing no more attention. */
-export const acknowledgeTicket = (orgSlug: string, shortId: string) =>
-  apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/acknowledge`)
 
 /**
  * Make a new task that does a closed task again, with what happened to
@@ -4440,6 +4455,36 @@ export const updateTicket = (
   shortId: string,
   body: TicketUpdate,
 ) => apiClient.patch<Ticket>(ticketPath(orgSlug, shortId), body)
+
+/** Set or clear the short progress note of a person ticket. */
+export const setTicketProgressNote = (
+  orgSlug: string,
+  shortId: string,
+  note: null | string,
+) =>
+  apiClient.put<Ticket>(`${ticketPath(orgSlug, shortId)}/progress-note`, {
+    note,
+  })
+
+/** Remove the rank of a ticket: the undo of a rank. */
+export const unrankTicket = (orgSlug: string, shortId: string) =>
+  apiClient.delete<Ticket>(`${ticketPath(orgSlug, shortId)}/rank`)
+
+/** Ask the person who has a ticket, in Slack, to look at it. */
+export const nudgeTicket = (orgSlug: string, shortId: string) =>
+  apiClient.post<void>(`${ticketPath(orgSlug, shortId)}/nudge`)
+
+/** Ask GitHub logins to review a pull request of a project. */
+export const requestPullRequestReviewers = (
+  orgSlug: string,
+  projectId: string,
+  number: number,
+  reviewers: string[],
+) =>
+  apiClient.post<void>(
+    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/pull-requests/${number}/reviewers`,
+    { reviewers },
+  )
 
 /** Move a ticket in the backlog: right after `after`, or first. */
 export const rankTicket = (

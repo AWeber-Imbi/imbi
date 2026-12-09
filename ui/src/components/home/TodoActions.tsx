@@ -1,0 +1,520 @@
+import { type ReactNode, useState } from 'react'
+
+import { Link } from 'react-router-dom'
+
+import { useMutation } from '@tanstack/react-query'
+import { toast } from 'sonner'
+
+import {
+  controlTicket,
+  getTicket,
+  handOffTicket,
+  nudgeTicket,
+  rankTicket,
+  requestPullRequestReviewers,
+  setTicketStatus,
+  updateTicket,
+} from '@/api/endpoints'
+import { ticketsPath } from '@/components/agents/agentsNav'
+import { HandOffControl } from '@/components/agents/HandOffControl'
+import { requestsFrom } from '@/components/agents/taskEvents'
+import {
+  errorMessage,
+  useTicket,
+  useTicketEvents,
+  useTicketMutation,
+} from '@/components/agents/taskQueries'
+import { RequestCard } from '@/components/agents/TaskTabs'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import type { Ticket, TicketTodoItem } from '@/types'
+
+import {
+  type HandedOffGroup,
+  nudgeMessage,
+  promoteLabel,
+  promoteStep,
+} from './todoMath'
+
+type Variant = 'default' | 'ghost' | 'outline'
+
+/** The actions of a Handed off row. */
+export function HandedOffActions({
+  group,
+  me,
+  orgSlug,
+  t,
+}: {
+  group: HandedOffGroup
+  me: string
+  orgSlug: string
+  t: { assignee_kind: string; short_id: string }
+}) {
+  const id = t.short_id
+  if (t.assignee_kind === 'agent')
+    return (
+      <div className="flex justify-end gap-1.5">
+        <LinkAction to={ticketsPath(orgSlug, id)}>Watch</LinkAction>
+        <MutationAction
+          label="Cancel"
+          orgSlug={orgSlug}
+          run={() => controlTicket(orgSlug, id, 'cancel')}
+          shortId={id}
+          variant="ghost"
+        />
+      </div>
+    )
+  return (
+    <div className="flex justify-end gap-1.5">
+      {group === 'Waiting' && <NudgeAction orgSlug={orgSlug} shortId={id} />}
+      <MutationAction
+        label="Take back"
+        orgSlug={orgSlug}
+        run={() =>
+          handOffTicket(orgSlug, id, { assignee: me, assignee_kind: 'person' })
+        }
+        shortId={id}
+        variant="ghost"
+      />
+    </div>
+  )
+}
+
+/**
+ * The actions of a To do row, by stage. Request reviewer waits for its
+ * API (the GitHub permission check).
+ */
+export function TodoActions({
+  onRank,
+  orgSlug,
+  t,
+}: {
+  onRank: () => void
+  orgSlug: string
+  t: TicketTodoItem
+}) {
+  const id = t.short_id
+  const view = ticketsPath(orgSlug, id)
+  const isPerson = t.assignee_kind === 'person'
+  const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
+  const step = promoteStep(t)
+  const project = t.projects.length === 1 ? t.projects[0] : null
+  const close = (outcome: 'cancelled_by_human' | 'done_acted') => () =>
+    setTicketStatus(orgSlug, id, { outcome, status: 'closed' })
+  const actions: ReactNode[] = []
+  switch (t.stage) {
+    case 'answer':
+      if (t.request_id)
+        actions.push(
+          <ReplyAction
+            key="reply"
+            orgSlug={orgSlug}
+            requestId={t.request_id}
+            shortId={id}
+          />,
+        )
+      actions.push(
+        <LinkAction key="view" to={view} variant="ghost">
+          View session
+        </LinkAction>,
+      )
+      break
+    case 'go_no_go':
+      actions.push(
+        <Button key="rank" onClick={onRank} size="sm">
+          Rank
+        </Button>,
+        isPerson && t.status === 'open' ? (
+          <MutationAction
+            key="start"
+            label="Start"
+            orgSlug={orgSlug}
+            run={() => setTicketStatus(orgSlug, id, { status: 'in_progress' })}
+            shortId={id}
+          />
+        ) : (
+          // An agent ticket starts when a runner claims it: rank it first.
+          <MutationAction
+            key="start"
+            label="Start"
+            orgSlug={orgSlug}
+            run={() => rankTicket(orgSlug, id, null)}
+            shortId={id}
+          />
+        ),
+        <HandOffControl
+          key={`handoff:${orgSlug}:${id}`}
+          label="Hand off"
+          orgSlug={orgSlug}
+          task={asTicket(t)}
+        />,
+        <MutationAction
+          key="park"
+          label="Park"
+          orgSlug={orgSlug}
+          run={() => park(orgSlug, id)}
+          shortId={id}
+        />,
+        <MutationAction
+          key="close"
+          label="Close"
+          orgSlug={orgSlug}
+          run={
+            isPerson
+              ? close('cancelled_by_human')
+              : () => controlTicket(orgSlug, id, 'cancel')
+          }
+          shortId={id}
+          variant="ghost"
+        />,
+      )
+      break
+    case 'held':
+      actions.push(
+        <LinkAction key="view" to={view}>
+          View
+        </LinkAction>,
+      )
+      break
+    case 'merge':
+    case 'verify':
+      // A person handoff came back: check it, then close it or send it
+      // back.
+      if (t.stage === 'merge' && pr)
+        actions.push(
+          <LinkAction external key="pr" to={pr.url} variant="default">
+            View PR ↗
+          </LinkAction>,
+        )
+      actions.push(
+        <LinkAction key="view" to={view}>
+          View
+        </LinkAction>,
+        <MutationAction
+          key="accept"
+          label="Accept and close"
+          orgSlug={orgSlug}
+          run={close('done_acted')}
+          shortId={id}
+        />,
+        <HandOffControl
+          key={`back:${orgSlug}:${id}`}
+          label="Send back"
+          orgSlug={orgSlug}
+          task={asTicket(t)}
+        />,
+      )
+      break
+    case 'review':
+      actions.push(
+        <LinkAction key="view" to={view} variant="default">
+          Review result
+        </LinkAction>,
+        <MutationAction
+          key="accept"
+          label="Accept and close"
+          orgSlug={orgSlug}
+          run={close('done_acted')}
+          shortId={id}
+        />,
+        <HandOffControl
+          key={`back:${orgSlug}:${id}`}
+          label="Send back"
+          orgSlug={orgSlug}
+          task={asTicket(t)}
+        />,
+      )
+      break
+    case 'ship': {
+      const shipProject = pr?.project_id ?? project?.id
+      if (step?.tag && shipProject)
+        actions.push(
+          <LinkAction
+            key="promote"
+            to={`/projects/${encodeURIComponent(shipProject)}/deployments`}
+            variant="default"
+          >
+            {promoteLabel(step)}
+          </LinkAction>,
+        )
+      else if (step)
+        actions.push(
+          <span className="text-tertiary text-xs" key="promote">
+            {promoteLabel(step)}
+          </span>,
+        )
+      if (pr)
+        actions.push(
+          <LinkAction external key="pr" to={pr.url}>
+            View PR ↗
+          </LinkAction>,
+        )
+      break
+    }
+  }
+  const openPr = t.pull_requests.find((p) => p.state === 'open' && p.number)
+  const reviewProject = openPr?.project_id ?? project?.id
+  if (
+    (t.stage === 'review' || t.stage === 'ship') &&
+    openPr?.number &&
+    reviewProject
+  )
+    actions.push(
+      <ReviewerAction
+        key={`reviewer:${orgSlug}:${id}:${reviewProject}:${openPr.number}`}
+        number={openPr.number}
+        orgSlug={orgSlug}
+        projectId={reviewProject}
+        ticketId={id}
+      />,
+    )
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      {actions}
+    </div>
+  )
+}
+
+/** The fields of a To do row that the hand-off control reads. */
+function asTicket(t: TicketTodoItem) {
+  return {
+    assignee: t.assignee ?? null,
+    assignee_kind: t.assignee_kind as Ticket['assignee_kind'],
+    owner: t.owner,
+    short_id: t.short_id,
+    status: t.status as Ticket['status'],
+  }
+}
+
+/** A link styled as a small button. */
+function LinkAction({
+  children,
+  external,
+  to,
+  variant = 'outline',
+}: {
+  children: ReactNode
+  external?: boolean
+  to: string
+  variant?: Variant
+}) {
+  return (
+    <Button asChild size="sm" variant={variant}>
+      {external ? (
+        <a href={to} rel="noreferrer" target="_blank">
+          {children}
+        </a>
+      ) : (
+        <Link to={to}>{children}</Link>
+      )}
+    </Button>
+  )
+}
+
+/** A button that runs one ticket mutation and shows its error. */
+function MutationAction({
+  label,
+  orgSlug,
+  run,
+  shortId,
+  variant = 'outline',
+}: {
+  label: string
+  orgSlug: string
+  run: () => Promise<unknown>
+  shortId: string
+  variant?: Variant
+}) {
+  const m = useTicketMutation(orgSlug, shortId, run)
+  return (
+    <>
+      <Button
+        disabled={m.isPending}
+        onClick={() => m.mutate(undefined)}
+        size="sm"
+        variant={variant}
+      >
+        {label}
+      </Button>
+      {m.error && (
+        <span className="text-danger text-xs" role="alert">
+          {errorMessage(m.error)}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** Nudge: a Slack message to the person who has the ticket. */
+function NudgeAction({
+  orgSlug,
+  shortId,
+}: {
+  orgSlug: string
+  shortId: string
+}) {
+  const m = useTicketMutation(orgSlug, shortId, () =>
+    nudgeTicket(orgSlug, shortId),
+  )
+  return (
+    <>
+      {m.isSuccess && <span className="text-tertiary text-xs">Nudged</span>}
+      {m.error && (
+        <span className="text-tertiary text-xs" role="status">
+          {nudgeMessage(m.error)}
+        </span>
+      )}
+      <Button
+        disabled={m.isPending || m.isSuccess}
+        onClick={() => m.mutate(undefined)}
+        size="sm"
+        variant="outline"
+      >
+        Nudge
+      </Button>
+    </>
+  )
+}
+
+/** Park: add the `parked` label; a parked ticket leaves Go / no-go. */
+async function park(orgSlug: string, shortId: string) {
+  const ticket = await getTicket(orgSlug, shortId)
+  if (ticket.labels.includes('parked')) return ticket
+  return updateTicket(orgSlug, shortId, {
+    labels: [...ticket.labels, 'parked'],
+  })
+}
+
+/** Reply: the request card of the ticket page, in a popover. */
+function ReplyAction({
+  orgSlug,
+  requestId,
+  shortId,
+}: {
+  orgSlug: string
+  requestId: string
+  shortId: string
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="sm">Reply</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-130 p-0">
+        <RequestLoader
+          orgSlug={orgSlug}
+          requestId={requestId}
+          shortId={shortId}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** The open request of a ticket, read when the popover opens. */
+function RequestLoader({
+  orgSlug,
+  requestId,
+  shortId,
+}: {
+  orgSlug: string
+  requestId: string
+  shortId: string
+}) {
+  const task = useTicket(orgSlug, shortId)
+  const events = useTicketEvents(orgSlug, shortId, false)
+  const error = task.error ?? events.error
+  if (error)
+    return (
+      <p className="text-danger text-sm" role="alert">
+        {errorMessage(error)}
+      </p>
+    )
+  if (!task.data || !events.data)
+    return <p className="text-tertiary text-sm">Loading…</p>
+  const request = requestsFrom(events.data, Date.now()).find(
+    (r) => r.id === requestId,
+  )
+  if (!request)
+    return <p className="text-tertiary text-sm">Request not found.</p>
+  return <RequestCard orgSlug={orgSlug} request={request} task={task.data} />
+}
+
+/**
+ * Ask GitHub logins to review the open pull request of a row.
+ * ponytail: free-text logins; a picker needs team members' GitHub logins.
+ */
+function ReviewerAction({
+  number,
+  orgSlug,
+  projectId,
+  ticketId,
+}: {
+  number: number
+  orgSlug: string
+  projectId: string
+  ticketId: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const logins = text.split(/[\s,]+/).filter(Boolean)
+  const request = useMutation({
+    mutationFn: () =>
+      requestPullRequestReviewers(orgSlug, projectId, number, logins),
+    // useMutation-level callbacks still run after the form unmounts.
+    onError: (e) =>
+      toast.error(
+        `Review request on ${ticketId} #${number} failed: ${errorMessage(e)}`,
+      ),
+    onSuccess: () => {
+      setOpen(false)
+      setText('')
+      toast(`Review requested on ${ticketId} #${number}`)
+    },
+  })
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="outline">
+          Request reviewer
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80">
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            request.mutate()
+          }}
+        >
+          <Input
+            aria-label="GitHub logins"
+            autoFocus
+            onChange={(e) => setText(e.target.value)}
+            placeholder="GitHub logins, comma separated"
+            value={text}
+          />
+          {request.error && (
+            <span className="text-danger text-xs" role="alert">
+              {errorMessage(request.error)}
+            </span>
+          )}
+          <Button
+            disabled={
+              request.isPending || logins.length === 0 || logins.length > 15
+            }
+            size="sm"
+            type="submit"
+          >
+            Request review
+          </Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+  )
+}

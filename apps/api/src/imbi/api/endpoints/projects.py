@@ -23,6 +23,7 @@ from imbi.api import (
     link_policy,
     secret_broker,
 )
+from imbi.api import release_periods as periods_core
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import scoring as scoring_models
 from imbi.api.domain.models import ExistsInResponse
@@ -341,6 +342,9 @@ class ProjectListItem(pydantic.BaseModel):
     #: The drift verdict that the projects list, the Slack card, and
     #: other clients show.  See :func:`_apply_drift_verdict`.
     drift_pairs: list[DriftPair] = []
+    #: The environments whose promotion waits for a release approval,
+    #: as on ``GET /release-approvals/pending`` (active periods only).
+    held_environments: list[str] = []
     release_drifted: bool = False
     #: Whether a deployment plugin serves the project.  The project page
     #: shows its Deployments tab only then, so the list links to it only
@@ -1051,6 +1055,71 @@ def _promotion_releases(
 def _range_key(base: str, head: str) -> str:
     """The wire key for one range, as the UI reconstructs it."""
     return f'{base}..{head}'
+
+
+def held_pairs(
+    project_data: dict[str, typing.Any],
+    blocked: dict[str, datetime.datetime],
+    approved: dict[tuple[str, str, str], datetime.datetime],
+) -> list[DriftPair]:
+    """The drifted pairs of a project that wait for a release approval.
+
+    A pair waits when a release period blocks its ``base`` environment
+    (``blocked``: environment slug to the end of the block), its
+    ``head`` environment has a known release, and no approval
+    (``approved``, from :func:`periods_core.approved_until`) covers
+    that release until the block ends.  Call after
+    :func:`_apply_drift_verdict`.
+    """
+    releases = typing.cast(
+        dict[str, ReleaseInfo], project_data.get('current_releases') or {}
+    )
+    held: list[DriftPair] = []
+    for pair in typing.cast(
+        list[DriftPair], project_data.get('drift_pairs') or []
+    ):
+        until_end = blocked.get(pair.base.slug)
+        head = releases.get(pair.head.slug)
+        if until_end is None or head is None or not head.committish:
+            # Not blocked, or nothing to approve: the preceding
+            # environment has no known release.
+            continue
+        until = approved.get(
+            (str(project_data['id']), pair.base.slug, head.committish)
+        )
+        if until and until >= until_end:
+            continue
+        held.append(pair)
+    return held
+
+
+async def _held_inputs(
+    db: graph.Graph, org_slug: str
+) -> tuple[
+    dict[str, datetime.datetime],
+    dict[tuple[str, str, str], datetime.datetime],
+]:
+    """The ``blocked`` and ``approved`` arguments of :func:`held_pairs`.
+
+    Reads no approvals when no release period is active. A failure
+    gives no held environments: they are a display hint only, so they
+    must not fail the projects list.
+    """
+    try:
+        org = await periods_core.load(db, org_slug)
+        blocked = periods_core.blocked_until(org)
+        if not blocked:
+            return {}, {}
+        return blocked, periods_core.approved_until(
+            await periods_core.approvals(db, org.org_id)
+        )
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            'Failed to read the held environments for %s',
+            org_slug,
+            exc_info=True,
+        )
+        return {}, {}
 
 
 def _apply_drift_verdict(
@@ -2395,6 +2464,7 @@ async def list_projects(
         release_summaries,
         deployment_ids,
         starred_ids,
+        held_inputs,
     ) = await asyncio.gather(
         _fetch_pr_counts(project_ids, viewer=viewer),
         _fetch_current_releases(db, project_ids)
@@ -2409,6 +2479,10 @@ async def list_projects(
         project_stars.starred_project_ids(db, auth.principal_name, project_ids)
         if slim and project_ids
         else asyncio.sleep(0, set[str]()),
+        # Only ``ProjectListItem`` carries ``held_environments``.
+        _held_inputs(db, org_slug)
+        if slim and project_ids
+        else asyncio.sleep(0, ({}, {})),
     )
 
     await _resolve_release_display_names(db, releases.current)
@@ -2449,6 +2523,10 @@ async def list_projects(
             project_data['has_deployment_plugin'] = pid in deployment_ids
             project_data['starred'] = pid in starred_ids
             _apply_drift_verdict(project_data, release_summaries.get(pid))
+            project_data['held_environments'] = [
+                pair.base.slug
+                for pair in held_pairs(project_data, *held_inputs)
+            ]
         return [ProjectListItem.model_validate(p) for p in project_data_list]
     return [ProjectResponse.model_validate(p) for p in project_data_list]
 

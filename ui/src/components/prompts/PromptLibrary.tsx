@@ -1,51 +1,182 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
-import { useSearchParams } from 'react-router-dom'
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  ChevronDown,
-  ChevronRight,
-  FileCode2,
-  FolderClosed,
-  Plus,
-  Search,
-} from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { createPrompt, listPrompts } from '@/api/endpoints'
-import { Button } from '@/components/ui/button'
-import { ErrorBanner } from '@/components/ui/error-banner'
-import { Input } from '@/components/ui/input'
-import { useHasPermission } from '@/hooks/useHasPermission'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { Badge } from '@/components/ui/badge'
+import { RelativeTime } from '@/components/ui/RelativeTime'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
+import { PageTabs } from '@/components/ZonePage'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
-import { cn } from '@/lib/utils'
 import type { Prompt, PromptCreate } from '@/types'
 
 import { NewPromptDialog } from './NewPromptDialog'
-import { PromptEditor } from './PromptEditor'
-import { usePromptOrg } from './promptOrg'
+import { PromptEditor, type PromptSection } from './PromptEditor'
+import { usePromptOrg, usePromptPermission } from './promptOrg'
 
-interface PromptTreeProps {
-  canCreate: boolean
-  onNew: () => void
-  onSelect: (prompt: Prompt) => void
-  prompts: Prompt[]
-  selectedId?: string
+type Filter = 'all' | 'custom' | 'decision'
+
+const FILTERS: [Filter, string][] = [
+  ['all', 'All'],
+  ['decision', 'Decision'],
+  ['custom', 'Customized'],
+]
+
+const MATCHES: Record<Filter, (p: Prompt) => boolean> = {
+  all: () => true,
+  custom: (p) => p.scope === 'override',
+  decision: (p) => p.kind === 'decision',
+}
+
+const SORT = {
+  latest: (p: Prompt) => p.latest_version,
+  namespace: (p: Prompt) => p.namespace,
+  prompt: (p: Prompt) => p.ref,
+  updated: (p: Prompt) => (p.updated_at ? Date.parse(p.updated_at) : null),
+}
+type SortKey = keyof typeof SORT
+
+const FACET_KEYS = ['kind', 'labels', 'namespace'] as const
+
+// What the badges of the Prompt column show.
+const KIND_LABELS: Record<string, string> = {
+  custom: 'Customized',
+  decision: 'Decision',
+  default: 'Default',
 }
 
 /**
- * Every prompt in the organization (or one namespace) as a tree, with
- * the selected prompt open in a `PromptEditor`. The selection lives in
- * the `?prompt=namespace/slug` search param, so it works on any route.
+ * Every prompt in the organization (or one namespace) as a table. A row
+ * opens the prompt: `?prompt=namespace/slug`, with `&tab=versions` for
+ * its versions. The selection is in the search params, so the library
+ * works on any route (Automate › Prompts and Settings › Default
+ * prompts) and the old `?prompt=` links still open the prompt.
+ *
+ * A page that shows the open prompt as its own title (a ZonePage) sets
+ * `showTitle` to false.
  */
-export function PromptLibrary({ namespace }: { namespace?: string }) {
-  const [searchParams, setSearchParams] = useSearchParams()
+export function PromptLibrary({
+  namespace,
+  showTitle = true,
+}: {
+  namespace?: string
+  showTitle?: boolean
+}) {
+  const [searchParams] = useSearchParams()
+  const ref = searchParams.get('prompt')
+  if (ref) {
+    const tab = searchParams.get('tab') === 'versions' ? 'versions' : 'overview'
+    return (
+      <PromptDetail
+        key={ref}
+        promptRef={ref}
+        section={tab}
+        showTitle={showTitle}
+      />
+    )
+  }
+  return <PromptList namespace={namespace} />
+}
+
+function facetValues(p: Prompt, key: (typeof FACET_KEYS)[number]): string[] {
+  if (key === 'namespace') return [p.namespace]
+  if (key === 'labels') return p.labels.map((l) => l.name)
+  return [
+    ...(p.kind === 'decision' ? ['decision'] : []),
+    p.scope === 'override' ? 'custom' : 'default',
+  ]
+}
+
+function PromptDetail({
+  promptRef,
+  section,
+  showTitle,
+}: {
+  promptRef: string
+  section: PromptSection
+  showTitle: boolean
+}) {
+  const navigate = useNavigate()
+  const pathFor = usePromptPath()
+  const cut = promptRef.lastIndexOf('/')
+  const back = pathFor(null)
+  return (
+    <div>
+      <Link
+        className="text-secondary hover:text-primary mb-4 inline-flex items-center gap-1.5 text-sm"
+        to={back}
+      >
+        <ArrowLeft className="size-3.5" />
+        Prompts
+      </Link>
+      <PromptEditor
+        emptyState={
+          <p className="text-tertiary py-12 text-center text-sm">
+            No prompt {promptRef}.
+          </p>
+        }
+        namespace={promptRef.slice(0, cut)}
+        onDeleted={() => navigate(back)}
+        section={section}
+        showTitle={showTitle}
+        slug={promptRef.slice(cut + 1)}
+        tabs={
+          <PageTabs
+            active={section}
+            tabs={[
+              {
+                id: 'overview',
+                label: 'Overview',
+                path: pathFor(promptRef),
+              },
+              {
+                id: 'versions',
+                label: 'Versions',
+                path: pathFor(promptRef, 'versions'),
+              },
+            ]}
+          />
+        }
+      />
+    </div>
+  )
+}
+
+function PromptList({ namespace }: { namespace?: string }) {
+  const navigate = useNavigate()
+  const pathFor = usePromptPath()
   const queryClient = useQueryClient()
   const orgSlug = usePromptOrg()
-  const canCreate = useHasPermission('prompt:create')
+  const canCreate = usePromptPermission('prompt:create')
   const [creating, setCreating] = useState(false)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [search, setSearch] = useState('')
+  // Settings › Default prompts (no organization) keeps its own columns.
+  const [hidden, setHidden] = useHiddenColumns(
+    orgSlug === null ? 'settings-default-prompts' : 'prompts',
+  )
 
   const promptsQuery = useQuery({
     queryFn: ({ signal }) => listPrompts(signal, orgSlug),
@@ -58,19 +189,21 @@ export function PromptLibrary({ namespace }: { namespace?: string }) {
       ),
     [namespace, promptsQuery.data],
   )
-  const selectedRef = searchParams.get('prompt')
-  const selected = prompts.find((p) => p.ref === selectedRef)
-
-  const select = (ref: null | string) =>
-    setSearchParams(
-      (params) => {
-        const next = new URLSearchParams(params)
-        if (ref) next.set('prompt', ref)
-        else next.delete('prompt')
-        return next
-      },
-      { replace: true },
-    )
+  const namespaces = [...new Set(prompts.map((p) => p.namespace))].sort()
+  const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, prompts)
+  const needle = search.trim().toLowerCase()
+  const rows = prompts.filter(
+    (p) =>
+      MATCHES[filter](p) &&
+      matches(p) &&
+      `${p.ref} ${p.name}`.toLowerCase().includes(needle),
+  )
+  const sort = useSort<Prompt, SortKey>(rows, SORT, {
+    dir: 'asc',
+    key: 'prompt',
+  })
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   const create = useMutation({
     mutationFn: (body: PromptCreate) => createPrompt(body, orgSlug),
@@ -80,227 +213,144 @@ export function PromptLibrary({ namespace }: { namespace?: string }) {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.prompts(),
       })
-      select(created.ref)
+      navigate(pathFor(created.ref))
     },
   })
 
   return (
-    <div
-      className="border-tertiary bg-primary flex h-[calc(100vh-12rem)] min-h-120 overflow-hidden rounded-lg border"
-      style={{ borderWidth: '0.5px' }}
+    <AdminSection
+      error={promptsQuery.error}
+      errorTitle="Failed to load prompts"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
+      headerExtras={
+        <SegmentedControl
+          ariaLabel="Filter"
+          onValueChange={(v) => setFilter(v as Filter)}
+          value={filter}
+        >
+          {FILTERS.map(([key, label]) => (
+            <SegmentedControlItem key={key} value={key}>
+              {label}
+              <span className="font-medium">
+                {prompts.filter(MATCHES[key]).length}
+              </span>
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      }
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder="Search prompts"
     >
-      <PromptTree
-        canCreate={canCreate}
-        onNew={() => setCreating(true)}
-        onSelect={(p) => select(p.ref)}
-        prompts={prompts}
-        selectedId={selected?.id}
+      <PageCreateButton
+        label="New prompt"
+        onClick={canCreate ? () => setCreating(true) : undefined}
       />
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        {promptsQuery.error != null && (
-          <div className="p-6">
-            <ErrorBanner
-              error={promptsQuery.error}
-              title="Failed to load prompts"
-            />
-          </div>
-        )}
-        {selected ? (
-          <PromptEditor
-            className="px-6 pt-5 pb-12"
-            key={selected.id}
-            namespace={selected.namespace}
-            onDeleted={() => select(null)}
-            slug={selected.slug}
-          />
-        ) : (
-          <EmptyDetail
-            hasPrompts={prompts.length > 0}
-            loading={promptsQuery.isLoading}
-          />
-        )}
-      </div>
+      <AdminTable
+        columns={
+          [
+            {
+              ...header(
+                'prompt',
+                'Prompt',
+                facet('kind', 'Kind', (k) => KIND_LABELS[k] ?? k),
+              ),
+              render: (p) => (
+                <div>
+                  <div className="text-primary flex items-center gap-2 font-medium">
+                    {p.name}
+                    {p.kind === 'decision' && (
+                      <Badge variant="info">decision</Badge>
+                    )}
+                    {p.scope === 'override' && (
+                      <Badge variant="warning">custom</Badge>
+                    )}
+                  </div>
+                  <div className="text-tertiary font-mono text-xs">{p.ref}</div>
+                </div>
+              ),
+            },
+            {
+              ...header(
+                'namespace',
+                'Namespace',
+                facet('namespace', 'Namespace'),
+              ),
+              render: (p) => (
+                <span className="font-mono text-xs">{p.namespace}</span>
+              ),
+            },
+            {
+              header: headerWithFilter('Labels', facet('labels', 'Labels')),
+              key: 'labels',
+              render: (p) =>
+                p.labels.length ? (
+                  <span className="font-mono text-xs">
+                    {p.labels.map((l) => `${l.name} v${l.version}`).join(', ')}
+                  </span>
+                ) : (
+                  <span className="text-tertiary">—</span>
+                ),
+            },
+            {
+              cellAlign: 'right',
+              ...header('latest', 'Latest'),
+              render: (p) => (
+                <span className="font-mono text-xs">v{p.latest_version}</span>
+              ),
+            },
+            {
+              ...header('updated', 'Updated'),
+              render: (p) =>
+                p.updated_at ? <RelativeTime value={p.updated_at} /> : '—',
+            },
+          ] satisfies AdminTableColumn<Prompt>[]
+        }
+        emptyMessage={
+          prompts.length ? 'No prompts match this filter.' : 'No prompts yet.'
+        }
+        getRowHref={(p) => pathFor(p.ref)}
+        getRowKey={(p) => p.id}
+        getRowLabel={(p) => p.ref}
+        hiddenColumns={hidden}
+        loading={promptsQuery.isLoading}
+        rows={sort.sorted}
+      />
       {creating && (
         <NewPromptDialog
           defaults={namespace ? { namespace } : undefined}
-          namespaces={[...new Set(prompts.map((p) => p.namespace))]}
+          namespaces={namespaces}
           onClose={() => setCreating(false)}
           onSubmit={(body) => create.mutate(body)}
           open
           pending={create.isPending}
         />
       )}
-    </div>
+    </AdminSection>
   )
 }
 
-function EmptyDetail({
-  hasPrompts,
-  loading,
-}: {
-  hasPrompts: boolean
-  loading: boolean
-}) {
-  if (loading) return null
-  return (
-    <div className="grid h-full place-items-center p-12">
-      <div className="max-w-sm text-center">
-        <div className="bg-secondary text-tertiary mx-auto mb-3 grid size-11 place-items-center rounded-lg">
-          <FileCode2 className="size-5" />
-        </div>
-        <div className="text-primary text-[15px] font-medium">
-          {hasPrompts ? 'Nothing selected' : 'No prompts yet'}
-        </div>
-        <p className="text-secondary mt-1 text-sm">
-          {hasPrompts
-            ? 'Pick a prompt to see its labels, versions, and body.'
-            : 'Create a prompt to version its body, model, and parameters together.'}
-        </p>
-      </div>
-    </div>
-  )
-}
+// The columns the user can hide; Prompt always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['namespace', 'Namespace'],
+  ['labels', 'Labels'],
+  ['latest', 'Latest'],
+  ['updated', 'Updated'],
+]
 
-function PromptTree({
-  canCreate,
-  onNew,
-  onSelect,
-  prompts,
-  selectedId,
-}: PromptTreeProps) {
-  const [filter, setFilter] = useState('')
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-
-  const groups = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
-    const byNamespace = new Map<string, Prompt[]>()
-    for (const p of prompts) {
-      if (
-        needle &&
-        !p.ref.toLowerCase().includes(needle) &&
-        !p.name.toLowerCase().includes(needle)
-      ) {
-        continue
-      }
-      byNamespace.set(p.namespace, [...(byNamespace.get(p.namespace) ?? []), p])
-    }
-    return [...byNamespace.entries()].sort(([a], [b]) => a.localeCompare(b))
-  }, [filter, prompts])
-
-  const toggle = (ns: string) =>
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (next.has(ns)) next.delete(ns)
-      else next.add(ns)
-      return next
-    })
-
-  return (
-    <aside
-      className="border-tertiary bg-primary flex w-74 flex-none flex-col border-r"
-      style={{ borderRightWidth: '0.5px' }}
-    >
-      <div className="flex items-center gap-2 px-3 pt-3 pb-2">
-        <span className="text-tertiary text-xs font-medium tracking-wider uppercase">
-          Prompts
-        </span>
-        <span className="text-tertiary ml-auto font-mono text-xs">
-          {prompts.length} · {new Set(prompts.map((p) => p.namespace)).size}{' '}
-          namespaces
-        </span>
-      </div>
-      <div className="flex items-center gap-2 px-3 pb-2">
-        <div className="relative flex-1">
-          <Search className="text-tertiary absolute top-2 left-2.5 size-3.5" />
-          <Input
-            aria-label="Filter prompts"
-            className="h-8 pl-8 text-sm"
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter prompts"
-            value={filter}
-          />
-        </div>
-        {canCreate && (
-          <Button
-            aria-label="New prompt"
-            className="size-8"
-            onClick={onNew}
-            size="icon"
-            variant="outline"
-          >
-            <Plus />
-          </Button>
-        )}
-      </div>
-      <nav aria-label="Prompts" className="flex-1 overflow-y-auto px-2 pb-6">
-        {groups.map(([ns, items]) => {
-          const open = !collapsed.has(ns) || filter.trim() !== ''
-          return (
-            <div key={ns}>
-              <button
-                aria-expanded={open}
-                className="text-secondary hover:bg-secondary flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm"
-                onClick={() => toggle(ns)}
-                type="button"
-              >
-                {open ? (
-                  <ChevronDown className="size-3.5" />
-                ) : (
-                  <ChevronRight className="size-3.5" />
-                )}
-                <FolderClosed className="text-tertiary size-3.5" />
-                <span className="text-primary truncate font-mono text-xs font-medium">
-                  {ns}
-                </span>
-                <span className="text-tertiary ml-auto font-mono text-xs">
-                  {items.length}
-                </span>
-              </button>
-              {open &&
-                items.map((p) => {
-                  const active = p.id === selectedId
-                  return (
-                    <button
-                      aria-current={active ? 'page' : undefined}
-                      className={cn(
-                        'flex w-full items-center gap-2 rounded-md border-l-2 py-1.5 pr-2 pl-7 text-left text-sm',
-                        active
-                          ? 'border-amber-border bg-amber-bg text-primary'
-                          : 'border-transparent text-secondary hover:bg-secondary',
-                      )}
-                      key={p.id}
-                      onClick={() => onSelect(p)}
-                      type="button"
-                    >
-                      <FileCode2 className="text-tertiary size-3.5 flex-none" />
-                      <span
-                        className={cn(
-                          'truncate font-mono text-xs',
-                          active && 'font-medium',
-                        )}
-                      >
-                        {p.slug}
-                      </span>
-                      {p.kind === 'decision' && (
-                        <span className="text-tertiary font-mono text-[10px] uppercase">
-                          decision
-                        </span>
-                      )}
-                      {p.scope === 'override' && (
-                        <span className="bg-amber-bg text-amber-text rounded px-1 font-mono text-[10px] uppercase">
-                          custom
-                        </span>
-                      )}
-                      <span className="text-tertiary ml-auto font-mono text-xs">
-                        v{p.latest_version}
-                      </span>
-                    </button>
-                  )
-                })}
-            </div>
-          )
-        })}
-      </nav>
-    </aside>
-  )
+/** The URL of the list (no `ref`), or of one prompt and section. */
+function usePromptPath() {
+  const { pathname } = useLocation()
+  return (ref: null | string, tab: PromptSection = 'overview') => {
+    if (!ref) return pathname
+    const params = new URLSearchParams({ prompt: ref })
+    if (tab !== 'overview') params.set('tab', tab)
+    return `${pathname}?${params}`
+  }
 }

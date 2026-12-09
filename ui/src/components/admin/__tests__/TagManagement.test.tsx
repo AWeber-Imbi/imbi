@@ -132,4 +132,36 @@ describe('TagManagement', () => {
       ]),
     )
   })
+
+  it('sorts by a column header', async () => {
+    render(<TagManagement />)
+    await screen.findByText('Experiment')
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => within(r).getAllByRole('cell')[0].textContent)
+    expect(names()).toEqual(['Experiment', 'Runbook'])
+    fireEvent.click(screen.getByRole('button', { name: /Documents/ }))
+    expect(names()).toEqual(['Runbook', 'Experiment'])
+  })
+
+  it('hides a column from the column picker', async () => {
+    render(<TagManagement />)
+    await screen.findByText('Experiment')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Slug' }),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.tags',
+      JSON.stringify(['slug']),
+    )
+    expect(
+      screen.queryByRole('columnheader', { name: /Slug/ }),
+    ).not.toBeInTheDocument()
+  })
 })

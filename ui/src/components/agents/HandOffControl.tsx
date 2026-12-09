@@ -33,18 +33,31 @@ import { PersonPicker, usePeople } from './ticketAttributes'
  * pause it first. A person ticket can also go to nobody (unassigned).
  */
 export function HandOffControl({
+  label,
   orgSlug,
   task,
 }: {
+  /** A text button with this label; default: an icon button. */
+  label?: string
   orgSlug: string
-  task: Ticket
+  task: Pick<
+    Ticket,
+    'assignee' | 'assignee_kind' | 'owner' | 'short_id' | 'status'
+  >
 }) {
   const allowed = useCanChangeTicket(orgSlug, task)
+  const { user } = useAuth()
+  // The server returns the ticket to its owner, not to the caller.
+  const returnLabel =
+    user?.email && user.email.toLowerCase() === task.owner?.toLowerCase()
+      ? 'Comes back to you to'
+      : 'Comes back to the owner to'
   const [open, setOpen] = useState(false)
   const [kind, setKind] = useState<'agent' | 'person'>('person')
   const [assignee, setAssignee] = useState('')
   const [agentSlug, setAgentSlug] = useState('')
   const [note, setNote] = useState('')
+  const [returnStep, setReturnStep] = useState<'' | 'merge' | 'verify'>('')
   const {
     isError: peopleError,
     isLoading: peopleLoading,
@@ -69,7 +82,12 @@ export function HandOffControl({
       {
         ...(toAgent
           ? { agent_slug: agentSlug, assignee_kind: 'agent' }
-          : { assignee: person, assignee_kind: 'person' }),
+          : {
+              assignee: person,
+              assignee_kind: 'person',
+              // Only a ticket that goes to a person can come back.
+              return_step: person ? returnStep || null : null,
+            }),
         note: note.trim() || null,
       },
       {
@@ -77,6 +95,7 @@ export function HandOffControl({
           setOpen(false)
           setAssignee('')
           setNote('')
+          setReturnStep('')
         },
       },
     )
@@ -90,12 +109,12 @@ export function HandOffControl({
     >
       <PopoverTrigger asChild>
         <Button
-          aria-label="Hand off ticket"
+          aria-label={label ? undefined : 'Hand off ticket'}
           size="sm"
           title="Hand off"
           variant="outline"
         >
-          <ArrowRightLeft className="size-4" />
+          {label ?? <ArrowRightLeft className="size-4" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-80 flex-col gap-3">
@@ -139,6 +158,23 @@ export function HandOffControl({
               people={people}
               value={assignee}
             />
+          )}
+          {!toAgent && (
+            <label className="text-secondary flex items-center justify-between gap-2 text-xs">
+              {returnLabel}
+              <select
+                aria-label={returnLabel}
+                className="border-secondary bg-primary h-8 rounded-md border px-2 text-sm"
+                onChange={(e) =>
+                  setReturnStep(e.target.value as '' | 'merge' | 'verify')
+                }
+                value={returnStep}
+              >
+                <option value="">None</option>
+                <option value="verify">Verify</option>
+                <option value="merge">Merge</option>
+              </select>
+            </label>
           )}
           <Textarea
             aria-label="Note"

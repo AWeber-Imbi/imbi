@@ -12,6 +12,7 @@ import {
 } from '@/components/LazyProjectsGraphCanvas'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { List, ListRow } from '@/components/ui/list'
 import { Sk } from '@/components/ui/skeleton'
 import { buildRelationshipEdges } from '@/lib/relationship-edges'
 import type { Project, ProjectRelationship } from '@/types'
@@ -224,11 +225,11 @@ function ProjectRelationshipsSidebar({
             {outbound.length === 0 ? (
               <p className={`text-xs ${sub}`}>None</p>
             ) : (
-              <ul className="space-y-1">
+              <List className="gap-0 text-sm">
                 {outbound.map((r, i) => (
                   <SidebarProjectRow key={`out:${r.project.id}:${i}`} rel={r} />
                 ))}
-              </ul>
+              </List>
             )}
           </div>
         )}
@@ -244,11 +245,11 @@ function ProjectRelationshipsSidebar({
             {inbound.length === 0 ? (
               <p className={`text-xs ${sub}`}>None</p>
             ) : (
-              <ul className="space-y-1">
+              <List className="gap-0 text-sm">
                 {inbound.map((r, i) => (
                   <SidebarProjectRow key={`in:${r.project.id}:${i}`} rel={r} />
                 ))}
-              </ul>
+              </List>
             )}
           </div>
         )}
@@ -295,7 +296,7 @@ function SidebarProjectRow({ rel }: { rel: ProjectRelationship }) {
   const muted = 'text-tertiary'
 
   return (
-    <li className="flex items-center gap-2 py-1">
+    <ListRow className="flex items-center gap-2 py-1">
       <Link
         className="text-warning truncate text-sm hover:underline"
         to={`/projects/${rel.project.id}`}
@@ -310,6 +311,6 @@ function SidebarProjectRow({ rel }: { rel: ProjectRelationship }) {
           Deprecated
         </span>
       )}
-    </li>
+    </ListRow>
   )
 }

@@ -5,7 +5,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { getAdminUser, listUserDocuments } from '@/api/endpoints'
-import { Navigation } from '@/components/Navigation'
 import { Sk, Swap } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -89,88 +88,82 @@ export function UserProfilePage() {
   )
 
   return (
-    <div className="bg-tertiary text-primary min-h-screen">
-      <Navigation currentView="users" />
-      <main className="px-6 pt-20 pb-12">
-        <div className="mx-auto max-w-5xl space-y-4">
-          {userQuery.error && (
-            <p className="border-danger bg-danger text-danger rounded-md border p-4 text-sm">
-              Could not load profile: {(userQuery.error as Error).message}
-            </p>
-          )}
-          {!userQuery.error && (
-            <>
-              <Swap
-                ready={!!userQuery.data}
-                skeleton={<ProfileHeaderSkeleton />}
-              >
-                {userQuery.data && (
-                  <ProfileHeader
-                    identities={identitiesQuery.data}
-                    user={userQuery.data}
+    <main className="px-6 pt-4 pb-12">
+      <div className="mx-auto max-w-5xl space-y-4">
+        {userQuery.error && (
+          <p className="border-danger bg-danger text-danger rounded-md border p-4 text-sm">
+            Could not load profile: {(userQuery.error as Error).message}
+          </p>
+        )}
+        {!userQuery.error && (
+          <>
+            <Swap ready={!!userQuery.data} skeleton={<ProfileHeaderSkeleton />}>
+              {userQuery.data && (
+                <ProfileHeader
+                  identities={identitiesQuery.data}
+                  user={userQuery.data}
+                />
+              )}
+            </Swap>
+            <Tabs onValueChange={handleTabChange} value={activeTab}>
+              <TabsList className="mb-4">
+                <TabsTrigger value="activity">Activity</TabsTrigger>
+                <TabsTrigger value="documents">
+                  {documentCount > 0
+                    ? `Documents (${documentCount})`
+                    : 'Documents'}
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent className="space-y-4" value="activity">
+                <ContributionHeatmap
+                  data={contributionsQuery.data}
+                  isLoading={contributionsQuery.isLoading}
+                />
+                <Swap
+                  delay={50}
+                  ready={!statsQuery.isLoading}
+                  skeleton={<StatisticsSkeleton />}
+                >
+                  <StatisticsCard data={statsQuery.data} />
+                </Swap>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <div className="lg:col-span-1">
+                    <Swap
+                      delay={100}
+                      ready={!!userQuery.data}
+                      skeleton={<MembershipsSkeleton />}
+                    >
+                      {userQuery.data && (
+                        <OrganizationMemberships user={userQuery.data} />
+                      )}
+                    </Swap>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <RecentActivity email={email} />
+                  </div>
+                </div>
+              </TabsContent>
+
+              <TabsContent value="documents">
+                {orgSlug && (
+                  <UserDocumentsTab
+                    email={email}
+                    initialAction={
+                      activeTab === 'documents' ? subAction : undefined
+                    }
+                    initialDocumentId={
+                      activeTab === 'documents' ? subId : undefined
+                    }
+                    orgSlug={orgSlug}
                   />
                 )}
-              </Swap>
-              <Tabs onValueChange={handleTabChange} value={activeTab}>
-                <TabsList className="mb-4">
-                  <TabsTrigger value="activity">Activity</TabsTrigger>
-                  <TabsTrigger value="documents">
-                    {documentCount > 0
-                      ? `Documents (${documentCount})`
-                      : 'Documents'}
-                  </TabsTrigger>
-                </TabsList>
-
-                <TabsContent className="space-y-4" value="activity">
-                  <ContributionHeatmap
-                    data={contributionsQuery.data}
-                    isLoading={contributionsQuery.isLoading}
-                  />
-                  <Swap
-                    delay={50}
-                    ready={!statsQuery.isLoading}
-                    skeleton={<StatisticsSkeleton />}
-                  >
-                    <StatisticsCard data={statsQuery.data} />
-                  </Swap>
-                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                    <div className="lg:col-span-1">
-                      <Swap
-                        delay={100}
-                        ready={!!userQuery.data}
-                        skeleton={<MembershipsSkeleton />}
-                      >
-                        {userQuery.data && (
-                          <OrganizationMemberships user={userQuery.data} />
-                        )}
-                      </Swap>
-                    </div>
-                    <div className="lg:col-span-2">
-                      <RecentActivity email={email} />
-                    </div>
-                  </div>
-                </TabsContent>
-
-                <TabsContent value="documents">
-                  {orgSlug && (
-                    <UserDocumentsTab
-                      email={email}
-                      initialAction={
-                        activeTab === 'documents' ? subAction : undefined
-                      }
-                      initialDocumentId={
-                        activeTab === 'documents' ? subId : undefined
-                      }
-                      orgSlug={orgSlug}
-                    />
-                  )}
-                </TabsContent>
-              </Tabs>
-            </>
-          )}
-        </div>
-      </main>
-    </div>
+              </TabsContent>
+            </Tabs>
+          </>
+        )}
+      </div>
+    </main>
   )
 }
 

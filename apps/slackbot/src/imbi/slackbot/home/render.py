@@ -392,7 +392,7 @@ def _pull_requests(data: Row, links: _Links, now: datetime.datetime) -> Part:
         ],
         summary=f'{data["review_total"]} to review · '
         f'{data["authored_total"]} authored',
-        more=(total, '/reports/open-pull-requests'),
+        more=(total, '/pull-requests'),
         empty=empty,
         always=bool(empty),
     )
@@ -429,7 +429,7 @@ def _merged_not_deployed(
         subtitle='Your PRs merged in the last 90 days that are not yet in '
         'production',
         summary=_names(sorted({pr['project'] for pr in data['prs']})),
-        more=(total, '/reports/merged-not-deployed?author=@me'),
+        more=(total, '/deployments?author=@me'),
     )
 
 

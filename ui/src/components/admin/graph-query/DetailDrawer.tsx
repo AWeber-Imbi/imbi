@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { IconTooltip } from '@/components/ui/tooltip'
 import type { GraphQueryInspection } from '@/types'
 
 interface DetailDrawerProps {
@@ -18,16 +19,17 @@ export function DetailDrawer({ inspected, onClose }: DetailDrawerProps) {
         className="border-tertiary flex items-center gap-2 border-b px-3 py-2"
         style={{ borderBottomWidth: '0.5px' }}
       >
-        <Button
-          aria-label="Close details"
-          className="text-secondary hover:text-primary size-6 shrink-0"
-          onClick={onClose}
-          size="icon"
-          title="Close details"
-          variant="ghost"
-        >
-          <ChevronRight className="size-4" />
-        </Button>
+        <IconTooltip label="Close details">
+          <Button
+            aria-label="Close details"
+            className="text-secondary hover:text-primary size-6 shrink-0"
+            onClick={onClose}
+            size="icon"
+            variant="ghost"
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+        </IconTooltip>
         <span className="text-primary truncate font-mono text-xs">
           {inspected.heading}
         </span>

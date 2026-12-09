@@ -2,9 +2,13 @@ import { type ReactNode } from 'react'
 
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
+import { Plus } from 'lucide-react'
+
 import { agentsPath } from '@/components/agents/agentsNav'
+import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
+import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { cn } from '@/lib/utils'
@@ -43,9 +47,10 @@ export function ViewTab({
 }
 
 /**
- * Agents > Workflows. The URL picks the view: `/agents/workflows`
- * (definitions), `/agents/workflows?view=runs` (runs of every
- * workflow), `/agents/workflows/new` (create),
+ * Automate > Workflows. The URL picks the view:
+ * `/agents/workflows?view=runs` (runs of every workflow),
+ * `/agents/workflows?view=definitions`, or `/agents/workflows` (runs,
+ * or definitions when the organization has no workflows yet), `/agents/workflows/new` (create),
  * `/agents/workflows/<slug>` (editor), and
  * `/agents/workflows/<slug>/runs/<run id>` (one run).
  */
@@ -63,18 +68,16 @@ export function WorkflowsManagement() {
   const list = useWorkflowList(orgSlug)
   const stepTypes = useStepTypes(orgSlug)
 
-  if (!orgSlug) {
-    return (
-      <div className="text-tertiary p-8 text-center">
-        Select an organization to manage workflows.
-      </div>
-    )
-  }
-  if (!canRead) {
-    return (
-      <div className="text-tertiary p-8 text-center">
-        You need the workflow:read permission to see workflows.
-      </div>
+  if (!orgSlug || !canRead) {
+    const message = orgSlug
+      ? 'You need the workflow:read permission to see workflows.'
+      : 'Select an organization to manage workflows.'
+    return slug ? (
+      <div className="text-tertiary p-8 text-center">{message}</div>
+    ) : (
+      <ZonePage>
+        <div className="text-tertiary text-center">{message}</div>
+      </ZonePage>
     )
   }
 
@@ -92,28 +95,41 @@ export function WorkflowsManagement() {
     )
   }
 
-  const runsView = search.get('view') === 'runs'
+  const view = search.get('view')
+  // Runs is the default; an organization with no workflows gets the
+  // definitions, where it can create one.
+  const runsView =
+    view === 'runs' ||
+    (view !== 'definitions' && (list.isLoading || !!list.data?.length))
   return (
-    <div className="flex flex-col gap-6 p-8">
+    <ZonePage
+      actions={
+        canCreate && (
+          <Button asChild>
+            <Link to={agentsPath('workflows', 'new')}>
+              <Plus className="mr-2 size-4" />
+              New workflow
+            </Link>
+          </Button>
+        )
+      }
+    >
       <StaleSideEffects orgSlug={orgSlug} />
-      <div className="flex flex-col gap-3">
-        <h1 className="text-h1">Workflows</h1>
-        <nav
-          aria-label="Workflow views"
-          className="border-tertiary flex gap-6 border-b"
-        >
-          <ViewTab active={!runsView} to={agentsPath('workflows')}>
-            Definitions{' '}
-            <span className="text-tertiary">{list.data?.length ?? ''}</span>
-          </ViewTab>
-          <ViewTab
-            active={runsView}
-            to={`${agentsPath('workflows')}?view=runs`}
-          >
-            Runs
-          </ViewTab>
-        </nav>
-      </div>
+      <PageTabs
+        active={runsView ? 'runs' : 'definitions'}
+        tabs={[
+          {
+            id: 'runs',
+            label: 'Runs',
+            path: `${agentsPath('workflows')}?view=runs`,
+          },
+          {
+            id: 'definitions',
+            label: `Definitions${list.data ? ` ${list.data.length}` : ''}`,
+            path: `${agentsPath('workflows')}?view=definitions`,
+          },
+        ]}
+      />
       {runsView ? (
         <RunsTab orgSlug={orgSlug} workflows={list.data ?? []} />
       ) : (
@@ -124,7 +140,7 @@ export function WorkflowsManagement() {
           workflows={list.data ?? []}
         />
       )}
-    </div>
+    </ZonePage>
   )
 }
 

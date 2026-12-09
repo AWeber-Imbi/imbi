@@ -213,14 +213,12 @@ function formatAbsolute(iso: string): string {
 function MetaChip({
   children,
   label,
-  title,
 }: {
   children: React.ReactNode
   label: string
-  title?: string
 }) {
   return (
-    <span className="inline-flex items-baseline gap-1.5" title={title}>
+    <span className="inline-flex items-baseline gap-1.5">
       <span className="text-overline text-tertiary uppercase">{label}</span>
       <span className="text-primary">{children}</span>
     </span>

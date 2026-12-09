@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { MCPServer } from '@/types'
 
 // fallow-ignore-next-line unresolved-import
@@ -81,6 +81,49 @@ describe('McpServerManagement', () => {
       expect(
         screen.getByText('Disabled', { selector: 'div' }),
       ).toBeInTheDocument(),
+    )
+  })
+
+  it.each([
+    ['Auth', /No auth/],
+    ['Status', /Unreachable/],
+  ])('filters by the %s header facet', async (label, option) => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.listMcpServers).mockResolvedValue([
+      sampleServer(),
+      sampleServer({
+        auth_type: 'none',
+        id: 'srv-2',
+        name: 'Search',
+        slug: 'search',
+        status: 'unreachable',
+      }),
+    ])
+    const { McpServerManagement } = await import('../McpServerManagement')
+    render(<McpServerManagement />)
+    await screen.findByText('Search')
+    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: option }))
+    expect(screen.getByText('Search')).toBeInTheDocument()
+    expect(screen.queryByText('GitHub')).not.toBeInTheDocument()
+  })
+
+  it('hides a column from the column picker', async () => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.listMcpServers).mockResolvedValue([sampleServer()])
+    const { McpServerManagement } = await import('../McpServerManagement')
+    render(<McpServerManagement />)
+    await screen.findByText('GitHub')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Auth' }),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.settings-mcp-servers',
+      '["auth"]',
     )
   })
 })

@@ -89,7 +89,7 @@ describe('CapabilityRow webhook delivery URLs', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: /Admin → Webhooks/ }),
-    ).toHaveAttribute('href', '/admin/webhooks')
+    ).toHaveAttribute('href', '/settings/organization/webhooks')
   })
 
   it('omits the section when webhookUrls is not provided', () => {

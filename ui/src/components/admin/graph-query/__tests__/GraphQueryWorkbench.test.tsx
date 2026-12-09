@@ -97,6 +97,35 @@ describe('GraphQueryWorkbench', () => {
     expect(queryEchoes.length).toBeGreaterThanOrEqual(1)
   })
 
+  it('sorts the result table by a column header', async () => {
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      columns: ['name', 'n'],
+      edges: [],
+      elapsed_ms: 3,
+      nodes: [],
+      rows: [
+        { n: 2, name: 'beta' },
+        { n: 10, name: 'alpha' },
+      ],
+    } as unknown as never)
+    renderWorkbench()
+    await userEvent.type(screen.getByLabelText('Cypher query'), 'RETURN 1')
+    await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
+    await screen.findByText('"beta"')
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.textContent)
+    expect(names()).toEqual(['"beta"2', '"alpha"10'])
+    await userEvent.click(screen.getByRole('button', { name: 'name' }))
+    expect(names()).toEqual(['"alpha"10', '"beta"2'])
+    await userEvent.click(screen.getByRole('button', { name: 'n' }))
+    expect(names()).toEqual(['"alpha"10', '"beta"2'])
+    await userEvent.click(screen.getByRole('button', { name: 'n' }))
+    expect(names()).toEqual(['"beta"2', '"alpha"10'])
+  })
+
   it('renders an error card when the API rejects', async () => {
     vi.spyOn(apiClient, 'post').mockRejectedValue(
       new Error('Syntax error near MATCHX'),

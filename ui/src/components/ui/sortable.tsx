@@ -3,6 +3,9 @@ import { useMemo, useState } from 'react'
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
+import { Button } from './button'
+import { headerWithFilter, SORT_BUTTON_CLASS } from './table-controls'
+
 export type SortDir = 'asc' | 'desc'
 
 export interface SortState<K extends string> {
@@ -30,14 +33,15 @@ export function SortButton<K extends string>({
       ? ChevronUp
       : ChevronDown
   return (
-    <button
-      className="hover:text-primary inline-flex items-center gap-1"
+    <Button
+      className={SORT_BUTTON_CLASS}
       onClick={() => sort.toggle(column)}
       type="button"
+      variant="ghost"
     >
       {children}
       <Icon className={`size-3 shrink-0${active ? '' : ' text-tertiary/50'}`} />
-    </button>
+    </Button>
   )
 }
 
@@ -66,6 +70,28 @@ export function SortHeader<K extends string>({
       </SortButton>
     </Tag>
   )
+}
+
+/**
+ * The ``AdminTable`` header fields of a sortable column: the sort
+ * button, with an optional header facet after it.
+ */
+export function sortHeader<K extends string>(
+  sort: SortState<K>,
+  key: K,
+  label: string,
+  filter?: React.ReactNode,
+) {
+  const button = (
+    <SortButton column={key} sort={sort}>
+      {label}
+    </SortButton>
+  )
+  return {
+    ariaSort: sort.ariaSort(key),
+    header: filter ? headerWithFilter(button, filter) : button,
+    key,
+  }
 }
 
 /**

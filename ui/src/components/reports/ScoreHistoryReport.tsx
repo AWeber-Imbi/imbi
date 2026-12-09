@@ -18,23 +18,60 @@ import {
   ScoreChangeReason,
   TeamScoreSeries,
 } from '@/api/endpoints'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
-import { SortHeader, useSort } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { parseServerTs, toDateOnlyIso } from '@/lib/formatDate'
 import { Team } from '@/types'
 
-const FEED_GRID = { gridTemplateColumns: '80px 1fr auto 72px' }
+import { ScorePill } from './ScorePill'
 
 const scoreDelta = (e: GlobalScoreEvent) =>
   e.previous_score != null ? e.score - e.previous_score : null
 
+/** The reason kind of an event: a known reason, or a user's edit. */
+const reasonKey = (e: GlobalScoreEvent) => {
+  const reason = e.change_reason ?? ''
+  if (reason in REASON_META) return reason
+  return reason.includes('@') ? 'attribute_change' : reason
+}
+
+const reasonLabel = (key: string) =>
+  REASON_META[key as ScoreChangeReason]?.label ??
+  (key ? key.charAt(0).toUpperCase() + key.slice(1) : 'None')
+
 const EVENT_ACCESSORS = {
   delta: scoreDelta,
   project: (e: GlobalScoreEvent) => e.project_name,
+  reason: (e: GlobalScoreEvent) => reasonLabel(reasonKey(e)),
   score: (e: GlobalScoreEvent) => e.score,
+  team: (e: GlobalScoreEvent) => e.team_key,
   when: (e: GlobalScoreEvent) => parseServerTs(e.timestamp),
 }
+
+const RANGES: { label: string; value: Range }[] = [
+  { label: '30d', value: '30d' },
+  { label: '90d', value: '90d' },
+  { label: '1y', value: '1y' },
+  { label: 'All', value: 'all' },
+]
 
 interface ChartSeries {
   color: string
@@ -46,11 +83,6 @@ interface ChartSeries {
 type LucideIcon = React.FC<LucideProps>
 
 type Range = '1y' | '30d' | '90d' | 'all'
-
-interface SegmentedItem {
-  key: string
-  label: string
-}
 
 export function ScoreHistoryReport() {
   const { selectedOrganization } = useOrganization()
@@ -103,30 +135,30 @@ export function ScoreHistoryReport() {
       }))
     }, [historyData, teamBySlug])
 
-  const rangeItems: SegmentedItem[] = [
-    { key: '30d', label: '30d' },
-    { key: '90d', label: '90d' },
-    { key: '1y', label: '1y' },
-    { key: 'all', label: 'All' },
-  ]
-
   return (
     <div className="flex flex-col gap-5">
+      <div className="flex items-center gap-3">
+        <SegmentedControl
+          ariaLabel="Time range"
+          onValueChange={(v) => setRange(v as Range)}
+          value={range}
+        >
+          {RANGES.map((r) => (
+            <SegmentedControlItem key={r.value} value={r.value}>
+              {r.label}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+
       {/* Chart card */}
       <div className="border-tertiary bg-primary overflow-hidden rounded-lg border p-[18px]">
-        <div className="mb-3.5 flex items-end justify-between gap-6">
-          <div className="text-overline text-tertiary tracking-wide uppercase">
-            Avg score by team
-          </div>
-          <Segmented
-            items={rangeItems}
-            onChange={(k) => setRange(k as Range)}
-            value={range}
-          />
+        <div className="text-overline text-tertiary mb-3.5 tracking-wide uppercase">
+          Avg score by team
         </div>
 
         {isLoading ? (
-          <Sk h={224} r={6} w="100%" />
+          <ChartSkeleton />
         ) : series.length === 0 ? (
           <div className="text-tertiary flex h-56 items-center justify-center text-sm">
             No score data for this period.
@@ -147,66 +179,53 @@ export function ScoreHistoryReport() {
             default.
           </div>
         </div>
-        <div>
-          {feedLoading ? (
-            <ChangeEventsSkeleton />
-          ) : (
-            <GlobalEventFeed events={feedData ?? []} teamBySlug={teamBySlug} />
-          )}
-        </div>
+        <GlobalEventFeed
+          events={feedData ?? []}
+          loading={feedLoading}
+          teamBySlug={teamBySlug}
+        />
       </div>
     </div>
   )
 }
 
 function ChangeEventsSkeleton() {
-  return (
-    <div aria-busy>
-      {Array.from({ length: 6 }, (_, i) => (
-        <div
-          className="border-tertiary grid items-center gap-3 border-b px-3 py-3 last:border-0"
-          key={i}
-          style={FEED_GRID}
-        >
-          <div className="space-y-1">
-            <Sk line w={48} />
-            <Sk line w={64} />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Sk h={20} r={4} w={72} />
-            <Sk line w={120} />
-          </div>
-          <Sk line w={56} />
-          <div className="flex justify-end">
-            <Sk h={24} r={4} w={40} />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
+  return Array.from({ length: 6 }, (_, i) => (
+    <TableRow aria-busy className="hover:bg-transparent" key={i}>
+      <TableCell className="px-[18px]">
+        <Sk h={20} r={4} w={48} />
+        <Sk className="mt-0.5" h={16.5} r={4} w={64} />
+      </TableCell>
+      <TableCell>
+        <Sk h={20} r={4} w={72} />
+      </TableCell>
+      <TableCell>
+        <Sk line w={120} />
+      </TableCell>
+      <TableCell>
+        <Sk line w={80} />
+      </TableCell>
+      <TableCell>
+        <Sk className="ml-auto" line w={56} />
+      </TableCell>
+      <TableCell className="px-[18px]">
+        <Sk className="ml-auto" h={22} r={6} w={36} />
+      </TableCell>
+    </TableRow>
+  ))
 }
 
-function DeltaBadge({ delta }: { delta: number }) {
-  const positive = delta > 0
-  const zero = delta === 0
-  const bg = zero
-    ? 'var(--background-color-secondary)'
-    : positive
-      ? 'var(--background-color-success)'
-      : 'var(--background-color-danger)'
-  const color = zero
-    ? 'var(--text-color-secondary)'
-    : positive
-      ? 'var(--text-color-success)'
-      : 'var(--text-color-danger)'
+/** The chart at its loaded height: the plot, then the legend row. */
+function ChartSkeleton() {
   return (
-    <span
-      className="inline-flex h-6 items-center rounded px-2 font-mono text-xs font-medium tabular-nums"
-      style={{ background: bg, color }}
-    >
-      {positive ? '+' : ''}
-      {Math.round(delta)}
-    </span>
+    <div aria-busy>
+      <Sk h={260} r={6} w="100%" />
+      <div className="border-tertiary mt-3 flex gap-5 border-t pt-3">
+        {[72, 96, 64].map((w) => (
+          <Sk h={16} key={w} r={4} w={w} />
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -240,105 +259,124 @@ function getRangeParams(range: Range): { from?: string; to?: string } {
 
 function GlobalEventFeed({
   events,
+  loading,
   teamBySlug,
 }: {
   events: GlobalScoreEvent[]
+  loading: boolean
   teamBySlug: Map<string, Team>
 }) {
-  const { sorted, ...sort } = useSort(events, EVENT_ACCESSORS)
-  if (events.length === 0) {
-    return (
-      <div className="text-tertiary py-10 text-center text-sm">
-        No change events for this period.
-      </div>
-    )
-  }
-  const head = 'text-overline text-tertiary uppercase'
+  const { facet, matches } = useTableFacets(
+    ['reason', 'team'] as const,
+    (e: GlobalScoreEvent, key) => [
+      key === 'reason' ? reasonKey(e) : e.team_key,
+    ],
+    events,
+  )
+  const shown = events.filter(matches)
+  const { sorted, ...sort } = useSort(shown, EVENT_ACCESSORS)
+  const teamName = (slug: string) => teamBySlug.get(slug)?.name ?? slug
+  const head = (key: keyof typeof EVENT_ACCESSORS, text: string) => (
+    <SortButton column={key} sort={sort}>
+      {text}
+    </SortButton>
+  )
+  const message = loading
+    ? null
+    : events.length === 0
+      ? 'No change events for this period.'
+      : shown.length === 0
+        ? 'No change events match these filters.'
+        : null
   return (
-    <div aria-label="Score change events" role="table">
-      <div
-        className="border-tertiary grid items-center gap-3 border-b px-3 py-2"
-        role="row"
-        style={FEED_GRID}
-      >
-        <SortHeader as="div" className={head} column="when" sort={sort}>
-          When
-        </SortHeader>
-        <SortHeader as="div" className={head} column="project" sort={sort}>
-          Project
-        </SortHeader>
-        <SortHeader
-          as="div"
-          className={`${head} text-right`}
-          column="score"
-          sort={sort}
-        >
-          Score
-        </SortHeader>
-        <SortHeader
-          as="div"
-          className={`${head} text-right`}
-          column="delta"
-          sort={sort}
-        >
-          Delta
-        </SortHeader>
-      </div>
-      {sorted.map((e, i) => {
-        const reason = e.change_reason ?? ''
-        const delta = scoreDelta(e)
-        const teamName = teamBySlug.get(e.team_key)?.name ?? e.team_key
-        return (
-          <div
-            className="border-tertiary duration-fast hover:bg-secondary grid items-center gap-3 border-b px-3 py-3 transition-colors last:border-0"
-            key={i}
-            role="row"
-            style={FEED_GRID}
+    <Table aria-label="Score change events">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead
+            aria-sort={sort.ariaSort('when')}
+            className="w-28 px-[18px]"
           >
-            {/* Timestamp */}
-            <div role="cell">
-              <div className="text-primary text-xs font-medium">
-                {fmtRel(e.timestamp)}
-              </div>
-              <div className="text-tertiary mt-0.5 font-mono text-[11px]">
-                {toDateOnlyIso(parseServerTs(e.timestamp))}
-              </div>
-            </div>
-
-            {/* Project + reason */}
-            <div className="min-w-0" role="cell">
-              <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                <ReasonChip reason={reason} />
-                <span className="text-primary max-w-50 truncate text-[12px] font-medium">
-                  {e.project_name}
-                </span>
-                <span className="text-tertiary text-[11px]">{teamName}</span>
-              </div>
-            </div>
-
-            {/* Score */}
-            <div
-              className="flex items-center justify-end gap-1.5 font-mono tabular-nums"
-              role="cell"
+            {head('when', 'When')}
+          </TableHead>
+          <TableHead aria-sort={sort.ariaSort('reason')} className="w-32">
+            {headerWithFilter(
+              head('reason', 'Reason'),
+              facet('reason', 'reason', reasonLabel),
+            )}
+          </TableHead>
+          <TableHead aria-sort={sort.ariaSort('project')}>
+            {head('project', 'Project')}
+          </TableHead>
+          <TableHead aria-sort={sort.ariaSort('team')}>
+            {headerWithFilter(
+              head('team', 'Team'),
+              facet('team', 'team', teamName),
+            )}
+          </TableHead>
+          <TableHead aria-sort={sort.ariaSort('score')} className="text-right">
+            {head('score', 'Score')}
+          </TableHead>
+          <TableHead
+            aria-sort={sort.ariaSort('delta')}
+            className="w-24 px-[18px] text-right"
+          >
+            {head('delta', 'Delta')}
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {loading && <ChangeEventsSkeleton />}
+        {message && (
+          <TableRow className="hover:bg-transparent">
+            <TableCell
+              className="text-tertiary py-10 text-center text-sm"
+              colSpan={6}
             >
-              {e.previous_score != null && (
-                <span className="text-tertiary text-xs">
-                  {Math.round(e.previous_score)}
-                  {' → '}
-                </span>
-              )}
-              <span className="text-primary text-sm font-semibold">
-                {Math.round(e.score)}
-              </span>
-            </div>
-            {/* Delta */}
-            <div className="flex items-center justify-end" role="cell">
-              {delta != null && <DeltaBadge delta={delta} />}
-            </div>
-          </div>
-        )
-      })}
-    </div>
+              {message}
+            </TableCell>
+          </TableRow>
+        )}
+        {!loading &&
+          sorted.map((e, i) => {
+            const delta = scoreDelta(e)
+            return (
+              <TableRow key={i}>
+                <TableCell className="px-[18px]">
+                  <div className="text-primary text-xs font-medium">
+                    {fmtRel(e.timestamp)}
+                  </div>
+                  <div className="text-tertiary mt-0.5 font-mono text-[11px]">
+                    {toDateOnlyIso(parseServerTs(e.timestamp))}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <ReasonChip reason={e.change_reason ?? ''} />
+                </TableCell>
+                <TableCell className="text-primary max-w-60 truncate text-[12px] font-medium">
+                  {e.project_name}
+                </TableCell>
+                <TableCell className="text-tertiary text-[12px]">
+                  {teamName(e.team_key)}
+                </TableCell>
+                <TableCell className="text-right font-mono tabular-nums">
+                  {e.previous_score != null && (
+                    <span className="text-tertiary text-xs">
+                      {Math.round(e.previous_score)}
+                      {' → '}
+                    </span>
+                  )}
+                  <span className="text-primary text-sm font-semibold">
+                    {Math.round(e.score)}
+                  </span>
+                </TableCell>
+                <TableCell className="px-[18px] text-right">
+                  <ScorePill delta digits={0} value={delta} />
+                </TableCell>
+              </TableRow>
+            )
+          })}
+      </TableBody>
+    </Table>
   )
 }
 
@@ -689,47 +727,21 @@ function ReasonChip({ reason }: { reason: string }) {
     const { Icon } = REASON_META.attribute_change
     const username = reason.split('@')[0]
     return (
-      <span
-        className={`inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] font-medium ${REASON_META.attribute_change.bgClass} ${REASON_META.attribute_change.textClass}`}
-        title={reason}
-      >
-        <Icon size={10} />
-        {username}
-      </span>
+      <IconTooltip label={reason}>
+        <span
+          className={`inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] font-medium ${REASON_META.attribute_change.bgClass} ${REASON_META.attribute_change.textClass}`}
+          tabIndex={0}
+        >
+          <Icon size={10} />
+          {username}
+        </span>
+      </IconTooltip>
     )
   }
   return (
     <span className="bg-secondary text-secondary inline-flex h-5 items-center rounded px-1.5 text-[11px] font-medium">
       {reason.charAt(0).toUpperCase() + reason.slice(1)}
     </span>
-  )
-}
-
-function Segmented({
-  items,
-  onChange,
-  value,
-}: {
-  items: SegmentedItem[]
-  onChange: (k: string) => void
-  value: string
-}) {
-  return (
-    <div className="border-tertiary bg-primary inline-flex gap-0.5 rounded-md border p-0.5">
-      {items.map((it) => (
-        <button
-          className={`duration-fast inline-flex h-6 items-center rounded px-2.5 text-xs transition-colors ${
-            value === it.key
-              ? 'bg-secondary text-primary font-medium'
-              : 'text-secondary hover:text-primary'
-          }`}
-          key={it.key}
-          onClick={() => onChange(it.key)}
-        >
-          {it.label}
-        </button>
-      ))}
-    </div>
   )
 }
 

@@ -36,6 +36,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useTeams } from '@/hooks/useOrgResources'
@@ -86,17 +87,18 @@ export function DueDate({ due }: { due: null | string | undefined }) {
   const state = dueState(due)
   if (!due || !state) return null
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1',
-        state === 'overdue' && 'text-danger',
-        state === 'soon' && 'text-warning',
-      )}
-      title={state === 'overdue' ? `Overdue: ${due}` : `Due ${due}`}
-    >
-      <CalendarClock aria-hidden className="size-3" />
-      {formatDue(due)}
-    </span>
+    <IconTooltip label={state === 'overdue' ? `Overdue: ${due}` : `Due ${due}`}>
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center gap-1',
+          state === 'overdue' && 'text-danger',
+          state === 'soon' && 'text-warning',
+        )}
+      >
+        <CalendarClock aria-hidden className="size-3" />
+        {formatDue(due)}
+      </span>
+    </IconTooltip>
   )
 }
 
@@ -319,13 +321,14 @@ export function LabelLink({
   orgSlug: string
 }) {
   return (
-    <Link
-      className="bg-secondary text-secondary hover:bg-tertiary hover:text-primary inline-flex h-6 items-center rounded-sm px-2 font-mono text-[12.5px]"
-      title={`Tickets labeled ${label}`}
-      to={`${ticketsPath(orgSlug)}?${new URLSearchParams({ label })}`}
-    >
-      {label}
-    </Link>
+    <IconTooltip label={`Tickets labeled ${label}`}>
+      <Link
+        className="bg-secondary text-secondary hover:bg-tertiary hover:text-primary inline-flex h-6 items-center rounded-sm px-2 font-mono text-[12.5px]"
+        to={`${ticketsPath(orgSlug)}?${new URLSearchParams({ label })}`}
+      >
+        {label}
+      </Link>
+    </IconTooltip>
   )
 }
 
@@ -377,7 +380,7 @@ export function PersonPicker({
           aria-haspopup="listbox"
           aria-label={ariaLabel}
           className={cn(
-            'border-input bg-primary flex h-9 w-full min-w-0 items-center gap-2 rounded-md border px-2.5 text-left text-sm',
+            'flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-primary px-2.5 text-left text-sm',
             disabled && 'cursor-not-allowed opacity-50',
             className,
           )}
@@ -477,6 +480,8 @@ export function roleRows(roles: Record<string, string>): RoleRow[] {
   return Object.entries(roles).map(([name, email]) => ({ email, name }))
 }
 
+const FULL_REASON = `A ticket can have ${MAX_ROLES} roles at most.`
+
 /**
  * Named roles on a ticket (reviewer, qa, ...), each held by one
  * person. Workflows read them and can hand the ticket to a role.
@@ -494,6 +499,22 @@ export function RolesEditor({
   people: Person[]
   rows: RoleRow[]
 }) {
+  const full = rows.length >= MAX_ROLES
+  const fullHintId = useId()
+  const addRole = (
+    <Button
+      aria-describedby={full ? fullHintId : undefined}
+      className="text-secondary h-8 self-start px-2 text-[13px]"
+      disabled={disabled || full}
+      onClick={() => onChange([...rows, { email: '', name: '' }])}
+      size="sm"
+      type="button"
+      variant="ghost"
+    >
+      <Plus className="size-3.5" />
+      Add role
+    </Button>
+  )
   const listId = useId()
   const errors = roleErrors(rows)
   const set = (i: number, row: Partial<RoleRow>) =>
@@ -547,22 +568,19 @@ export function RolesEditor({
           )}
         </div>
       ))}
-      <Button
-        className="text-secondary h-8 self-start px-2 text-[13px]"
-        disabled={disabled || rows.length >= MAX_ROLES}
-        onClick={() => onChange([...rows, { email: '', name: '' }])}
-        size="sm"
-        title={
-          rows.length >= MAX_ROLES
-            ? `A ticket can have ${MAX_ROLES} roles at most.`
-            : undefined
-        }
-        type="button"
-        variant="ghost"
-      >
-        <Plus className="size-3.5" />
-        Add role
-      </Button>
+      {full ? (
+        <IconTooltip label={FULL_REASON}>
+          {/* A span, so the tooltip also shows on a disabled button. */}
+          <span className="inline-flex self-start" tabIndex={0}>
+            {addRole}
+            <span className="sr-only" id={fullHintId}>
+              {FULL_REASON}
+            </span>
+          </span>
+        </IconTooltip>
+      ) : (
+        addRole
+      )}
     </div>
   )
 }
@@ -620,13 +638,15 @@ export function TypeIcon({ type }: { type: TicketType }) {
   if (!t) return null
   const Icon = t.icon
   return (
-    <span className="flex shrink-0" title={t.label}>
-      <Icon
-        aria-hidden
-        className={cn('size-3', type === 'bug' && 'text-danger')}
-      />
-      <span className="sr-only">{t.label}</span>
-    </span>
+    <IconTooltip label={t.label}>
+      <span className="flex shrink-0">
+        <Icon
+          aria-hidden
+          className={cn('size-3', type === 'bug' && 'text-danger')}
+        />
+        <span className="sr-only">{t.label}</span>
+      </span>
+    </IconTooltip>
   )
 }
 

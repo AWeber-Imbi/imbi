@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import {
   useMutation,
@@ -14,23 +14,28 @@ import {
   pauseScheduledTask,
   resumeScheduledTask,
 } from '@/api/scheduler'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { ScheduledJobDetail } from './scheduled-jobs/ScheduledJobDetail'
 import { ScheduledJobForm } from './scheduled-jobs/ScheduledJobForm'
 import {
@@ -39,6 +44,7 @@ import {
   jobKey,
   ownOrg,
   parseJobKey,
+  STATE_LABELS,
   targetSummary,
   taskPermissions,
   triggerSummary,
@@ -56,10 +62,34 @@ const FILTERS: [Filter, string][] = [
 
 const RECENT_RUNS = 8
 
-// The admin "Scheduled jobs" section. The scheduler calls these tasks; the
+type SortKey = 'calls' | 'enabled' | 'job' | 'last' | 'next'
+
+const FACET_KEYS = ['calls', 'enabled', 'kind', 'last', 'schedule'] as const
+type FacetKey = (typeof FACET_KEYS)[number]
+
+const FACET_LABELS: Record<string, string> = {
+  disabled: 'Off',
+  enabled: 'On',
+  gateway: 'Gateway',
+  system: 'System',
+  user: 'Custom',
+  ...STATE_LABELS,
+}
+
+// The columns the user can hide; Job always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['schedule', 'Schedule'],
+  ['calls', 'Calls'],
+  ['next', 'Next run'],
+  ['last', 'Last run'],
+  ['recent', 'Recent'],
+  ['enabled', 'On'],
+]
+
+// Automate › Schedules. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
-  const { slug: key, viewMode } = useAdminNav()
+  const { slug: key, viewMode } = useAdminNav('/schedules')
   const { isLoading, selectedOrganization } = useOrganization()
   if (viewMode === 'create') return <ScheduledJobForm job={null} />
   if (!key || viewMode === 'list') return <ScheduledJobsList />
@@ -77,13 +107,13 @@ export function ScheduledJobsManagement() {
 }
 
 function ScheduledJobsList() {
-  const { detailPath, goToCreate } = useAdminNav()
+  const { detailPath } = useAdminNav('/schedules')
   const { user } = useAuth()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const queryClient = useQueryClient()
-  const canCreate = useHasPermission('scheduled_task:create')
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('schedules', ['calls'])
 
   // A platform admin also sees the system jobs, which have no organization.
   const listFilter = user?.is_admin
@@ -138,17 +168,57 @@ function ScheduledJobsList() {
     paused: (t) => !t.enabled,
     system: (t) => t.kind === 'system',
   }
+  const facetValues = (t: ScheduledTask, key: FacetKey): string[] => {
+    if (key === 'kind') return [t.kind]
+    if (key === 'enabled') return [t.enabled ? 'enabled' : 'disabled']
+    if (key === 'schedule') return [triggerSummary(t.trigger)]
+    if (key === 'calls')
+      return [t.target.kind === 'api' ? t.target.method : 'gateway']
+    const state = stateOf(t)
+    return state ? [state] : []
+  }
+  const { facet, matches: facetMatch } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    tasks,
+    hidden,
+  )
+  const facetOf = (key: FacetKey, label: string) =>
+    facet(key, label, (v) => FACET_LABELS[v] ?? v)
   const query = search.toLowerCase()
   const rows = tasks.filter(
     (t) =>
-      matches[filter](t) && `${t.name} ${t.slug}`.toLowerCase().includes(query),
+      matches[filter](t) &&
+      facetMatch(t) &&
+      `${t.name} ${t.slug}`.toLowerCase().includes(query),
   )
+  // ponytail: the accessors change every render (the last state reads the
+  // runs), so useSort re-sorts each render; fine for a page of jobs.
+  const sort = useSort<ScheduledTask, SortKey>(rows, {
+    calls: targetSummary,
+    enabled: (t) => Number(t.enabled),
+    job: (t) => t.name,
+    last: (t) => {
+      const state = stateOf(t)
+      return state && STATE_LABELS[state]
+    },
+    next: (t) =>
+      t.enabled && t.next_run_at ? Date.parse(t.next_run_at) : null,
+  })
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   return (
     <AdminSection
-      createLabel="New job"
       error={tasksQuery.error}
       errorTitle="Failed to load scheduled jobs"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       headerExtras={
         <SegmentedControl
           ariaLabel="Filter"
@@ -165,88 +235,90 @@ function ScheduledJobsList() {
           ))}
         </SegmentedControl>
       }
-      onCreate={canCreate ? goToCreate : undefined}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search jobs"
     >
       <AdminTable
-        columns={[
-          {
-            header: 'Job',
-            key: 'job',
-            render: (t) => (
-              <div>
-                <div className="text-primary flex items-center gap-2 font-medium">
-                  {t.name}
-                  {t.kind === 'system' && (
-                    <Badge variant="neutral">system</Badge>
-                  )}
+        columns={
+          [
+            {
+              ...header('job', 'Job', facetOf('kind', 'Kind')),
+              render: (t) => (
+                <div>
+                  <div className="text-primary flex items-center gap-2 font-medium">
+                    {t.name}
+                    {t.kind === 'system' && (
+                      <Badge variant="neutral">system</Badge>
+                    )}
+                  </div>
+                  <div className="text-tertiary font-mono text-xs">
+                    {t.slug}
+                  </div>
                 </div>
-                <div className="text-tertiary font-mono text-xs">{t.slug}</div>
-              </div>
-            ),
-          },
-          {
-            header: 'Schedule',
-            key: 'schedule',
-            render: (t) => (
-              <div>
-                {triggerSummary(t.trigger)}
-                <div className="text-tertiary text-xs">{t.timezone}</div>
-              </div>
-            ),
-          },
-          {
-            header: 'Calls',
-            key: 'calls',
-            render: (t) => (
-              <span className="font-mono text-xs">{targetSummary(t)}</span>
-            ),
-          },
-          {
-            header: 'Next run',
-            key: 'next',
-            render: (t) =>
-              t.enabled ? (
-                formatDateTime(t.next_run_at)
-              ) : (
-                <span className="text-tertiary">Paused</span>
               ),
-          },
-          {
-            header: 'Last run',
-            key: 'last',
-            render: (t) => {
-              const state = stateOf(t)
-              return state ? <StatePill state={state} /> : '—'
             },
-          },
-          {
-            header: 'Recent',
-            key: 'recent',
-            render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
-          },
-          {
-            header: 'On',
-            interactive: true,
-            key: 'enabled',
-            render: (t) => (
-              <Switch
-                aria-label={`Enable ${t.name}`}
-                checked={t.enabled}
-                disabled={!can.get(t.id)?.edit || toggle.isPending}
-                onCheckedChange={() => toggle.mutate(t)}
-              />
-            ),
-          },
-        ]}
+            {
+              header: headerWithFilter(
+                'Schedule',
+                facetOf('schedule', 'Schedule'),
+              ),
+              key: 'schedule',
+              render: (t) => (
+                <div>
+                  {triggerSummary(t.trigger)}
+                  <div className="text-tertiary text-xs">{t.timezone}</div>
+                </div>
+              ),
+            },
+            {
+              ...header('calls', 'Calls', facetOf('calls', 'Method')),
+              render: (t) => (
+                <span className="font-mono text-xs">{targetSummary(t)}</span>
+              ),
+            },
+            {
+              ...header('next', 'Next run'),
+              render: (t) =>
+                t.enabled ? (
+                  formatDateTime(t.next_run_at)
+                ) : (
+                  <span className="text-tertiary">Paused</span>
+                ),
+            },
+            {
+              ...header('last', 'Last run', facetOf('last', 'Last run')),
+              render: (t) => {
+                const state = stateOf(t)
+                return state ? <StatePill state={state} /> : '—'
+              },
+            },
+            {
+              header: 'Recent',
+              key: 'recent',
+              render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
+            },
+            {
+              ...header('enabled', 'On', facetOf('enabled', 'On')),
+              interactive: true,
+              render: (t) => (
+                <Switch
+                  aria-label={`Enable ${t.name}`}
+                  checked={t.enabled}
+                  disabled={!can.get(t.id)?.edit || toggle.isPending}
+                  onCheckedChange={() => toggle.mutate(t)}
+                />
+              ),
+            },
+          ] satisfies AdminTableColumn<ScheduledTask>[]
+        }
         emptyMessage="No jobs match this filter."
         getRowHref={(t) => detailPath(jobKey(t))}
         getRowKey={(t) => t.id}
         getRowLabel={(t) => t.name}
+        hiddenColumns={hidden}
         loading={tasksQuery.isLoading}
-        rows={rows}
+        rows={sort.sorted}
       />
     </AdminSection>
   )

@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -42,12 +49,19 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
 import { apiErrorDetail, extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { parseServerTs } from '@/lib/formatDate'
 import { containsCredentials, maskSecret } from '@/lib/maskSecret'
+import { settingsPath } from '@/lib/nav'
 import { storage } from '@/lib/storage'
 import { cn, sortEnvironments } from '@/lib/utils'
 import type { ConfigKeyResponse, Environment } from '@/types'
@@ -913,8 +927,8 @@ function ConfigLoadError({ error }: { error: unknown }) {
           className="text-amber-text inline-flex items-center text-xs font-medium hover:underline"
           to={
             pluginId
-              ? `/settings/connections?connect=${encodeURIComponent(pluginId)}`
-              : '/settings/connections'
+              ? `${settingsPath('connections')}?connect=${encodeURIComponent(pluginId)}`
+              : settingsPath('connections')
           }
         >
           Connect now →
@@ -961,6 +975,7 @@ function DetailPane({
   valueLoadingByEnv,
   valuesByEnv,
 }: DetailPaneProps) {
+  const duplicateHintId = useId()
   // Defensively force `secret` to win over `data_type` so the picker
   // reflects what the lock icon already conveys in the list.
   const liveType: DataType = isCreate
@@ -979,30 +994,25 @@ function DetailPane({
     <div className="flex h-full min-h-0 flex-col">
       {/* Header: type segmented + saved + add */}
       <div className="border-primary flex h-14 shrink-0 items-center gap-2 border-b px-6">
-        <div className="border-secondary bg-primary inline-flex rounded-md border p-0.5">
+        <SegmentedControl
+          ariaLabel="Type"
+          onValueChange={(v) => {
+            const t = v as DataType
+            if (isCreate) {
+              onDraftChange?.({ ...draft!, data_type: t })
+            } else {
+              onCommitType?.(t)
+            }
+          }}
+          value={currentType}
+        >
           {DATA_TYPES.map((t) => (
-            <button
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium transition-colors',
-                currentType === t
-                  ? 'bg-amber-bg text-amber-text shadow-sm'
-                  : 'text-secondary hover:bg-tertiary hover:text-primary',
-              )}
-              key={t}
-              onClick={() => {
-                if (isCreate) {
-                  onDraftChange?.({ ...draft!, data_type: t })
-                } else {
-                  onCommitType?.(t)
-                }
-              }}
-              type="button"
-            >
+            <SegmentedControlItem key={t} value={t}>
               {t === 'secret' && <Lock className="size-2.5" />}
               {DATA_TYPE_LABELS[t]}
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         <div className="flex-1" />
         {savedFlash && (
           <span className="text-success inline-flex items-center gap-1 text-xs">
@@ -1010,18 +1020,32 @@ function DetailPane({
           </span>
         )}
         {!isCreate && onDuplicate && (
-          <Button
-            disabled={Boolean(duplicateBlockedReason)}
-            onClick={onDuplicate}
-            size="sm"
-            title={
+          <IconTooltip
+            label={
               duplicateBlockedReason ??
               "Copy this parameter's type and values into a new key"
             }
-            variant="outline"
           >
-            <CopyPlus className="size-3" /> Duplicate
-          </Button>
+            {/* A span, so the tooltip also shows on a disabled button. */}
+            <span
+              className="inline-flex"
+              tabIndex={duplicateBlockedReason ? 0 : -1}
+            >
+              <Button
+                aria-describedby={duplicateHintId}
+                disabled={Boolean(duplicateBlockedReason)}
+                onClick={onDuplicate}
+                size="sm"
+                variant="outline"
+              >
+                <CopyPlus className="size-3" /> Duplicate
+              </Button>
+              <span className="sr-only" id={duplicateHintId}>
+                {duplicateBlockedReason ??
+                  "Copy this parameter's type and values into a new key"}
+              </span>
+            </span>
+          </IconTooltip>
         )}
         {!isCreate && onAdd && (
           <Button onClick={onAdd} size="sm">
@@ -1040,9 +1064,9 @@ function DetailPane({
             </span>
           )}
           {isCreate ? (
-            <input
+            <Input
               autoFocus
-              className="text-primary placeholder:text-tertiary h-9 flex-1 bg-transparent px-3 font-mono text-xs outline-none"
+              className="text-primary h-9 flex-1 rounded-none border-0 bg-transparent font-mono text-xs focus-visible:ring-0 focus-visible:ring-offset-0"
               onChange={(e) =>
                 onDraftChange?.({
                   ...draft!,
@@ -1294,9 +1318,9 @@ function EnvRow({
         data-ph-no-capture={sensitive || undefined}
       >
         {dataType === 'string_list' ? (
-          <textarea
+          <Textarea
             className={cn(
-              'block w-full resize-y rounded-md border bg-transparent px-3 py-2 font-mono text-xs leading-relaxed text-primary transition-colors outline-none placeholder:text-tertiary',
+              'block min-h-0 w-full resize-y rounded-md border bg-transparent px-3 py-2 font-mono text-xs leading-relaxed text-primary transition-colors focus-visible:ring-0 focus-visible:ring-offset-0 disabled:cursor-wait disabled:opacity-100',
               focused
                 ? 'border-amber-border bg-primary ring-2 ring-amber-border/30'
                 : 'border-transparent hover:bg-tertiary',
@@ -1313,22 +1337,22 @@ function EnvRow({
             value={display}
           />
         ) : (
-          <input
+          <Input
             className={cn(
-              'block h-9 w-full rounded-md border bg-transparent px-3 font-mono text-xs text-primary transition-colors outline-none placeholder:text-tertiary',
+              'block h-9 w-full rounded-md border bg-transparent px-3 py-0 font-mono text-xs text-primary transition-colors focus-visible:ring-0 focus-visible:ring-offset-0 disabled:cursor-wait disabled:opacity-100',
               focused
                 ? 'border-amber-border bg-primary ring-2 ring-amber-border/30'
                 : 'border-transparent hover:bg-tertiary',
               isLoadingValue && 'animate-pulse cursor-wait',
             )}
             disabled={isLoadingValue}
+            keepLeadingSpace
             onBlur={handleBlur}
             onChange={(e) => {
               if (!shouldMask && !isLoadingValue) setLocal(e.target.value)
             }}
             onFocus={() => setFocused(true)}
             placeholder={placeholder}
-            type="text"
             value={display}
           />
         )}
@@ -1349,17 +1373,18 @@ function EnvRow({
           </Button>
         )}
         {onShowHistory && (
-          <Button
-            aria-label={`Show history for ${env.name}`}
-            className="mt-0.5 h-7 px-1.5"
-            onClick={onShowHistory}
-            size="sm"
-            title="History"
-            type="button"
-            variant="ghost"
-          >
-            <History className="size-3" />
-          </Button>
+          <IconTooltip label="History">
+            <Button
+              aria-label={`Show history for ${env.name}`}
+              className="mt-0.5 h-7 px-1.5"
+              onClick={onShowHistory}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <History className="size-3" />
+            </Button>
+          </IconTooltip>
         )}
       </div>
     </>
@@ -1397,35 +1422,42 @@ function ParamList({
             ? p.key.slice(prefix.length)
             : p.key
         return (
-          <button
-            className={cn(
-              'flex w-full items-center gap-2.5 border-b border-primary px-3.5 py-2.5 text-left transition-colors last:border-b-0',
-              isSelected ? 'bg-amber-bg' : 'hover:bg-tertiary',
-            )}
-            key={p.key}
-            onClick={() => onSelect(p.key)}
-            style={{
-              borderLeft: isSelected
-                ? '2px solid var(--background-color-action)'
-                : '2px solid transparent',
-            }}
-            type="button"
-          >
-            <span
+          <IconTooltip key={p.key} label={p.key} side="right">
+            <Button
+              aria-label={p.key}
               className={cn(
-                'flex-1 overflow-hidden font-mono text-xs text-ellipsis whitespace-nowrap',
-                isSelected ? 'text-amber-text' : 'text-primary',
-                isSelected && 'font-medium',
+                'h-auto w-full justify-start gap-2.5 rounded-none border-b border-primary px-3.5 py-2.5 text-left font-normal whitespace-normal last:border-b-0',
+                isSelected
+                  ? 'bg-amber-bg hover:bg-amber-bg'
+                  : 'hover:bg-tertiary',
               )}
-              style={{ direction: 'rtl', textAlign: 'left' }}
-              title={p.key}
+              onClick={() => onSelect(p.key)}
+              style={{
+                borderLeft: isSelected
+                  ? '2px solid var(--background-color-action)'
+                  : '2px solid transparent',
+              }}
+              variant="ghost"
             >
-              <span style={{ direction: 'ltr', unicodeBidi: 'bidi-override' }}>
-                <Highlight q={filter} text={display} />
+              <span
+                className={cn(
+                  'flex-1 overflow-hidden font-mono text-xs text-ellipsis whitespace-nowrap',
+                  isSelected ? 'text-amber-text' : 'text-primary',
+                  isSelected && 'font-medium',
+                )}
+                style={{ direction: 'rtl', textAlign: 'left' }}
+              >
+                <span
+                  style={{ direction: 'ltr', unicodeBidi: 'bidi-override' }}
+                >
+                  <Highlight q={filter} text={display} />
+                </span>
               </span>
-            </span>
-            {p.secret && <Lock aria-hidden className="text-tertiary size-3" />}
-          </button>
+              {p.secret && (
+                <Lock aria-hidden className="text-tertiary size-3" />
+              )}
+            </Button>
+          </IconTooltip>
         )
       })}
     </div>

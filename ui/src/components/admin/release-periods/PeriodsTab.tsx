@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -10,11 +10,16 @@ import {
   type ReleasePeriod,
   type ReleasePeriodCreate,
 } from '@/api/releasePeriods'
-import { AdminTable } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
-import { ErrorBanner } from '@/components/ui/error-banner'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import {
@@ -25,7 +30,23 @@ import {
 } from '@/lib/releasePeriodDates'
 import type { Environment } from '@/types'
 
+import { AdminSection } from '../AdminSection'
+import { ColumnPicker, useHiddenColumns } from '../ColumnPicker'
 import { PeriodFormDialog } from './PeriodFormDialog'
+
+const STATES = { active: 'Active', past: 'Ended', upcoming: 'Upcoming' }
+const stateLabel = (state: string) =>
+  STATES[state as keyof typeof STATES] ?? state
+
+const FACET_KEYS = ['environments', 'state'] as const
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['dates', 'Dates'],
+  ['environments', 'Blocked environments'],
+  ['state', 'State'],
+  ['pending', 'Pending'],
+  ['approved', 'Approved'],
+]
 
 /** The periods of the organization, with their create/edit form. */
 export function PeriodsTab({
@@ -50,6 +71,8 @@ export function PeriodsTab({
   timezone: string
 }) {
   const [editing, setEditing] = useState<'new' | null | ReleasePeriod>(null)
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('release-periods')
   const envBySlug = new Map(environments.map((e) => [e.slug, e]))
   const onError = (e: Error) => toast.error(extractApiErrorDetail(e))
   const done = () => {
@@ -84,16 +107,51 @@ export function PeriodsTab({
     onSuccess: invalidate,
   })
 
-  if (error) {
-    return <ErrorBanner error={error} title="Failed to load release periods" />
-  }
+  const envName = (slug: string) => envBySlug.get(slug)?.name ?? slug
+  const q = search.toLowerCase()
+  const searched = periods.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      (p.description ?? '').toLowerCase().includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (p, key) => (key === 'state' ? [p.state] : p.environments),
+    searched,
+    hidden,
+  )
+  const sort = useSort(searched.filter(matches), {
+    approved: (p: ReleasePeriod) => counts(p).approved,
+    dates: (p: ReleasePeriod) => p.start_date,
+    name: (p: ReleasePeriod) => p.name,
+    pending: (p: ReleasePeriod) => counts(p).pending,
+    state: (p: ReleasePeriod) => stateLabel(p.state),
+  })
+  const header = (
+    key: 'approved' | 'dates' | 'name' | 'pending' | 'state',
+    label: string,
+    filter?: ReactNode,
+  ) => sortHeader(sort, key, label, filter)
+
   return (
-    <div className="space-y-4">
-      {canWrite && (
-        <div className="flex justify-end">
-          <Button onClick={() => setEditing('new')}>New release period</Button>
-        </div>
-      )}
+    <AdminSection
+      error={error}
+      errorTitle="Failed to load release periods"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder="Search release periods..."
+    >
+      <PageCreateButton
+        label="New release period"
+        onClick={canWrite ? () => setEditing('new') : undefined}
+      />
       <AdminTable
         actions={(p) =>
           canWrite && (
@@ -110,74 +168,77 @@ export function PeriodsTab({
                 reason: 'A started period keeps its record; edit its end date.',
               }
         }
-        columns={[
-          {
-            header: 'Name',
-            key: 'name',
-            render: (p) => (
-              <div>
-                <div className="font-medium">{p.name}</div>
-                {p.description && (
-                  <div className="text-tertiary text-xs">{p.description}</div>
-                )}
-              </div>
-            ),
-          },
-          {
-            header: 'Dates',
-            key: 'dates',
-            render: (p) => (
-              <span className="text-secondary">
-                {formatRange(p.start_date, p.end_date)}
-              </span>
-            ),
-          },
-          {
-            header: 'Blocked environments',
-            key: 'environments',
-            render: (p) => (
-              <span className="flex flex-wrap gap-1.5">
-                {p.environments.map((slug) => (
-                  <EnvironmentBadge
-                    key={slug}
-                    label_color={envBySlug.get(slug)?.label_color}
-                    name={envBySlug.get(slug)?.name ?? slug}
-                    slug={slug}
-                  />
-                ))}
-              </span>
-            ),
-          },
-          {
-            header: 'State',
-            key: 'state',
-            render: (p) => <PeriodState period={p} timezone={timezone} />,
-          },
-          {
-            cellAlign: 'right',
-            header: 'Pending',
-            headerAlign: 'right',
-            key: 'pending',
-            render: (p) => counts(p).pending,
-          },
-          {
-            cellAlign: 'right',
-            header: 'Approved',
-            headerAlign: 'right',
-            key: 'approved',
-            render: (p) => counts(p).approved,
-          },
-        ]}
-        emptyMessage="No release periods yet."
+        columns={
+          [
+            {
+              ...header('name', 'Name'),
+              render: (p) => (
+                <div>
+                  <div className="font-medium">{p.name}</div>
+                  {p.description && (
+                    <div className="text-tertiary text-xs">{p.description}</div>
+                  )}
+                </div>
+              ),
+            },
+            {
+              ...header('dates', 'Dates'),
+              render: (p) => (
+                <span className="text-secondary">
+                  {formatRange(p.start_date, p.end_date)}
+                </span>
+              ),
+            },
+            {
+              header: headerWithFilter(
+                'Blocked environments',
+                facet('environments', 'Blocked environments', envName),
+              ),
+              key: 'environments',
+              render: (p) => (
+                <span className="flex flex-wrap gap-1.5">
+                  {p.environments.map((slug) => (
+                    <EnvironmentBadge
+                      key={slug}
+                      label_color={envBySlug.get(slug)?.label_color}
+                      name={envName(slug)}
+                      slug={slug}
+                    />
+                  ))}
+                </span>
+              ),
+            },
+            {
+              ...header('state', 'State', facet('state', 'State', stateLabel)),
+              render: (p) => <PeriodState period={p} timezone={timezone} />,
+            },
+            {
+              ...header('pending', 'Pending'),
+              cellAlign: 'right',
+              render: (p) => counts(p).pending,
+            },
+            {
+              ...header('approved', 'Approved'),
+              cellAlign: 'right',
+              render: (p) => counts(p).approved,
+            },
+          ] satisfies AdminTableColumn<ReleasePeriod>[]
+        }
+        emptyMessage={
+          periods.length
+            ? 'No release periods match.'
+            : 'No release periods yet.'
+        }
         getDeleteDescription={(p) =>
           `Deletes "${p.name}". It has not started, so nothing is lost.`
         }
         getDeleteLabel={(p) => p.name}
         getRowKey={(p) => p.slug}
+        hiddenColumns={hidden}
         isDeleting={remove.isPending}
         loading={loading}
         onDelete={canWrite ? (p) => remove.mutate(p.slug) : undefined}
-        rows={periods}
+        rows={sort.sorted}
       />
       <p className="text-tertiary text-xs">
         Dates are inclusive in {timezone}. Ended periods keep their record; only
@@ -193,7 +254,7 @@ export function PeriodsTab({
           timezone={timezone}
         />
       )}
-    </div>
+    </AdminSection>
   )
 }
 

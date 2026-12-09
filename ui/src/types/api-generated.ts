@@ -6178,6 +6178,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/{number}/reviewers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Pull Request Reviewers
+         * @description Ask people to review the pull request ``number`` of the project,
+         *     with the credential of the project's deployment Integration (the
+         *     GitHub App), so the request comes from Imbi.
+         *
+         *     Raises:
+         *         400: The plugin of the project cannot request reviewers.
+         *         403: The App is not installed on the repository, or a caller
+         *             with no user has no ``integration:act-as-service``
+         *             (``service_credential_forbidden``).
+         *         404: No deployment Integration for the project.
+         *         409: The App does not have ``Pull requests: write``
+         *             (``github_permission_missing``).
+         *         422: GitHub refused a reviewer (``reviewer_invalid``), for
+         *             example a login that is not a collaborator.
+         */
+        post: operations["request_pull_request_reviewers_api_organizations__org_slug__projects__project_id__pull_requests__number__reviewers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/integrations/": {
         parameters: {
             query?: never;
@@ -6628,6 +6661,28 @@ export interface paths {
          *         404: The project is not in the organization.
          */
         post: operations["create_operation_log_api_organizations__org_slug__operations_log__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/operations-log/deployment-metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deployment Metrics
+         * @description Count the deploys of the organization per day and environment
+         *     over the last ``days`` calendar days in the requester's ``tz``.
+         *     Environments are sorted by total, most first.
+         */
+        get: operations["get_deployment_metrics_api_organizations__org_slug__operations_log_deployment_metrics_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7739,6 +7794,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/todo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ticket Todo
+         * @description List the tickets that wait on the caller, in the order to do
+         *     them, each in one To do stage (``answer``, ``review``, ``verify``,
+         *     ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
+         *     started, the open tickets that depend on it, its pull requests, and
+         *     the releases of its project. ``targets`` are the stage targets of
+         *     the organization, in hours. A caller that is not a person has none.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         */
+        get: operations["list_ticket_todo_api_organizations__org_slug__tickets_todo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/": {
         parameters: {
             query?: never;
@@ -8441,6 +8524,78 @@ export interface paths {
          *         422: ``after`` is not a backlog ticket of the org.
          */
         post: operations["rank_ticket_api_organizations__org_slug__tickets__short_id__rank_post"];
+        /**
+         * Unrank Ticket
+         * @description Take the backlog rank of a ticket away, so it is unranked again
+         *     (the undo of a first rank). The other tickets keep their ranks.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         *         404: No such task.
+         *         409: The task is closed.
+         */
+        delete: operations["unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/progress-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Progress Note
+         * @description Set or clear the progress note of an open person ticket, with
+         *     ``progress_note.changed``. The owner and the assignee set it; other
+         *     callers need ``ticket:manage``. A handoff or a close clears it.
+         *
+         *     Raises:
+         *         403: The caller is not the owner or the assignee and has no
+         *             ``ticket:manage``.
+         *         404: No such task.
+         *         409: The task is closed, or is an agent ticket
+         *             (``agent_ticket``).
+         */
+        put: operations["set_progress_note_api_organizations__org_slug__tickets__short_id__progress_note_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/nudge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Nudge Ticket
+         * @description Remind the person assignee of an open ticket in Slack: a direct
+         *     message in the thread of the ticket, as a handoff is. The ticket
+         *     log gets ``nudged``. One nudge of a ticket is allowed every four
+         *     hours.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         *         404: No such task.
+         *         409: The task is closed (``ticket_closed``), is not assigned to
+         *             a person (``not_a_person_ticket``), or is assigned to the
+         *             caller (``own_ticket``).
+         *         429: The ticket was nudged in the last four hours. The
+         *             ``Retry-After`` header gives the seconds to wait.
+         *         503: Imbi cannot send messages now.
+         */
+        post: operations["nudge_ticket_api_organizations__org_slug__tickets__short_id__nudge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11592,6 +11747,31 @@ export interface paths {
          *     ``total`` is the number of rows on all pages.
          */
         get: operations["list_pending_deploy_pull_requests_api_organizations__org_slug__pull_requests_pending_deploy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/pull-requests/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pull Request Counts
+         * @description Count the open PRs and the unshipped merges of the organization,
+         *     by project and by team. Drafts and archived projects are left out.
+         *
+         *     An unshipped merge is a merged PR that is not yet deployed to a
+         *     terminal environment, by the rule of ``pending-deploy``, but with
+         *     no ``days`` window and with the stale projects included.
+         */
+        get: operations["get_pull_request_counts_api_organizations__org_slug__pull_requests_counts_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14757,6 +14937,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -15427,6 +15609,10 @@ export interface components {
             };
             /** Backlog Rank */
             backlog_rank?: number | null;
+            /** Return Step */
+            return_step?: ("verify" | "merge") | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Phase */
             phase?: string | null;
             /** Outcome */
@@ -15606,6 +15792,10 @@ export interface components {
             };
             /** Backlog Rank */
             backlog_rank?: number | null;
+            /** Return Step */
+            return_step?: ("verify" | "merge") | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Phase */
             phase?: string | null;
             /** Outcome */
@@ -15889,6 +16079,10 @@ export interface components {
             };
             /** Backlog Rank */
             backlog_rank?: number | null;
+            /** Return Step */
+            return_step?: ("verify" | "merge") | null;
+            /** Progress Note */
+            progress_note?: string | null;
             /** Phase */
             phase?: string | null;
             /** Outcome */
@@ -16187,6 +16381,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -16434,6 +16630,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -17866,6 +18064,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -18360,6 +18560,21 @@ export interface components {
             }[];
         };
         /**
+         * DeploymentMetrics
+         * @description Per-day deploy counts of one organization, by environment.
+         */
+        DeploymentMetrics: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Days */
+            days: string[];
+            /** Environments */
+            environments: components["schemas"]["EnvironmentDeploySeries"][];
+        };
+        /**
          * DeploymentResyncEnqueueResponse
          * @description Result of enqueueing a deployment resync.
          */
@@ -18420,6 +18635,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -19028,6 +19245,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -19336,6 +19555,18 @@ export interface components {
             count: number;
         };
         /**
+         * EnvironmentDeploySeries
+         * @description Deploys to one environment, per day (oldest day first).
+         */
+        EnvironmentDeploySeries: {
+            /** Slug */
+            slug: string;
+            /** Total */
+            total: number;
+            /** Daily */
+            daily: number[];
+        };
+        /**
          * EnvironmentEdgeUpdate
          * @description Edge-property updates for a project's ``DEPLOYED_IN`` edge.
          *
@@ -19534,6 +19765,18 @@ export interface components {
              * @description What the write changes: a branch, a URL, or a route.
              */
             target: string;
+        };
+        /**
+         * FieldGroup
+         * @description A named group of project fields, as shown on the project page.
+         *
+         *     Blueprint properties name a group with ``x-ui.group``.
+         */
+        FieldGroup: {
+            /** Slug */
+            slug: string;
+            /** Label */
+            label: string;
         };
         /**
          * FilterableAttribute
@@ -20578,6 +20821,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -21925,6 +22170,12 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings-Input"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /** Organization */
         "Organization-Output": {
@@ -21964,6 +22215,12 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings-Output"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /** OrganizationMember */
         OrganizationMember: {
@@ -22394,6 +22651,13 @@ export interface components {
             value?: unknown | null;
             /** Mapped Score */
             mapped_score: number;
+            /**
+             * Max Score
+             * @default 100
+             */
+            max_score: number;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /** Weighted Contribution */
@@ -22415,6 +22679,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /**
              * Category
              * @default attribute
@@ -22601,6 +22867,8 @@ export interface components {
             slug: string;
             /** Description */
             description?: string | null;
+            /** Hint */
+            hint?: string | null;
             /** Weight */
             weight: number;
             /**
@@ -22999,6 +23267,11 @@ export interface components {
              */
             drift_pairs: components["schemas"]["DriftPair"][];
             /**
+             * Held Environments
+             * @default []
+             */
+            held_environments: string[];
+            /**
              * Release Drifted
              * @default false
              */
@@ -23152,6 +23425,21 @@ export interface components {
             lifecycle_results: components["schemas"]["LifecycleInvocation"][];
         } & {
             [key: string]: unknown;
+        };
+        /** ProjectPullRequestCounts */
+        ProjectPullRequestCounts: {
+            /**
+             * Open
+             * @default 0
+             */
+            open: number;
+            /**
+             * Unshipped
+             * @default 0
+             */
+            unshipped: number;
+            /** Project Id */
+            project_id: string;
         };
         /**
          * ProjectRelationship
@@ -23865,6 +24153,21 @@ export interface components {
             merge_sha?: string | null;
             /** Environments */
             environments?: string[];
+        };
+        /**
+         * PullRequestCountsResponse
+         * @description PR counts of the organization, by project and by team.
+         *
+         *     Projects and teams with no open PR and no unshipped merge are left
+         *     out.
+         */
+        PullRequestCountsResponse: {
+            /** Environments */
+            environments: string[];
+            /** Projects */
+            projects: components["schemas"]["ProjectPullRequestCounts"][];
+            /** Teams */
+            teams: components["schemas"]["TeamPullRequestCounts"][];
         };
         /** PullRequestListResponse */
         PullRequestListResponse: {
@@ -25162,6 +25465,11 @@ export interface components {
              * @default false
              */
             cycle_committed: boolean;
+        };
+        /** ReviewersRequest */
+        ReviewersRequest: {
+            /** Reviewers */
+            reviewers: string[];
         };
         /**
          * Role
@@ -26907,6 +27215,33 @@ export interface components {
             directories: components["schemas"]["SourceDirectory"][];
         };
         /**
+         * StageTargets
+         * @description The hours that a ticket can wait on a person in each To do stage
+         *     before it is late.
+         */
+        StageTargets: {
+            /**
+             * Answer
+             * @default 4
+             */
+            answer: number;
+            /**
+             * Review
+             * @default 24
+             */
+            review: number;
+            /**
+             * Ship
+             * @default 24
+             */
+            ship: number;
+            /**
+             * Go No Go
+             * @default 168
+             */
+            go_no_go: number;
+        };
+        /**
          * StaleSideEffect
          * @description A side effect of a run that started and did not finish.
          */
@@ -28251,6 +28586,21 @@ export interface components {
             /** Organization Slug */
             organization_slug: string;
         };
+        /** TeamPullRequestCounts */
+        TeamPullRequestCounts: {
+            /**
+             * Open
+             * @default 0
+             */
+            open: number;
+            /**
+             * Unshipped
+             * @default 0
+             */
+            unshipped: number;
+            /** Team Slug */
+            team_slug: string;
+        };
         /**
          * TeamRef
          * @description A team an access-restricted model is available to.
@@ -28360,6 +28710,11 @@ export interface components {
              * @description Why, for the new assignee.
              */
             note?: string | null;
+            /**
+             * Return Step
+             * @description For a person: when that person closes the ticket as done, it returns to its owner for this step instead of closing.
+             */
+            return_step?: ("verify" | "merge") | null;
         };
         /** TicketHistory */
         TicketHistory: {
@@ -28425,6 +28780,11 @@ export interface components {
              * @description The short id of the new parent. ``null`` makes the ticket a root.
              */
             parent: string | null;
+        };
+        /** TicketProgressNote */
+        TicketProgressNote: {
+            /** Note */
+            note?: string | null;
         };
         /** TicketRank */
         TicketRank: {
@@ -28664,6 +29024,126 @@ export interface components {
             custom_fields: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TodoEnvironment
+         * @description The release that one environment of the project runs.
+         */
+        TodoEnvironment: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Tag */
+            tag?: string | null;
+            /** Committish */
+            committish?: string | null;
+            /**
+             * Deployed At
+             * Format: date-time
+             */
+            deployed_at: string;
+            /**
+             * Has Change
+             * @default false
+             */
+            has_change: boolean;
+        };
+        /** TodoProject */
+        TodoProject: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+        };
+        /**
+         * TodoPullRequest
+         * @description A pull request linked to the ticket, as ClickHouse has it.
+         *
+         *     ``state`` is ``unknown`` when the PR is not synced. ``unshipped``:
+         *     merged, and not deployed to a terminal environment since.
+         *     ``release_version``: the tag of the first release of its project
+         *     made after the merge (see :func:`_release_index`); ``None`` until
+         *     there is one.
+         */
+        TodoPullRequest: {
+            /** Url */
+            url: string;
+            /** Number */
+            number?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "closed" | "merged" | "unknown";
+            /** Created At */
+            created_at?: string | null;
+            /** Merged At */
+            merged_at?: string | null;
+            /**
+             * Unshipped
+             * @default false
+             */
+            unshipped: boolean;
+            /** Project Id */
+            project_id?: string | null;
+            /** Release Version */
+            release_version?: string | null;
+        };
+        /** TodoResponse */
+        TodoResponse: {
+            targets: components["schemas"]["StageTargets"];
+            /** Tickets */
+            tickets: components["schemas"]["TodoTicket"][];
+        };
+        /** TodoTicket */
+        TodoTicket: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
+            /** Priority */
+            priority: string;
+            /** Assignee Kind */
+            assignee_kind: string;
+            /** Assignee */
+            assignee?: string | null;
+            /** Owner */
+            owner: string;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "answer" | "review" | "verify" | "merge" | "ship" | "go_no_go" | "held";
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Waited Hours */
+            waited_hours: number;
+            /** Target Hours */
+            target_hours?: number | null;
+            /** Score */
+            score?: number | null;
+            /** Dependents */
+            dependents: number;
+            /** Request Id */
+            request_id?: string | null;
+            /** Request Title */
+            request_title?: string | null;
+            /** Return Step */
+            return_step?: string | null;
+            /** Progress Note */
+            progress_note?: string | null;
+            /** Projects */
+            projects: components["schemas"]["TodoProject"][];
+            /** Pull Requests */
+            pull_requests: components["schemas"]["TodoPullRequest"][];
+            /** Track */
+            track: components["schemas"]["TodoEnvironment"][];
         };
         /** TokenExchangerType */
         TokenExchangerType: {
@@ -30278,6 +30758,12 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /** OrganizationResponse */
         OrganizationBlueprintResponse: {
@@ -30329,6 +30815,12 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
             /**
              * Relationships
              * @default null
@@ -30705,6 +31197,12 @@ export interface components {
              */
             timezone: string;
             swarm?: components["schemas"]["SwarmSettings"];
+            /**
+             * Field Groups
+             * @default []
+             */
+            field_groups: components["schemas"]["FieldGroup"][];
+            stage_targets?: components["schemas"]["StageTargets"];
         };
         /**
          * SwarmSettings
@@ -40038,6 +40536,41 @@ export interface operations {
             };
         };
     };
+    request_pull_request_reviewers_api_organizations__org_slug__projects__project_id__pull_requests__number__reviewers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get: {
         parameters: {
             query?: never;
@@ -40856,6 +41389,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperationLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_deployment_metrics_api_organizations__org_slug__operations_log_deployment_metrics_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                /** @description IANA time zone of the requester; dates use the date in this zone. */
+                tz?: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentMetrics"];
                 };
             };
             /** @description Validation Error */
@@ -43131,6 +43699,37 @@ export interface operations {
             };
         };
     };
+    list_ticket_todo_api_organizations__org_slug__tickets_todo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_tickets_api_organizations__org_slug__tickets__get: {
         parameters: {
             query?: {
@@ -44011,6 +44610,104 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentTaskResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_progress_note_api_organizations__org_slug__tickets__short_id__progress_note_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketProgressNote"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    nudge_ticket_api_organizations__org_slug__tickets__short_id__nudge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -48456,6 +49153,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PendingDeployResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_pull_request_counts_api_organizations__org_slug__pull_requests_counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequestCountsResponse"];
                 };
             };
             /** @description Validation Error */

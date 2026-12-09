@@ -250,6 +250,70 @@ class HandOffTests(HandOffTestCase):
         await self.to_person(assignee=self.email)
         self.assertEqual((await self.task_row())['last_seq'], before)
 
+    async def test_return_to_the_owner(self) -> None:
+        response = await self.to_person(return_step='verify')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['return_step'], 'verify')
+        response = await self.as_user(
+            'PUT', 'T-1/progress-note', json={'note': 'exploring'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['progress_note'], 'exploring')
+        # The person closes it as done: it returns to the owner.
+        member = tickets.Actor('human', self.member, 'web')
+        task = await self.store.set_person_status(
+            self.org,
+            'T-1',
+            'closed',
+            member,
+            outcome='done_acted',
+            reason='Fixed',
+        )
+        self.assertEqual(task['status'], 'open')
+        self.assertEqual(task['assignee'], self.email)
+        self.assertEqual(task['return_step'], 'verify')
+        self.assertIsNone(task['progress_note'])
+        event = (await self.events())[-1]
+        self.assertEqual(event['type'], 'assignee.changed')
+        self.assertEqual(event['payload']['reason'], 'returned')
+        self.assertEqual(event['payload']['note'], 'Fixed')
+        response = await self.as_user('GET', 'todo')
+        self.assertEqual(response.status_code, 200, response.text)
+        (todo,) = response.json()['tickets']
+        self.assertEqual(todo['stage'], 'verify')
+        # The owner closes it.
+        owner = tickets.Actor('human', self.email, 'web')
+        task = await self.store.set_person_status(
+            self.org, 'T-1', 'closed', owner, outcome='done_acted'
+        )
+        self.assertEqual(task['status'], 'closed')
+        self.assertIsNone(task['return_step'])
+
+    async def test_held_return_to_the_owner_stays_held(self) -> None:
+        self.act_as_user()
+        await self.create_task()
+        response = await self.client.put(
+            self.url('T-1/requires/T-2'), json={'gates': True}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.to_person(return_step='verify')
+        self.assertEqual(response.json()['status'], 'held')
+        task = await self.store.set_person_status(
+            self.org,
+            'T-1',
+            'closed',
+            tickets.Actor('human', self.member, 'web'),
+            outcome='done_acted',
+        )
+        self.assertEqual(task['status'], 'held')
+        self.assertEqual(task['assignee'], self.email)
+
+    async def test_return_step_is_for_a_person(self) -> None:
+        response = await self.hand_off(
+            assignee_kind='agent', agent_slug='triage', return_step='merge'
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_unassign_and_take(self) -> None:
         await self.to_person()
         response = await self.to_person(assignee=None)
@@ -1106,3 +1170,41 @@ class HandOffMessageTests(HandOffTestCase):
             handoffs.change([event('reopened', {'reason': 'x'})])
         )
         self.assertIsNone(handoffs.change([event('turn', {'body': 'x'})]))
+
+
+class NudgeTests(HandOffMessageTests):
+    """A nudge goes to the slackbot at once, once in four hours."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        prefix = f'test:nudges:{uuid.uuid4().hex}'
+        patcher = mock.patch.object(handoffs, 'NUDGE_PREFIX', prefix)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addAsyncCleanup(self.valkey.delete, f'{prefix}:{self.ticket_id}')
+
+    async def nudge(self) -> httpx.Response:
+        return await self.as_user('POST', 'T-1/nudge')
+
+    async def test_nudge_tells_the_assignee_once(self) -> None:
+        response = await self.nudge()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'not_a_person_ticket'
+        )
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+
+        response = await self.nudge()
+        self.assertEqual(response.status_code, 204, response.text)
+        (entry,) = await self.sent()
+        self.assertTrue(entry['nudge'])
+        self.assertEqual(entry['recipient'], self.member)
+        self.assertEqual(entry['by'], self.email)
+        self.assertIn('nudged', await self.types())
+
+        response = await self.nudge()
+        self.assertEqual(response.status_code, 429, response.text)
+        retry = int(response.headers['Retry-After'])
+        self.assertGreater(retry, handoffs.NUDGE_SECONDS - 60)
+        self.assertEqual(len(await self.sent()), 1)

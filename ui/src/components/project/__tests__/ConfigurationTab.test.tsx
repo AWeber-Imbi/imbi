@@ -97,7 +97,7 @@ describe('ConfigurationTab Duplicate action', () => {
     renderTab()
     const button = await duplicateButton()
     await waitFor(() => expect(button).toBeDisabled())
-    expect(button).toHaveAttribute('title', 'Values are still loading')
+    expect(button).toHaveAccessibleDescription('Values are still loading')
   })
 
   it('disables Duplicate when a value query rejects with 403', async () => {
@@ -108,8 +108,7 @@ describe('ConfigurationTab Duplicate action', () => {
     renderTab()
     const button = await duplicateButton()
     await waitFor(() =>
-      expect(button).toHaveAttribute(
-        'title',
+      expect(button).toHaveAccessibleDescription(
         'Values failed to load for Production',
       ),
     )
@@ -124,8 +123,7 @@ describe('ConfigurationTab Duplicate action', () => {
     renderTab()
     const button = await duplicateButton()
     await waitFor(() =>
-      expect(button).toHaveAttribute(
-        'title',
+      expect(button).toHaveAccessibleDescription(
         'Values are unavailable for Production',
       ),
     )
@@ -227,7 +225,7 @@ describe('ConfigurationTab Duplicate action', () => {
     await waitFor(() => expect(button).toBeEnabled())
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Secret' }))
+    await user.click(screen.getByRole('radio', { name: 'Secret' }))
     await user.click(button)
     await user.click(await screen.findByRole('button', { name: /save/i }))
 
@@ -360,7 +358,7 @@ describe('ConfigurationTab deep link', () => {
   it('writes the selected key to ?key=', async () => {
     renderTab()
     await screen.findByDisplayValue('pw-staging')
-    await userEvent.click(screen.getByTitle(USER_KEY))
+    await userEvent.click(screen.getByRole('button', { name: USER_KEY }))
     expect(new URLSearchParams(window.location.search).get('key')).toBe(
       USER_KEY,
     )

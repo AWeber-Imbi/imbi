@@ -1,35 +1,30 @@
 import { useState } from 'react'
 
-import { useNavigate } from 'react-router-dom'
-
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Bot } from 'lucide-react'
-import { toast } from 'sonner'
 
-import { patchAgent, starAgent, unstarAgent } from '@/api/endpoints'
+import { starAgent, unstarAgent } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { TagChips } from '@/components/tags/TagChip'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { AuthorCell, imbiAuthor } from '@/components/ui/author-cell'
 import { ListStar } from '@/components/ui/ListStar'
-import { Switch } from '@/components/ui/switch'
 import {
   headerWithFilter as header,
   useTableFacets,
   useTableSort,
 } from '@/components/ui/table-controls'
-import { UserIdentity } from '@/components/ui/user-identity'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
-import { extractApiErrorDetail } from '@/lib/apiError'
 import { useIcon } from '@/lib/icons'
 import { queryKeys } from '@/lib/queryKeys'
-import { starredFacet, starredFirst, starredLabel } from '@/lib/stars'
+import { starredFirst } from '@/lib/stars'
 import type { Agent } from '@/types'
 
 import { formatMoney } from './agentDraft'
 import { useAgentUsage } from './agentQueries'
 import { agentsPath } from './agentsNav'
+import { AgentStatusBadge } from './AgentStatusBadge'
 import { formatCount } from './agentUsage'
 
 interface AgentListProps {
@@ -39,7 +34,7 @@ interface AgentListProps {
   orgSlug: string
 }
 
-const FACET_KEYS = ['author', 'starred', 'status', 'tag', 'team'] as const
+const FACET_KEYS = ['author', 'status', 'tag', 'team'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 type SortKey = 'author' | 'name' | 'tags' | 'team' | UsageKey
 type Usage = { cost: number; runs: number }
@@ -51,12 +46,20 @@ const USAGE_METRICS = {
 } as const
 type UsageKey = keyof typeof USAGE_METRICS
 
+// The columns the user can hide; Name always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['team', 'Owner team'],
+  ['author', 'Author'],
+  ['runs', 'Runs 30d'],
+  ['cost', 'Cost 30d'],
+  ['avg', 'Avg / run'],
+  ['tags', 'Tags'],
+  ['status', 'Status'],
+]
+
 export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
-  const navigate = useNavigate()
-  const canCreate = useHasPermission('agent:create', orgSlug)
-  const canWrite = useHasPermission('agent:write', orgSlug)
   const [search, setSearch] = useState('')
-  const toggleEnabled = useToggleEnabled(orgSlug)
+  const [hidden, setHidden] = useHiddenColumns('agents')
   const { data: usage } = useAgentUsage(orgSlug)
   const { displayNames } = useUserDisplayNames()
   const serviceAccounts = useServiceAccountAgents()
@@ -87,7 +90,6 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
   const usageColumn = (key: UsageKey, header: string) => ({
     cellAlign: 'right' as const,
     header: sortButton(key, header),
-    headerAlign: 'right' as const,
     key,
     render: (a: Agent) => {
       const u = usageOf(a)
@@ -122,101 +124,84 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
 
   return (
     <AdminSection
-      createLabel="New Agent"
       error={error}
       errorTitle="Failed to load agents"
-      onCreate={
-        canCreate ? () => navigate(agentsPath('manage', 'new')) : undefined
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
       }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search agents, teams, authors, tags…"
     >
       <AdminTable
-        columns={[
-          {
-            header: header(
-              sortButton('name', 'Name'),
-              facet('starred', 'Starred', starredLabel),
-            ),
-            key: 'name',
-            render: (a) => <AgentNameCell agent={a} orgSlug={orgSlug} />,
-          },
-          {
-            header: header(
-              sortButton('team', 'Owner team'),
-              facet('team', 'Owner team', (s) => teamNames[s]),
-            ),
-            key: 'team',
-            render: (a) => (
-              <span className="text-secondary text-sm">
-                {a.team?.name ?? '—'}
-              </span>
-            ),
-          },
-          {
-            header: header(
-              sortButton('author', 'Author'),
-              facet('author', 'Author', nameOf),
-            ),
-            // The profile link stacks above the row link.
-            interactive: true,
-            key: 'author',
-            render: (a) =>
-              a.created_by ? (
-                <UserIdentity
-                  displayNames={displayNames}
-                  email={a.created_by}
-                  size="small"
-                />
-              ) : (
-                <span className="text-tertiary text-sm">—</span>
+        columns={
+          [
+            {
+              header: sortButton('name', 'Name'),
+              key: 'name',
+              render: (a) => <AgentNameCell agent={a} orgSlug={orgSlug} />,
+            },
+            {
+              header: header(
+                sortButton('team', 'Owner team'),
+                facet('team', 'Owner team', (s) => teamNames[s]),
               ),
-          },
-          usageColumn('runs', 'Runs 30d'),
-          usageColumn('cost', 'Cost 30d'),
-          usageColumn('avg', 'Avg / run'),
-          {
-            header: header(
-              sortButton('tags', 'Tags'),
-              facet('tag', 'Tags', (s) => tagNames[s]),
-            ),
-            key: 'tags',
-            render: (a) => <TagChips tags={a.tags} />,
-          },
-          {
-            header: header(
-              'Status',
-              facet('status', 'Status', (s) =>
-                s === 'enabled' ? 'Enabled' : 'Disabled',
-              ),
-            ),
-            interactive: true,
-            key: 'status',
-            render: (a) => (
-              <div
-                className="flex items-center gap-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {canWrite && (
-                  <Switch
-                    aria-label={`${a.enabled ? 'Disable' : 'Enable'} ${a.name}`}
-                    checked={a.enabled}
-                    disabled={toggleEnabled.isPending}
-                    onCheckedChange={(enabled) =>
-                      toggleEnabled.mutate({ enabled, slug: a.slug })
-                    }
-                  />
-                )}
-                <span
-                  className={`text-xs whitespace-nowrap ${a.enabled ? 'text-secondary' : 'text-tertiary'}`}
-                >
-                  {a.enabled ? 'Enabled' : 'Disabled'}
+              key: 'team',
+              render: (a) => (
+                <span className="text-secondary text-sm">
+                  {a.team?.name ?? '—'}
                 </span>
-              </div>
-            ),
-          },
-        ]}
+              ),
+            },
+            {
+              cellAlign: 'center',
+              header: header(
+                sortButton('author', 'Author'),
+                facet('author', 'Author', nameOf),
+              ),
+              // The profile link stacks above the row link.
+              interactive: true,
+              key: 'author',
+              render: (a) =>
+                a.created_by ? (
+                  <AuthorCell
+                    info={imbiAuthor(
+                      a.created_by,
+                      displayNames,
+                      nameOf(a.created_by),
+                    )}
+                  />
+                ) : (
+                  <span className="text-tertiary text-sm">—</span>
+                ),
+            },
+            usageColumn('runs', 'Runs 30d'),
+            usageColumn('cost', 'Cost 30d'),
+            usageColumn('avg', 'Avg / run'),
+            {
+              header: header(
+                sortButton('tags', 'Tags'),
+                facet('tag', 'Tags', (s) => tagNames[s]),
+              ),
+              key: 'tags',
+              render: (a) => <TagChips tags={a.tags} />,
+            },
+            {
+              header: header(
+                'Status',
+                facet('status', 'Status', (s) =>
+                  s === 'enabled' ? 'Enabled' : 'Disabled',
+                ),
+              ),
+              key: 'status',
+              render: (a) => <AgentStatusBadge enabled={a.enabled} />,
+            },
+          ] satisfies AdminTableColumn<Agent>[]
+        }
         emptyMessage={
           agents.length === 0
             ? 'No agents yet.'
@@ -225,6 +210,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
         getRowHref={(a) => agentsPath('manage', a.slug)}
         getRowKey={(a) => a.slug}
         getRowLabel={(a) => a.name}
+        hiddenColumns={hidden}
         loading={loading}
         rows={starredFirst(sorted(rows))}
       />
@@ -261,36 +247,8 @@ function AgentNameCell({ agent, orgSlug }: { agent: Agent; orgSlug: string }) {
 }
 
 function facetValues(agent: Agent, key: FacetKey): string[] {
-  if (key === 'starred') return starredFacet(agent)
   if (key === 'author') return agent.created_by ? [agent.created_by] : []
   if (key === 'team') return agent.team ? [agent.team.slug] : []
   if (key === 'tag') return agent.tags.map((t) => t.slug)
   return [agent.enabled ? 'enabled' : 'disabled']
-}
-
-/** PATCH `enabled` with an optimistic list update; roll back on error. */
-function useToggleEnabled(orgSlug: string) {
-  const queryClient = useQueryClient()
-  const key = queryKeys.agents(orgSlug)
-  return useMutation({
-    mutationFn: ({ enabled, slug }: { enabled: boolean; slug: string }) =>
-      patchAgent(orgSlug, slug, [
-        { op: 'replace', path: '/enabled', value: enabled },
-      ]),
-    onError: (error, _vars, previous) => {
-      if (previous) queryClient.setQueryData(key, previous)
-      toast.error(
-        `Failed to change the agent status: ${extractApiErrorDetail(error)}`,
-      )
-    },
-    onMutate: async ({ enabled, slug }) => {
-      await queryClient.cancelQueries({ queryKey: key })
-      const previous = queryClient.getQueryData<Agent[]>(key)
-      queryClient.setQueryData<Agent[]>(key, (rows) =>
-        rows?.map((a) => (a.slug === slug ? { ...a, enabled } : a)),
-      )
-      return previous
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
-  })
 }

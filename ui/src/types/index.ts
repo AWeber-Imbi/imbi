@@ -1016,6 +1016,9 @@ export interface DeploymentCompareResult {
   pr_numbers: number[]
 }
 
+// Per-day deploy counts of an org, by environment, most deploys first.
+export type DeploymentMetrics = Schemas['DeploymentMetrics']
+
 export interface DeploymentPromoteRequest {
   /** See {@link CutReleaseRequest.acknowledge_ci_failure}. */
   acknowledge_ci_failure?: boolean
@@ -1502,6 +1505,7 @@ export type Organization = Schemas['OrganizationBlueprintResponse']
 // present (nullable), which the UI create form doesn't send.
 export interface OrganizationCreate {
   description?: null | string
+  field_groups?: Schemas['FieldGroup'][]
   icon?: null | string
   name: string
   slack_team_id?: null | string
@@ -1843,6 +1847,9 @@ export interface SchemaProperty {
   pattern?: string
   required: boolean
   type: 'array' | 'boolean' | 'integer' | 'number' | 'object' | 'string'
+  // `x-ui` keys that the editor has no control for (for example `group`,
+  // `order`, `required`). Kept so that a save does not remove them.
+  xUiExtra?: Record<string, unknown>
 }
 
 export type SemverBump = 'major' | 'minor' | 'patch'
@@ -1944,6 +1951,11 @@ export type TicketStatus = Ticket['status']
 export type TicketStatusSet = Schemas['TicketStatusSet']
 
 export type TicketSubject = Schemas['TicketSubjectResponse']
+
+// The To do list of the caller: the tickets that wait on them, in order.
+export type TicketTodo = Schemas['TodoResponse']
+
+export type TicketTodoItem = Schemas['TodoTicket']
 
 export type TicketType = Ticket['type']
 

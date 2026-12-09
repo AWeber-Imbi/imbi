@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
-import { render, screen } from '@/test/utils'
+import { fireEvent, render, screen } from '@/test/utils'
 import type { HarnessPool } from '@/types'
 
 import { AgentRunners } from '../AgentRunners'
@@ -137,5 +137,33 @@ describe('AgentRunners', () => {
       await screen.findByText(/Failed to refresh runners/),
     ).toBeInTheDocument()
     expect(screen.getByText('general-abc')).toBeInTheDocument()
+  })
+
+  it('filters runners by the State header facet', async () => {
+    vi.mocked(endpoints.listHarnessPools).mockResolvedValue([pool()])
+    render(<AgentRunners />)
+    await screen.findByText('general-def')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by State' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /busy/ }))
+    expect(screen.getByText('general-def')).toBeInTheDocument()
+    expect(screen.queryByText('general-abc')).not.toBeInTheDocument()
+  })
+
+  it('hides a column from the column picker', async () => {
+    vi.mocked(localStorage.getItem).mockReturnValue(null)
+    vi.mocked(endpoints.listHarnessPools).mockResolvedValue([pool()])
+    render(<AgentRunners />)
+    await screen.findByText('general-abc')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Egress' }),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.settings-runners',
+      '["egress"]',
+    )
   })
 })

@@ -18,17 +18,13 @@ import {
   listBlueprints,
   updateBlueprint,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { LabelChip } from '@/components/ui/label-chip'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import {
   Tooltip,
   TooltipContent,
@@ -47,6 +43,18 @@ import { BlueprintDetail } from './blueprints/BlueprintDetail'
 import { BlueprintForm } from './blueprints/BlueprintForm'
 import { ImportBlueprintDialog } from './blueprints/ImportBlueprintDialog'
 import { getTypeSwatch } from './blueprints/typeSwatch'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
+
+const FACET_KEYS = ['enabled', 'type'] as const
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['type', 'Type'],
+  ['enabled', 'Enabled'],
+  ['filter', 'Filter'],
+  ['priority', 'Priority'],
+  ['version', 'Version'],
+]
 
 interface BlueprintKey {
   slug: string
@@ -55,7 +63,7 @@ interface BlueprintKey {
 
 export function BlueprintManagement() {
   const {
-    editPath,
+    detailPath,
     goToCreate,
     goToEdit,
     goToList,
@@ -63,9 +71,7 @@ export function BlueprintManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
-  // 'all' acts as the unfiltered sentinel; Radix Select disallows '' values.
-  const [typeFilter, setTypeFilter] = useState<string>('all')
-  const [enabledFilter, setEnabledFilter] = useState<string>('all')
+  const [hidden, setHidden] = useHiddenColumns('blueprints')
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const { copied: copiedKey, copy } = useClipboard()
   const [copyError, setCopyError] = useState<null | string>(null)
@@ -124,21 +130,35 @@ export function BlueprintManagement() {
       updateBlueprint(type, slug, operations),
   })
 
-  // Filter blueprints
-  const filteredBlueprints = blueprints.filter((bp: Blueprint) => {
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase()
-      const matchesName = bp.name.toLowerCase().includes(query)
-      const matchesDesc = bp.description?.toLowerCase().includes(query) ?? false
-      if (!matchesName && !matchesDesc) return false
-    }
-    if (typeFilter === 'relationship') {
-      if (bp.kind !== 'relationship') return false
-    } else if (typeFilter !== 'all' && bp.type !== typeFilter) return false
-    if (enabledFilter === 'enabled' && !bp.enabled) return false
-    if (enabledFilter === 'disabled' && bp.enabled) return false
-    return true
+  const query = searchQuery.toLowerCase()
+  const searched = blueprints.filter(
+    (bp) =>
+      bp.name.toLowerCase().includes(query) ||
+      (bp.description?.toLowerCase().includes(query) ?? false),
+  )
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (bp, key) =>
+      key === 'type'
+        ? [blueprintPathType(bp)]
+        : [bp.enabled ? 'Enabled' : 'Disabled'],
+    searched,
+    hidden,
+  )
+  const filteredBlueprints = searched.filter(matches)
+  const sort = useSort(filteredBlueprints, {
+    enabled: (bp: Blueprint) => (bp.enabled ? 'Enabled' : 'Disabled'),
+    name: (bp: Blueprint) => bp.name,
+    priority: (bp: Blueprint) => bp.priority,
+    slug: (bp: Blueprint) => bp.slug,
+    type: (bp: Blueprint) => blueprintTypeLabel(bp),
+    version: (bp: Blueprint) => bp.version,
   })
+  const header = (
+    key: Parameters<typeof sort.toggle>[0],
+    label: string,
+    filter?: React.ReactNode,
+  ) => sortHeader(sort, key, label, filter)
 
   const handleCopyBlueprint = (bp: Blueprint) => {
     let schemaObj: Record<string, unknown>
@@ -285,58 +305,30 @@ export function BlueprintManagement() {
 
   return (
     <AdminSection
-      createLabel="New Blueprint"
       error={error}
       errorTitle="Failed to load blueprints"
       headerActions={
-        <Button
-          className="border-tertiary text-secondary hover:bg-secondary hover:text-primary"
-          onClick={handleOpenImport}
-          variant="outline"
-        >
-          <Upload className="mr-2 size-4" />
-          Import
-        </Button>
-      }
-      headerExtras={
         <>
-          <Select onValueChange={setTypeFilter} value={typeFilter}>
-            <SelectTrigger
-              aria-label="Filter blueprints by type"
-              className="w-44"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Types</SelectItem>
-              {blueprintTypes.map((t) => (
-                <SelectItem key={t} value={t}>
-                  {t}
-                </SelectItem>
-              ))}
-              <SelectItem value="relationship">Relationship</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select onValueChange={setEnabledFilter} value={enabledFilter}>
-            <SelectTrigger
-              aria-label="Filter blueprints by status"
-              className="w-36"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="enabled">Enabled</SelectItem>
-              <SelectItem value="disabled">Disabled</SelectItem>
-            </SelectContent>
-          </Select>
+          <ColumnPicker
+            columns={OPTIONAL_COLUMNS}
+            hidden={hidden}
+            onChange={setHidden}
+          />
+          <Button
+            className="border-tertiary text-secondary hover:bg-secondary hover:text-primary"
+            onClick={handleOpenImport}
+            variant="outline"
+          >
+            <Upload className="mr-2 size-4" />
+            Import
+          </Button>
         </>
       }
-      onCreate={handleCreate}
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search blueprints..."
     >
+      <PageCreateButton label="New blueprint" onClick={handleCreate} />
       {copyError && <ErrorBanner message={copyError} title="Copy failed" />}
       <AdminTable<Blueprint>
         actions={(bp) => {
@@ -370,107 +362,110 @@ export function BlueprintManagement() {
             </TooltipProvider>
           )
         }}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Name',
-            headerAlign: 'left',
-            key: 'name',
-            render: (bp) => (
-              <div className="flex items-center gap-2.5">
-                <FileJson className="text-amber-text-mid size-4 shrink-0" />
-                <div>
-                  <span className="text-primary text-sm font-medium">
-                    {bp.name}
-                  </span>
-                  {bp.description && (
-                    <div className="text-tertiary mt-0.5 text-xs">
-                      {bp.description}
-                    </div>
-                  )}
+        columns={
+          [
+            {
+              ...header('name', 'Name'),
+              render: (bp) => (
+                <div className="flex items-center gap-2.5">
+                  <FileJson className="text-amber-text-mid size-4 shrink-0" />
+                  <div>
+                    <span className="text-primary text-sm font-medium">
+                      {bp.name}
+                    </span>
+                    {bp.description && (
+                      <div className="text-tertiary mt-0.5 text-xs">
+                        {bp.description}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Slug',
-            headerAlign: 'left',
-            key: 'slug',
-            render: (bp) => (
-              <span className="text-secondary font-mono text-sm whitespace-nowrap">
-                {bp.slug}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Type',
-            headerAlign: 'left',
-            key: 'type',
-            render: (bp) => (
-              <LabelChip
-                hex={getTypeSwatch(blueprintPathType(bp), blueprintTypes)}
-              >
-                {blueprintTypeLabel(bp)}
-              </LabelChip>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Enabled',
-            headerAlign: 'center',
-            key: 'enabled',
-            render: (bp) =>
-              bp.enabled ? (
-                <CheckCircle className="text-success mx-auto size-4" />
-              ) : (
-                <XCircle className="text-tertiary mx-auto size-4" />
               ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Filter',
-            headerAlign: 'center',
-            key: 'filter',
-            render: (bp) =>
-              renderFilterCell(bp.filter) || (
-                <span className="text-tertiary text-xs">&mdash;</span>
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (bp) => (
+                <span className="text-tertiary font-mono text-xs whitespace-nowrap">
+                  {bp.slug}
+                </span>
               ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Priority',
-            headerAlign: 'center',
-            key: 'priority',
-            render: (bp) => (
-              <span className="text-primary text-sm whitespace-nowrap">
-                {bp.priority}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Version',
-            headerAlign: 'center',
-            key: 'version',
-            render: (bp) => (
-              <span className="text-secondary font-mono text-sm whitespace-nowrap">
-                v{bp.version}
-              </span>
-            ),
-          },
-        ]}
+            },
+            {
+              ...header(
+                'type',
+                'Type',
+                facet('type', 'Type', (t) =>
+                  t === 'relationship' ? 'Relationship' : t,
+                ),
+              ),
+              render: (bp) => (
+                <LabelChip
+                  hex={getTypeSwatch(blueprintPathType(bp), blueprintTypes)}
+                >
+                  {blueprintTypeLabel(bp)}
+                </LabelChip>
+              ),
+            },
+            {
+              ...header('enabled', 'Enabled', facet('enabled', 'Enabled')),
+              cellAlign: 'center',
+              render: (bp) =>
+                bp.enabled ? (
+                  <CheckCircle
+                    aria-label="Enabled"
+                    className="text-success mx-auto size-4"
+                  />
+                ) : (
+                  <XCircle
+                    aria-label="Disabled"
+                    className="text-tertiary mx-auto size-4"
+                  />
+                ),
+            },
+            {
+              cellAlign: 'center',
+              header: 'Filter',
+              // The filter tooltip stacks above the row link.
+              interactive: true,
+              key: 'filter',
+              render: (bp) =>
+                renderFilterCell(bp.filter) || (
+                  <span className="text-tertiary text-xs">&mdash;</span>
+                ),
+            },
+            {
+              ...header('priority', 'Priority'),
+              cellAlign: 'right',
+              render: (bp) => (
+                <span className="text-primary text-sm whitespace-nowrap">
+                  {bp.priority}
+                </span>
+              ),
+            },
+            {
+              ...header('version', 'Version'),
+              cellAlign: 'right',
+              render: (bp) => (
+                <span className="text-secondary font-mono text-sm whitespace-nowrap">
+                  v{bp.version}
+                </span>
+              ),
+            },
+          ] satisfies AdminTableColumn<Blueprint>[]
+        }
         emptyMessage={
-          searchQuery || typeFilter !== 'all' || enabledFilter !== 'all'
+          filteredBlueprints.length < blueprints.length
             ? 'No blueprints match your filters'
             : 'No blueprints created yet'
         }
         getDeleteLabel={(bp) => bp.name}
         getRowHref={(bp) =>
-          bp.slug ? editPath(`${blueprintPathType(bp)}:${bp.slug}`) : undefined
+          bp.slug
+            ? detailPath(`${blueprintPathType(bp)}:${bp.slug}`)
+            : undefined
         }
         getRowKey={(bp) => `${blueprintPathType(bp)}/${bp.slug}`}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={(bp) => {
@@ -480,7 +475,7 @@ export function BlueprintManagement() {
             type: blueprintPathType(bp),
           })
         }}
-        rows={filteredBlueprints}
+        rows={sort.sorted}
       />
 
       {/* Import Dialog */}

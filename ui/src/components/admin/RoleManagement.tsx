@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { Lock, Shield } from 'lucide-react'
@@ -13,9 +13,15 @@ import {
   revokePermission,
   updateRole,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
-import type { CanDeleteResult } from '@/components/ui/admin-table'
+import { PageCreateButton } from '@/components/PageActions'
+import {
+  AdminTable,
+  type AdminTableColumn,
+  type CanDeleteResult,
+} from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -24,15 +30,35 @@ import { buildDiffPatch } from '@/lib/json-patch'
 import type { RoleCreate, RoleDetail as RoleDetailType } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { RoleDetail } from './roles/RoleDetail'
 import { RoleForm } from './roles/RoleForm'
 
 type Role = Awaited<ReturnType<typeof getRoles>>[number]
 
+const FACET_KEYS = ['type'] as const
+
+const SORT = {
+  description: (r: Role) => r.description ?? '',
+  name: (r: Role) => r.name,
+  slug: (r: Role) => r.slug,
+  type: (r: Role) => typeOf(r),
+  updated: (r: Role) => (r.updated_at ? Date.parse(r.updated_at) : null),
+}
+
+type SortKey = keyof typeof SORT
+
+// The columns the user can hide; Role always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['description', 'Description'],
+  ['type', 'Type'],
+  ['updated', 'Last updated'],
+]
+
 export function RoleManagement() {
   const {
     detailPath,
-    editPath,
     goToCreate,
     goToEdit,
     goToList,
@@ -40,6 +66,7 @@ export function RoleManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-roles')
   const queryClient = useQueryClient()
 
   // When the role write succeeded but a subset of permission grants/revokes
@@ -126,6 +153,16 @@ export function RoleManagement() {
     return true
   })
 
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (role: Role) => [typeOf(role)],
+    filteredRoles,
+    hidden,
+  )
+  const sort = useSort(filteredRoles.filter(matches), SORT)
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
+
   const handleDelete = (role: Role) => {
     deleteMutation.mutate(role.slug)
   }
@@ -179,88 +216,82 @@ export function RoleManagement() {
 
   return (
     <AdminSection
-      createLabel="New Role"
       error={error}
       errorTitle="Failed to load roles"
-      onCreate={goToCreate}
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search roles..."
     >
+      <PageCreateButton label="New role" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteRole}
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'Role',
-            headerAlign: 'left',
-            key: 'name',
-            render: (role) => (
-              <div className="flex items-center gap-2">
-                <Shield className="text-info size-4 shrink-0" />
-                <span className="text-primary text-sm font-medium">
-                  {role.name}
-                </span>
-              </div>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Slug',
-            headerAlign: 'center',
-            key: 'slug',
-            render: (role) => (
-              <span className="text-secondary font-mono text-sm">
-                {role.slug}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Description',
-            headerAlign: 'left',
-            key: 'description',
-            render: (role) => (
-              <span className="text-secondary text-sm">
-                {role.description || '-'}
-              </span>
-            ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Type',
-            headerAlign: 'center',
-            key: 'type',
-            render: (role) =>
-              isSystemRole(role) ? (
-                <Badge className="gap-1" variant="warning">
-                  <Lock className="size-3" />
-                  System
-                </Badge>
-              ) : (
-                <Badge variant="info">Custom</Badge>
+        columns={
+          [
+            {
+              ...header('name', 'Role'),
+              render: (role) => (
+                <div className="flex items-center gap-2">
+                  <Shield className="text-info size-4 shrink-0" />
+                  <span className="text-primary text-sm font-medium">
+                    {role.name}
+                  </span>
+                </div>
               ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Last Updated',
-            headerAlign: 'center',
-            key: 'updated',
-            render: (role) => formatRelativeDate(role.updated_at),
-          },
-        ]}
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (role) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {role.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('description', 'Description'),
+              render: (role) => (
+                <span className="text-secondary text-sm">
+                  {role.description || '-'}
+                </span>
+              ),
+            },
+            {
+              ...header('type', 'Type', facet('type', 'Type')),
+              render: (role) =>
+                isSystemRole(role) ? (
+                  <Badge className="gap-1" variant="warning">
+                    <Lock className="size-3" />
+                    System
+                  </Badge>
+                ) : (
+                  <Badge variant="info">Custom</Badge>
+                ),
+            },
+            {
+              ...header('updated', 'Last updated'),
+              render: (role) => formatRelativeDate(role.updated_at),
+            },
+          ] satisfies AdminTableColumn<Role>[]
+        }
         emptyMessage={
-          searchQuery ? 'No roles match your search' : 'No roles created yet'
+          roles.length > 0
+            ? 'No roles match your search'
+            : 'No roles created yet'
         }
         getDeleteLabel={(role) => role.name}
-        getRowHref={(role) =>
-          isSystemRole(role) ? detailPath(role.slug) : editPath(role.slug)
-        }
+        getRowHref={(role) => detailPath(role.slug)}
         getRowKey={(role) => role.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}
-        rows={filteredRoles}
+        rows={sort.sorted}
       />
     </AdminSection>
   )
@@ -317,4 +348,8 @@ async function syncPermissions(slug: string, desired: string[]) {
       `Permission sync partially failed (${failures.length}/${operations.length}): ${detail}`,
     )
   }
+}
+
+function typeOf(role: Role) {
+  return isSystemRole(role) ? 'System' : 'Custom'
 }

@@ -135,6 +135,33 @@ async def approvals(
     return found
 
 
+def blocked_until(org: OrgPeriods) -> dict[str, datetime.datetime]:
+    """Each environment that an active period blocks, with the end of
+    the latest of those periods (UTC)."""
+    blocked: dict[str, list[models.ReleasePeriod]] = {}
+    for period in org.periods:
+        if org.state(period) == 'active':
+            for env in period.environments:
+                blocked.setdefault(env, []).append(period)
+    return {env: org.expires_at(found) for env, found in blocked.items()}
+
+
+def approved_until(
+    found: list[models.ReleaseApproval],
+) -> dict[tuple[str, str, str], datetime.datetime]:
+    """The latest expiry of the approvals per ``(project_id,
+    environment, 7-character committish)``.
+
+    ``Release.committish`` is the 7-character form, so the queue
+    matches on it; the gate itself compares full shas.
+    """
+    approved: dict[tuple[str, str, str], datetime.datetime] = {}
+    for a in found:
+        key = (a.project_id, a.environment, a.committish[:7])
+        approved[key] = max(a.expires_at, approved.get(key, a.expires_at))
+    return approved
+
+
 async def resolve_sha(project_id: str, ref: str) -> str | None:
     """The full sha that ``ref`` (a sha, a sha prefix, or a tag) names.
 

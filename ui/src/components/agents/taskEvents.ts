@@ -20,12 +20,6 @@ import type { TicketEvent, TicketListItem, TicketStatus } from '@/types'
 // everything from the event log (ADR 0020), so the requests, the phase
 // timeline, and the conversation timeline are folds over events.
 
-export interface InboxGroup {
-  id: InboxGroupId
-  label: string
-  tasks: TicketListItem[]
-}
-
 export type InboxGroupId = 'closed' | 'input' | 'paused' | 'queued' | 'running'
 
 export interface PhaseSpan {
@@ -220,24 +214,6 @@ export function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1000) return `${Math.round(n / 1000)}k`
   return String(n)
-}
-
-/**
- * The inbox groups that have tasks, in order. The tasks that wait on a
- * person are oldest block first (O2); the closed group is newest close first; the
- * others keep the list order (newest first).
- */
-export function groupTasks(tasks: TicketListItem[]): InboxGroup[] {
-  const time = (value: null | string | undefined) =>
-    value ? Date.parse(value) : 0
-  return INBOX_GROUPS.map(({ id, label }) => {
-    const members = tasks.filter((t) => groupOf(t) === id)
-    if (id === 'input')
-      members.sort((a, b) => time(a.blocked_since) - time(b.blocked_since))
-    if (id === 'closed')
-      members.sort((a, b) => time(b.closed_at) - time(a.closed_at))
-    return { id, label, tasks: members }
-  }).filter((g) => g.tasks.length > 0)
 }
 
 /** A closed task that did not reach its goal. */

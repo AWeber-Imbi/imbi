@@ -9,18 +9,17 @@ import {
   listIntegrations,
   listPluginPackages,
 } from '@/api/endpoints'
+import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EntityIcon } from '@/components/ui/entity-icon'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -32,8 +31,18 @@ import { cn } from '@/lib/utils'
 import type { Integration } from '@/types'
 
 import { AdminSection } from '../AdminSection'
+import { ColumnPicker, useHiddenColumns } from '../ColumnPicker'
 import { IntegrationDetail } from './IntegrationDetail'
 import { IntegrationWizard } from './IntegrationWizard'
+
+const UNAVAILABLE = 'plugin unavailable'
+
+const FACET_KEYS = ['capabilities', 'plugin', 'status'] as const
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['capabilities', 'Capabilities'],
+  ['status', 'Status'],
+]
 
 interface IntegrationsFirstRunProps {
   onNew: () => void
@@ -49,7 +58,7 @@ export function IntegrationsManagement() {
     useAdminNav()
 
   const [search, setSearch] = useState('')
-  const [pluginFilter, setPluginFilter] = useState<string>('all')
+  const [hidden, setHidden] = useHiddenColumns('settings-integrations')
 
   const {
     data: integrations = [],
@@ -107,24 +116,30 @@ export function IntegrationsManagement() {
     [integrations, slug],
   )
 
-  const pluginOptions = useMemo(
-    () => Array.from(new Set(integrations.map((i) => i.plugin))).sort(),
-    [integrations],
+  const statusOf = (i: Integration) =>
+    enabledPluginSlugs.has(i.plugin) ? i.status : UNAVAILABLE
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (i: Integration, key) =>
+      key === 'plugin'
+        ? [i.plugin]
+        : key === 'status'
+          ? [statusOf(i)]
+          : enabledCapabilities(i),
+    integrations,
+    hidden,
   )
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    // fallow-ignore-next-line complexity
-    return integrations.filter((i) => {
-      if (pluginFilter !== 'all' && i.plugin !== pluginFilter) return false
-      if (!q) return true
-      return (
-        i.name.toLowerCase().includes(q) ||
-        i.slug.toLowerCase().includes(q) ||
-        i.plugin.toLowerCase().includes(q)
-      )
-    })
-  }, [integrations, pluginFilter, search])
+  const q = search.trim().toLowerCase()
+  const filtered = integrations.filter(
+    (i) =>
+      matches(i) && `${i.name} ${i.slug} ${i.plugin}`.toLowerCase().includes(q),
+  )
+  // ponytail: statusOf reads the plugin list, so the sort reruns each
+  // render; fine for a page of integrations.
+  const sort = useSort(filtered, {
+    name: (i: Integration) => i.name,
+    status: statusOf,
+  })
 
   if (viewMode === 'create') {
     return (
@@ -159,8 +174,7 @@ export function IntegrationsManagement() {
 
   const columns: AdminTableColumn<Integration>[] = [
     {
-      header: 'Name',
-      key: 'name',
+      ...sortHeader(sort, 'name', 'Name', facet('plugin', 'Plugin')),
       render: (i) => {
         const unavailable = !enabledPluginSlugs.has(i.plugin)
         const icon = pluginIconBySlug.get(i.plugin)
@@ -194,7 +208,14 @@ export function IntegrationsManagement() {
       },
     },
     {
-      header: 'Capabilities',
+      header: headerWithFilter(
+        'Capabilities',
+        facet(
+          'capabilities',
+          'Capability',
+          (k) => capabilityMeta(k)?.label ?? k,
+        ),
+      ),
       // Stack above the full-row link overlay so the icon tooltips get hover.
       interactive: true,
       key: 'capabilities',
@@ -222,60 +243,48 @@ export function IntegrationsManagement() {
       },
     },
     {
+      ...sortHeader(sort, 'status', 'Status', facet('status', 'Status')),
       cellAlign: 'center',
-      header: 'Status',
-      headerAlign: 'center',
-      key: 'status',
       render: (i) =>
         enabledPluginSlugs.has(i.plugin) ? (
           <Badge variant={statusBadgeVariant(i.status)}>{i.status}</Badge>
         ) : (
-          <Badge variant="warning">plugin unavailable</Badge>
+          <Badge variant="warning">{UNAVAILABLE}</Badge>
         ),
     },
   ]
 
   return (
     <AdminSection
-      createLabel="New integration"
       error={error}
       errorTitle="Failed to load integrations"
-      headerExtras={
-        pluginOptions.length > 1 ? (
-          <Select onValueChange={setPluginFilter} value={pluginFilter}>
-            <SelectTrigger className="w-44">
-              <SelectValue placeholder="All plugins" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All plugins</SelectItem>
-              {pluginOptions.map((p) => (
-                <SelectItem key={p} value={p}>
-                  {p}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : undefined
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
       }
-      onCreate={goToCreate}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Filter integrations…"
     >
+      <PageCreateButton label="New integration" onClick={goToCreate} />
       <AdminTable<Integration>
         columns={columns}
         emptyMessage={
-          search || pluginFilter !== 'all'
+          filtered.length < integrations.length
             ? 'No integrations match your filter.'
             : 'No integrations yet.'
         }
         getDeleteLabel={(i) => i.name}
         getRowHref={(i) => detailPath(i.slug)}
         getRowKey={(i) => i.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={(i) => deleteMutation.mutate(i)}
-        rows={filtered}
+        rows={sort.sorted}
       />
     </AdminSection>
   )
@@ -321,11 +330,11 @@ function IntegrationsFirstRun({
             </div>
             <div className="grid w-full max-w-2xl grid-cols-2 gap-3 md:grid-cols-4">
               {quickStart.map((p) => (
-                <button
-                  className="border-secondary bg-primary hover:border-primary flex flex-col gap-1.5 rounded-lg border p-3.5 text-left transition-colors"
+                <Button
+                  className="border-secondary bg-primary hover:border-primary h-auto flex-col items-start gap-1.5 rounded-lg p-3.5 text-left font-normal whitespace-normal"
                   key={p.slug}
                   onClick={onNew}
-                  type="button"
+                  variant="outline"
                 >
                   <span className="text-primary inline-flex items-center gap-2 text-sm font-semibold">
                     <Package className="text-secondary size-4" />
@@ -334,7 +343,7 @@ function IntegrationsFirstRun({
                   <span className="text-tertiary font-mono text-xs">
                     {p.slug}
                   </span>
-                </button>
+                </Button>
               ))}
             </div>
           </>

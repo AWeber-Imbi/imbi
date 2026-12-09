@@ -98,6 +98,8 @@ def compute_base_score(
                 else [],
                 value=value,
                 mapped_score=score,
+                max_score=max_score(policy),
+                hint=policy.hint,
                 weight=policy.weight,
                 weighted_contribution=weighted_contribution,
             )
@@ -105,6 +107,32 @@ def compute_base_score(
     if total_weight == 0:
         return 0.0, contributions
     return weighted_sum / total_weight, contributions
+
+
+def max_score(policy: Policy) -> float:
+    """Return the best mapped score that *policy* can give."""
+    scores: list[int]
+    if isinstance(policy, ConditionPolicy):
+        scores = [policy.true_score, policy.false_score]
+    elif isinstance(policy, EdgeAttributePolicy):
+        scores = [policy.missing_score]
+        if policy.value_score_map is None and policy.range_score_map is None:
+            scores.append(policy.present_score)
+        else:
+            scores += (policy.value_score_map or {}).values()
+            scores += (policy.range_score_map or {}).values()
+    elif isinstance(policy, AttributePolicy):
+        scores = [
+            *(policy.value_score_map or {}).values(),
+            *(policy.range_score_map or {}).values(),
+        ]
+    elif isinstance(policy, (PresencePolicy, LinkPresencePolicy)):
+        scores = [policy.present_score, policy.missing_score]
+    elif isinstance(policy, AgePolicy):
+        scores = policy.reachable_scores()
+    else:
+        scores = list(policy.status_score_map.values())
+    return float(max(scores, default=0))
 
 
 def _evaluate(

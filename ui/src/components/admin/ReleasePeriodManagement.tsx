@@ -15,6 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useEnvironments } from '@/hooks/useOrgResources'
+import { settingsPath } from '@/lib/nav'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { ApprovalsTab } from './release-periods/ApprovalsTab'
@@ -81,8 +82,8 @@ export function ReleasePeriodManagement() {
         onValueChange={(value) =>
           navigate(
             value === 'periods'
-              ? '/admin/release-periods/periods'
-              : '/admin/release-periods',
+              ? settingsPath('release-periods', 'periods')
+              : settingsPath('release-periods'),
           )
         }
         value={tab}

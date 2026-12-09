@@ -61,7 +61,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
-import { IconTooltip } from '@/components/ui/tooltip'
+import { IconTooltip, MaybeTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
@@ -194,10 +194,9 @@ export function TasksPage() {
     )
   }
 
-  // The Group sets its own height to 100%, so a wrapper sets the height:
-  // the viewport less the header and the assistant bar.
+  // The Group sets its own height to 100%; the page sets the height.
   return (
-    <div style={{ height: 'calc(100vh - 4rem)' }}>
+    <div className="h-full">
       <Group
         defaultLayout={defaultLayout}
         onLayoutChanged={onLayoutChanged}
@@ -332,12 +331,12 @@ function GroupHeader({
       aria-hidden={pinned || undefined}
       className="border-tertiary bg-secondary text-overline text-tertiary border-b"
     >
-      <button
+      <Button
         aria-expanded={open}
-        className="hover:text-secondary flex w-full items-center justify-between px-4 py-1.5 uppercase transition-colors"
+        className="text-tertiary hover:text-secondary h-auto w-full justify-between rounded-none px-4 py-1.5 text-[length:inherit] uppercase hover:bg-transparent [&_svg]:size-3"
         onClick={onToggle}
         tabIndex={pinned ? -1 : undefined}
-        type="button"
+        variant="ghost"
       >
         <span className="flex items-center gap-1.5">
           <ChevronRight
@@ -348,7 +347,7 @@ function GroupHeader({
           {group.label}
         </span>
         <span className="font-mono tabular-nums">{count}</span>
-      </button>
+      </Button>
     </h3>
   )
 }
@@ -1085,49 +1084,64 @@ function TaskRow({
         over === 'below' &&
           'shadow-[inset_0_-2px_0_var(--border-color-amber-border)]',
       )}
-      title={drag ? 'Drag to change the backlog order' : undefined}
       to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
       {...dnd}
     >
-      <span
-        className="mt-px flex shrink-0"
-        title={assigneeOf(task, () => agent?.name ?? '')}
+      <MaybeTooltip
+        label={assigneeOf(task, () => agent?.name ?? '') || undefined}
       >
-        {task.assignee ? (
-          <PersonMark email={task.assignee} />
-        ) : isUnassigned(task) ? (
-          <span
-            aria-hidden
-            className="text-tertiary border-secondary flex size-5 items-center justify-center rounded-full border border-dashed"
-          >
-            <UserRoundX className="size-3" />
-          </span>
-        ) : agent ? (
-          <AgentMark agent={agent} />
-        ) : (
-          <span
-            aria-hidden
-            className="bg-tertiary text-secondary flex size-5 items-center justify-center rounded"
-          >
-            <Bot className="size-3" />
-          </span>
-        )}
-        {task.assignee ? (
-          <span className="sr-only">Assigned to {task.assignee}</span>
-        ) : isUnassigned(task) ? (
-          <span className="sr-only">Unassigned</span>
-        ) : (
-          agent && !agentMatch && <span className="sr-only">{agent.name}</span>
-        )}
-      </span>
+        <span className="mt-px flex shrink-0">
+          {task.assignee ? (
+            <PersonMark email={task.assignee} />
+          ) : isUnassigned(task) ? (
+            <span
+              aria-hidden
+              className="text-tertiary border-secondary flex size-5 items-center justify-center rounded-full border border-dashed"
+            >
+              <UserRoundX className="size-3" />
+            </span>
+          ) : agent ? (
+            <AgentMark agent={agent} />
+          ) : (
+            <span
+              aria-hidden
+              className="bg-tertiary text-secondary flex size-5 items-center justify-center rounded"
+            >
+              <Bot className="size-3" />
+            </span>
+          )}
+          {task.assignee ? (
+            <span className="sr-only">Assigned to {task.assignee}</span>
+          ) : isUnassigned(task) ? (
+            <span className="sr-only">Unassigned</span>
+          ) : (
+            agent &&
+            !agentMatch && <span className="sr-only">{agent.name}</span>
+          )}
+        </span>
+      </MaybeTooltip>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-baseline gap-2">
-          <span
-            className="min-w-0 flex-1 truncate text-sm font-medium"
-            title={task.title}
+          {/* One tooltip per row part: a row-wide one would open with
+                the title and avatar tooltips. */}
+          <IconTooltip
+            label={
+              drag ? (
+                <>
+                  {task.title}
+                  <span className="block opacity-70">
+                    Drag to change the backlog order
+                  </span>
+                </>
+              ) : (
+                task.title
+              )
+            }
           >
-            <Marked parts={marked('title')} text={task.title} />
-          </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">
+              <Marked parts={marked('title')} text={task.title} />
+            </span>
+          </IconTooltip>
           <RelativeTime
             className="text-tertiary shrink-0 font-mono text-xs"
             tooltip={false}
@@ -1169,10 +1183,12 @@ function TaskRow({
               </span>
             )}
           </span>
-          <span className="flex shrink-0" title={trigger.label}>
-            <TriggerIcon aria-hidden className="size-3" />
-            <span className="sr-only">{trigger.label}</span>
-          </span>
+          <IconTooltip label={trigger.label}>
+            <span className="flex shrink-0">
+              <TriggerIcon aria-hidden className="size-3" />
+              <span className="sr-only">{trigger.label}</span>
+            </span>
+          </IconTooltip>
           <PersonMark email={task.owner} title={task.owner} />
           <span className="sr-only">Owned by {task.owner}</span>
         </span>

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
+import { redirectFor } from '@/lib/nav'
 import {
   fireEvent,
   render,
@@ -68,6 +69,10 @@ const auth = vi.hoisted(() => ({
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
+
+async function openTab(name: string) {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name }))
+}
 
 function renderAt(path: string) {
   window.history.pushState({}, '', path)
@@ -134,56 +139,87 @@ describe('AgentsArea', () => {
   it('lists the pages in order for an administrator', () => {
     const { result } = renderHook(() => useAgentsNav())
     expect(result.current.map((item) => item.label)).toEqual([
-      'Dashboard',
       'Agents',
-      'Egress Destinations',
-      'Platform',
-      'Runners',
-      'Secrets',
-      'Swarm Sources',
       'Swarms',
       'Workflows',
     ])
   })
 
-  it('sends an old AI Models link to Admin', async () => {
-    renderAt('/agents/ai-models/x/edit?provider=p1')
-    await waitFor(() =>
-      expect(window.location.pathname).toBe('/admin/ai-models/x/edit'),
-    )
-    expect(window.location.search).toBe('?provider=p1')
+  it('opens the agents list at /agents', async () => {
+    renderAt('/agents')
+    await waitFor(() => expect(window.location.pathname).toBe('/agents/manage'))
+    expect(redirectFor('/agents/dashboard')).toBe('/agents/manage')
   })
 
-  it('sends a runner reader away from Egress Destinations', async () => {
+  it('sends an old AI Models link to Settings', () => {
+    expect(redirectFor('/agents/ai-models/x/edit')).toBe(
+      '/settings/organization/ai-models/x/edit',
+    )
+  })
+
+  it('sends a runner reader away from Swarms', async () => {
     auth.user = runnerReader()
-    renderAt('/agents/egress')
-    await waitFor(() =>
-      expect(window.location.pathname).toBe('/agents/dashboard'),
-    )
+    renderAt('/agents/swarms')
+    // The agents list needs agent:read, so the reader goes home.
+    await waitFor(() => expect(window.location.pathname).toBe('/dashboard'))
   })
 
-  it('hides the admin pages from a runner reader', () => {
+  it('hides the pages a runner reader cannot open', () => {
     auth.user = runnerReader()
     const { result } = renderHook(() => useAgentsNav())
     const labels = result.current.map((item) => item.label)
-    expect(labels).toContain('Runners')
-    expect(labels).not.toContain('Egress Destinations')
-    expect(labels).not.toContain('AI Models')
-    expect(labels).not.toContain('Secrets')
+    expect(labels).toContain('Agents')
     expect(labels).not.toContain('Swarms')
   })
 
-  it('toggles enabled from the list without opening the agent', async () => {
-    vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
+  it('shows the status as a badge in the list, with no toggle', async () => {
     renderAt('/agents/manage')
-    const toggle = await screen.findByRole('switch', { name: 'Enable Herald' })
-    fireEvent.click(toggle)
+    const herald = (await screen.findByText('Herald')).closest('tr')!
+    expect(within(herald).getByText('Disabled')).toBeInTheDocument()
+    const mender = screen.getByText('Mender').closest('tr')!
+    expect(within(mender).getByText('Enabled')).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  })
+
+  it('lists starred agents first, with no Starred filter', async () => {
+    vi.mocked(endpoints.listAgents).mockResolvedValue([
+      agent(),
+      agent({ id: 'agt-2', name: 'Herald', slug: 'herald', starred: true }),
+    ])
+    renderAt('/agents/manage')
+    await screen.findByText('Herald')
+    const names = screen
+      .getAllByText(/^(Herald|Mender)$/)
+      .map((e) => e.textContent)
+    expect(names).toEqual(['Herald', 'Mender'])
+    expect(
+      screen.queryByRole('button', { name: 'Filter by Starred' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('enables a disabled agent from its page', async () => {
+    vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
+    renderAt('/agents/manage/herald')
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable' }))
     await waitFor(() =>
       expect(endpoints.patchAgent).toHaveBeenCalledWith('acme', 'herald', [
         { op: 'replace', path: '/enabled', value: true },
       ]),
     )
-    expect(window.location.pathname).toBe('/agents/manage')
+  })
+
+  it('disables an agent from its page after a confirm', async () => {
+    vi.mocked(endpoints.patchAgent).mockResolvedValue(agent())
+    renderAt('/agents/manage/mender')
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
+    expect(endpoints.patchAgent).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable' }))
+    await waitFor(() =>
+      expect(endpoints.patchAgent).toHaveBeenCalledWith('acme', 'mender', [
+        { op: 'replace', path: '/enabled', value: false },
+      ]),
+    )
   })
 
   it('hides write controls without agent permissions', async () => {
@@ -197,7 +233,7 @@ describe('AgentsArea', () => {
     renderAt('/agents/manage')
     await screen.findByText('Herald')
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
-    expect(screen.queryByText('New Agent')).not.toBeInTheDocument()
+    expect(screen.queryByText('New agent')).not.toBeInTheDocument()
   })
 
   it('shows the model from the stable prompt on the detail page', async () => {
@@ -227,7 +263,7 @@ describe('AgentsArea', () => {
       },
     ] as unknown as Awaited<ReturnType<typeof endpoints.listTickets>>)
     renderAt('/agents/manage/mender')
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'History' }))
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Run history' }))
     const link = await screen.findByRole('link', { name: 'TKT-42' })
     expect(link).toHaveAttribute('href', '/tickets/acme/TKT-42')
     expect(endpoints.listTickets).toHaveBeenCalledWith(
@@ -253,7 +289,10 @@ describe('AgentsArea', () => {
     )
     const runs = screen.getByText('Runs (30 days)').nextElementSibling
     expect(runs).toHaveTextContent('5')
-    expect(screen.getByText('Cost over time')).toBeInTheDocument()
+    await openTab('Cost over time')
+    expect(
+      screen.getByRole('heading', { name: 'Cost over time' }),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('img', { name: 'Cost and runs per day' }),
     ).toBeInTheDocument()
@@ -297,11 +336,32 @@ describe('AgentsArea', () => {
     expect(names()).toEqual(['Herald', 'Mender'])
   })
 
-  it('sends the old Usage page to the Agent Usage report', async () => {
-    renderAt('/agents/usage')
-    await waitFor(() =>
-      expect(window.location.pathname).toBe('/reports/agent-usage'),
+  it('hides an agent list column from the column picker', async () => {
+    renderAt('/agents/manage')
+    await screen.findByText('Mender')
+    expect(
+      screen.getByRole('columnheader', { name: /Author/ }),
+    ).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Author' }),
     )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('columnheader', { name: /Author/ }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.agents',
+      '["author"]',
+    )
+  })
+
+  it('sends the old Usage page to the Agent Usage report', () => {
+    expect(redirectFor('/agents/usage')).toBe('/reports/agent-usage')
   })
 
   it('saves a prompt change: version, then label, then agent', async () => {
@@ -447,6 +507,7 @@ describe('AgentsArea', () => {
       }),
     ])
     renderAt('/agents/manage/mender')
+    await openTab('Tools and MCPs')
     expect(await screen.findByText('2 of 5 enabled')).toBeInTheDocument()
   })
 
@@ -461,6 +522,7 @@ describe('AgentsArea', () => {
       }),
     ])
     renderAt('/agents/manage/mender')
+    await openTab('Tools and MCPs')
     expect(await screen.findByText('3 of 4 enabled')).toBeInTheDocument()
     expect(screen.getByText('Tools and MCP access')).toBeInTheDocument()
     expect(
@@ -498,6 +560,7 @@ describe('AgentsArea', () => {
       },
     ] as never)
     renderAt('/agents/manage/mender')
+    await openTab('Tools and MCPs')
     expect(
       await screen.findByText('1 plugin · 0 of 4 enabled'),
     ).toBeInTheDocument()
@@ -524,12 +587,14 @@ describe('AgentsArea', () => {
       }),
     ])
     renderAt('/agents/manage/mender')
+    await openTab('Subagents')
     expect(await screen.findByText('Herald')).toBeInTheDocument()
     expect(screen.getByText('v5 · 1 tool')).toBeInTheDocument()
   })
 
   it('shows the empty subagents text on the detail page', async () => {
     renderAt('/agents/manage/mender')
+    await openTab('Subagents')
     expect(
       await screen.findByText(
         'No subagents. This agent does all of its own work.',

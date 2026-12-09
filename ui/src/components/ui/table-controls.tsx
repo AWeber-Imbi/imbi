@@ -2,14 +2,19 @@ import { type ReactNode, useState } from 'react'
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
+import { Button } from './button'
 import { FilterPopover } from './filter-popover'
 
 type SortValue = number | string
 
+/** The class of a ghost sort button in a column header. */
+export const SORT_BUTTON_CLASS =
+  'hover:text-primary h-auto gap-1 rounded-sm p-0 font-[inherit] text-[length:inherit] text-inherit hover:bg-transparent [&_svg]:size-3'
+
 /** A column header with a filter control after the title. */
 export function headerWithFilter(text: ReactNode, control: ReactNode) {
   return (
-    <span className="flex items-center gap-1">
+    <span className="flex items-center gap-1 whitespace-nowrap">
       {text}
       {control}
     </span>
@@ -19,12 +24,15 @@ export function headerWithFilter(text: ReactNode, control: ReactNode) {
 /**
  * Multi-select facet filters. A row matches a facet when no option is
  * selected, or when one of its values is selected. The options of a
- * facet are the values of `rows`, with their row counts.
+ * facet are the values of `rows`, with their row counts. A facet whose
+ * key is in `hidden` does not filter: its column, and so its only filter
+ * control, is not shown.
  */
 export function useTableFacets<K extends string, T>(
   keys: readonly K[],
   values: (row: T, key: K) => string[],
   rows: T[],
+  hidden: readonly string[] = [],
 ) {
   const [facets, setFacets] = useState(
     () =>
@@ -37,10 +45,17 @@ export function useTableFacets<K extends string, T>(
     keys.every(
       (k) =>
         facets[k].length === 0 ||
+        hidden.includes(k) ||
         values(row, k).some((v) => facets[k].includes(v)),
     )
-  const facet = (key: K, label: string, labelOf: (slug: string) => string) => {
-    const counts = new Map<string, number>()
+  const facet = (
+    key: K,
+    label: string,
+    labelOf: (slug: string) => string = (slug) => slug,
+    // Options to list even when no row has them, with a zero count.
+    always: readonly string[] = [],
+  ) => {
+    const counts = new Map<string, number>(always.map((v) => [v, 0]))
     for (const row of rows)
       for (const v of new Set(values(row, key)))
         counts.set(v, (counts.get(v) ?? 0) + 1)
@@ -64,7 +79,14 @@ export function useTableFacets<K extends string, T>(
       />
     )
   }
-  return { facet, matches }
+  const clear = () =>
+    setFacets(
+      Object.fromEntries(keys.map((k) => [k, [] as string[]])) as Record<
+        K,
+        string[]
+      >,
+    )
+  return { clear, facet, matches }
 }
 
 /** A sort header button and the sort it applies to the rows. */
@@ -80,8 +102,8 @@ export function useTableSort<K extends string, T>(
         ? ChevronUp
         : ChevronDown
     return (
-      <button
-        className="hover:text-primary inline-flex items-center gap-1"
+      <Button
+        className={SORT_BUTTON_CLASS}
         onClick={() =>
           setSort((s) =>
             s?.key === key
@@ -90,6 +112,7 @@ export function useTableSort<K extends string, T>(
           )
         }
         type="button"
+        variant="ghost"
       >
         {text}
         {active && (
@@ -100,7 +123,7 @@ export function useTableSort<K extends string, T>(
         <Icon
           className={`size-3.5 shrink-0 ${active ? '' : 'text-tertiary/50'}`}
         />
-      </button>
+      </Button>
     )
   }
   const sorted = (rows: T[]) =>

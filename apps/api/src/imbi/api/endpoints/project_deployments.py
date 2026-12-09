@@ -587,6 +587,7 @@ async def _resolve_and_context(
     source: str | None = None,
     environment: str | None = None,
     best_effort_identity: bool = False,
+    caller: permissions.AuthContext | None = None,
 ) -> tuple[ResolvedCapability, PluginContext, dict[str, str]]:
     """Common boilerplate: resolve plugin, attach identity, build creds.
 
@@ -618,10 +619,11 @@ async def _resolve_and_context(
 
     # Before any plugin work or credential decryption: a principal that
     # may not act here should learn so from one graph read.
-    if autonomous.is_autonomous(auth):
-        autonomous.require_act_as_service(
-            auth, integration_id=resolved.integration_id
-        )
+    for principal in (auth, caller):
+        if principal is not None and autonomous.is_autonomous(principal):
+            autonomous.require_act_as_service(
+                principal, integration_id=resolved.integration_id
+            )
 
     project_slug, team_slug, org_id = await lookup_project_owner(
         db, project_id
@@ -5344,8 +5346,13 @@ async def resolve_deployment_capability(
     *,
     org_slug: str,
     project_id: str,
+    caller: permissions.AuthContext | None = None,
 ) -> tuple[DeploymentCapability, PluginContext, dict[str, str]]:
     """Resolve the project's deployment plugin for a headless caller.
+
+    ``caller`` is the principal of a request that acts with the
+    Integration's own credential: an autonomous one needs
+    ``integration:act-as-service``, as on the other deployment routes.
 
     The drift ingester's counterpart to what :func:`poll_promote_rollout`
     does inline: resolve the capability under a synthetic principal with
@@ -5361,6 +5368,7 @@ async def resolve_deployment_capability(
         _watcher_auth(),
         source=None,
         best_effort_identity=True,
+        caller=caller,
     )
     return _handler(resolved), ctx, _resolve_credentials(ctx, credentials)
 
