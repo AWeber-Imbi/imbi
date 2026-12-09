@@ -35,6 +35,40 @@ const ACTIVE_CLASS =
   'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text'
 const IDLE_CLASS = 'text-secondary hover:bg-secondary hover:text-primary'
 
+export function PageItem({ page }: { page: NavPage }) {
+  const Icon = page.icon
+  return (
+    <DropdownMenuItem asChild className="gap-3 py-2">
+      <Link to={page.path}>
+        <Icon className="text-tertiary size-4" />
+        <span className="flex flex-col">
+          <span className="text-sm font-medium">{page.label}</span>
+          <span className="text-tertiary text-xs">{page.note}</span>
+        </span>
+      </Link>
+    </DropdownMenuItem>
+  )
+}
+
+/** The coming pages of a zone: disabled items with a Soon badge. */
+export function SoonItems({ zone }: { zone: NavZone['id'] }) {
+  return SOON_PAGES.filter((p) => p.zone === zone).map((page) => {
+    const Icon = page.icon
+    return (
+      <DropdownMenuItem className="gap-3 py-2" disabled key={page.id}>
+        <Icon className="text-tertiary size-4" />
+        <span className="flex flex-col">
+          <span className="text-sm font-medium">{page.label}</span>
+          <span className="text-tertiary text-xs">{page.note}</span>
+        </span>
+        <Badge className="ml-auto" variant="neutral">
+          Soon
+        </Badge>
+      </DropdownMenuItem>
+    )
+  })
+}
+
 /** The zones with at least one page that the current user can open. */
 export function useVisibleZones(): VisibleZone[] {
   const access = useNavAccess()
@@ -135,38 +169,4 @@ export function ZoneNav() {
       </div>
     </>
   )
-}
-
-function PageItem({ page }: { page: NavPage }) {
-  const Icon = page.icon
-  return (
-    <DropdownMenuItem asChild className="gap-3 py-2">
-      <Link to={page.path}>
-        <Icon className="text-tertiary size-4" />
-        <span className="flex flex-col">
-          <span className="text-sm font-medium">{page.label}</span>
-          <span className="text-tertiary text-xs">{page.note}</span>
-        </span>
-      </Link>
-    </DropdownMenuItem>
-  )
-}
-
-/** The coming pages of a zone: disabled items with a Soon badge. */
-function SoonItems({ zone }: { zone: NavZone['id'] }) {
-  return SOON_PAGES.filter((p) => p.zone === zone).map((page) => {
-    const Icon = page.icon
-    return (
-      <DropdownMenuItem className="gap-3 py-2" disabled key={page.id}>
-        <Icon className="text-tertiary size-4" />
-        <span className="flex flex-col">
-          <span className="text-sm font-medium">{page.label}</span>
-          <span className="text-tertiary text-xs">{page.note}</span>
-        </span>
-        <Badge className="ml-auto" variant="neutral">
-          Soon
-        </Badge>
-      </DropdownMenuItem>
-    )
-  })
 }

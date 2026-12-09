@@ -32,15 +32,17 @@ import { PlatformPage } from '@/components/agents/PlatformPage'
 import { PageActionsSlot } from '@/components/PageActions'
 import { PromptLibrary } from '@/components/prompts/PromptLibrary'
 import { PromptOrgContext } from '@/components/prompts/promptOrg'
-import { SideNav, SideNavHeading, SideNavLink } from '@/components/SideNav'
+import { SideNav } from '@/components/SideNav'
 import { SwarmSourcesPage } from '@/components/swarms/sources/SwarmSourcesPage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useNavAccess } from '@/hooks/useNavAccess'
-import { canSee, SETTINGS_PAGES, type SettingsPage } from '@/lib/nav'
+import { useUiPreferences } from '@/hooks/useUiPreferences'
+import { canSee, SETTINGS_PAGES } from '@/lib/nav'
 
 import { SettingsAccount } from './SettingsAccount'
 import { SettingsApiKeys } from './SettingsApiKeys'
 import { SettingsConnections } from './SettingsConnections'
+import { SettingsNav } from './SettingsNav'
 import { SettingsSecurity } from './SettingsSecurity'
 
 // The page of each Settings entry, by the entry's id. The ids come from
@@ -98,7 +100,8 @@ export function SettingsArea() {
   const { search } = useLocation()
   const access = useNavAccess()
   const { selectedOrganization } = useOrganization()
-  const [filter, setFilter] = useState('')
+  // With the sidebar, the Settings nav takes the place of the main nav.
+  const side = useUiPreferences().prefs.nav === 'side'
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const visible = SETTINGS_PAGES.filter((p) => canSee(p.gate, access))
   const current = visible.find((p) => p.scope === scope && p.id === section)
@@ -113,35 +116,14 @@ export function SettingsArea() {
   }
   const Content = SETTINGS_COMPONENTS[current.id]
   const orgSlug = selectedOrganization?.slug ?? null
-  const text = filter.trim().toLowerCase()
-  const shown = text
-    ? visible.filter((p) => p.label.toLowerCase().includes(text))
-    : visible
 
   return (
     <div className="flex">
-      <SideNav
-        filter={filter}
-        label="Settings"
-        noun="setting"
-        onFilter={setFilter}
-      >
-        <Scope
-          current={current}
-          pages={shown.filter((p) => p.scope === 'personal')}
-          title="Personal"
-        />
-        <Scope
-          current={current}
-          pages={shown.filter((p) => p.scope === 'organization')}
-          title={`Organization · ${selectedOrganization?.name ?? ''}`}
-        />
-        <Scope
-          current={current}
-          pages={shown.filter((p) => p.scope === 'platform')}
-          title="Platform · admins"
-        />
-      </SideNav>
+      {!side && (
+        <SideNav>
+          <SettingsNav />
+        </SideNav>
+      )}
       <div className="min-w-0 flex-1 p-8">
         <div className="mb-6 flex min-h-10 items-center gap-3">
           <h1 className="text-primary text-xl font-semibold">
@@ -173,40 +155,6 @@ export function SettingsArea() {
           </PromptOrgContext.Provider>
         )}
       </div>
-    </div>
-  )
-}
-
-/** One scope of the sidebar: its groups in registry order, pages A-Z. */
-function Scope({
-  current,
-  pages,
-  title,
-}: {
-  current: SettingsPage
-  pages: SettingsPage[]
-  title: string
-}) {
-  if (pages.length === 0) return null
-  const groups = [...new Set(pages.map((p) => p.group ?? ''))]
-  return (
-    <div className="pb-4">
-      <SideNavHeading>{title}</SideNavHeading>
-      {groups.map((group) => (
-        <div className="pb-1" key={group}>
-          {group && (
-            <h3 className="text-tertiary px-2 pt-2 pb-0.5 text-xs">{group}</h3>
-          )}
-          {pages
-            .filter((p) => (p.group ?? '') === group)
-            .sort((a, b) => a.label.localeCompare(b.label))
-            .map((p) => (
-              <SideNavLink current={p === current} key={p.path} to={p.path}>
-                {p.label}
-              </SideNavLink>
-            ))}
-        </div>
-      ))}
     </div>
   )
 }

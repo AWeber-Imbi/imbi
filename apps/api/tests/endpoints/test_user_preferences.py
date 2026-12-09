@@ -169,3 +169,61 @@ class UserPreferencesTestCase(support.SharedAppAsyncTestCase):
         )
         self.assertEqual((await self._put({}, 0)).status_code, 404)
         self.assertEqual((await self.client.get(_URL)).status_code, 404)
+
+    async def test_ui_namespace(self) -> None:
+        url = '/users/me/preferences/ui'
+        response = await self.client.put(
+            url, json={'value': {'nav': 'side'}, 'version': 0}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['value'],
+            {
+                'nav': 'side',
+                'rail': False,
+                'closed_groups': [],
+                'settings_open_groups': [],
+            },
+        )
+        response = await self.client.put(
+            url, json={'value': {'nav': 'left'}, 'version': 1}
+        )
+        self.assertEqual(response.status_code, 422)
+        # Each namespace has its own row.
+        self.assertEqual((await self.client.get(_URL)).status_code, 404)
+
+    async def test_shortcuts_namespace(self) -> None:
+        url = '/users/me/preferences/shortcuts'
+        item = {'href': '/projects', 'id': 'a', 'kind': 'page', 'label': 'P'}
+        response = await self.client.put(
+            url,
+            json={
+                'value': {'orgs': {'acme': {'items': [item]}}},
+                'version': 0,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['value']['orgs']['acme'],
+            {'items': [item], 'mode': 'label', 'visible': True},
+        )
+        for href in ('//evil.example', 'https://evil.example', '/\\evil'):
+            with self.subTest(href=href):
+                bad = {**item, 'href': href}
+                response = await self.client.put(
+                    url,
+                    json={
+                        'value': {'orgs': {'acme': {'items': [bad]}}},
+                        'version': 1,
+                    },
+                )
+                self.assertEqual(response.status_code, 422)
+        too_many = [{**item, 'id': str(i)} for i in range(21)]
+        response = await self.client.put(
+            url,
+            json={
+                'value': {'orgs': {'acme': {'items': too_many}}},
+                'version': 1,
+            },
+        )
+        self.assertEqual(response.status_code, 422)

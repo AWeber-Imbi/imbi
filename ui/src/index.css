@@ -238,6 +238,8 @@
   /* The fixed top chrome: the top bar, plus the shortcut bar when it
      shows (ShortcutBar sets it). Pages pad and size by it. */
   --app-top: 4rem;
+  /* The fixed sidebar beside the page (AppShell sets the attributes). */
+  --app-left: 0px;
   --ds-radius-md: 8px;
   --ds-radius-lg: 12px;
 
@@ -858,4 +860,19 @@
 ::highlight(task-list-search) {
   background-color: color-mix(in srgb, var(--ds-action-bg) 40%, transparent);
   color: inherit;
+}
+
+/* The side navigation: a drawer behind a 3.5rem bar on small screens,
+   a 248px sidebar or a 60px rail from the md breakpoint. */
+:root[data-side-nav] {
+  --app-top: 3.5rem;
+}
+@media (min-width: 768px) {
+  :root[data-side-nav] {
+    --app-top: 0px;
+    --app-left: 15.5rem;
+  }
+  :root[data-side-nav][data-rail] {
+    --app-left: 3.75rem;
+  }
 }

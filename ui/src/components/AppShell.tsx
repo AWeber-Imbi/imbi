@@ -1,28 +1,132 @@
-import { type ReactNode, Suspense } from 'react'
+import {
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
-import { Outlet } from 'react-router-dom'
+import { Link, Outlet, useLocation } from 'react-router-dom'
 
+import { Menu } from 'lucide-react'
+
+import { AppSidebar, LAST_PAGE_KEY } from '@/components/AppSidebar'
 import { Navigation } from '@/components/Navigation'
 import { ShortcutBar } from '@/components/shortcuts/ShortcutBar'
 import { ShortcutsProvider } from '@/components/shortcuts/ShortcutsContext'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useUiPreferences } from '@/hooks/useUiPreferences'
+import { session } from '@/lib/storage'
 
-// The shell of every signed-in page: the top bar, once, and the page
-// below it. The bar stays mounted while a lazy page chunk loads.
+import { AssistantPanel } from './assistant/AssistantPanel'
+import { CustomizeShortcuts } from './shortcuts/CustomizeShortcuts'
+import { FirstLook } from './tour/FirstLook'
+import { Button } from './ui/button'
+
+const WIDE = '(min-width: 768px)'
+
+// The shell of every signed-in page: the top bar or the sidebar (the
+// user's `ui` preference), once, and the page beside it. The nav stays
+// mounted while a lazy page chunk loads.
 export function AppShell({ fallback }: { fallback: ReactNode }) {
-  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  const { selectedOrganization } = useOrganization()
+  const { pathname, search } = useLocation()
+  const { prefs } = useUiPreferences()
+  const wide = useSyncExternalStore(subscribeWide, isWide)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  // Each increment starts the First Look tour again.
+  const [replay, setReplay] = useState(0)
+  const onReplay = () => setReplay((n) => n + 1)
+  const side = prefs.nav === 'side'
+  const settings = pathname.startsWith('/settings')
+  // Settings always uses the full 248px slot.
+  const rail = side && wide && prefs.rail && !settings
+
+  // index.css sizes --app-top and --app-left from these attributes.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.toggleAttribute('data-side-nav', side)
+    root.toggleAttribute('data-rail', rail)
+    return () => {
+      root.removeAttribute('data-side-nav')
+      root.removeAttribute('data-rail')
+    }
+  }, [side, rail])
+
+  // "Back to Imbi" in Settings returns to the last page outside it.
+  useEffect(() => {
+    if (!settings) session.setItem(LAST_PAGE_KEY, pathname + search)
+    setDrawerOpen(false)
+  }, [pathname, search, settings])
+
   return (
-    <ShortcutsProvider orgSlug={orgSlug}>
+    <ShortcutsProvider orgSlug={selectedOrganization?.slug ?? ''}>
       <div className="bg-tertiary text-primary min-h-screen">
-        <Navigation />
-        <ShortcutBar />
-        {/* The fixed top bar (and shortcut bar) is --app-top tall. */}
-        <div className="pt-(--app-top)">
+        {side ? (
+          <>
+            <AppSidebar
+              drawerOpen={drawerOpen}
+              onCloseDrawer={() => setDrawerOpen(false)}
+              onReplay={onReplay}
+              rail={rail}
+              settings={settings}
+            />
+            <MobileBar onMenu={() => setDrawerOpen(true)} />
+            <CustomizeShortcuts />
+          </>
+        ) : (
+          <>
+            <Navigation onReplay={onReplay} />
+            <ShortcutBar />
+          </>
+        )}
+        {/* The fixed nav takes --app-top above and --app-left beside. */}
+        <div className="pt-(--app-top) pl-(--app-left)">
           <Suspense fallback={fallback}>
             <Outlet />
           </Suspense>
         </div>
       </div>
+      <AssistantPanel />
+      {selectedOrganization && (
+        <FirstLook
+          // A new organization has its own tour state.
+          key={selectedOrganization.slug}
+          orgSlug={selectedOrganization.slug}
+          replay={replay}
+        />
+      )}
     </ShortcutsProvider>
   )
+}
+
+function isWide() {
+  return window.matchMedia(WIDE).matches
+}
+
+/** Below the md breakpoint, the sidebar is a drawer behind this bar. */
+function MobileBar({ onMenu }: { onMenu: () => void }) {
+  return (
+    <div className="border-tertiary bg-primary fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-2 border-b px-3 md:hidden">
+      <Button
+        aria-label="Menu"
+        className="text-secondary"
+        onClick={onMenu}
+        size="icon"
+        variant="ghost"
+      >
+        <Menu className="size-5" />
+      </Button>
+      <Link className="text-primary font-extrabold" to="/dashboard">
+        Imbi
+      </Link>
+    </div>
+  )
+}
+
+function subscribeWide(onChange: () => void) {
+  const mq = window.matchMedia(WIDE)
+  mq.addEventListener('change', onChange)
+  return () => mq.removeEventListener('change', onChange)
 }

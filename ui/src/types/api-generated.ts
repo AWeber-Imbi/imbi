@@ -14093,8 +14093,9 @@ export interface paths {
          * Get Current User Preferences
          * @description Return the caller's stored preferences in ``namespace``.
          *
-         *     The section ``order`` holds every key: the keys that are not
-         *     stored are added at the end. Requires a human user;
+         *     The value has the shape of the namespace's model, with the
+         *     defaults of the fields that are not stored (in ``slack_home`` the
+         *     section ``order`` holds every key). Requires a human user;
          *     service-account tokens receive HTTP 403.
          *
          *     Raises:
@@ -14116,6 +14117,8 @@ export interface paths {
          *             stored version. Read again and apply the change again.
          *         fastapi.HTTPException: HTTP 404 when the user was deleted
          *             before the first write.
+         *         fastapi.HTTPException: HTTP 422 when ``value`` is not valid
+         *             for ``namespace``.
          */
         put: operations["put_current_user_preferences_api_users_me_preferences__namespace__put"];
         post?: never;
@@ -21720,7 +21723,7 @@ export interface components {
          * @description The preference namespaces. Each has a model of its value.
          * @enum {string}
          */
-        Namespace: "slack_home";
+        Namespace: "slack_home" | "shortcuts" | "ui";
         /** Node */
         Node: {
             /** Id */
@@ -22838,6 +22841,29 @@ export interface components {
             x: number;
             /** Y */
             y: number;
+        };
+        /** PreferencesResponse */
+        PreferencesResponse: {
+            /** Value */
+            value: {
+                [key: string]: unknown;
+            };
+            /** Version */
+            version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** PreferencesWrite */
+        PreferencesWrite: {
+            /** Value */
+            value: {
+                [key: string]: unknown;
+            };
+            /** Version */
+            version: number;
         };
         /**
          * PresencePolicy
@@ -27095,60 +27121,6 @@ export interface components {
              * @description With ``mark_done`` on a deployment: the run, from ``GET side-effects/deployments``, that the operator confirmed. Imbi stores it as the result of the call, so a retried step follows that deployment.
              */
             deployment_run_id?: string | null;
-        };
-        /**
-         * SlackHomePreferences
-         * @description The layout of the Slack App Home tab of one user.
-         */
-        SlackHomePreferences: {
-            /** Order */
-            order?: ("needs_attention" | "my_tickets" | "pull_requests" | "merged_not_deployed" | "release_drift" | "my_projects" | "agent_activity" | "document_comments")[];
-            /** Sections */
-            sections?: {
-                [key: string]: components["schemas"]["SlackHomeSection"];
-            };
-            /**
-             * Hide Empty
-             * @default true
-             */
-            hide_empty: boolean;
-            /**
-             * Max Items
-             * @default 5
-             * @enum {integer}
-             */
-            max_items: 5 | 10;
-            /**
-             * Count Expanded Only
-             * @default false
-             */
-            count_expanded_only: boolean;
-        };
-        /** SlackHomePreferencesResponse */
-        SlackHomePreferencesResponse: {
-            value: components["schemas"]["SlackHomePreferences"];
-            /** Version */
-            version: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /** SlackHomePreferencesWrite */
-        SlackHomePreferencesWrite: {
-            value: components["schemas"]["SlackHomePreferences"];
-            /** Version */
-            version: number;
-        };
-        /** SlackHomeSection */
-        SlackHomeSection: {
-            /**
-             * Display
-             * @default expanded
-             * @enum {string}
-             */
-            display: "expanded" | "collapsed" | "hidden";
         };
         /** SlackResult */
         SlackResult: {
@@ -52722,7 +52694,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SlackHomePreferencesResponse"];
+                    "application/json": components["schemas"]["PreferencesResponse"];
                 };
             };
             /** @description Validation Error */
@@ -52747,7 +52719,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SlackHomePreferencesWrite"];
+                "application/json": components["schemas"]["PreferencesWrite"];
             };
         };
         responses: {
@@ -52757,7 +52729,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SlackHomePreferencesResponse"];
+                    "application/json": components["schemas"]["PreferencesResponse"];
                 };
             };
             /** @description Validation Error */

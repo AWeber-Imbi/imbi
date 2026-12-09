@@ -1,5 +1,5 @@
-// The personal shortcut bar. The preferences live in this browser
-// only, one set per organization; there is no API for them yet.
+// The personal shortcuts. imbi-api keeps them (the `shortcuts`
+// preference), one set per organization.
 
 export interface Shortcut {
   /** An app path, such as `/projects?team=platform`. */

@@ -8,20 +8,19 @@ vi.mock('@/hooks/useNavAccess', () => ({
   useNavAccess: () => ({ can: () => true, hasLogSources: true, isAdmin: true }),
 }))
 
-describe('Breadcrumb in a zone with no menu', () => {
-  it('shows "Reports › report" with a plain Reports link', () => {
+describe('Breadcrumb of a report', () => {
+  it('shows "Reports › report" with the Reports menu', () => {
     window.history.pushState({}, '', '/reports/agent-usage')
-    render(<Breadcrumb entity="Agent Usage" />)
+    render(<Breadcrumb />)
     const nav = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(nav).toHaveTextContent('Reports›Agent Usage')
-    expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href',
-      '/reports',
-    )
+    expect(screen.getByRole('button', { name: 'Reports' })).toBeInTheDocument()
   })
+})
 
+describe('Breadcrumb in a zone with no menu', () => {
   it('shows nothing without an entity', () => {
-    window.history.pushState({}, '', '/reports/agent-usage')
+    window.history.pushState({}, '', '/dashboard')
     render(<Breadcrumb />)
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })

@@ -1,4 +1,5 @@
 import {
+  Activity,
   BarChart3,
   Bot,
   Boxes,
@@ -6,6 +7,7 @@ import {
   CalendarClock,
   FileText,
   FolderKanban,
+  Gauge,
   GitPullRequest,
   House,
   Inbox,
@@ -15,6 +17,7 @@ import {
   Package,
   Rocket,
   ScrollText,
+  Server,
   Users,
   Workflow,
 } from 'lucide-react'
@@ -73,7 +76,7 @@ export interface NavZone {
 
 export interface ReportEntry {
   gate?: NavGate
-  /** The question group on the Reports page. */
+  /** The question group of the report; it picks the menu icon. */
   group: 'Delivery' | 'Platform' | 'Quality' | 'Usage'
   id: string
   label: string
@@ -101,11 +104,66 @@ export const ZONES: NavZone[] = [
   { icon: House, id: 'home', label: 'Home', menu: false },
   { icon: Bot, id: 'automate', label: 'Automate', menu: true },
   { icon: FolderKanban, id: 'catalog', label: 'Catalog', menu: true },
-  { icon: BarChart3, id: 'reports', label: 'Reports', menu: false },
+  { icon: BarChart3, id: 'reports', label: 'Reports', menu: true },
   { icon: Inbox, id: 'work', label: 'Work', menu: true },
 ]
 
 const ADMIN: NavGate = { admin: true }
+
+// The reports that stay in Reports. The others are pages of a zone.
+export const REPORTS: ReportEntry[] = [
+  report(
+    'Quality',
+    'monthly-improvement',
+    'Monthly Improvement',
+    'Score improvement by team for a selected month',
+  ),
+  report(
+    'Quality',
+    'score-history',
+    'Score History',
+    'Avg score trend per team over time',
+  ),
+  report('Quality', 'team-kpi', 'Team KPI', 'Quality score rollup by team'),
+  report(
+    'Delivery',
+    'operations-log',
+    'Operations Log',
+    'Operational events across the org',
+  ),
+  report(
+    'Delivery',
+    'pr-activity',
+    'PR Activity',
+    'PRs created, open, closed, and merged per team member, since a chosen date',
+  ),
+  report(
+    'Usage',
+    'agent-usage',
+    'Agent Usage',
+    'Token use and cost of the agents, by day and by agent',
+  ),
+  report(
+    'Usage',
+    'document-readership',
+    'Document Readership',
+    'Most-read, stale, and never-read documents across the org',
+  ),
+  report(
+    'Platform',
+    'system-health',
+    'System Health',
+    'The state of the datastores and services of this Imbi',
+    ADMIN,
+  ),
+]
+
+const REPORT_ICONS: Record<ReportEntry['group'], LucideIcon> = {
+  Delivery: Rocket,
+  Platform: Server,
+  Quality: Gauge,
+  Usage: Activity,
+}
 
 const ALL_PAGES: NavPage[] = [
   {
@@ -248,14 +306,18 @@ const ALL_PAGES: NavPage[] = [
     path: '/schedules',
     zone: 'automate',
   },
-  {
-    icon: BarChart3,
-    id: 'reports',
-    label: 'Reports',
-    note: 'Quality, delivery and usage reports',
-    path: '/reports',
-    zone: 'reports',
-  },
+  // Each report is a page of the Reports zone.
+  ...REPORTS.map(
+    (r): NavPage => ({
+      gate: r.gate,
+      icon: REPORT_ICONS[r.group],
+      id: `report-${r.id}`,
+      label: r.label,
+      note: r.note,
+      path: r.path,
+      zone: 'reports',
+    }),
+  ),
 ]
 
 /** The pages that open. Only the zone menu reads {@link SOON_PAGES}. */
@@ -263,54 +325,6 @@ export const PAGES = ALL_PAGES.filter((p) => !p.soon)
 
 /** The pages that are coming; see `NavPage.soon`. */
 export const SOON_PAGES = ALL_PAGES.filter((p) => p.soon)
-
-// The reports that stay in Reports. The others are pages of a zone.
-export const REPORTS: ReportEntry[] = [
-  report(
-    'Quality',
-    'monthly-improvement',
-    'Monthly Improvement',
-    'Score improvement by team for a selected month',
-  ),
-  report(
-    'Quality',
-    'score-history',
-    'Score History',
-    'Avg score trend per team over time',
-  ),
-  report('Quality', 'team-kpi', 'Team KPI', 'Quality score rollup by team'),
-  report(
-    'Delivery',
-    'operations-log',
-    'Operations Log',
-    'Operational events across the org',
-  ),
-  report(
-    'Delivery',
-    'pr-activity',
-    'PR Activity',
-    'PRs created, open, closed, and merged per team member, since a chosen date',
-  ),
-  report(
-    'Usage',
-    'agent-usage',
-    'Agent Usage',
-    'Token use and cost of the agents, by day and by agent',
-  ),
-  report(
-    'Usage',
-    'document-readership',
-    'Document Readership',
-    'Most-read, stale, and never-read documents across the org',
-  ),
-  report(
-    'Platform',
-    'system-health',
-    'System Health',
-    'The state of the datastores and services of this Imbi',
-    ADMIN,
-  ),
-]
 
 // Today's gates. Settings pages under /admin are for administrators
 // only until the Settings area gates each page (plan slice E1).

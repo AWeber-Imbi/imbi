@@ -15,9 +15,8 @@ import { useVisibleZones } from './ZoneNav'
 
 /**
  * Zone › Page › entity, above the title of a page in a zone. The zone
- * button lists the other pages of the zone. A zone with no menu (Home,
- * Reports) shows only "Page › entity" for an entity (a report), else
- * nothing.
+ * button lists the other pages of the zone. A zone with no menu (Home)
+ * shows only "Page › entity" for an entity, else nothing.
  */
 export function Breadcrumb({ entity }: { entity?: string }) {
   const { pathname } = useLocation()

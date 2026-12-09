@@ -1,6 +1,6 @@
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ReportsPage } from '../ReportsPage'
@@ -52,17 +52,15 @@ describe('System Health report', () => {
     auth.isAdmin = true
     renderAt('/reports/system-health')
     expect(screen.getByText('System health body')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /System Health/ })).toBeVisible()
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'System Health' }),
+    ).toBeInTheDocument()
   })
 
   it('is not listed for a non-admin, and its URL opens the default', () => {
     auth.isAdmin = false
     renderAt('/reports/system-health')
     expect(screen.queryByText('System health body')).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: /System Health/ }),
-    ).not.toBeInTheDocument()
-    expect(screen.queryByText('Platform')).not.toBeInTheDocument()
     expect(screen.getByTestId('path')).toHaveTextContent(
       '/reports/monthly-improvement',
     )
@@ -77,18 +75,9 @@ describe('Reports shell', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Monthly Improvement' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { current: 'page' })).toHaveTextContent(
-      'Monthly Improvement',
-    )
-  })
-
-  it('filters the sidebar by name', () => {
-    renderAt('/reports/monthly-improvement')
-    const nav = screen.getByRole('navigation', { name: 'Reports' })
-    fireEvent.change(screen.getByLabelText('Find a report'), {
-      target: { value: 'team' },
-    })
-    expect(nav).toHaveTextContent('Team KPI')
-    expect(nav).not.toHaveTextContent('Score History')
+    // The Reports zone menu lists the reports; the page has no sidebar.
+    expect(
+      screen.queryByRole('navigation', { name: 'Reports' }),
+    ).not.toBeInTheDocument()
   })
 })

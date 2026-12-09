@@ -30,6 +30,8 @@ class Namespace(enum.StrEnum):
     """The preference namespaces. Each has a model of its value."""
 
     slack_home = 'slack_home'
+    shortcuts = 'shortcuts'
+    ui = 'ui'
 
 
 SectionKey = typing.Literal[
@@ -84,16 +86,84 @@ class SlackHomePreferences(pydantic.BaseModel):
         return self
 
 
-class SlackHomePreferencesWrite(pydantic.BaseModel):
-    value: SlackHomePreferences
+class UiPreferences(pydantic.BaseModel):
+    """The web UI layout of one user, in every browser."""
+
+    #: The main navigation: the top bar or the sidebar.
+    nav: typing.Literal['top', 'side'] = 'top'
+    #: The sidebar shows icons only.
+    rail: bool = False
+    #: The sidebar zone groups that the user closed.
+    closed_groups: list[str] = pydantic.Field(
+        default_factory=list, max_length=50
+    )
+    #: The Settings nav groups that are open, as ``<scope>.<group>``.
+    settings_open_groups: list[str] = pydantic.Field(
+        default_factory=list, max_length=50
+    )
+
+
+#: The most shortcuts in one organization.
+MAX_SHORTCUTS = 20
+
+
+class Shortcut(pydantic.BaseModel):
+    #: An app path, such as ``/projects?team=platform``: one leading
+    #: slash, so never ``//host`` or a scheme.
+    href: str = pydantic.Field(pattern=r'^/([^/\\]|$)', max_length=2048)
+    id: str = pydantic.Field(min_length=1, max_length=64)
+    kind: typing.Literal['page', 'project', 'view']
+    label: str = pydantic.Field(min_length=1, max_length=200)
+
+
+class OrganizationShortcuts(pydantic.BaseModel):
+    items: list[Shortcut] = pydantic.Field(
+        default_factory=list, max_length=MAX_SHORTCUTS
+    )
+    mode: typing.Literal['icon', 'label'] = 'label'
+    visible: bool = True
+
+
+class ShortcutPreferences(pydantic.BaseModel):
+    """The shortcuts of one user, by organization slug."""
+
+    orgs: dict[str, OrganizationShortcuts] = pydantic.Field(
+        default_factory=dict
+    )
+
+
+#: The model of the value of each namespace.
+MODELS: dict[Namespace, type[pydantic.BaseModel]] = {
+    Namespace.shortcuts: ShortcutPreferences,
+    Namespace.slack_home: SlackHomePreferences,
+    Namespace.ui: UiPreferences,
+}
+
+
+class PreferencesWrite(pydantic.BaseModel):
+    #: The value; the namespace's model in :data:`MODELS` validates it.
+    value: dict[str, typing.Any]
     #: The stored version, or 0 when no value is stored yet.
     version: int = pydantic.Field(ge=0)
 
 
-class SlackHomePreferencesResponse(pydantic.BaseModel):
-    value: SlackHomePreferences
+class PreferencesResponse(pydantic.BaseModel):
+    #: The value, in the shape of the namespace's model in :data:`MODELS`.
+    value: dict[str, typing.Any]
     version: int
     updated_at: datetime.datetime
+
+
+def normalize(
+    namespace: Namespace, value: dict[str, typing.Any]
+) -> dict[str, typing.Any]:
+    """Validate ``value`` with the namespace's model and dump it.
+
+    Raises:
+        pydantic.ValidationError: ``value`` is not valid.
+
+    """
+    return MODELS[namespace].model_validate(value).model_dump()
 
 
 def lock_key(email: str) -> str:
