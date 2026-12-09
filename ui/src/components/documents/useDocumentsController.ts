@@ -11,7 +11,12 @@ import { useDocumentComments } from '@/hooks/useDocumentComments'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
-import type { Document, DocumentTemplate, PatchOperation } from '@/types'
+import type {
+  Document,
+  DocumentAttachment,
+  DocumentTemplate,
+  PatchOperation,
+} from '@/types'
 
 export interface DocumentDraft {
   content: string
@@ -40,7 +45,7 @@ export interface DocumentsScope {
   remove: (documentId: string) => Promise<void>
   /** Hide the redundant Author column (e.g. a user's own documents). */
   showAuthor?: boolean
-  templateContext: 'org' | 'project' | 'project_type' | 'user'
+  templateContext: 'org' | DocumentAttachment['kind']
 }
 
 type DocumentsView =

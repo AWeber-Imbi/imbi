@@ -1,16 +1,18 @@
 """Documents with tag support, attachable to multiple vertex kinds.
 
 A document is attached to exactly one owning vertex via an
-``ATTACHED_TO`` edge — a ``Project``, a ``ProjectType``, or a ``User``
-— and may optionally be tagged with org-scoped ``Tag`` nodes via
+``ATTACHED_TO`` edge — a ``Project``, a ``ProjectType``, a ``User``, or
+an ``Agent`` — and may optionally be tagged with org-scoped ``Tag`` nodes via
 ``TAGGED_WITH``.
 
 The top-level ``documents_router`` supports the org-wide index
 (filterable by tag, project, project type, or user) plus generic
 single-document read/write/delete that works regardless of where the
-document is attached. ``documents_project_router``,
-``documents_project_type_router``, and ``documents_user_router``
-handle list + create scoped to a single attachment target.
+document is attached. The index leaves out agent documents unless the
+caller asks for them. ``documents_project_router``,
+``documents_project_type_router``, ``documents_user_router``, and
+``documents_agent_router`` handle list + create scoped to a single
+attachment target.
 """
 
 import asyncio
@@ -41,6 +43,7 @@ documents_router = fastapi.APIRouter(tags=['Documents'])
 documents_project_router = fastapi.APIRouter(tags=['Documents'])
 documents_project_type_router = fastapi.APIRouter(tags=['Documents'])
 documents_user_router = fastapi.APIRouter(tags=['Documents'])
+documents_agent_router = fastapi.APIRouter(tags=['Documents'])
 
 DEFAULT_LIMIT: int = 50
 MAX_LIMIT: int = 500
@@ -66,12 +69,12 @@ _DOCUMENT_READONLY_PATHS: frozenset[str] = frozenset(
 class AttachmentRef(pydantic.BaseModel):
     """The vertex a document hangs off of.
 
-    ``id`` is the project id, the project-type slug, or the user
-    email depending on ``kind``. ``team`` and ``project_types`` are
+    ``id`` is the project id, the project-type slug, the user email,
+    or the agent slug depending on ``kind``. ``team`` and ``project_types`` are
     only populated for ``kind='project'``.
     """
 
-    kind: typing.Literal['project', 'project_type', 'user']
+    kind: typing.Literal['project', 'project_type', 'user', 'agent']
     id: str
     name: str
     team: str | None = None
@@ -127,6 +130,7 @@ def _parse_document_row(
         record['pt']
     )
     user: dict[str, typing.Any] | None = graph.parse_agtype(record['u'])
+    agent: dict[str, typing.Any] | None = graph.parse_agtype(record['ag'])
     ptype_names = _str_list(graph.parse_agtype(record['ptype_names']))
     author: dict[str, typing.Any] | None = graph.parse_agtype(record['author'])
     tags = org_tags.parse_refs(graph.parse_agtype(record['tags']))
@@ -152,6 +156,12 @@ def _parse_document_row(
             'id': str(user.get('email', '')),
             'name': str(user.get('display_name', '')),
         }
+    elif agent:
+        attached = {
+            'kind': 'agent',
+            'id': str(agent.get('slug', '')),
+            'name': str(agent.get('name', '')),
+        }
 
     document['project_id'] = project.get('id', '') if project else None
     document['attached_to'] = attached
@@ -174,7 +184,7 @@ def _parse_document_row(
 # Scopes the document to the org by its ``BELONGS_TO`` edge and
 # resolves its attachment target (none for the document of a deleted
 # user). Requires ``o`` (the org) and ``n`` (the document) in scope;
-# emits ``n, o, p, team, pt, u``. Filter fragments are appended to the
+# emits ``n, o, p, team, pt, u, ag``. Filter fragments are appended to the
 # WHERE clause by callers.
 _ATTACHMENT_MATCH: typing.LiteralString = """
     MATCH (n)-[:BELONGS_TO]->(o)
@@ -182,41 +192,42 @@ _ATTACHMENT_MATCH: typing.LiteralString = """
     OPTIONAL MATCH (p)-[:OWNED_BY]->(team:Team)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)
-    WITH n, o, p, team, pt, u
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(ag:Agent)
+    WITH n, o, p, team, pt, u, ag
     WHERE n IS NOT NULL
 """
 
 # Enrichment tail used by every query that returns a document. Runs
-# with ``n, p, team, pt, u`` in scope and emits the full column set.
+# with ``n, p, team, pt, u, ag`` in scope and emits the full column set.
 # Aggregates run stepwise so each OPTIONAL MATCH cannot multiply the
 # rows of the next. Callers must bind ``principal`` (the caller's
 # email, or '' for an unattributed read) so ``liked_by_me`` resolves.
 _ENRICH_TAIL: typing.LiteralString = """
     OPTIONAL MATCH (p)-[:TYPE]->(ptype:ProjectType)
-    WITH n, p, team, pt, u,
+    WITH n, p, team, pt, u, ag,
          collect(CASE WHEN ptype IS NOT NULL
                       THEN ptype.name END) AS raw_ptype_names
-    WITH n, p, team, pt, u,
+    WITH n, p, team, pt, u, ag,
          [x IN raw_ptype_names WHERE x IS NOT NULL] AS ptype_names
     OPTIONAL MATCH (n)-[:TAGGED_WITH]->(tag:Tag)
-    WITH n, p, team, pt, u, ptype_names,
+    WITH n, p, team, pt, u, ag, ptype_names,
          collect(CASE WHEN tag IS NOT NULL
                       THEN tag{{.name, .slug, .color}}
                       END) AS raw_tags
-    WITH n, p, team, pt, u, ptype_names,
+    WITH n, p, team, pt, u, ag, ptype_names,
          [t IN raw_tags WHERE t IS NOT NULL] AS tags
     OPTIONAL MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)
           -[:ON_DOCUMENT]->(n)
-    WITH n, p, team, pt, u, ptype_names, tags,
+    WITH n, p, team, pt, u, ag, ptype_names, tags,
          count(c) AS comment_count
     OPTIONAL MATCH (liker:User)-[:LIKED]->(n)
-    WITH n, p, team, pt, u, ptype_names, tags, comment_count,
+    WITH n, p, team, pt, u, ag, ptype_names, tags, comment_count,
          count(DISTINCT liker) AS like_count
     OPTIONAL MATCH (me:User {{email: {principal}}})-[:LIKED]->(n)
-    WITH n, p, team, pt, u, ptype_names, tags, comment_count, like_count,
-         count(me) > 0 AS liked_by_me
+    WITH n, p, team, pt, u, ag, ptype_names, tags, comment_count,
+         like_count, count(me) > 0 AS liked_by_me
     OPTIONAL MATCH (author:User {{email: n.created_by}})
-    RETURN n, p, team, pt, u, ptype_names, tags, comment_count,
+    RETURN n, p, team, pt, u, ag, ptype_names, tags, comment_count,
            like_count, liked_by_me, author
 """
 
@@ -226,6 +237,7 @@ _DOCUMENT_COLUMNS: list[str] = [
     'team',
     'pt',
     'u',
+    'ag',
     'ptype_names',
     'tags',
     'comment_count',
@@ -427,6 +439,37 @@ async def create_user_document(
     )
 
 
+@documents_agent_router.post(
+    '/', status_code=201, response_model=DocumentResponse
+)
+async def create_agent_document(
+    org_slug: str,
+    agent_slug: str,
+    data: DocumentCreate,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('document:create')),
+    ],
+    background_tasks: fastapi.BackgroundTasks,
+) -> dict[str, typing.Any]:
+    """Create a document attached to an agent."""
+    anchor: typing.LiteralString = """
+    MATCH (target:Agent {{slug: {agent_slug}}})
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    """
+    return await _create_document_impl(
+        db,
+        auth,
+        background_tasks,
+        org_slug,
+        data,
+        anchor,
+        {'agent_slug': agent_slug},
+        f'Agent {agent_slug!r} not found',
+    )
+
+
 async def _list_documents_impl(
     *,
     request: fastapi.Request,
@@ -435,10 +478,12 @@ async def _list_documents_impl(
     project_id: str | None = None,
     project_type_slug: str | None = None,
     user_email: str | None = None,
+    agent_slug: str | None = None,
     tag_slug: str | None = None,
     limit: int,
     cursor: str | None,
     principal: str = '',
+    include_agents: bool = False,
 ) -> fastapi.Response:
     if limit < 1 or limit > MAX_LIMIT:
         raise fastapi.HTTPException(
@@ -448,13 +493,13 @@ async def _list_documents_impl(
 
     attachment_filters = sum(
         value is not None
-        for value in (project_id, project_type_slug, user_email)
+        for value in (project_id, project_type_slug, user_email, agent_slug)
     )
     if attachment_filters > 1:
         raise fastapi.HTTPException(
             status_code=400,
             detail='Only one attachment filter (project, project_type, '
-            'user) may be specified at a time',
+            'user, agent) may be specified at a time',
         )
 
     params: dict[str, typing.Any] = {
@@ -472,6 +517,11 @@ async def _list_documents_impl(
     if user_email is not None:
         filters += ' AND u.email = {user_email}'
         params['user_email'] = user_email
+    if agent_slug is not None:
+        filters += ' AND ag.slug = {agent_slug}'
+        params['agent_slug'] = agent_slug
+    elif not include_agents:
+        filters += ' AND ag IS NULL'
 
     tag_match = ''
     if tag_slug is not None:
@@ -505,7 +555,7 @@ async def _list_documents_impl(
         + filters
         + cursor_clause
         + """
-    WITH DISTINCT n, p, team, pt, u,
+    WITH DISTINCT n, p, team, pt, u, ag,
          n.created_at AS sort_ts, n.id AS sort_id
     ORDER BY sort_ts DESC, sort_id DESC
     LIMIT {row_limit}
@@ -552,11 +602,13 @@ async def list_documents(
     project_id: str | None = None,
     project_type: str | None = None,
     user: str | None = None,
+    include_agents: bool = False,
 ) -> fastapi.Response:
     """Org-wide document index.
 
     Filter by tag slug, project id, project-type slug, and/or user
-    email.
+    email. Agent documents are left out unless ``include_agents`` is
+    true.
     """
     return await _list_documents_impl(
         request=request,
@@ -569,6 +621,7 @@ async def list_documents(
         tag_slug=tag,
         limit=limit,
         cursor=cursor,
+        include_agents=include_agents,
     )
 
 
@@ -653,6 +706,33 @@ async def list_user_documents(
     )
 
 
+@documents_agent_router.get('/', response_model=DocumentListResponse)
+async def list_agent_documents(
+    request: fastapi.Request,
+    org_slug: str,
+    agent_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('document:read')),
+    ],
+    limit: int = DEFAULT_LIMIT,
+    cursor: str | None = None,
+    tag: str | None = None,
+) -> fastapi.Response:
+    """List documents attached to a specific agent."""
+    return await _list_documents_impl(
+        request=request,
+        db=db,
+        org_slug=org_slug,
+        principal=auth.principal_name,
+        agent_slug=agent_slug,
+        tag_slug=tag,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
 def _scope_filter(
     project_id: str | None,
 ) -> tuple[typing.LiteralString, dict[str, typing.Any]]:
@@ -677,7 +757,7 @@ async def fetch_document(
         + _ATTACHMENT_MATCH
         + scope
         + """
-    WITH DISTINCT n, p, team, pt, u
+    WITH DISTINCT n, p, team, pt, u, ag
     """
         + _ENRICH_TAIL
     )
@@ -1087,10 +1167,12 @@ async def delete_attached(
     params: dict[str, typing.Any],
     delete_query: typing.LiteralString,
     columns: list[str],
+    before: tuple[typing.LiteralString, ...] = (),
 ) -> list[dict[str, typing.Any]]:
     """Delete the documents attached to the vertex that
     ``target_match`` binds as ``target``, with their comment threads
-    and comments, then run ``delete_query`` to delete the vertex.
+    and comments, then run each query of ``before`` and then
+    ``delete_query`` to delete the vertex.
     All the deletes run in one transaction: if one fails, or if
     ``delete_query`` returns no rows, no delete occurs. A document
     without its attachment is in no list.
@@ -1107,6 +1189,8 @@ async def delete_attached(
         documents = await execute(
             target_match + _ATTACHED_DOCUMENTS, params, ['id']
         )
+        for query in before:
+            await execute(query, params)
         records = await execute(delete_query, params, columns)
         if not records:
             raise _NothingDeleted

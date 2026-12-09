@@ -356,6 +356,7 @@ A template also has a `type`. It sets where Imbi offers the template:
 | `project` | Project documents. This is the default |
 | `user` | User documents |
 | `project_type` | Project type documents |
+| `agent` | Agent documents |
 | `global` | All documents |
 
 The form does not show the type. A template that you make in the form has

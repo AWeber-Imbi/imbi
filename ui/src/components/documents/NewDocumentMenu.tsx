@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { cn } from '@/lib/utils'
-import type { DocumentTemplate } from '@/types'
+import type { DocumentAttachment, DocumentTemplate } from '@/types'
 
 import { filterTemplatesByProjectType } from './documentsHelpers'
 
@@ -27,7 +27,7 @@ interface Props {
    * in the editor afterwards — so every template applies, including
    * project ones.
    */
-  context?: 'org' | 'project' | 'project_type' | 'user'
+  context?: 'org' | DocumentAttachment['kind']
   onCreate: (template?: DocumentTemplate) => void
   orgSlug: string
   projectTypeSlugs?: string[]

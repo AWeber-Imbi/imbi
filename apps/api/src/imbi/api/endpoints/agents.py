@@ -39,7 +39,7 @@ import slugify
 from imbi.api import agent_tools, harness, secret_broker, teams, workflows
 from imbi.api import tags as org_tags
 from imbi.api.auth import autonomous, organizations, permissions
-from imbi.api.endpoints import prompts
+from imbi.api.endpoints import documents, prompts
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.harness import platform
 from imbi.api.llm import prompted
@@ -2013,8 +2013,8 @@ async def delete_agent(
         ),
     ],
 ) -> None:
-    """Delete an agent, every version of it, and its service account,
-    and remove it from the secret grants.
+    """Delete an agent, every version of it, its documents, and its
+    service account, and remove it from the secret grants.
 
     ``agent:delete`` deletes any agent. With only ``agent:write``, the
     caller must be a member of the owner team of the agent.
@@ -2051,14 +2051,15 @@ async def delete_agent(
             detail=f'Agent {slug!r} is used in {used} workflow'
             f'{"" if used == 1 else "s"}. Remove it from them first.',
         )
-    # One transaction: the versions and the agent go together, or
-    # neither goes. ``_execute_batch`` is the transactional primitive
-    # that other endpoints also use.
-    await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
-        [
-            graph_cypher.Statement(_DELETE_VERSIONS_QUERY, params),
-            graph_cypher.Statement(_DELETE_AGENT_QUERY, params),
-        ]
+    # One transaction: the documents, the versions, and the agent go
+    # together, or none goes.
+    await documents.delete_attached(
+        db,
+        'MATCH (target:Agent {{id: {id}}})',
+        params,
+        _DELETE_AGENT_QUERY,
+        ['deleted'],
+        before=(_DELETE_VERSIONS_QUERY,),
     )
     # After the graph delete: if this fails, a grant keeps an id that
     # no agent has, which matches nothing.

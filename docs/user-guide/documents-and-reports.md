@@ -10,9 +10,11 @@ decision, or a review. Each document is attached to one of these:
 | A project | The **Documents** tab of the project | The project |
 | A project type | **Documents** in the top bar | All projects of that type |
 | A user | **Documents** in the top bar ("Personal") | You |
+| An agent | The **Documents** tab of the agent | The agent |
 
 **Documents** in the top bar (`/documents`) lists the documents of the
-selected organization.
+selected organization. Agent documents do not show there by default.
+Turn on **Show agent documents** to show them.
 
 - **Activity feed** shows the documents, newest change first.
 - **Index** shows a table with the columns **Document**, **Attached to**,
@@ -54,6 +56,7 @@ The **New document** menu shows only the templates that apply:
   some project types.
 - A `project_type` template applies to project type documents.
 - A `user` template applies to personal documents.
+- An `agent` template applies to agent documents.
 - A `global` template applies everywhere.
 
 On the **Documents** page, the menu shows every template. A

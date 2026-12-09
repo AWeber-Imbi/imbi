@@ -116,6 +116,7 @@ import type {
   DeploymentTriggerResponse,
   Document,
   DocumentAnalytics,
+  DocumentAttachment,
   DocumentCreate,
   DocumentEditorsResponse,
   DocumentLiker,
@@ -743,7 +744,7 @@ export const deleteLinkDefinition = (orgSlug: string, slug: string) =>
 export const listDocumentTemplates = async (
   orgSlug: string,
   signal?: AbortSignal,
-  context?: 'project' | 'project_type' | 'user',
+  context?: DocumentAttachment['kind'],
 ): Promise<DocumentTemplate[]> => {
   const response = await apiClient.get<DocumentTemplate[]>(
     `/organizations/${encodeURIComponent(orgSlug)}/document-templates/`,
@@ -2538,6 +2539,7 @@ export const listOrgDocuments = async (
   orgSlug: string,
   params?: {
     cursor?: string
+    include_agents?: boolean
     limit?: number
     project_id?: string
     project_type?: string
@@ -2735,6 +2737,30 @@ export const createUserDocument = (
 ) =>
   apiClient.post<Document>(
     `/organizations/${encodeURIComponent(orgSlug)}/users/${encodeURIComponent(email)}/documents/`,
+    data,
+  )
+
+// Documents attached to an agent.
+export const listAgentDocuments = async (
+  orgSlug: string,
+  agentSlug: string,
+  signal?: AbortSignal,
+): Promise<Document[]> => {
+  const response = await apiClient.get<DocumentListResponse>(
+    `/organizations/${encodeURIComponent(orgSlug)}/agents/${encodeURIComponent(agentSlug)}/documents/`,
+    undefined,
+    signal,
+  )
+  return response?.data ?? []
+}
+
+export const createAgentDocument = (
+  orgSlug: string,
+  agentSlug: string,
+  data: DocumentCreate,
+) =>
+  apiClient.post<Document>(
+    `/organizations/${encodeURIComponent(orgSlug)}/agents/${encodeURIComponent(agentSlug)}/documents/`,
     data,
   )
 

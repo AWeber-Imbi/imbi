@@ -40,7 +40,7 @@ class OrganizationRef(pydantic.BaseModel):
 
 
 DocumentTemplateType = typing.Literal[
-    'project', 'global', 'user', 'project_type'
+    'project', 'global', 'user', 'project_type', 'agent'
 ]
 
 
@@ -55,7 +55,8 @@ class DocumentTemplateBase(pydantic.BaseModel):
         default='project',
         description=(
             'Which attachment contexts may use this template: project, '
-            'user, or project_type documents; global applies everywhere.'
+            'user, project_type, or agent documents; global applies '
+            'everywhere.'
         ),
     )
     tags: list[str] = pydantic.Field(
@@ -259,7 +260,8 @@ async def list_document_templates(
         ),
     ],
     project_type: str | None = None,
-    context: typing.Literal['project', 'user', 'project_type'] | None = None,
+    context: typing.Literal['project', 'user', 'project_type', 'agent']
+    | None = None,
 ) -> list[dict[str, typing.Any]]:
     """List document templates for an organization.
 

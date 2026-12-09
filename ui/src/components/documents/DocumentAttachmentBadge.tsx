@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom'
 
-import { FolderKanban, Layers, User } from 'lucide-react'
+import { Bot, FolderKanban, Layers, User } from 'lucide-react'
 
+import { agentsPath } from '@/components/agents/agentsNav'
 import type { DocumentAttachment } from '@/types'
 
 import { ATTACHMENT_KIND_LABELS } from './documentsHelpers'
 
 const KIND_ICONS: Record<DocumentAttachment['kind'], typeof User> = {
+  agent: Bot,
   project: FolderKanban,
   project_type: Layers,
   user: User,
@@ -15,9 +17,9 @@ const KIND_ICONS: Record<DocumentAttachment['kind'], typeof User> = {
 /**
  * The attachment eyebrow shown above a document's title in the org-wide
  * reader, where the container no longer implies what the document is
- * bound to. Encodes the attachment kind (project, project type, or
- * personal) with a matching icon and label; the project name links to
- * the project.
+ * bound to. Encodes the attachment kind (project, project type, agent,
+ * or personal) with a matching icon and label; a project or agent name
+ * links to it.
  */
 export function DocumentAttachmentBadge({
   attachment,
@@ -27,16 +29,22 @@ export function DocumentAttachmentBadge({
   const Icon = KIND_ICONS[attachment.kind]
   const label = ATTACHMENT_KIND_LABELS[attachment.kind]
   const name = attachment.name || attachment.id
+  const href =
+    attachment.kind === 'project'
+      ? `/projects/${attachment.id}`
+      : attachment.kind === 'agent'
+        ? agentsPath('manage', attachment.id)
+        : null
 
   return (
     <div className="mb-2.5 flex items-center gap-1.5 text-[12.5px] leading-none">
       <Icon className="text-tertiary size-3.5 shrink-0" />
       <span className="text-overline text-tertiary uppercase">{label}</span>
       <span className="text-tertiary">·</span>
-      {attachment.kind === 'project' ? (
+      {href ? (
         <Link
           className="text-secondary hover:text-action truncate font-medium no-underline"
-          to={`/projects/${attachment.id}`}
+          to={href}
         >
           {name}
         </Link>

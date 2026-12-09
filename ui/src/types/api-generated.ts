@@ -6850,7 +6850,8 @@ export interface paths {
          * @description Org-wide document index.
          *
          *     Filter by tag slug, project id, project-type slug, and/or user
-         *     email.
+         *     email. Agent documents are left out unless ``include_agents`` is
+         *     true.
          */
         get: operations["list_documents_api_organizations__org_slug__documents__get"];
         put?: never;
@@ -7071,6 +7072,30 @@ export interface paths {
          * @description Create a document attached to a user (org member).
          */
         post: operations["create_user_document_api_organizations__org_slug__users__email__documents__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/agents/{agent_slug}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Documents
+         * @description List documents attached to a specific agent.
+         */
+        get: operations["list_agent_documents_api_organizations__org_slug__agents__agent_slug__documents__get"];
+        put?: never;
+        /**
+         * Create Agent Document
+         * @description Create a document attached to an agent.
+         */
+        post: operations["create_agent_document_api_organizations__org_slug__agents__agent_slug__documents__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7389,8 +7414,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Agent
-         * @description Delete an agent, every version of it, and its service account,
-         *     and remove it from the secret grants.
+         * @description Delete an agent, every version of it, its documents, and its
+         *     service account, and remove it from the secret grants.
          *
          *     ``agent:delete`` deletes any agent. With only ``agent:write``, the
          *     caller must be a member of the owner team of the agent.
@@ -16515,8 +16540,8 @@ export interface components {
          * AttachmentRef
          * @description The vertex a document hangs off of.
          *
-         *     ``id`` is the project id, the project-type slug, or the user
-         *     email depending on ``kind``. ``team`` and ``project_types`` are
+         *     ``id`` is the project id, the project-type slug, the user email,
+         *     or the agent slug depending on ``kind``. ``team`` and ``project_types`` are
          *     only populated for ``kind='project'``.
          */
         AttachmentRef: {
@@ -16524,7 +16549,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "project" | "project_type" | "user";
+            kind: "project" | "project_type" | "user" | "agent";
             /** Id */
             id: string;
             /** Name */
@@ -18968,11 +18993,11 @@ export interface components {
             content: string;
             /**
              * Type
-             * @description Which attachment contexts may use this template: project, user, or project_type documents; global applies everywhere.
+             * @description Which attachment contexts may use this template: project, user, project_type, or agent documents; global applies everywhere.
              * @default project
              * @enum {string}
              */
-            type: "project" | "global" | "user" | "project_type";
+            type: "project" | "global" | "user" | "project_type" | "agent";
             /**
              * Tags
              * @description Tag slugs to attach. Must already exist in the org.
@@ -19014,7 +19039,7 @@ export interface components {
              * @default project
              * @enum {string}
              */
-            type: "project" | "global" | "user" | "project_type";
+            type: "project" | "global" | "user" | "project_type" | "agent";
             /**
              * Tags
              * @default []
@@ -19054,7 +19079,7 @@ export interface components {
             /** Content */
             content?: string | null;
             /** Type */
-            type?: ("project" | "global" | "user" | "project_type") | null;
+            type?: ("project" | "global" | "user" | "project_type" | "agent") | null;
             /** Tags */
             tags?: string[] | null;
             /** Project Type Slugs */
@@ -41912,6 +41937,7 @@ export interface operations {
                 project_id?: string | null;
                 project_type?: string | null;
                 user?: string | null;
+                include_agents?: boolean;
             };
             header?: never;
             path: {
@@ -42416,6 +42442,78 @@ export interface operations {
             };
         };
     };
+    list_agent_documents_api_organizations__org_slug__agents__agent_slug__documents__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                tag?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                agent_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_agent_document_api_organizations__org_slug__agents__agent_slug__documents__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                agent_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_document_comment_threads_api_organizations__org_slug__documents__document_id__comments_get: {
         parameters: {
             query?: {
@@ -42713,7 +42811,7 @@ export interface operations {
         parameters: {
             query?: {
                 project_type?: string | null;
-                context?: ("project" | "user" | "project_type") | null;
+                context?: ("project" | "user" | "project_type" | "agent") | null;
             };
             header?: never;
             path: {

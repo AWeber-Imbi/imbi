@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { useAssistantPageContext } from '@/hooks/useAssistantChat'
 import { useDocumentPresence } from '@/hooks/useDocumentPresence'
-import type { Document, DocumentTemplate } from '@/types'
+import type { Document, DocumentAttachment, DocumentTemplate } from '@/types'
 
 import { DocumentsPinboard } from './DocumentsPinboard'
 import { DocumentsPinboardEmpty } from './DocumentsPinboardEmpty'
@@ -198,6 +198,6 @@ export function DocumentsTab({
 
 function scopeTemplateContext(
   scope: DocumentsScope,
-): 'project' | 'project_type' | 'user' {
+): DocumentAttachment['kind'] {
   return scope.templateContext === 'org' ? 'user' : scope.templateContext
 }
