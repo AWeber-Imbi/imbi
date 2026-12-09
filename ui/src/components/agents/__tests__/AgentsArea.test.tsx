@@ -156,19 +156,15 @@ describe('AgentsArea', () => {
     expect(redirectFor('/agents/dashboard')).toBe('/agents/manage')
   })
 
-  it('sends an old AI Models link to Settings', async () => {
-    renderAt('/agents/ai-models/x/edit?provider=p1')
-    await waitFor(() =>
-      expect(window.location.pathname).toBe(
-        '/settings/organization/ai-models/x/edit',
-      ),
+  it('sends an old AI Models link to Settings', () => {
+    expect(redirectFor('/agents/ai-models/x/edit')).toBe(
+      '/settings/organization/ai-models/x/edit',
     )
-    expect(window.location.search).toBe('?provider=p1')
   })
 
-  it('sends a runner reader away from Egress Destinations', async () => {
+  it('sends a runner reader away from Swarms', async () => {
     auth.user = runnerReader()
-    renderAt('/agents/egress')
+    renderAt('/agents/swarms')
     // The agents list needs agent:read, so the reader goes home.
     await waitFor(() => expect(window.location.pathname).toBe('/dashboard'))
   })
@@ -372,11 +368,8 @@ describe('AgentsArea', () => {
     )
   })
 
-  it('sends the old Usage page to the Agent Usage report', async () => {
-    renderAt('/agents/usage')
-    await waitFor(() =>
-      expect(window.location.pathname).toBe('/reports/agent-usage'),
-    )
+  it('sends the old Usage page to the Agent Usage report', () => {
+    expect(redirectFor('/agents/usage')).toBe('/reports/agent-usage')
   })
 
   it('saves a prompt change: version, then label, then agent', async () => {

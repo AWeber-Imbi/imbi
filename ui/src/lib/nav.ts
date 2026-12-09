@@ -361,6 +361,7 @@ export const REDIRECTS: [string, string][] = [
   ['/settings/platform/secrets', '/settings/organization/secrets'],
   ['/settings/platform/egress', '/settings/organization/egress'],
   ['/agents/ai-models', '/settings/organization/ai-models'],
+  ['/agents/usage', '/reports/agent-usage'],
   // Agents has no Overview tab: the agents list is the page.
   ['/agents/dashboard', '/agents/manage'],
   ...SETTINGS_PAGES.filter((p) => p.scope === 'personal').map(

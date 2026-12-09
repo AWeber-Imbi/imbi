@@ -13,6 +13,7 @@ import {
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { hasPermission } from '@/hooks/useHasPermission'
+import { settingsPath } from '@/lib/nav'
 
 // The pages of the Agents area. The header menu and the area routing
 // both use this list, so they always agree.
@@ -107,17 +108,21 @@ const AGENTS_NAV: AgentsNavItem[] = [
 ]
 
 export function agentsPath(section: AgentsSection, ...rest: string[]): string {
-  const base = SETTINGS_PATHS[section] ?? `${AGENTS_BASE_PATH}/${section}`
-  return [base, ...rest.map(encodeURIComponent)].join('/')
+  // The agent platform setup pages are Settings pages.
+  if (SETTINGS_IDS[section]) return settingsPath(SETTINGS_IDS[section], ...rest)
+  return [
+    `${AGENTS_BASE_PATH}/${section}`,
+    ...rest.map(encodeURIComponent),
+  ].join('/')
 }
 
-// The agent platform setup pages are Settings pages.
-const SETTINGS_PATHS: Partial<Record<AgentsSection, string>> = {
-  egress: '/settings/organization/egress',
-  platform: '/settings/organization/agent-platform',
-  runners: '/settings/organization/runners',
-  secrets: '/settings/organization/secrets',
-  'swarm-sources': '/settings/organization/swarm-sources',
+// The Settings page id of each agent platform setup section.
+const SETTINGS_IDS: Partial<Record<AgentsSection, string>> = {
+  egress: 'egress',
+  platform: 'agent-platform',
+  runners: 'runners',
+  secrets: 'secrets',
+  'swarm-sources': 'swarm-sources',
 }
 
 /** The tickets page (ADR 0028): `/tickets[/<org slug>/<short id>[/<tab>]]`. */
