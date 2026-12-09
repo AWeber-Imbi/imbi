@@ -7,9 +7,8 @@ planner) or one project run, and sends the events and the result back
 through the broker. The engine's clients send their requests through
 the same socket.
 
-The model messages of the ``claude`` actions become conversation events
-(``turn``, ``tool.called``) with the recorder of the runner. The runner
-redacts them again before it sends them.
+The runner runs each Claude Code session of the engine
+(``POST /swarm/session``) and records its conversation events itself.
 """
 
 import asyncio
@@ -21,8 +20,6 @@ import sys
 import typing
 
 import httpx
-
-from imbi.harness import events, redact
 
 type Body = dict[str, typing.Any]
 
@@ -111,7 +108,6 @@ def _path(value: str | None) -> pathlib.Path | None:
 async def run(socket_path: str) -> int:
     from imbi.swarm import broker, entrypoints, models  # noqa: PLC0415
 
-    recorder = events.Recorder(redact.Redactor())
     unix_broker = broker.UnixSocketBroker(socket_path)
     async with httpx.AsyncClient(
         transport=unix_broker.transport(),
@@ -146,10 +142,7 @@ async def run(socket_path: str) -> int:
         async def report(event: models.ProjectEvent) -> None:
             response = await client.post(
                 '/swarm/events',
-                json={
-                    'event': event.model_dump(mode='json'),
-                    'events': recorder.take(),
-                },
+                json={'event': event.model_dump(mode='json')},
             )
             # A possible write that the runner could not record must not
             # run: a lost pod would then be taken for a clean one.
@@ -190,7 +183,6 @@ async def run(socket_path: str) -> int:
                 clone_url=spec.get('clone_url'),
                 reporter=report,
                 cancel_check=cancel_check,
-                on_message=recorder.message,
                 resume=models.ResumePoint.model_validate(spec['resume'])
                 if spec.get('resume')
                 else None,
@@ -202,7 +194,6 @@ async def run(socket_path: str) -> int:
             if result.patch:
                 result.patch = cut_patch(result.patch)
             body = {'result': result.model_dump(mode='json')}
-        body['events'] = recorder.take()
         (await client.post('/swarm/result', json=body)).raise_for_status()
         return 1 if 'error' in body else 0
 

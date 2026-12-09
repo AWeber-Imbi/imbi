@@ -629,6 +629,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'labels': [label, 'new-one'],
                 'changed': True,
                 'handed_off': None,
+                'stage_refused': False,
                 'error': None,
             },
         )
@@ -666,11 +667,11 @@ class UpdateTicketTestCase(TicketStepTestCase):
         task = await self.ticket(labels=[label])
         short_id = task['short_id']
         # No stage yet: "" matches it.
-        for stage, stage_from, expected in (
-            ('building', ['planned'], None),
-            ('building', ['', 'planned'], 'building'),
-            ('planned', ['planned'], 'building'),
-            ('done', ['building', 'testing'], 'done'),
+        for stage, stage_from, expected, refused in (
+            ('building', ['planned'], None, True),
+            ('building', ['', 'planned'], 'building', False),
+            ('planned', ['planned'], 'building', True),
+            ('done', ['building', 'testing'], 'done', False),
         ):
             response = await self.update(
                 {
@@ -680,7 +681,10 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 }
             )
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()['stage'], expected, stage)
+            body = response.json()
+            self.assertEqual(body['stage'], expected, stage)
+            self.assertEqual(body['stage_refused'], refused, stage)
+            self.assertEqual(body['changed'], not refused, stage)
 
     async def test_stage_starts_a_fields_changed_run(self) -> None:
         """A stage that an ``update_ticket`` step sets writes the
@@ -700,6 +704,28 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(
             row['changes'],
             [{'field': 'stage', 'from': None, 'to': 'implementing'}],
+        )
+
+    async def test_labels_start_a_labels_changed_run(self) -> None:
+        """Labels that an ``update_ticket`` step adds and removes write
+        the ``labels`` of a ``fields_outbox`` row, as a person's write
+        does."""
+        task = await self.ticket(labels=['old'])
+        with mock.patch.object(
+            tickets.store, '_labels_filter', mock.AsyncMock(return_value=True)
+        ):
+            response = await self.update(
+                {
+                    'ticket': task['short_id'],
+                    'labels_add': ['Ticket Flow'],
+                    'labels_remove': ['old'],
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        [row] = await self.tasks.field_changes(task['id'])
+        self.assertEqual(
+            (row['changes'], row['labels']),
+            ([], {'added': ['ticket-flow'], 'removed': ['old']}),
         )
 
     async def test_stage_needs_a_blueprint(self) -> None:
@@ -764,25 +790,72 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertIsNone(response.json()['custom_fields'].get('design'))
         self.assertEqual(response.json()['stage'], 'implementing')
 
-    async def test_custom_fields_kept_when_stage_from_skips(self) -> None:
+    async def test_stage_refused_changes_nothing(self) -> None:
         label = f'design-{uuid.uuid4().hex[:8]}'
         await self.custom_blueprint(label)
         task = await self.ticket(
             labels=[label], custom_fields={'stage': 'review'}
         )
+        short_id = task['short_id']
+        before = await self.events(short_id)
         response = await self.update(
             {
-                'ticket': task['short_id'],
+                'ticket': short_id,
                 'stage': 'implementing',
                 'stage_from': ['analysis'],
                 'custom_fields': {'design': 'Add a retry.'},
+                'labels_add': ['refused'],
+                'comment': 'Designed.',
+                'hand_off': {'email': self.email},
             }
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            response.json()['custom_fields'],
-            {'stage': 'review', 'design': 'Add a retry.'},
+        body = response.json()
+        self.assertTrue(body['stage_refused'])
+        self.assertFalse(body['changed'])
+        self.assertEqual(body['custom_fields'], {'stage': 'review'})
+        self.assertIsNone(body['handed_off'])
+        # No field, label, comment, or hand-off event.
+        self.assertEqual(await self.events(short_id), before)
+        after = await self.get(short_id)
+        self.assertEqual(after['custom_fields'], {'stage': 'review'})
+
+    async def test_stage_refused_without_a_stage(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
         )
+        short_id = task['short_id']
+        before = await self.events(short_id)
+        response = await self.update(
+            {'ticket': short_id, 'stage_from': ['planned'], 'comment': 'Hi'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['stage_refused'])
+        self.assertEqual(await self.events(short_id), before)
+        response = await self.update(
+            {'ticket': short_id, 'stage_from': ['building'], 'comment': 'Hi'}
+        )
+        self.assertFalse(response.json()['stage_refused'])
+        self.assertTrue(response.json()['changed'])
+
+    async def test_stage_refused_skips_checking_the_changes(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
+        )
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'stage': 'done',
+                'stage_from': ['planned'],
+                'due_date': 'soon',
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['stage_refused'])
 
     async def test_custom_field_needs_a_blueprint(self) -> None:
         label = f'stage-{uuid.uuid4().hex[:8]}'
@@ -1371,6 +1444,24 @@ class UpdateTicketTestCase(TicketStepTestCase):
         )
         assert target is not None
         return target
+
+    async def test_fallback_unassigned(self) -> None:
+        task = {
+            'short_id': 'T-1',
+            'owner': self.email,
+            'assignee_kind': 'person',
+            'roles': {},
+        }
+        spec = ticket_steps.update_step.HandOff(
+            roles=['tester'], fallback_owner=False, fallback_unassigned=True
+        )
+        target = await ticket_steps._target(
+            self.graph, self.org, task, {}, spec
+        )
+        assert target is not None
+        self.assertEqual(
+            (target.to.assignee_kind, target.to.assignee), ('person', None)
+        )
 
     async def test_later_role_change_keeps_the_target(self) -> None:
         # The tester chose the target; the reviewer was not read.

@@ -21,6 +21,17 @@ if typing.TYPE_CHECKING:
 PROMPT_FIELDS = ('task_prompt', 'planning_prompt', 'validation_prompt')
 
 
+def refused_marketplaces(
+    marketplaces: collections.abc.Iterable[str],
+    allowed: collections.abc.Iterable[str],
+) -> list[str]:
+    """An error for each marketplace that is not in ``allowed``."""
+    return [
+        f'plugins: marketplace {name!r} is not allowed in this organization'
+        for name in sorted(set(marketplaces) - set(allowed))
+    ]
+
+
 def validate(
     data: dict[str, typing.Any],
     allowed_marketplaces: collections.abc.Set[str],
@@ -49,10 +60,7 @@ def validate(
         for spec in plugins.enabled_plugins
         if '@' in spec
     }
-    errors = [
-        f'plugins: marketplace {name!r} is not allowed in this organization'
-        for name in sorted(marketplaces - allowed_marketplaces)
-    ]
+    errors = refused_marketplaces(marketplaces, allowed_marketplaces)
     errors.extend(
         f'actions.{index}.{field}: {value!r} is not a file of the version; '
         'give the path of a file, for example prompts/task.md'

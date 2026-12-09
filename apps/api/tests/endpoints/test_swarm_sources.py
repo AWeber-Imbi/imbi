@@ -323,6 +323,31 @@ class SyncTests(SourceTestCase):
         # The draft that no one activated is retired.
         self.assertEqual(states, {1: 'retired', 2: 'draft'})
 
+    async def test_a_sync_keeps_the_slack_settings(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        url = f'{self.base}/bump/slack'
+        response = await self.client.put(url, json={'slack_channel': 'a b'})
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self.client.put(
+            url, json={'slack_notify': False, 'slack_channel': ' #runs '}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        swarm = response.json()
+        self.assertEqual(
+            (swarm['slack_notify'], swarm['slack_channel']), (False, 'runs')
+        )
+
+        self.repo.commit(
+            {'swarms/bump/workflow.toml': DEFINITION + 'description = "x"\n'}
+        )
+        source = await self.sync()
+        self.assertEqual(source['directories'][0]['result'], 'new')
+        swarm = (await self.client.get(f'{self.base}/bump')).json()
+        self.assertEqual(
+            (swarm['slack_notify'], swarm['slack_channel']), (False, 'runs')
+        )
+
     async def test_the_same_commit_is_not_read_again(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         await self.add()
@@ -825,6 +850,20 @@ class VersionTests(SourceTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'invalid_definition'
         )
+
+    async def test_an_active_version_runs_with_no_git_read(self) -> None:
+        """A run of an active version reads no git: a git outage must
+        not stop it. Activation validated the files."""
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        response = await self.activate('bump', 1)
+        self.assertEqual(response.status_code, 200, response.text)
+        with mock.patch.object(
+            sources, 'paths', side_effect=AssertionError('git read')
+        ) as paths:
+            response = await self.start()
+        paths.assert_not_called()
+        self.assertEqual(response.status_code, 201, response.text)
 
     async def test_diff_marks_new_capabilities(self) -> None:
         self.repo.commit(

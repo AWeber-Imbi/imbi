@@ -10,6 +10,7 @@ import unittest.mock
 import fastapi
 import fastapi.testclient
 import httpx
+import pydantic
 
 from imbi.api import app, settings, version
 from imbi.common import access_log
@@ -224,3 +225,116 @@ class UpstreamErrorHandlerTestCase(unittest.TestCase):
         detail = response.json()['detail']
         self.assertEqual(detail['error'], 'identity_access_denied')
         self.assertEqual(detail['message'], 'no permission set')
+
+
+class _Credentials(pydantic.BaseModel):
+    name: str = pydantic.Field(max_length=5)
+    api_key: str = pydantic.Field(min_length=40)
+    settings: dict[str, object] = {}
+
+
+class _KindA(pydantic.BaseModel):
+    kind: typing.Literal['a']
+
+
+class _KindB(pydantic.BaseModel):
+    kind: typing.Literal['b']
+
+
+class _Tagged(pydantic.BaseModel):
+    action: typing.Annotated[
+        _KindA | _KindB, pydantic.Field(discriminator='kind')
+    ]
+
+
+class ValidationErrorTestCase(unittest.TestCase):
+    """A 422 names the field without echoing a credential back."""
+
+    def _post(self, body: dict[str, object]) -> httpx.Response:
+        application = app.create_app()
+
+        async def _create(credentials: _Credentials) -> None:
+            del credentials
+
+        application.add_api_route('/credentials', _create, methods=['POST'])
+        return fastapi.testclient.TestClient(application).post(
+            '/credentials', json=body
+        )
+
+    def test_missing_field_does_not_echo_credentials_in_the_body(
+        self,
+    ) -> None:
+        response = self._post(
+            {
+                'api_key': 'sk-top-level-' + 'x' * 40,
+                'settings': {
+                    'secrets': {'GH': 'ghs-nested-value'},
+                    'hooks': [{'token': 'tok-in-list'}],
+                },
+            }
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()['detail'][0]['loc'], ['body', 'name'])
+        self.assertNotIn('sk-top-level-', response.text)
+        self.assertNotIn('ghs-nested-value', response.text)
+        self.assertNotIn('tok-in-list', response.text)
+
+    def test_invalid_credential_field_does_not_echo_its_value(self) -> None:
+        response = self._post({'name': 'ok', 'api_key': 'sk-too-short'})
+        self.assertEqual(response.status_code, 422)
+        (error,) = response.json()['detail']
+        self.assertEqual(error['loc'], ['body', 'api_key'])
+        self.assertNotIn('sk-too-short', response.text)
+
+    def test_missing_field_does_not_echo_headers_or_static_values(
+        self,
+    ) -> None:
+        response = self._post(
+            {
+                'api_key': 'x' * 40,
+                'settings': {
+                    'static_value': 'static-secret',
+                    'extra_headers': {'Authorization': 'Bearer hdr-secret'},
+                },
+            }
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn('static-secret', response.text)
+        self.assertNotIn('hdr-secret', response.text)
+
+    def test_non_json_body_is_not_echoed(self) -> None:
+        application = app.create_app()
+
+        async def _create(credentials: _Credentials) -> None:
+            del credentials
+
+        application.add_api_route('/credentials', _create, methods=['POST'])
+        response = fastapi.testclient.TestClient(application).post(
+            '/credentials',
+            content='{"name": "ok", "api_key": "sk-raw-body-value"}',
+            headers={'Content-Type': 'text/plain'},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn('sk-raw-body-value', response.text)
+
+    def test_invalid_union_tag_is_not_echoed(self) -> None:
+        application = app.create_app()
+
+        async def _create(tagged: _Tagged) -> None:
+            del tagged
+
+        application.add_api_route('/tagged', _create, methods=['POST'])
+        response = fastapi.testclient.TestClient(application).post(
+            '/tagged',
+            json={'action': {'kind': {'static_value': 'tag-secret'}}},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn('tag-secret', response.text)
+        (error,) = response.json()['detail']
+        self.assertIn("'a', 'b'", error['msg'])
+
+    def test_invalid_ordinary_field_still_echoes_its_value(self) -> None:
+        response = self._post({'name': 'too-long', 'api_key': 'x' * 40})
+        self.assertEqual(response.status_code, 422)
+        (error,) = response.json()['detail']
+        self.assertEqual(error['input'], 'too-long')

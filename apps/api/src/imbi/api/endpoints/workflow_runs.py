@@ -88,6 +88,7 @@ from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
     ticket_commented,
     ticket_fields_changed,
+    ticket_labels_changed,
     ticket_state_changed,
 )
 from imbi.common.workflows.registry import update_ticket as update_step
@@ -853,10 +854,11 @@ async def _step_owner(
     person who caused a webhook delivery, as the gateway resolved them.
     Otherwise the activator owns them.
 
-    ``ticket_owner`` is the owner of the step's parent ticket when a
-    change to that ticket started the run (see :func:`_ticket_owner`).
-    They own the task when they can make agent tasks, so that the
-    agent's requests reach the person whose ticket it works.
+    ``ticket_owner`` is the owner of the step's parent ticket when
+    their own comment on that ticket started the run (see
+    :func:`_ticket_owner`). They own the task when they can make agent
+    tasks, so that the agent's requests reach the person whose ticket
+    it works.
 
     An operator who retried the step with a note owns its task: the
     agent acts on the note as the person who wrote it, never as another
@@ -889,19 +891,27 @@ async def _ticket_owner(
     run: workflows.Row,
     parent: str | None,
 ) -> str | None:
-    """Return the owner of the parent ticket ``parent`` when a change
-    to that same ticket started ``run``, else ``None``.
+    """Return the owner of the parent ticket ``parent`` when their own
+    comment on that same ticket started ``run``, else ``None``.
 
-    Only that ticket's own change counts: a run that another event
-    started cannot make a person own a task they did not ask for.
+    Only the owner's own comment on that ticket counts: a run that
+    another person or event started cannot make a person own a task
+    they did not ask for. A state or field change records no actor, so
+    it never counts.
     """
-    if parent is None or run['origin_kind'] not in ticket_trigger.KINDS:
+    if parent is None or run['origin_kind'] != ticket_trigger.COMMENT_KIND:
         return None
     origin: dict[str, typing.Any] = run['origin'] or {}
     if origin.get('task_id') != parent:
         return None
+    payload: dict[str, typing.Any] = run['payload'] or {}
+    author = str(payload.get('author') or '')
     ticket = await tasks.get(org_id, parent)
-    if ticket is None or not ticket['owner']:
+    if (
+        ticket is None
+        or not ticket['owner']
+        or str(ticket['owner']).casefold() != author.casefold()
+    ):
         return None
     return str(ticket['owner'])
 
@@ -1118,6 +1128,7 @@ def _run_for(
         ticket_state_changed.TYPE,
         ticket_commented.TYPE,
         ticket_fields_changed.TYPE,
+        ticket_labels_changed.TYPE,
         # The retired closed-ticket trigger kinds (ADR 0028).
         'task_completed',
         'ticket_closed',
@@ -3300,7 +3311,7 @@ async def _start_swarm_run(
 
     Raises:
         HTTPException: An error of :data:`_CHILD_REFUSALS`, or of
-            :func:`swarms_api.start_run`.
+            :func:`swarms_api.check_valid` or :func:`swarms_api.start_run`.
 
     """
     slug, data = await _swarm_start(store, org_id, workflow['slug'], run, step)
@@ -3322,6 +3333,7 @@ async def _start_swarm_run(
                 manual.Forbidden.code,
                 f'{principal} cannot run swarms in the organization',
             )
+    swarms_api.check_valid(version['definition'])
     # The key lets the sweeper find a swarm run of an earlier attempt.
     origin: dict[str, typing.Any] = {
         **_child_origin(workflow, run, step['node_id']),

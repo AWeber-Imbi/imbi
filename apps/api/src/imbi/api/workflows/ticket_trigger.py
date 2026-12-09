@@ -1,12 +1,16 @@
 """Start the ``ticket_state_changed`` triggers of a ticket that changes,
-the ``ticket_commented`` triggers of a person's comment on it, and the
-``ticket_fields_changed`` triggers of a change of its custom fields.
+the ``ticket_commented`` triggers of a person's comment on it, the
+``ticket_fields_changed`` triggers of a change of its custom fields, and
+the ``ticket_labels_changed`` triggers of a change of its labels.
 
 A comment works as a change does, with its own ``comment_outbox`` row
 (the comment filter, :func:`has_comment_bindings`) and its own
 bindings; its runs count in the same depth and lineage. A custom field
 change works the same way, with a ``fields_outbox`` row (the fields
-filter, :func:`has_fields_bindings`).
+filter, :func:`has_fields_bindings`). A label change writes its
+``labels`` to the ``fields_outbox`` row of the write (the labels
+filter, :func:`has_labels_bindings`), and the row is done when the runs
+of both triggers started.
 
 A ticket change hook (:func:`imbi.api.tickets.store.
 register_change_hook`). The transaction that creates a ticket or changes
@@ -45,10 +49,12 @@ from imbi.api.tickets import store as task_store
 from imbi.api.workflows import runs as runs_module
 from imbi.api.workflows import store, tickets
 from imbi.common import graph as graph_db
+from imbi.common.labels import normalize_labels
 from imbi.common.workflows import graph, validation
 from imbi.common.workflows.registry import (
     ticket_commented,
     ticket_fields_changed,
+    ticket_labels_changed,
     ticket_state_changed,
 )
 
@@ -57,11 +63,12 @@ LOGGER = logging.getLogger(__name__)
 KIND = ticket_state_changed.TYPE
 COMMENT_KIND = ticket_commented.TYPE
 FIELDS_KIND = ticket_fields_changed.TYPE
+LABELS_KIND = ticket_labels_changed.TYPE
 
 #: The origin kinds of the runs that tickets start. A ticket that an
 #: agent step of such a run makes carries the run origin, so each counts
 #: in the depth and the lineage of a chain.
-KINDS = frozenset({KIND, COMMENT_KIND, FIELDS_KIND})
+KINDS = frozenset({KIND, COMMENT_KIND, FIELDS_KIND, LABELS_KIND})
 
 #: The origin kinds whose origin records a depth and a lineage: the
 #: runs that tickets start, and the child runs of ``run_workflow``
@@ -141,6 +148,24 @@ async def has_fields_bindings(
     return bool(row and row[0])
 
 
+async def has_labels_bindings(
+    conn: task_store.Conn, organization_id: str
+) -> bool:
+    """Return whether the org has an enabled ``ticket_labels_changed``
+    binding of an active workflow: the labels filter of the ticket
+    store (:func:`imbi.api.tickets.store.register_labels_filter`)."""
+    cursor = await conn.execute(
+        'SELECT EXISTS (SELECT 1 FROM workflows.trigger_bindings AS b'
+        ' JOIN workflows.workflows AS w ON w.id = b.workflow_id'
+        # A literal type, so the planner uses the partial index.
+        " WHERE b.type = 'ticket_labels_changed' AND b.organization_id = %s"
+        " AND b.enabled AND NOT b.removed AND w.status = 'active')",
+        (organization_id,),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
+
+
 def _same(value: typing.Any, wanted: typing.Any) -> bool:
     """Return whether a field ``value`` is the ``to_values`` entry
     ``wanted``. ``True`` is not ``1``."""
@@ -168,6 +193,25 @@ def _field_match(
         if not to_values or any(_same(change['to'], v) for v in to_values):
             return change
     return None
+
+
+def _label_matches(binding: store.Row, row: store.Row) -> bool:
+    """Return whether the ``labels`` of the ``fields_outbox`` ``row``
+    start a run of ``binding``: a label of ``added`` was added, or one
+    of ``removed`` was removed. With both empty, any label change
+    matches. A workflow activated after the write does not match, as
+    for changes."""
+    changes: dict[str, list[str]] | None = row.get('labels')
+    if not changes or binding['activated_at'] > row['created_at']:
+        return False
+    params: dict[str, typing.Any] = binding['params']
+    added: list[str] = normalize_labels(params.get('added') or [])
+    removed: list[str] = normalize_labels(params.get('removed') or [])
+    if not added and not removed:
+        return True
+    return any(label in added for label in changes['added']) or any(
+        label in removed for label in changes['removed']
+    )
 
 
 def _comment_matches(binding: store.Row, comment: store.Row) -> bool:
@@ -334,7 +378,8 @@ class TaskTrigger:
             await self._tasks.field_changes_started([f['id'] for f in fields])
             return
         bindings = await self._definitions.active_bindings(
-            task['organization_id'], [KIND, COMMENT_KIND, FIELDS_KIND]
+            task['organization_id'],
+            [KIND, COMMENT_KIND, FIELDS_KIND, LABELS_KIND],
         )
         chain = _Chain(depth, lineage)
         started: list[uuid.UUID] = []
@@ -359,12 +404,20 @@ class TaskTrigger:
         await self._tasks.comments_started(started)
         started = []
         for row in fields:
-            if await self._start_fields(
+            # Both run, so a failure of one does not skip the other.
+            fields_ok = await self._start_fields(
                 task,
                 row,
                 [b for b in bindings if b['type'] == FIELDS_KIND],
                 chain,
-            ):
+            )
+            labels_ok = await self._start_labels(
+                task,
+                row,
+                [b for b in bindings if b['type'] == LABELS_KIND],
+                chain,
+            )
+            if fields_ok and labels_ok:
                 started.append(row['id'])
         await self._tasks.field_changes_started(started)
 
@@ -471,6 +524,48 @@ class TaskTrigger:
                 or failed
             )
         return not failed
+
+    async def _start_labels(
+        self,
+        task: store.Row,
+        row: store.Row,
+        bindings: list[store.Row],
+        chain: _Chain,
+    ) -> bool:
+        """Start a run for each binding that the ``labels`` of the
+        ``fields_outbox`` ``row`` match, as :meth:`_start` does for a
+        change."""
+        failed = False
+        payload: dict[str, typing.Any] | None = None
+        for binding in bindings:
+            if not _label_matches(binding, row):
+                continue
+            if payload is None:
+                payload = await self._labels_payload(task, row)
+            failed = (
+                not await self._run(
+                    task, binding, LABELS_KIND, row['id'], payload, chain
+                )
+                or failed
+            )
+        return not failed
+
+    async def _labels_payload(
+        self, task: store.Row, row: store.Row
+    ) -> dict[str, typing.Any]:
+        person = task['assignee_kind'] == 'person'
+        return {
+            'task_id': task['short_id'],
+            'added': row['labels']['added'],
+            'removed': row['labels']['removed'],
+            'status': row['status'],
+            'origin_kind': task['origin_kind'],
+            'owner': task['owner'],
+            'assignee_kind': task['assignee_kind'],
+            'assignee': task['assignee'] if person else None,
+            'description': task['description'],
+            **await tickets.attributes(self._db(), task),
+        }
 
     async def _fields_payload(
         self, task: store.Row, row: store.Row

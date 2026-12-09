@@ -317,6 +317,49 @@ sql = '''
 ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_person_assignee_check;
 '''
 
+# Unassigned tickets: a person ticket can have no assignee. The new
+# check is NOT VALID, so the step takes no long lock; the next step
+# scans the table. It keeps its name and
+# `needs_review`, so the `when` of the steps above stays false on a pod
+# of the previous release, and that pod does not add the old check back.
+[[steps]]
+name = "tickets-person-unassigned"
+after_tables = true
+when = """
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.tickets'::regclass
+            AND conname = 'tickets_person_assignee_check'
+            AND pg_get_constraintdef(oid) LIKE '%assignee IS NULL%')
+"""
+sql = '''
+ALTER TABLE tickets.tickets
+  DROP CONSTRAINT IF EXISTS tickets_person_assignee_check,
+  ADD CONSTRAINT tickets_person_assignee_check
+    CHECK (assignee_kind <> 'person' OR (
+      (assignee IS NULL OR assignee <> '')
+      AND agent_id IS NULL AND agent_version IS NULL
+      AND service_account_id IS NULL
+      AND status IN ('held', 'open', 'in_progress', 'needs_review',
+                     'blocked', 'closed'))) NOT VALID;
+'''
+
+# The scan of the unassigned check, with a lock that lets reads and
+# writes go on.
+[[steps]]
+name = "tickets-person-unassigned-validate"
+after_tables = true
+when = """
+SELECT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.tickets'::regclass
+            AND conname = 'tickets_person_assignee_check'
+            AND NOT convalidated)
+"""
+sql = '''
+ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_person_assignee_check;
+'''
+
 # Reopen (ADR 0028): the claim query finds a chain root by
 # `COALESCE(chain_id, id) = id`. A child ticket made before `chain_id`
 # existed has no `chain_id`, so it gets the chain of its origin ticket
@@ -941,11 +984,13 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 [tables.primary_key]
 columns = ["ticket_id", "id"]
 
-# One row per write that changed custom fields of a ticket whose
-# workflow `ticket_fields_changed` triggers have not all started their
-# runs, as `trigger_outbox` is for status changes. `changes` is the list
-# of `{field, from, to}` of the write; a create with custom fields
-# writes each from null. `status` is the status of the ticket at the
+# One row per write that changed custom fields or labels of a ticket
+# whose workflow `ticket_fields_changed` or `ticket_labels_changed`
+# triggers have not all started their runs, as `trigger_outbox` is for
+# status changes. `changes` is the list of `{field, from, to}` of the
+# write; a create with custom fields writes each from null. `labels` is
+# `{added, removed}` of a write that changed the labels, else null; a
+# create writes none. `status` is the status of the ticket at the
 # write.
 [[tables]]
 name = "fields_outbox"
@@ -955,6 +1000,7 @@ id = "UUID NOT NULL DEFAULT gen_random_uuid()"
 ticket_id = "UUID NOT NULL REFERENCES tickets.tickets (id) ON DELETE CASCADE"
 status = "TEXT NOT NULL"
 changes = "JSONB NOT NULL"
+labels = "JSONB"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]

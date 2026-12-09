@@ -240,6 +240,26 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
                 self.assertEqual(response.status_code, status, response.text)
                 self.assertEqual(response.json()['detail']['error'], error)
 
+    async def test_active_version_with_jira_action_cannot_run(self) -> None:
+        # A version activated before swarms lost Jira access.
+        jira = {
+            **test_swarms.DEFINITION,
+            'actions': [{'name': 'ticket', 'type': 'jira', 'task': 'x'}],
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_versions SET definition = %s'
+                ' WHERE organization_id = %s',
+                (pg_json.Jsonb(jira), self.org),
+            )
+        run_id = await self._run({'swarm': 'bump', 'target': 'all_projects'})
+        response = await self._step(run_id)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+        response = await self.client.get(f'{self.base}/bump/runs')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [])
+
     async def _seed_lineage(self, count: int) -> None:
         assert self.workflow is not None
         await support.seed_lineage(

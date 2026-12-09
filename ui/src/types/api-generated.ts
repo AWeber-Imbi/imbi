@@ -8406,7 +8406,8 @@ export interface paths {
          *     lowers it, because the caller did not choose the budget). A person
          *     ticket to another person changes only the assignee. The owner and
          *     the assignee make this change; other callers need
-         *     ``ticket:manage``. To an agent, the caller also needs
+         *     ``ticket:manage``. Any member of the org can take an unassigned
+         *     person ticket for themselves. To an agent, the caller also needs
          *     ``ticket:create``, and the owner must be able to make tickets (see
          *     :func:`may_create`), as for a create: the agent works for the
          *     owner. An agent hands off its own ticket, to a person only, with
@@ -8414,14 +8415,16 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller is not the owner or the assignee and has no
-         *             ``ticket:manage``; or, to an agent, the caller has no
-         *             ``ticket:create`` or the owner cannot make tickets
+         *             ``ticket:manage``; or, to take an unassigned ticket, the
+         *             caller has no ``ticket:read``; or, to an agent, the caller
+         *             has no ``ticket:create`` or the owner cannot make tickets
          *             (``owner_forbidden``).
          *         404: No such task.
          *         409: The task is closed, is an agent ticket and goes to an agent
          *             (``agent_ticket``), has an open session (``session_open``),
          *             has a pinned chain (``chain_pinned``), or a cancel is not
-         *             done yet. The agent is disabled.
+         *             done yet. The agent is disabled. Another person took the
+         *             unassigned ticket first (``ticket_changed``).
          *         422: The agent or the person is not in the org.
          */
         post: operations["hand_off_ticket_api_organizations__org_slug__tickets__short_id__hand_off_post"];
@@ -10414,6 +10417,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/swarms/{slug}/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Swarm Slack
+         * @description Change only the Slack notice settings of a swarm. A sourced
+         *     swarm can change them too: a sync keeps them.
+         *
+         *     Raises:
+         *         403: ``owner_team_forbidden``.
+         *         404: No such swarm.
+         *         422: The channel is not valid.
+         */
+        put: operations["set_swarm_slack_api_organizations__org_slug__swarms__slug__slack_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/swarms/{slug}/versions": {
         parameters: {
             query?: never;
@@ -10609,8 +10638,10 @@ export interface paths {
          *             run can name the draft; no run can name a retired version);
          *             ``unsupported_driver`` or another model error (see
          *             :func:`_check_model`); or the agent is disabled.
-         *         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
-         *             the project type is not in the org.
+         *         422: ``invalid_definition``: the stored definition is not valid
+         *             now; ``too_many_projects``; ``cost_limit_too_high``; a project
+         *             or the project type is not in the org.
+         *         502: ``source_unreadable``: git cannot be read (a draft only).
          */
         post: operations["start_swarm_run_api_organizations__org_slug__swarms__slug__runs_post"];
         delete?: never;
@@ -15426,7 +15457,7 @@ export interface components {
             agent_slug?: string | null;
             /**
              * Assignee
-             * @description The email of the person of a person ticket. Must be in the org.
+             * @description The email of the person of a person ticket. Must be in the org. ``null`` on a person ticket: nobody has it yet.
              */
             assignee?: string | null;
             /** Title */
@@ -15838,11 +15869,12 @@ export interface components {
          *
          *     A ``schedule`` origin also has ``scheduled_task_id``. A ``webhook``
          *     origin also has ``webhook_id`` and ``delivery_id``. A
-         *     ``ticket_state_changed``, ``ticket_commented``, or
-         *     ``ticket_fields_changed`` origin is a workflow run that a ticket
-         *     change, comment, or custom field change started; it also has
-         *     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
-         *     a finished deployment started; it also has ``deployment_id``. A
+         *     ``ticket_state_changed``, ``ticket_commented``,
+         *     ``ticket_fields_changed``, or ``ticket_labels_changed`` origin is a
+         *     workflow run that a ticket change, comment, custom field change, or
+         *     label change started; it also has ``task_id``. A
+         *     ``deployment_recorded`` origin is a workflow run that a finished
+         *     deployment started; it also has ``deployment_id``. A
          *     ``release_recorded`` origin is a workflow run that a release of a
          *     releasable project started; it also has ``project_id`` and ``tag``. A
          *     ``workflow`` origin is a workflow run that a ``run_workflow`` step
@@ -15856,7 +15888,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "deployment_recorded" | "release_recorded" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
             /** User */
             user?: string | null;
         } & {
@@ -19727,7 +19759,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "push" | "branch_delete" | "pull_request" | "github" | "imbi" | "jira" | "shell" | "callable";
+            kind: "push" | "branch_delete" | "pull_request" | "github" | "imbi" | "shell" | "callable";
             /**
              * Target
              * @description What the write changes: a branch, a URL, or a route.
@@ -27610,6 +27642,17 @@ export interface components {
         };
         /** SwarmCreate */
         SwarmCreate: {
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
             /** Name */
             name: string;
             /**
@@ -27641,17 +27684,6 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
-            /**
-             * Slack Notify
-             * @description Post to Slack when a run finishes or pauses.
-             * @default true
-             */
-            slack_notify: boolean;
-            /**
-             * Slack Channel
-             * @description The Slack channel of the run notices. Empty: the owner team's channel.
-             */
-            slack_channel?: string | null;
             /**
              * Slug
              * @description Defaults to the name in lower case, with `_` changed to `-`, as the CLI does for a directory name.
@@ -28026,6 +28058,24 @@ export interface components {
             };
         };
         /**
+         * SwarmSlack
+         * @description The Slack notice settings of a swarm. A sourced swarm can change
+         *     them too.
+         */
+        SwarmSlack: {
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
+        };
+        /**
          * SwarmSource
          * @description The source of a sourced version: clone ``url`` at ``sha`` and
          *     read the directory ``path``.
@@ -28326,6 +28376,17 @@ export interface components {
         };
         /** SwarmWrite */
         SwarmWrite: {
+            /**
+             * Slack Notify
+             * @description Post to Slack when a run finishes or pauses.
+             * @default true
+             */
+            slack_notify: boolean;
+            /**
+             * Slack Channel
+             * @description The Slack channel of the run notices. Empty: the owner team's channel.
+             */
+            slack_channel?: string | null;
             /** Name */
             name: string;
             /**
@@ -28357,17 +28418,6 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
-            /**
-             * Slack Notify
-             * @description Post to Slack when a run finishes or pauses.
-             * @default true
-             */
-            slack_notify: boolean;
-            /**
-             * Slack Channel
-             * @description The Slack channel of the run notices. Empty: the owner team's channel.
-             */
-            slack_channel?: string | null;
         };
         /** TagCreate */
         TagCreate: {
@@ -28652,7 +28702,7 @@ export interface components {
             agent_slug?: string | null;
             /**
              * Assignee
-             * @description The email of the person, for a person. Must be in the org.
+             * @description The email of the person, for a person. Must be in the org. ``null`` with the kind person unassigns the ticket.
              */
             assignee?: string | null;
             /**
@@ -30219,6 +30269,11 @@ export interface components {
             changed: boolean;
             /** Handed Off */
             handed_off?: boolean | null;
+            /**
+             * Stage Refused
+             * @default false
+             */
+            stage_refused: boolean;
             /** Error */
             error?: string | null;
         };
@@ -47027,6 +47082,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_swarm_slack_api_organizations__org_slug__swarms__slug__slack_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwarmSlack"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Swarm"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -13,6 +13,7 @@ from valkey import asyncio as valkey_asyncio
 from apps.api.tests.endpoints import test_agent_task_harness, test_harness
 from imbi.api import tickets
 from imbi.api.endpoints import harness as harness_api
+from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import announce, handoffs
 from imbi.common import settings as imbi_settings
 
@@ -294,6 +295,22 @@ class HandOffTests(HandOffTestCase):
         )
         self.assertEqual(response.status_code, 422, response.text)
 
+    async def test_unassign_and_take(self) -> None:
+        await self.to_person()
+        response = await self.to_person(assignee=None)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['assignee'])
+        self.assertEqual(response.json()['status'], 'open')
+        event = (await self.events())[-1]
+        self.assertEqual(event['type'], 'assignee.changed')
+        self.assertEqual(
+            event['payload'], {'from': self.member, 'to': None, 'note': None}
+        )
+        # The owner takes the unassigned ticket.
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
+
     async def test_refusals(self) -> None:
         response = await self.to_agent()
         self.assertEqual(response.status_code, 409, response.text)
@@ -301,7 +318,7 @@ class HandOffTests(HandOffTestCase):
         response = await self.to_person(assignee='nobody@example.com')
         self.assertEqual(response.status_code, 422, response.text)
         for body in (
-            {'assignee_kind': 'person'},
+            {'assignee_kind': 'agent'},
             {'assignee_kind': 'agent', 'assignee': self.member},
             {
                 'assignee_kind': 'person',
@@ -373,6 +390,71 @@ class HandOffTests(HandOffTestCase):
         self.permissions = {'ticket:manage'}
         response = await self.to_person()
         self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_any_member_takes_an_unassigned_ticket(self) -> None:
+        await self.to_person(assignee=None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s'
+                ' WHERE organization_id = %s',
+                ('other@example.com', self.org),
+            )
+        self.permissions = {'ticket:read'}
+        # Not for another person, and not once it has an assignee.
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET assignee = %s'
+                ' WHERE organization_id = %s',
+                (self.member, self.org),
+            )
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_take_needs_read(self) -> None:
+        await self.to_person(assignee=None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s'
+                ' WHERE organization_id = %s',
+                ('other@example.com', self.org),
+            )
+        self.permissions = set()
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIsNone((await self.task_row())['assignee'])
+
+    async def test_take_after_another_take_is_refused(self) -> None:
+        await self.to_person(assignee=None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s'
+                ' WHERE organization_id = %s',
+                ('other@example.com', self.org),
+            )
+        self.permissions = {'ticket:read'}
+        # Another person takes it after the endpoint read the ticket.
+        real = tickets_api._get_task
+
+        async def stale(*args: typing.Any) -> dict[str, typing.Any]:
+            task = await real(*args)
+            await self.store.hand_off(
+                self.org,
+                'T-1',
+                tickets.HandOff('person', self.member),
+                tickets.Actor('human', self.member, 'web'),
+            )
+            return task
+
+        with mock.patch.object(tickets_api, '_get_task', stale):
+            response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual((await self.task_row())['assignee'], self.member)
 
     async def test_agent_target_needs_create(self) -> None:
         await self.to_person()
@@ -524,6 +606,20 @@ class HarnessHandOffTests(test_harness.RunnerTestCase):
         # The ticket left the agent: its token no longer works on it.
         response = await self.as_agent(self.token, 'GET', 'T-1/events')
         self.assertIn(response.status_code, (403, 404), response.text)
+
+    async def test_repeat_after_unassign_is_refused(self) -> None:
+        response = await self.agent_hand_off()
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.as_user(
+            'POST',
+            'T-1/hand-off',
+            json={'assignee_kind': 'person', 'assignee': None},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['assignee'])
+        # The recipient changed: the repeat is not the same handoff.
+        response = await self.agent_hand_off()
+        self.assertEqual(response.status_code, 403, response.text)
 
     async def test_session_closed_by_a_cancel_is_not_handed_off(self) -> None:
         response = await self.as_user('POST', 'T-1/cancel')

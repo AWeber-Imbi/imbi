@@ -48,6 +48,7 @@ The bundled `log-config.toml` provides:
 - A readable log format with timestamps
 - One console handler that writes to stdout
 - Log levels for the Imbi access loggers, uvicorn, and httpx
+- FastMCP's records in the same format and on the same handler. FastMCP installs its own colored console handler when it is imported; the config removes it.
 
 ## Development Mode
 

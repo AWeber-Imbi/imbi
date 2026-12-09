@@ -57,6 +57,11 @@ logger = logging.getLogger(__name__)
 #: fails this way, and the request never reached a handler.
 _RETRIED_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
+#: imbi-api's uvicorn closes a connection idle for 5 seconds. The pool
+#: lets go of idle connections well before that, so a request is not sent
+#: on a connection the API is closing.
+_KEEPALIVE_EXPIRY = 2.0
+
 #: A recycled worker drops every idle connection it held, so the pool
 #: can hand out more than one dead connection in a row.
 _ATTEMPTS = 3
@@ -250,6 +255,11 @@ def create_server(
         base_url=api_url,
         timeout=30,
         event_hooks={'request': [_inject_auth]},
+        limits=httpx2.Limits(
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=_KEEPALIVE_EXPIRY,
+        ),
     )
 
     # FastMCP closes this lifespan with ``aclose()``, so it never sees

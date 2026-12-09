@@ -488,6 +488,8 @@ async def _target(
     if to is None and spec.fallback_owner:
         owner = str(task['owner'])
         to = await _person(db, org_slug, owner)
+    if to is None and spec.fallback_unassigned:
+        to = ticket_store.HandOff('person')
     if to is None:
         return None
     return _Target(
@@ -816,6 +818,13 @@ async def update(
     task = await caller.tasks.get(caller.org_id, params.ticket.upper())
     if task is None:
         raise not_found(params.ticket)
+    if _stage_refused(task, params):
+        # The guard holds for the whole step: a ticket in another stage
+        # gets no comment, hand-off, reopen, or field change, and the
+        # changes it would have made are not checked.
+        output = _output(_Progress(task), params, None)
+        output.update(handed_off=None, stage_refused=True)
+        return output
     plan = await _plan(caller.db, caller.org_slug, task, params)
     target = (
         await _target(
@@ -849,6 +858,17 @@ async def update(
             raise not_found(params.ticket) from e
         raise _conflict(e.code, str(e)) from e
     return _output(progress, params, target)
+
+
+def _stage_refused(
+    task: dict[str, typing.Any], params: update_step.Params
+) -> bool:
+    """``stage_from`` does not allow the current stage of ``task``.
+    It guards the whole step, also one that sets no stage."""
+    return (
+        bool(params.stage_from)
+        and (stage_of(task) or '') not in params.stage_from
+    )
 
 
 def default_comment_key(run_id: uuid.UUID, node_key: str) -> str:
@@ -929,7 +949,7 @@ async def _checked(
     if params.agent_id:
         await _agent(db, org_slug, owner, params.agent_id)
         slug = await ticket_routes.agent_slug(db, org_slug, params.agent_id)
-    else:
+    elif not params.unassigned:
         assignee = params.assignee or owner
         await _person(db, org_slug, assignee)
     due_date: datetime.date | None = None

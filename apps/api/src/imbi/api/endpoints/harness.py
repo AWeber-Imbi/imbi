@@ -953,7 +953,9 @@ async def _identity(
             ).model_copy(
                 update={
                     'model_upstream': upstream,
-                    'plugins': _with_swarm_plugins(task, merged.plugins),
+                    'plugins': _with_swarm_plugins(
+                        task, merged.plugins, config.allowed_marketplaces
+                    ),
                     # What the agent may request comes from its grants,
                     # not from a list in the agent (#445).
                     'secrets': await _secret_references(
@@ -1170,11 +1172,16 @@ async def _claim(
 
 
 def _with_swarm_plugins(
-    task: dict[str, typing.Any], plugins: list[models.AgentPlugin]
+    task: dict[str, typing.Any],
+    plugins: list[models.AgentPlugin],
+    allowed: list[str],
 ) -> list[models.AgentPlugin]:
     """Add the pinned plugins of a swarm definition (the origin record
     of a swarm ticket, ADR 0029) to the plugins of the agent and the
-    organization. A plugin that they have already stays as it is."""
+    organization. A plugin that they have already stays as it is. A
+    plugin of a marketplace that is not in ``allowed`` now is left out,
+    as for an agent: a run started before an admin removed the
+    marketplace does not get it (#1433)."""
     if task['origin_kind'] != ticket_store.SWARM_RUN_ORIGIN:
         return plugins
     seen = {(p.marketplace, p.plugin) for p in plugins}
@@ -1183,7 +1190,9 @@ def _with_swarm_plugins(
         origin.get('plugins') or []
     )
     return plugins + [
-        p for p in added if (p.marketplace, p.plugin) not in seen
+        p
+        for p in added
+        if p.marketplace in allowed and (p.marketplace, p.plugin) not in seen
     ]
 
 

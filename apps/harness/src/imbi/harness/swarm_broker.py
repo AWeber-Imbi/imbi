@@ -24,7 +24,6 @@ the scope of the task, adds the credential, and sends it:
   a ``projects/{id}`` route and each write only for the task project;
   the planner reads only. With the agent API token, which acts for the
   activator of the version.
-- ``/jira/...``: refused until the Jira plugin exists.
 - ``POST /git/push`` and ``/git/delete-branch``: the task repository,
   branch ``imbi-automations/<slug>``, not the planner, with a
   ``swarm_write`` token. A definition with ``create_pull_request =
@@ -43,8 +42,10 @@ the scope of the task, adds the credential, and sends it:
   with the last recorded head, and pushes with that head as the lease.
   A different head or a refused push is ``409``.
 - ``/swarm/...`` is the channel of the engine process: its spec, its
-  events, the cancel check, the candidates of the planner, and the
-  result.
+  events, the cancel check, the candidates of the planner, the result,
+  and its Claude Code sessions (``POST /swarm/session``, not the
+  planner). The runner runs each session as a task session, so the
+  relays, the tool policy, and each tool decision stay in the runner.
 """
 
 import asyncio
@@ -75,7 +76,7 @@ type Reply = tuple[int, dict[str, str], bytes]
 
 #: The largest request body from the engine.
 BODY_LIMIT = 32 * 1024 * 1024
-#: The request headers that go to GitHub, Imbi, and Jira.
+#: The request headers that go to GitHub and Imbi.
 _FORWARDED = ('accept', 'content-type', 'x-github-api-version')
 #: The response headers that go back to the engine.
 _RETURNED = ('content-type', 'link', 'retry-after', 'x-ratelimit-remaining')
@@ -273,6 +274,10 @@ class Owner(typing.Protocol):
     async def set_candidates(self, project_ids: list[str]) -> None: ...
 
     def set_result(self, body: Body) -> None: ...
+
+    async def run_session(self, request: Body) -> Body:
+        """Run a Claude Code session for the engine."""
+        ...
 
 
 class Git:
@@ -659,13 +664,6 @@ class Broker:
                     return await self.imbi(
                         method, path, split.query, headers, body
                     )
-                case 'jira':
-                    return _refused(
-                        501,
-                        'jira_not_available',
-                        'Jira actions need the Jira plugin of Imbi, which '
-                        'is not available yet',
-                    )
                 case 'git' if method == 'POST':
                     return await self.git_operation(
                         path, json.loads(body or b'{}')
@@ -916,7 +914,9 @@ class Broker:
             )
         return _json(200, {'branch': branch, 'head': commit})
 
-    async def channel(self, method: str, path: str, body: bytes) -> Reply:
+    async def channel(  # noqa: PLR0911 - one return for each route
+        self, method: str, path: str, body: bytes
+    ) -> Reply:
         """The ``/swarm/`` routes of the engine process."""
         match method, path:
             case 'GET', '/spec':
@@ -933,6 +933,9 @@ class Broker:
             case 'POST', '/result':
                 self.owner.set_result(json.loads(body))
                 return _json(200, {})
+            case 'POST', '/session' if not self.scope.planner:
+                reply = await self.owner.run_session(json.loads(body))
+                return _json(200, reply)
             case _:
                 return _refused(
                     404, 'not_found', f'No route {method} /swarm{path}'

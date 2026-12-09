@@ -98,7 +98,8 @@ ORIGIN_IDEMPOTENCY_KEYS = frozenset(
 
 #: A change hook gets the ticket row after a transaction that created
 #: the ticket, changed its status, or wrote a person's comment or a
-#: custom field change that a workflow can start on commits, and whether
+#: custom field or label change that a workflow can start on commits,
+#: and whether
 #: the transaction wrote a ``trigger_outbox``, ``comment_outbox``, or
 #: ``fields_outbox`` row. The secrets broker
 #: releases the resolutions of a closed ticket here; the workflow
@@ -117,6 +118,9 @@ _comment_filter: OutboxFilter | None = None
 #: The same for ``ticket_fields_changed`` runs and ``fields_outbox``
 #: rows.
 _fields_filter: OutboxFilter | None = None
+#: The same for ``ticket_labels_changed`` runs and the ``labels`` of
+#: ``fields_outbox`` rows.
+_labels_filter: OutboxFilter | None = None
 
 #: The event types of a creation and a status change.
 _CHANGE_EVENTS = frozenset({'ticket.created', 'state.changed'})
@@ -153,6 +157,13 @@ def register_fields_filter(fields_filter: OutboxFilter | None) -> None:
     rows."""
     global _fields_filter
     _fields_filter = fields_filter
+
+
+def register_labels_filter(labels_filter: OutboxFilter | None) -> None:
+    """Set the labels filter. ``None`` writes no label changes to
+    ``fields_outbox``."""
+    global _labels_filter
+    _labels_filter = labels_filter
 
 
 async def after_commit(
@@ -2780,12 +2791,15 @@ class TicketStore:
                 )
             if changed:
                 await write.update(changed)
-            if 'custom_fields' in changed:
+            if 'custom_fields' in changed or 'labels' in changed:
                 write.outbox |= await _write_fields_outbox(
                     write.conn,
                     write.task,
                     before['custom_fields'] or {},
                     write.task['custom_fields'] or {},
+                    _Labels(
+                        before['labels'] or [], write.task['labels'] or []
+                    ),
                 )
         return write.task, bool(changed)
 
@@ -4542,6 +4556,7 @@ class TicketStore:
         *,
         session_id: uuid.UUID | None = None,
         roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
         """Give the ticket to another assignee; see
         :meth:`hand_off_changed`. Return the new row."""
@@ -4552,6 +4567,7 @@ class TicketStore:
             actor,
             session_id=session_id,
             roles_read=roles_read,
+            check=check,
         )
         return row
 
@@ -5672,27 +5688,68 @@ def field_changes(old: Row, new: Row) -> list[Row]:
     ]
 
 
+@dataclasses.dataclass(frozen=True)
+class _Labels:
+    """The labels of a ticket before and after a write."""
+
+    old: list[str]
+    new: list[str]
+
+    def changes(self) -> Row | None:
+        """Return ``{added, removed}``, or ``None`` when no label was
+        added or removed."""
+        added = [label for label in self.new if label not in self.old]
+        removed = [label for label in self.old if label not in self.new]
+        if not added and not removed:
+            return None
+        return {'added': added, 'removed': removed}
+
+
+async def _allows(
+    conn: Conn, task: Row, outbox_filter: OutboxFilter | None
+) -> bool:
+    """Return whether ``outbox_filter`` says the org of ``task`` can
+    start a run."""
+    return outbox_filter is not None and await outbox_filter(
+        conn, task['organization_id']
+    )
+
+
 async def _write_fields_outbox(
-    conn: Conn, task: Row, old: Row, new: Row
+    conn: Conn,
+    task: Row,
+    old: Row,
+    new: Row,
+    labels: _Labels | None = None,
 ) -> bool:
     """Write the ``fields_outbox`` row of a write that changed the custom
-    fields of ``task`` from ``old`` to ``new``, in its transaction, so
-    its ``ticket_fields_changed`` runs start even when the change hook
-    fails. Written only when a field changed and the fields filter says
-    the org can start a run. Return whether it was."""
+    fields of ``task`` from ``old`` to ``new``, or its ``labels``, in
+    its transaction, so its ``ticket_fields_changed`` and
+    ``ticket_labels_changed`` runs start even when the change hook
+    fails. Each part is written only when it changed and its filter
+    says the org can start a run; the row only when a part is. Return
+    whether it was."""
     changes = field_changes(old, new)
-    if (
-        not changes
-        or _fields_filter is None
-        or not await _fields_filter(conn, task['organization_id'])
+    if changes and not await _allows(conn, task, _fields_filter):
+        changes = []
+    label_changes = None if labels is None else labels.changes()
+    if label_changes is not None and not await _allows(
+        conn, task, _labels_filter
     ):
+        label_changes = None
+    if not changes and label_changes is None:
         return False
     # clock_timestamp(), as in _write_outbox.
     await conn.execute(
         'INSERT INTO tickets.fields_outbox'
-        ' (ticket_id, status, changes, created_at)'
-        ' VALUES (%s, %s, %s, clock_timestamp())',
-        (task['id'], task['status'], pg_json.Jsonb(changes)),
+        ' (ticket_id, status, changes, labels, created_at)'
+        ' VALUES (%s, %s, %s, %s, clock_timestamp())',
+        (
+            task['id'],
+            task['status'],
+            pg_json.Jsonb(changes),
+            None if label_changes is None else pg_json.Jsonb(label_changes),
+        ),
     )
     return True
 

@@ -81,6 +81,26 @@ CREATE INDEX CONCURRENTLY runs_fields_lineage_idx
 """,
 ]
 
+# The same for `ticket_labels_changed` runs.
+[[steps]]
+name = "runs-labels-lineage-index"
+after_tables = true
+transaction = false
+when = """
+SELECT NOT EXISTS (
+  SELECT 1 FROM pg_index
+   WHERE indexrelid = to_regclass('workflow_runtime.runs_labels_lineage_idx')
+     AND indisvalid)
+"""
+sql = [
+  "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_labels_lineage_idx",
+  """
+CREATE INDEX CONCURRENTLY runs_labels_lineage_idx
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  WHERE origin_kind = 'ticket_labels_changed'
+""",
+]
+
 [[steps]]
 name = "runs-workflow-lineage-index"
 after_tables = true

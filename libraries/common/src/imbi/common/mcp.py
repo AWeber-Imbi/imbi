@@ -355,6 +355,11 @@ class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
         self._cache: cache.LRUCache[
             str, tuple[float, tuple[bool, set[str]]]
         ] = cache.LRUCache(self.CACHE_MAX_ENTRIES)
+        # Credentials of service accounts, which always get 403 from the
+        # profile. A credential keeps its principal, so this never expires.
+        self._service_accounts: cache.LRUCache[str, bool] = cache.LRUCache(
+            self.CACHE_MAX_ENTRIES
+        )
 
     async def _caller_permissions(self) -> tuple[bool, set[str]] | None:
         """Return ``(is_admin, permissions)``, or ``None`` if unknown.
@@ -376,10 +381,20 @@ class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
             _report_deadline(deadline)
             return resolved
         try:
-            response = await self._client.get(self._profile_path)
-            if response.status_code == httpx2.codes.FORBIDDEN:
+            service_account = bool(key) and key in self._service_accounts
+            response = await self._client.get(
+                self._permissions_path
+                if service_account
+                else self._profile_path
+            )
+            if (
+                not service_account
+                and response.status_code == httpx2.codes.FORBIDDEN
+            ):
                 # A service account (an agent, harness plan P7) has no
                 # profile; this route gives its permissions.
+                if key:
+                    self._service_accounts.set(key, True)
                 response = await self._client.get(self._permissions_path)
             response.raise_for_status()
             profile = response.json()

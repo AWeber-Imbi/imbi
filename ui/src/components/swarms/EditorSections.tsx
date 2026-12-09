@@ -288,17 +288,22 @@ export function RepositorySection({
   )
 }
 
-/** Name, slug, owner team, agent, the base prompt, and Slack notices. */
+/**
+ * Name, slug, owner team, agent, the base prompt, and the Slack notices.
+ * `locked` (a sourced swarm) disables all but the Slack notices.
+ */
 export function SettingsSection({
   agents,
   draft,
   isNew,
+  locked,
   onChange,
   teams,
 }: {
   agents: Agent[]
   draft: Draft
   isNew: boolean
+  locked: boolean
   onChange: (patch: Partial<Draft>) => void
   teams: Team[]
 }) {
@@ -306,6 +311,7 @@ export function SettingsSection({
     <div className="grid max-w-2xl grid-cols-2 gap-4">
       <FormField htmlFor="swarm-name" label="Name" required>
         <Input
+          disabled={locked}
           id="swarm-name"
           onChange={(e) => onChange({ name: e.target.value })}
           value={draft.name}
@@ -317,7 +323,7 @@ export function SettingsSection({
         label="Slug"
       >
         <Input
-          disabled={!isNew}
+          disabled={locked || !isNew}
           id="swarm-slug"
           onChange={(e) => onChange({ slug: e.target.value })}
           value={draft.slug}
@@ -326,6 +332,7 @@ export function SettingsSection({
       <div className="col-span-2">
         <FormField htmlFor="swarm-description" label="Description">
           <Textarea
+            disabled={locked}
             id="swarm-description"
             onChange={(e) => onChange({ description: e.target.value })}
             rows={3}
@@ -336,6 +343,7 @@ export function SettingsSection({
       <FormField htmlFor="swarm-team" label="Owner team" required>
         <select
           className={SELECT}
+          disabled={locked}
           id="swarm-team"
           onChange={(e) => onChange({ owner_team: e.target.value })}
           value={draft.owner_team}
@@ -351,6 +359,7 @@ export function SettingsSection({
       <FormField htmlFor="swarm-agent" label="Agent" required>
         <select
           className={SELECT}
+          disabled={locked}
           id="swarm-agent"
           onChange={(e) => onChange({ agent: e.target.value })}
           value={draft.agent}
@@ -371,6 +380,7 @@ export function SettingsSection({
         >
           <Input
             className="font-mono"
+            disabled={locked}
             id="swarm-prompt"
             onChange={(e) =>
               onChange({

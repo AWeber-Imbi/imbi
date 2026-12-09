@@ -23,6 +23,7 @@ from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import swarms as swarms_api
+from imbi.api.harness import platform
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
 from imbi.api.swarms import store as swarm_store
@@ -483,6 +484,39 @@ class DefinitionTests(SwarmTestCase):
         response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_stored_jira_action_opens_but_is_refused(self) -> None:
+        # A version stored before swarms lost Jira access.
+        jira = {
+            **DEFINITION,
+            'actions': [{'name': 'ticket', 'type': 'jira', 'task': 'x'}],
+        }
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 201, response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_versions SET definition = %s::jsonb'
+                ' WHERE organization_id = %s',
+                (orjson.dumps(jira).decode(), self.org),
+            )
+        # The editor opens it, so a person can remove the action.
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['pushes_default_branch'], False)
+        response = await self.activate(1)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+        response = await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': jira,
+            },
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+
     async def test_needs_permission(self) -> None:
         self.permissions -= {'swarm:write'}
         self.assertEqual((await self.create_swarm()).status_code, 403)
@@ -625,6 +659,26 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'owner_team_forbidden'
         )
+
+    async def test_active_version_with_jira_action_cannot_run(self) -> None:
+        # A version activated before swarms lost Jira access.
+        await self.active_swarm()
+        jira = {
+            **DEFINITION,
+            'actions': [{'name': 'ticket', 'type': 'jira', 'task': 'x'}],
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_versions SET definition = %s::jsonb'
+                ' WHERE organization_id = %s',
+                (orjson.dumps(jira).decode(), self.org),
+            )
+        response = await self.start()
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('jira action not supported', response.text)
+        response = await self.client.get(f'{self.base}/bump/runs')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [])
 
     async def test_starter_must_read_projects(self) -> None:
         """The planner acts for the starter: its agent API token has
@@ -2719,12 +2773,52 @@ class ClaimPluginTests(unittest.TestCase):
             'origin_kind': 'swarm_run',
             'origin': {'plugins': [pinned, same]},
         }
-        merged = harness_api._with_swarm_plugins(task, [own])
+        merged = harness_api._with_swarm_plugins(task, [own], ['m'])
         self.assertEqual(
             [(p.plugin, p.sha) for p in merged], [('a', '1'), ('b', '2')]
         )
         task['origin_kind'] = 'human'
-        self.assertEqual(harness_api._with_swarm_plugins(task, [own]), [own])
+        self.assertEqual(
+            harness_api._with_swarm_plugins(task, [own], ['m']), [own]
+        )
+
+    def test_leaves_out_a_marketplace_that_is_no_longer_allowed(
+        self,
+    ) -> None:
+        """#1433: a run that started before the removal."""
+        pinned = {'marketplace': 'gone', 'plugin': 'b', 'url': 'u', 'sha': '2'}
+        task = {'origin_kind': 'swarm_run', 'origin': {'plugins': [pinned]}}
+        self.assertEqual(harness_api._with_swarm_plugins(task, [], ['m']), [])
+
+
+class PinnedPluginsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refuses_a_marketplace_removed_after_activation(
+        self,
+    ) -> None:
+        """#1433: the allowlist is checked at run start, not only when
+        the version is saved and activated."""
+        definition = {
+            'name': 'x',
+            'plugins': {'enabled_plugins': {'tool@gone': True}},
+        }
+        runners = mock.AsyncMock()
+        config = platform.AgentPlatformConfig(allowed_marketplaces=['ours'])
+        with (
+            mock.patch.object(
+                platform, 'load', mock.AsyncMock(return_value=(None, config))
+            ),
+            self.assertRaises(fastapi.HTTPException) as caught,
+        ):
+            await swarms_api.pinned_plugins(runners, 'org', definition)
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertEqual(
+            caught.exception.detail['errors'],
+            [
+                "plugins: marketplace 'gone' is not allowed in this "
+                'organization'
+            ],
+        )
+        runners.marketplaces.assert_not_called()
 
 
 class ValidationTests(unittest.TestCase):

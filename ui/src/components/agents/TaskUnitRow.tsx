@@ -17,6 +17,7 @@ import type { TicketListItem, TicketUnit, TicketUnitItem } from '@/types'
 import { AgentActivityIcon } from './AgentActivityIcon'
 import { agentsPath, ticketsPath } from './agentsNav'
 import {
+  assigneeOf,
   type InboxGroupId,
   statusLabel,
   statusVariant,
@@ -74,7 +75,7 @@ export function TaskUnitRow({
   const bars = tree.map((t) => t.top).slice(-BARS_SHOWN)
   const active = task.short_id.toUpperCase() === selectedId
   const name = (item: TicketUnitItem) =>
-    item.assignee ?? agents.get(item.agent_id ?? '')?.name
+    assigneeOf(item, (id) => agents.get(id)?.name ?? '')
   return (
     <div className="border-tertiary border-b">
       <div

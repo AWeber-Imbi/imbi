@@ -13,6 +13,7 @@ import {
   getSwarmSchema,
   renderSwarmToml,
   saveSwarm,
+  setSwarmSlack,
 } from '@/api/endpoints'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
@@ -296,6 +297,8 @@ function EditorForm({
   const canWrite = useHasPermission('swarm:write', orgSlug)
   const sourced = swarm !== null && swarm.origin !== 'imbi'
   const readOnly = sourced || !canWrite || !canReadAgents
+  // A sourced swarm can change only its Slack notices (Settings).
+  const slackOnly = sourced && canWrite
   const [draft, setDraft] = useState(initial)
   const [saved, setSaved] = useState(initial)
   const [errors, setErrors] = useState<string[]>([])
@@ -305,6 +308,11 @@ function EditorForm({
 
   const save = useMutation({
     mutationFn: (submitted: Draft) => {
+      if (sourced)
+        return setSwarmSlack(orgSlug, swarm.slug, {
+          slack_channel: submitted.slack_channel,
+          slack_notify: submitted.slack_notify,
+        })
       const body = {
         agent: submitted.agent,
         definition: submitted.definition,
@@ -338,11 +346,13 @@ function EditorForm({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.swarms(orgSlug),
       })
-      toast.success('Draft saved')
+      toast.success(sourced ? 'Slack settings saved' : 'Draft saved')
       if (!swarm) setCreated(result.slug)
     },
   })
-  const dirty = useDirtyState(saved, draft, { enabled: !readOnly })
+  const dirty = useDirtyState(saved, draft, {
+    enabled: !readOnly || slackOnly,
+  })
   // Go to the edit page of a new swarm after the save clears `dirty`.
   useEffect(() => {
     if (created)
@@ -447,6 +457,7 @@ function EditorForm({
             agents={agents}
             draft={draft}
             isNew={!swarm}
+            locked={sourced}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
             teams={teams}
           />
@@ -480,6 +491,15 @@ function EditorForm({
               Export
             </Button>
           )}
+          {slackOnly && (
+            <Button
+              disabled={save.isPending || !dirty}
+              onClick={() => save.mutate(draft)}
+              variant={dirty ? 'default' : 'outline'}
+            >
+              {save.isPending ? 'Saving…' : 'Save Slack settings'}
+            </Button>
+          )}
           {!readOnly && (
             <>
               <Button
@@ -504,8 +524,8 @@ function EditorForm({
       </div>
       {sourced && (
         <p className="border-tertiary text-secondary rounded-md border p-3 text-sm">
-          This swarm comes from the source {swarm.origin}. It is read-only here;
-          change it in its repository.
+          This swarm comes from the source {swarm.origin}. It is read-only here,
+          except its Slack notices (Settings); change it in its repository.
         </p>
       )}
       {!sourced && canWrite && !canReadAgents && (
@@ -543,7 +563,10 @@ function EditorForm({
         <fieldset
           className="min-w-0"
           disabled={
-            (readOnly && section !== 'actions') || (!swarm && save.isPending)
+            (readOnly &&
+              section !== 'actions' &&
+              !(slackOnly && section === 'settings')) ||
+            (!swarm && save.isPending)
           }
         >
           {section !== 'actions' && (

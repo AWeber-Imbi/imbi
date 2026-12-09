@@ -5,7 +5,10 @@ import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { session } from '@/lib/storage'
 import type { TicketStatus } from '@/types'
 
-/** The assignee value of "my tasks": the API's `mine`. */
+/**
+ * "Me": as an assignee, the API's `mine`; as an owner, the email of the
+ * user.
+ */
 export const ME = 'me'
 
 export const TASK_STATES: { label: string; value: TicketStatus }[] = [
@@ -30,6 +33,7 @@ export interface TaskFilters {
   fields: Record<string, string[]>
   /** Tickets with every one of these labels. */
   labels: string[]
+  owners: string[]
   states: TicketStatus[]
   /** Also list the tickets of swarm runs (ADR 0029). */
   swarmRuns: boolean
@@ -41,6 +45,7 @@ export const NO_FILTERS: TaskFilters = {
   assignees: [],
   fields: {},
   labels: [],
+  owners: [],
   states: [],
   swarmRuns: false,
   teams: [],
@@ -52,6 +57,7 @@ export function activeCount(filters: TaskFilters): number {
       filters.agents,
       filters.assignees,
       filters.labels,
+      filters.owners,
       filters.states,
       filters.teams,
       ...Object.values(filters.fields),
@@ -90,6 +96,7 @@ export function readFilters(search: string): TaskFilters {
     assignees: unique(params.getAll('assignee')),
     fields,
     labels: unique(params.getAll('label')),
+    owners: unique(params.getAll('owner')),
     states: TASK_STATES.map((s) => s.value).filter((s) => states.has(s)),
     swarmRuns: params.get('swarm_runs') === '1',
     teams: unique(params.getAll('team')),
@@ -112,6 +119,7 @@ const KEYS = [
   'assignee',
   'filter',
   'label',
+  'owner',
   'state',
   'swarm_runs',
   'team',
@@ -175,6 +183,7 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const agent of filters.agents) params.append('agent', agent)
   for (const assignee of filters.assignees) params.append('assignee', assignee)
   for (const label of filters.labels) params.append('label', label)
+  for (const owner of filters.owners) params.append('owner', owner)
   for (const team of filters.teams) params.append('team', team)
   for (const filter of fieldFilters(filters)) params.append('filter', filter)
   if (filters.swarmRuns) params.set('swarm_runs', '1')

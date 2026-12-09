@@ -1,6 +1,6 @@
 [project]
 name = "imbi-harness"
-version = "2.76.0"
+version = "2.77.0"
 description = "Imbi agent runner and executor"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -17,9 +17,11 @@ dependencies = [
   "httpx>=0.28.1",
   "httpx2>=2.16.2",
   # The swarm engine (ADR 0029); the runner image runs it as agent.
-  "imbi-swarm[engine]==2.76.0",
+  "imbi-swarm[engine]==2.77.0",
+  "jsonschema>=4.26.0",
   "mcp>=2.3.0",
   "pyjwt>=2.10.1",
+  "referencing>=0.37.0",
 ]
 
 [project.scripts]

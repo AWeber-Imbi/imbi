@@ -6,6 +6,7 @@ import uuid
 from unittest import mock
 
 import httpx
+import pydantic
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_workflow_runs
@@ -14,6 +15,7 @@ from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import tickets as ticket_routes
 from imbi.api.endpoints import workflow_runs
 from imbi.api.tickets import store as ticket_rows
+from imbi.common.workflows.registry import create_ticket as create_step
 
 
 class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
@@ -262,6 +264,20 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
         events = await self.tasks.events(task['id'], 0, 10)
         self.assertEqual(events[0]['type'], 'ticket.created')
         self.assertEqual(events[0]['actor_id'], 'imbi-workflows')
+
+    async def test_unassigned(self) -> None:
+        response = await self.make(unassigned=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.ticket(response.json()['task_id'])
+        self.assertEqual(
+            (task['assignee_kind'], task['assignee'], task['status']),
+            ('person', None, 'open'),
+        )
+        # The workflow editor refuses unassigned with an assignee.
+        with self.assertRaises(pydantic.ValidationError):
+            create_step.Params(
+                title='t', description='d', unassigned=True, agent_id='a1'
+            )
 
     async def test_fields_and_a_person_assignee(self) -> None:
         response = await self.make(

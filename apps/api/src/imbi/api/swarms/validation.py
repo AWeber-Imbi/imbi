@@ -10,6 +10,7 @@ import re
 import typing
 from collections import abc
 
+import pydantic
 import tomli_w
 
 from imbi.swarm import validation as swarm_validation
@@ -105,17 +106,35 @@ def validate(
     return normalized
 
 
+def _stored(
+    definition: dict[str, typing.Any],
+) -> workflow.WorkflowConfiguration | None:
+    """Return the model of a stored definition, or ``None`` when the
+    models of today refuse it (for example, a version with a ``jira``
+    action). A read must not fail on such a version: the editor must
+    open it, so that a person can remove the action. A save, a sync,
+    and an activation call :func:`validate`, which refuses it."""
+    try:
+        return workflow.WorkflowConfiguration.model_validate(definition)
+    except pydantic.ValidationError:
+        return None
+
+
 def pushes_default_branch(definition: dict[str, typing.Any]) -> bool:
     """Whether the definition clones and pushes with no pull request,
-    to the default branch (D6)."""
-    config = workflow.WorkflowConfiguration.model_validate(definition)
-    return config.git.clone and not config.github.create_pull_request
+    to the default branch (D6). ``False`` for a definition that is not
+    valid."""
+    config = _stored(definition)
+    return bool(
+        config and config.git.clone and not config.github.create_pull_request
+    )
 
 
 def has_followup(definition: dict[str, typing.Any]) -> bool:
-    """Whether the definition has an action in the followup stage."""
-    config = workflow.WorkflowConfiguration.model_validate(definition)
-    return any(
+    """Whether the definition has an action in the followup stage.
+    ``False`` for a definition that is not valid."""
+    config = _stored(definition)
+    return config is not None and any(
         action.stage == workflow.WorkflowActionStage.followup
         for action in config.actions
     )
@@ -125,11 +144,13 @@ def enabled_plugins(
     definition: dict[str, typing.Any],
 ) -> list[tuple[str, str]]:
     """Return ``(marketplace, plugin)`` for each enabled plugin of a
-    valid definition."""
-    plugins = workflow.WorkflowConfiguration.model_validate(definition).plugins
+    valid definition. Empty for a definition that is not valid."""
+    config = _stored(definition)
+    if config is None:
+        return []
     return [
         (marketplace, plugin)
-        for spec, on in plugins.enabled_plugins.items()
+        for spec, on in config.plugins.enabled_plugins.items()
         if on
         for plugin, _, marketplace in [spec.rpartition('@')]
     ]

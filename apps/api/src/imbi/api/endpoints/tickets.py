@@ -189,7 +189,7 @@ class AgentTaskCreate(pydantic.BaseModel):
     assignee: pydantic.EmailStr | None = pydantic.Field(
         default=None,
         description='The email of the person of a person ticket. Must be '
-        'in the org.',
+        'in the org. ``null`` on a person ticket: nobody has it yet.',
     )
     title: str = pydantic.Field(min_length=1)
     description: str = pydantic.Field(
@@ -261,19 +261,13 @@ class AgentTaskCreate(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _assignee(self) -> typing.Self:
-        """An agent ticket names an agent; a person ticket names a
-        person and has no budget."""
+        """An agent ticket names an agent; a person ticket has no
+        budget, and names a person or nobody (unassigned)."""
         if self.assignee_kind == 'agent':
             if self.agent_slug is None or self.assignee is not None:
                 raise ValueError('an agent ticket needs agent_slug only')
-        elif (
-            self.assignee is None
-            or self.agent_slug is not None
-            or self.budget is not None
-        ):
-            raise ValueError(
-                'a person ticket needs assignee, and no agent_slug or budget'
-            )
+        elif self.agent_slug is not None or self.budget is not None:
+            raise ValueError('a person ticket has no agent_slug or budget')
         if len({r.short_id.upper() for r in self.requires}) < len(
             self.requires
         ):
@@ -389,11 +383,12 @@ class AgentTaskOrigin(pydantic.BaseModel):
 
     A ``schedule`` origin also has ``scheduled_task_id``. A ``webhook``
     origin also has ``webhook_id`` and ``delivery_id``. A
-    ``ticket_state_changed``, ``ticket_commented``, or
-    ``ticket_fields_changed`` origin is a workflow run that a ticket
-    change, comment, or custom field change started; it also has
-    ``task_id``. A ``deployment_recorded`` origin is a workflow run that
-    a finished deployment started; it also has ``deployment_id``. A
+    ``ticket_state_changed``, ``ticket_commented``,
+    ``ticket_fields_changed``, or ``ticket_labels_changed`` origin is a
+    workflow run that a ticket change, comment, custom field change, or
+    label change started; it also has ``task_id``. A
+    ``deployment_recorded`` origin is a workflow run that a finished
+    deployment started; it also has ``deployment_id``. A
     ``release_recorded`` origin is a workflow run that a release of a
     releasable project started; it also has ``project_id`` and ``tag``. A
     ``workflow`` origin is a workflow run that a ``run_workflow`` step
@@ -420,6 +415,7 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'ticket_state_changed',
         'ticket_commented',
         'ticket_fields_changed',
+        'ticket_labels_changed',
         'deployment_recorded',
         'release_recorded',
         'service_account',
@@ -905,7 +901,7 @@ class TicketHandOff(pydantic.BaseModel):
     assignee: pydantic.EmailStr | None = pydantic.Field(
         default=None,
         description='The email of the person, for a person. Must be in the '
-        'org.',
+        'org. ``null`` with the kind person unassigns the ticket.',
     )
     note: str | None = pydantic.Field(
         default=None,
@@ -921,15 +917,13 @@ class TicketHandOff(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _assignee(self) -> typing.Self:
-        person = self.assignee_kind == 'person'
-        if person != (self.assignee is not None) or person == (
-            self.agent_slug is not None
-        ):
-            raise ValueError(
-                'send agent_slug for an agent, or assignee for a person'
-            )
-        if self.return_step is not None and not person:
-            raise ValueError('return_step is for a person only')
+        if self.assignee_kind == 'agent':
+            if self.agent_slug is None or self.assignee is not None:
+                raise ValueError('send agent_slug only for an agent')
+        elif self.agent_slug is not None:
+            raise ValueError('send assignee (or null) for a person')
+        if self.return_step is not None and self.assignee is None:
+            raise ValueError('return_step needs a person assignee')
         return self
 
 
@@ -1889,12 +1883,15 @@ async def _create_task(
 async def person_assignee(
     db: graph.Graph, org_slug: str, email: str | None
 ) -> tickets.HandOff:
-    """Return a person as an assignee, or raise 422.
+    """Return a person as an assignee, or raise 422. ``None``: nobody,
+    an unassigned person ticket.
 
     Raises:
         422: The person is not a member of the org.
 
     """
+    if email is None:
+        return tickets.HandOff('person')
     if not await db.execute(
         _MEMBER_QUERY, {'email': email, 'org_slug': org_slug}, ['email']
     ):
@@ -3006,7 +3003,8 @@ async def hand_off_ticket(
     lowers it, because the caller did not choose the budget). A person
     ticket to another person changes only the assignee. The owner and
     the assignee make this change; other callers need
-    ``ticket:manage``. To an agent, the caller also needs
+    ``ticket:manage``. Any member of the org can take an unassigned
+    person ticket for themselves. To an agent, the caller also needs
     ``ticket:create``, and the owner must be able to make tickets (see
     :func:`may_create`), as for a create: the agent works for the
     owner. An agent hands off its own ticket, to a person only, with
@@ -3014,19 +3012,28 @@ async def hand_off_ticket(
 
     Raises:
         403: The caller is not the owner or the assignee and has no
-            ``ticket:manage``; or, to an agent, the caller has no
-            ``ticket:create`` or the owner cannot make tickets
+            ``ticket:manage``; or, to take an unassigned ticket, the
+            caller has no ``ticket:read``; or, to an agent, the caller
+            has no ``ticket:create`` or the owner cannot make tickets
             (``owner_forbidden``).
         404: No such task.
         409: The task is closed, is an agent ticket and goes to an agent
             (``agent_ticket``), has an open session (``session_open``),
             has a pinned chain (``chain_pinned``), or a cancel is not
-            done yet. The agent is disabled.
+            done yet. The agent is disabled. Another person took the
+            unassigned ticket first (``ticket_changed``).
         422: The agent or the person is not in the org.
 
     """
     task = await _get_task(store, org_id, short_id)
-    await _require_party_or_manage(auth, task)
+    check: abc.Callable[[dict[str, typing.Any]], bool] | None = None
+    if _picks_up(auth, task, data):
+        await _require_read(auth)
+        # A second Take must not overwrite the first: the locked row
+        # must still have no assignee.
+        check = _unassigned
+    else:
+        await _require_party_or_manage(auth, task)
     if data.assignee_kind == 'agent' == task['assignee_kind']:
         raise _agent_ticket(short_id)
     if data.assignee_kind == 'person':
@@ -3044,7 +3051,12 @@ async def hand_off_ticket(
                     to, note=data.note, return_step=data.return_step
                 ),
                 _actor(auth),
+                check=check,
             )
+    except tickets.TaskChanged as e:
+        raise _conflict(
+            'ticket_changed', f'Task {short_id} was taken; read it again'
+        ) from e
     except tickets.WrongAssigneeKind as e:
         raise _agent_ticket(short_id) from e
     except tickets.SessionOpen as e:
@@ -3059,6 +3071,27 @@ async def hand_off_ticket(
             f'A runner holds the chain of task {short_id!r}; hand it off '
             'when the runner lets it go',
         ) from e
+
+
+def _picks_up(
+    auth: permissions.AuthContext,
+    task: dict[str, typing.Any],
+    data: TicketHandOff,
+) -> bool:
+    """Whether the caller takes an unassigned person ticket for
+    themselves: any member of the org can."""
+    return (
+        auth.user is not None
+        and task['assignee_kind'] == 'person'
+        and task['assignee'] is None
+        and data.assignee_kind == 'person'
+        and (data.assignee or '').lower() == auth.user.email.lower()
+    )
+
+
+def _unassigned(row: dict[str, typing.Any]) -> bool:
+    """Whether the locked row is a person ticket with no assignee."""
+    return row['assignee_kind'] == 'person' and row['assignee'] is None
 
 
 async def _require_party_or_manage(

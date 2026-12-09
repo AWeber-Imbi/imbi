@@ -5,8 +5,8 @@
 """Workflow definition models with comprehensive action and condition support.
 
 Defines the complete workflow structure including actions (callable, claude,
-docker, file, git, github, imbi, jira, shell, template), conditions (local
-and remote file checks), filters (project targeting), and workflow context
+docker, file, git, github, imbi, shell, template), conditions (local and
+remote file checks), filters (project targeting), and workflow context
 for execution state management.
 """
 
@@ -154,7 +154,6 @@ class WorkflowActionTypes(enum.StrEnum):
     git = 'git'
     github = 'github'
     imbi = 'imbi'
-    jira = 'jira'
     shell = 'shell'
     template = 'template'
 
@@ -700,60 +699,6 @@ class WorkflowImbiAction(validators.CommandRulesMixin, WorkflowAction):
     }
 
 
-class WorkflowJiraActionCommand(enum.StrEnum):
-    """Jira action commands.
-
-    Currently only supports creating a ticket. Future commands (add_comment,
-    transition_ticket, link_issue) are out of scope for the initial release.
-    """
-
-    create_ticket = 'create_ticket'
-
-
-class WorkflowJiraAction(validators.CommandRulesMixin, WorkflowAction):
-    """Action for creating Jira tickets via an agentic Claude session.
-
-    The action invokes Claude Agent SDK with a configurable task prompt and
-    an in-process MCP tool that posts to the Jira Cloud REST API. The agent
-    authors the ticket summary and description; the action config provides
-    the project_key, issue_type, labels, and components.
-    """
-
-    type: typing.Literal['jira'] = 'jira'
-    command: WorkflowJiraActionCommand
-    committable: bool = False
-
-    # Fields for create_ticket command
-    project_key: str | None = None
-    issue_type: str = 'Task'
-    labels: list[str] = []
-    components: list[str] = []
-    priority: str | None = None
-    prompt: ResourceUrl | None = None
-    variable_name: str | None = None
-    max_cycles: int = 3
-    timeout: str | None = None
-
-    # CommandRulesMixin configuration
-    command_field: typing.ClassVar[str] = 'command'
-    required_fields: typing.ClassVar[dict[object, set[str]]] = {
-        WorkflowJiraActionCommand.create_ticket: {'project_key', 'prompt'}
-    }
-    allowed_fields: typing.ClassVar[dict[object, set[str]]] = {
-        WorkflowJiraActionCommand.create_ticket: {
-            'project_key',
-            'issue_type',
-            'labels',
-            'components',
-            'priority',
-            'prompt',
-            'variable_name',
-            'max_cycles',
-            'timeout',
-        }
-    }
-
-
 class WorkflowShellAction(WorkflowAction):
     """Action for shell command execution with templating support.
 
@@ -792,7 +737,6 @@ WorkflowActions = typing.Annotated[
         | WorkflowGitAction
         | WorkflowGitHubAction
         | WorkflowImbiAction
-        | WorkflowJiraAction
         | WorkflowShellAction
         | WorkflowTemplateAction
     ),
@@ -932,18 +876,15 @@ class WorkflowConfiguration(pydantic.BaseModel):
     execution conditions, filtering criteria, action sequences, and
     Claude Code plugin settings.
 
-    Workflow-level plugin configuration merges with main config settings:
-    - enabled_plugins: Merged with main config (workflow can enable/disable)
-    - marketplaces: Merged with main config (workflow can add more)
-    - local_plugins: Concatenated with main config plugins
+    The start of a run pins the enabled plugins to the synced marketplaces
+    of the organization. The runner loads them with the plugins of the
+    agent into each Claude Code session.
 
-    Example TOML:
+    Example TOML (``marketplace`` is a marketplace that the organization
+    registered; the swarm API refuses a ``[plugins.marketplaces]``
+    section):
         [plugins.enabled_plugins]
         "workflow-specific-plugin@marketplace" = true
-
-        [plugins.marketplaces.workflow-marketplace]
-        source = "github"
-        repo = "org/workflow-plugins"
     """
 
     name: str
@@ -973,6 +914,27 @@ class WorkflowConfiguration(pydantic.BaseModel):
             raise ValueError(
                 'mcp_servers is not supported: use a plugin that brings '
                 'the MCP server'
+            )
+        return data
+
+    @pydantic.model_validator(mode='before')
+    @classmethod
+    def _refuse_jira_actions(cls, data: typing.Any) -> typing.Any:
+        """Refuse a ``jira`` action. Swarms have no Jira access."""
+        # Delete this when no stored definition has a ``jira`` action.
+        if not isinstance(data, dict) or not isinstance(
+            data.get('actions'), list
+        ):
+            return data
+        names = [
+            str(action.get('name'))
+            for action in data['actions']
+            if isinstance(action, dict) and action.get('type') == 'jira'
+        ]
+        if names:
+            raise ValueError(
+                f'jira action not supported ({", ".join(names)}): swarms '
+                'have no Jira access; remove the action'
             )
         return data
 

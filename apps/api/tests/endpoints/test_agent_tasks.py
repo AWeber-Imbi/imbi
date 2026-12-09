@@ -360,8 +360,9 @@ class AgentTaskTestCase(support.InternalServiceTestCase):
         self, kind: str = ticket_trigger.KIND, **params: typing.Any
     ) -> None:
         """Activate a workflow of the org with a ``kind`` trigger
-        (``ticket_state_changed``, ``ticket_commented``, or
-        ``ticket_fields_changed``), and register its outbox filter."""
+        (``ticket_state_changed``, ``ticket_commented``,
+        ``ticket_fields_changed``, or ``ticket_labels_changed``), and
+        register its outbox filter."""
         await workflows.initialize()
         filters = {
             ticket_trigger.KIND: (
@@ -375,6 +376,10 @@ class AgentTaskTestCase(support.InternalServiceTestCase):
             ticket_trigger.FIELDS_KIND: (
                 '_fields_filter',
                 ticket_trigger.has_fields_bindings,
+            ),
+            ticket_trigger.LABELS_KIND: (
+                '_labels_filter',
+                ticket_trigger.has_labels_bindings,
             ),
         }
         filter_patch = mock.patch.object(tickets.store, *filters[kind])
@@ -2295,6 +2300,95 @@ class FieldsOutboxTests(AgentTaskTestCase):
             self.actor,
         )
         self.assertEqual(await self.rows(task), [])
+
+
+class LabelsOutboxTests(AgentTaskTestCase):
+    """The ``labels`` of ``fields_outbox`` rows, for
+    ``ticket_labels_changed``."""
+
+    new_task = FieldsOutboxTests.new_task
+    actor = FieldsOutboxTests.actor
+
+    async def rows(self, task: dict[str, typing.Any]) -> list[typing.Any]:
+        return [
+            (r['status'], r['changes'], r['labels'])
+            for r in await self.store.field_changes(task['id'])
+        ]
+
+    async def test_label_change_writes_one_row(self) -> None:
+        """A create writes no row; a write that adds and removes labels
+        writes one, with what it added and removed."""
+        await self.bind(ticket_trigger.LABELS_KIND)
+        hook = mock.AsyncMock()
+        with mock.patch.object(tickets.store, '_change_hooks', [hook]):
+            task, _ = await self.store.create(
+                self.new_task(labels=['api', 'old']), self.actor, {}
+            )
+            self.assertEqual(await self.rows(task), [])
+            await self.store.set_fields(
+                self.org,
+                task['short_id'],
+                {'labels': ['api', 'ticket-flow']},
+                self.actor,
+            )
+        self.assertEqual(
+            await self.rows(task),
+            [('open', [], {'added': ['ticket-flow'], 'removed': ['old']})],
+        )
+        # The hook runs for the label change, which changed no status.
+        self.assertEqual(
+            [call.args[1] for call in hook.await_args_list], [False, True]
+        )
+
+    async def test_no_label_change_writes_no_row(self) -> None:
+        """The same labels, in another order, and a change of custom
+        fields alone write none."""
+        await self.bind(ticket_trigger.LABELS_KIND)
+        task, _ = await self.store.create(
+            self.new_task(labels=['a', 'b']), self.actor, {}
+        )
+        for changes in (
+            {'labels': ['a', 'b']},
+            {'labels': ['b', 'a']},
+            {'custom_fields': {'stage': 'triage'}},
+        ):
+            await self.store.set_fields(
+                self.org, task['short_id'], changes, self.actor
+            )
+        self.assertEqual(await self.rows(task), [])
+
+    async def test_without_a_labels_binding_writes_no_row(self) -> None:
+        await self.bind(ticket_trigger.FIELDS_KIND)
+        task, _ = await self.store.create(self.new_task(), self.actor, {})
+        await self.store.set_fields(
+            self.org, task['short_id'], {'labels': ['api']}, self.actor
+        )
+        self.assertEqual(await self.rows(task), [])
+
+    async def test_one_write_of_both_writes_one_row(self) -> None:
+        await self.bind(ticket_trigger.LABELS_KIND)
+        fields_filter = mock.patch.object(
+            tickets.store, '_fields_filter', mock.AsyncMock(return_value=True)
+        )
+        fields_filter.start()
+        self.addCleanup(fields_filter.stop)
+        task, _ = await self.store.create(self.new_task(), self.actor, {})
+        await self.store.set_fields(
+            self.org,
+            task['short_id'],
+            {'labels': ['api'], 'custom_fields': {'stage': 'triage'}},
+            self.actor,
+        )
+        self.assertEqual(
+            await self.rows(task),
+            [
+                (
+                    'open',
+                    [{'field': 'stage', 'from': None, 'to': 'triage'}],
+                    {'added': ['api'], 'removed': []},
+                )
+            ],
+        )
 
 
 class MembershipTests(AgentTaskTestCase):

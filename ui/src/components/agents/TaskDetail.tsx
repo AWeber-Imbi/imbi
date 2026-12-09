@@ -74,7 +74,7 @@ import { useAgentList } from './agentQueries'
 import { agentsPath, ticketsPath } from './agentsNav'
 import { ConversationTab } from './ConversationTab'
 import type { RevealState } from './conversationTurns'
-import { HandOffControl } from './HandOffControl'
+import { HandOffControl, TakeButton } from './HandOffControl'
 import { PersonStatusControls } from './PersonStatusControls'
 import { PriorityBadge, priorityLabel, PriorityPicker } from './priority'
 import { ProgressNote } from './ProgressNote'
@@ -930,7 +930,7 @@ function TaskHeader({
           className="mt-1 size-4"
         />
         <Badge variant={statusVariant(task)}>{statusLabel(task)}</Badge>
-        {task.assignee ? (
+        {task.assignee_kind === 'person' ? (
           <PersonStatusControls orgSlug={orgSlug} task={task} />
         ) : (
           <>
@@ -938,6 +938,7 @@ function TaskHeader({
             <TaskRetry orgSlug={orgSlug} task={task} />
           </>
         )}
+        <TakeButton orgSlug={orgSlug} task={task} />
         <HandOffControl orgSlug={orgSlug} task={task} />
         <TicketReopen orgSlug={orgSlug} task={task} />
         <TaskDelete orgSlug={orgSlug} task={task} />
@@ -958,8 +959,10 @@ function TaskHeader({
             >
               {agent.name}
             </Link>
-          ) : (
+          ) : task.agent_id ? (
             <span className="font-mono text-xs">{task.agent_id}</span>
+          ) : (
+            <span className="text-tertiary">Unassigned</span>
           )}
           {task.agent_version && (
             <span className="text-tertiary font-mono text-xs">

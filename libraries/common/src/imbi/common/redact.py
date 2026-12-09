@@ -63,6 +63,16 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+_CREDENTIAL_KEY = re.compile(
+    r'(?i)password|secret|token|api_?key|private_?key|credential'
+)
+
+
+def is_credential_key(name: str) -> bool:
+    """Whether a field or key named `name` holds a credential."""
+    return _CREDENTIAL_KEY.search(name) is not None
+
+
 def scrub(text: str) -> str:
     """Return `text` with anything credential-shaped redacted."""
     for pattern, replacement in _SECRET_PATTERNS:

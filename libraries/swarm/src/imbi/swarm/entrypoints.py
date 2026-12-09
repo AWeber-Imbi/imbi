@@ -207,7 +207,6 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     clone_url: str | None = None,
     reporter: hooks.Reporter | None = None,
     cancel_check: hooks.CancelCheck | None = None,
-    on_message: hooks.MessageHook | None = None,
     resume: models.ResumePoint | None = None,
     archive: pathlib.Path | None = None,
     keep_workspace: pathlib.Path | None = None,
@@ -218,8 +217,7 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     a mirror of the runner). ``reporter`` gets each ``ProjectEvent``.
     ``cancel_check`` is called before each action, commit, push, pull
     request, and followup cycle; when it returns True, the run stops
-    with the ``cancelled`` state. ``on_message`` gets each message of the
-    Claude sessions of the run.
+    with the ``cancelled`` state.
 
     ``resume`` starts the run at a point of an earlier run, with no
     condition check: in the workspace of ``archive`` (made by an earlier
@@ -241,7 +239,7 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
             configuration,
             project_id,
             clone_url,
-            hooks.Session(reporter, cancel_check, on_message),
+            hooks.Session(reporter, cancel_check),
             resume=resume,
             archive=archive,
             keep_workspace=keep_workspace,

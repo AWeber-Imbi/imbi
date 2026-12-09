@@ -40,7 +40,8 @@ from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
-from imbi.swarm.models import results
+from imbi.swarm import validation as swarm_validation
+from imbi.swarm.models import results, workflow
 
 OrgId = organizations.MemberOrgId
 Row = swarms.Row
@@ -63,7 +64,37 @@ RunAuth = typing.Annotated[
 # --- Schemas -----------------------------------------------------------
 
 
-class SwarmWrite(pydantic.BaseModel):
+class SwarmSlack(pydantic.BaseModel):
+    """The Slack notice settings of a swarm. A sourced swarm can change
+    them too."""
+
+    slack_notify: bool = pydantic.Field(
+        default=True,
+        description='Post to Slack when a run finishes or pauses.',
+    )
+    slack_channel: str | None = pydantic.Field(
+        default=None,
+        max_length=80,
+        description='The Slack channel of the run notices. Empty: the '
+        "owner team's channel.",
+    )
+
+    @pydantic.field_validator('slack_channel', mode='before')
+    @classmethod
+    def _channel(cls, channel: typing.Any) -> typing.Any:
+        """Remove the outer spaces and the leading ``#`` before the
+        length check, so ``#`` does not count as a character of the
+        name. Refuse a name with a space in it: no Slack channel has
+        one, and to remove it can name a different channel."""
+        if not isinstance(channel, str):
+            return channel
+        channel = channel.strip().lstrip('#')
+        if any(c.isspace() for c in channel):
+            raise ValueError('A Slack channel has no spaces')
+        return channel or None
+
+
+class SwarmWrite(SwarmSlack):
     name: str = pydantic.Field(min_length=1, max_length=200)
     description: str = pydantic.Field(default='', max_length=4000)
     owner_team: str = pydantic.Field(
@@ -81,35 +112,11 @@ class SwarmWrite(pydantic.BaseModel):
         description='The other files of the directory (prompts/, '
         'templates/), as {path: content}.',
     )
-    slack_notify: bool = pydantic.Field(
-        default=True,
-        description='Post to Slack when a run finishes or pauses.',
-    )
-    slack_channel: str | None = pydantic.Field(
-        default=None,
-        max_length=80,
-        description='The Slack channel of the run notices. Empty: the '
-        "owner team's channel.",
-    )
 
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
         return _check_files(files)
-
-    @pydantic.field_validator('slack_channel', mode='before')
-    @classmethod
-    def _channel(cls, channel: typing.Any) -> typing.Any:
-        """Remove the outer spaces and the leading ``#`` before the
-        length check, so ``#`` does not count as a character of the
-        name. Refuse a name with a space in it: no Slack channel has
-        one, and to remove it can name a different channel."""
-        if not isinstance(channel, str):
-            return channel
-        channel = channel.strip().lstrip('#')
-        if any(c.isspace() for c in channel):
-            raise ValueError('A Slack channel has no spaces')
-        return channel or None
 
 
 def _utf8(path: str, data: bytes) -> str:
@@ -557,6 +564,31 @@ async def _validated(
         ) from err
 
 
+def check_valid(definition: Row) -> None:
+    """Validate the stored definition of an active version with the
+    models of today. A version stored before a model change can fail
+    (for example, a ``jira`` action). Activation validated the files,
+    so this check reads no git: a git outage must not stop a run.
+
+    Raises:
+        422: ``invalid_definition``.
+
+    """
+    try:
+        workflow.WorkflowConfiguration.model_validate(definition)
+    except pydantic.ValidationError as err:
+        raise _unprocessable(
+            {
+                'error': 'invalid_definition',
+                'errors': [
+                    f'{".".join(str(p) for p in item["loc"]) or "<root>"}: '
+                    f'{item["msg"]}'
+                    for item in err.errors()
+                ],
+            }
+        ) from err
+
+
 async def _check_runnable(
     db: graph.Graph,
     runners: harness.HarnessStore,
@@ -606,8 +638,12 @@ async def pinned_plugins(
     marketplaces of the org, as an agent version pins its plugins. The
     claim gives them to the runner, so the engine clones no marketplace.
 
+    The allowlist of the org is checked again here, because an admin
+    can remove a marketplace after the version is activated (#1433).
+
     Raises:
-        422: A marketplace or a plugin is missing, or not synced.
+        422: A marketplace or a plugin is missing, or not synced;
+            ``invalid_definition``: a marketplace is not allowed now.
 
     """
     requested = [
@@ -617,6 +653,10 @@ async def pinned_plugins(
     if not requested:
         return []
     _, config = await platform.load(runners, org_id)
+    if errors := swarm_validation.refused_marketplaces(
+        (p.marketplace for p in requested), config.allowed_marketplaces
+    ):
+        raise _unprocessable({'error': 'invalid_definition', 'errors': errors})
     found = {row['slug']: row for row in await runners.marketplaces(org_id)}
     try:
         return platform.pin_plugins(
@@ -793,6 +833,35 @@ async def save_swarm(
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
     if not await store.save(org_id, current, fields, version):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Swarm {slug!r} not found'
+        )
+    return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+@swarms_router.put('/{slug}/slack', response_model=Swarm)
+async def set_swarm_slack(
+    org_id: OrgId,
+    slug: str,
+    data: SwarmSlack,
+    db: graph.Pool,
+    store: swarms.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Change only the Slack notice settings of a swarm. A sourced
+    swarm can change them too: a sync keeps them.
+
+    Raises:
+        403: ``owner_team_forbidden``.
+        404: No such swarm.
+        422: The channel is not valid.
+
+    """
+    current = await _swarm(store, org_id, slug)
+    await require_owner(db, auth, current['owner_team_id'])
+    if not await store.set_slack(
+        org_id, current, data.slack_notify, data.slack_channel
+    ):
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
         )
@@ -1189,8 +1258,10 @@ async def start_swarm_run(
             run can name the draft; no run can name a retired version);
             ``unsupported_driver`` or another model error (see
             :func:`_check_model`); or the agent is disabled.
-        422: ``too_many_projects``; ``cost_limit_too_high``; a project or
-            the project type is not in the org.
+        422: ``invalid_definition``: the stored definition is not valid
+            now; ``too_many_projects``; ``cost_limit_too_high``; a project
+            or the project type is not in the org.
+        502: ``source_unreadable``: git cannot be read (a draft only).
 
     """
     # Before the gates of a draft, so that they cannot hide this error.
@@ -1220,13 +1291,15 @@ async def start_swarm_run(
             raise fastapi.HTTPException(
                 status_code=403, detail=f'Permission denied: {needed} required'
             )
-    plugins = (
-        await pinned_plugins(runners, org_id, version['definition'])
-        if active
-        else await _check_runnable(
+    if active:
+        # A version stored before a model change can fail the
+        # validation of today (for example, a ``jira`` action).
+        check_valid(version['definition'])
+        plugins = await pinned_plugins(runners, org_id, version['definition'])
+    else:
+        plugins = await _check_runnable(
             db, runners, org_id, org_slug, swarm, version, auth
         )
-    )
     return await start_run(
         db,
         store,

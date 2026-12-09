@@ -1,5 +1,7 @@
 """Unit tests for logging module."""
 
+import contextlib
+import io
 import logging as stdlib_logging
 import unittest
 
@@ -53,6 +55,25 @@ class TestConfigureLogging(unittest.TestCase):
         # Verify imbi logger is at DEBUG level
         logger = stdlib_logging.getLogger('imbi')
         self.assertEqual(logger.level, stdlib_logging.DEBUG)
+
+    def test_fastmcp_logs_go_through_the_imbi_handler(self):
+        import fastmcp
+
+        self.assertTrue(fastmcp.settings.log_enabled)
+        self.addCleanup(logging.configure_logging)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            logging.configure_logging()
+        stdlib_logging.getLogger('fastmcp.server.server').error(
+            "Error calling tool 'exec_read'"
+        )
+
+        (line,) = output.getvalue().splitlines()
+        self.assertRegex(
+            line,
+            r'^\d{4}-\d\d-\d\dT[\d:.]+ ERROR +fastmcp\.server\.server: '
+            r"Error calling tool 'exec_read'$",
+        )
 
     def test_configure_logging_with_custom_config(self):
         """Test configure_logging with custom config dict."""

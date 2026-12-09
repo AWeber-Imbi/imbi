@@ -114,6 +114,17 @@ assignee must be a member of the organization. The owner and the
 assignee can be different people. A runner never takes a person ticket,
 and it has no budget, sessions, or usage.
 
+A person ticket can also have no assignee (**Unassigned**): send
+`"assignee": null`, or leave the person empty in the New ticket dialog.
+An unassigned ticket is not in **Assignee is Me** of anyone. It is in
+**Waiting on me** of its owner only when it is **Held** because a
+gating prerequisite closed without success. To find the tickets that you made, use **Owner is Me**
+(**Tickets I own** in the Filter menu). Any member of the organization
+can take an unassigned ticket: click **Take** on the ticket page, or
+hand it off to yourself. Until it has an assignee, only people with
+`ticket:manage` can change its status. Slack `/create-ticket` and the
+workflow `create_ticket` step can also make unassigned tickets.
+
 A person ticket starts **Open**. Its assignee, or a person with
 `ticket:manage`, moves it on the ticket page or with
 `POST /organizations/{org}/tickets/{id}/status`:
@@ -197,6 +208,8 @@ ticket. The status changes in the same write:
 - An agent ticket cannot go to another agent.
 - From a person to another person, only the assignee changes
   (`assignee.changed`). Other handoffs write `handed_off`.
+- To unassign a person ticket, send `"assignee_kind": "person",
+  "assignee": null`, or click **Unassign** in the Hand off menu.
 
 An agent gives its own ticket to a person with its `hand_off` tool, with
 a note. The default person is the owner. The tool ends the session; the
@@ -559,7 +572,7 @@ four groups:
 | Recently closed | Closed tickets, newest first |
 
 - The filter field matches the title, the id, the agent, and the project.
-- **State**, **Assignee**, **Agent**, **Label**, and **Team** filter the
+- **State**, **Assignee**, **Owner**, **Agent**, **Label**, and **Team** filter the
   list. Each custom field with a fixed set of values (an enum or a
   boolean) is also a filter. **My
   tickets** shows only your tickets.

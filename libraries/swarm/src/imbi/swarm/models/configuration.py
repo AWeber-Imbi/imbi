@@ -11,8 +11,6 @@ import typing
 
 import pydantic
 
-from . import claude as claude_models
-
 
 class ModelConfiguration(pydantic.BaseModel):
     """The model proxy and the model that the runner pinned at claim.
@@ -26,22 +24,13 @@ class ModelConfiguration(pydantic.BaseModel):
 
 
 class ClaudeAgentConfiguration(pydantic.BaseModel):
-    """Claude Agent SDK settings.
+    """Claude Code in the engine. The runner runs each session with the
+    whole configuration of the Imbi agent of the run (#1419).
 
-    ``effort`` controls the reasoning budget: ``low``, ``medium``,
-    ``high`` (default), ``xhigh``, or ``max``.
-
-    ``system_prompt`` is the system prompt of the Imbi agent that runs
-    the swarm. The engine adds it after its own instructions and before
-    the prompt of the workflow.
+    With ``enabled`` false, a definition that needs Claude Code fails.
     """
 
     enabled: bool = True
-    effort: typing.Literal['low', 'medium', 'high', 'xhigh', 'max'] = 'high'
-    system_prompt: str | None = None
-    plugins: claude_models.ClaudePluginConfig = pydantic.Field(
-        default_factory=claude_models.ClaudePluginConfig
-    )
 
 
 class GitConfiguration(pydantic.BaseModel):
@@ -84,15 +73,6 @@ class ImbiConfiguration(pydantic.BaseModel):
     sonarqube_link: str = 'sonarqube'
 
 
-class JiraConfiguration(pydantic.BaseModel):
-    """The Jira integration of the agent. The broker holds the credential.
-
-    ``domain`` is the Jira site, for the browse URL of a new ticket.
-    """
-
-    domain: str
-
-
 class Configuration(pydantic.BaseModel):
     """Root configuration of the engine.
 
@@ -109,7 +89,6 @@ class Configuration(pydantic.BaseModel):
         default_factory=GitHubConfiguration
     )
     git: GitConfiguration = pydantic.Field(default_factory=GitConfiguration)
-    jira: JiraConfiguration | None = None
     claude: ClaudeAgentConfiguration = pydantic.Field(
         default_factory=ClaudeAgentConfiguration
     )

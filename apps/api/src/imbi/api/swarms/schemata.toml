@@ -361,8 +361,8 @@ ticket_id = "UUID"
 # commit, or no change.
 result = "JSONB"
 # When the runner first reported an external write (push, pull request,
-# Imbi write, Jira ticket), and each write. A lost pod with a write
-# ends the project run as `interrupted` (ADR 0029).
+# Imbi write), and each write. A lost pod with a write ends the project
+# run as `interrupted` (ADR 0029).
 external_write_at = "TIMESTAMP WITH TIME ZONE"
 external_writes = "JSONB NOT NULL DEFAULT '[]'"
 # The last recorded head of each branch, as

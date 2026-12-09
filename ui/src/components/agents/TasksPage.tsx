@@ -38,6 +38,7 @@ import {
   Plus,
   RotateCw,
   Search,
+  UserRoundX,
 } from 'lucide-react'
 import {
   Group,
@@ -83,8 +84,10 @@ import { NewTaskDialog } from './NewTaskDialog'
 import { PriorityBadge } from './priority'
 import { TaskDetail } from './TaskDetail'
 import {
+  assigneeOf,
   INBOX_GROUPS,
   type InboxGroupId,
+  isUnassigned,
   statusLabel,
   statusVariant,
   TRIGGERS,
@@ -427,6 +430,7 @@ function TaskInbox({
     session,
   )
   const [filters, setFilters] = useTaskFilters()
+  const { user } = useAuth()
   const [creating, setCreating] = useState(false)
   const [collapsed, setCollapsed] = useStoredState<InboxGroupId[]>(
     'imbi.tasks.collapsed',
@@ -466,6 +470,9 @@ function TaskInbox({
     group_by: byRun ? ('run' as const) : undefined,
     label: nonEmpty(filters.labels),
     mine: filters.assignees.includes(ME),
+    owner: nonEmpty(
+      filters.owners.flatMap((o) => (o !== ME ? [o] : (user?.email ?? []))),
+    ),
     q,
     status: nonEmpty(filters.states),
     swarm_runs: filters.swarmRuns || undefined,
@@ -572,8 +579,7 @@ function TaskInbox({
   const loaded = new Map(pageNames.map((name, i) => [name, pages[i]?.data]))
   const tasks = pages.flatMap((p) => p.data ?? [])
   const agentList = useAgentList(orgSlug)
-  const { user } = useAuth()
-  const owners = useSeenAssignees(tasks, filters.assignees)
+  const owners = useSeenAssignees(tasks, filters.assignees, filters.owners)
   const agents = useMemo(
     () =>
       (agentList.data ?? [])
@@ -1081,10 +1087,19 @@ function TaskRow({
       to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
       {...dnd}
     >
-      <MaybeTooltip label={task.assignee ?? agent?.name}>
+      <MaybeTooltip
+        label={assigneeOf(task, () => agent?.name ?? '') || undefined}
+      >
         <span className="mt-px flex shrink-0">
           {task.assignee ? (
             <PersonMark email={task.assignee} />
+          ) : isUnassigned(task) ? (
+            <span
+              aria-hidden
+              className="text-tertiary border-secondary flex size-5 items-center justify-center rounded-full border border-dashed"
+            >
+              <UserRoundX className="size-3" />
+            </span>
           ) : agent ? (
             <AgentMark agent={agent} />
           ) : (
@@ -1097,6 +1112,8 @@ function TaskRow({
           )}
           {task.assignee ? (
             <span className="sr-only">Assigned to {task.assignee}</span>
+          ) : isUnassigned(task) ? (
+            <span className="sr-only">Unassigned</span>
           ) : (
             agent &&
             !agentMatch && <span className="sr-only">{agent.name}</span>
@@ -1181,19 +1198,24 @@ function TaskRow({
 }
 
 /**
- * The people who have the tasks seen so far, so that the Assignee list keeps
- * them when a filter hides their tasks. The API has no list of them.
+ * The people who have or own the tasks seen so far, so that the Assignee
+ * and Owner lists keep them when a filter hides their tasks. The API has
+ * no list of them.
  */
-function useSeenAssignees(tasks: TicketListItem[], assignees: string[]) {
+function useSeenAssignees(
+  tasks: TicketListItem[],
+  assignees: string[],
+  owners: string[],
+) {
   const [seen, setSeen] = useState<string[]>([])
   useEffect(() => {
     const next = new Set(seen)
-    for (const t of tasks)
-      next.add(
-        t.assignee_kind === 'person' && t.assignee ? t.assignee : t.owner,
-      )
-    for (const a of assignees) if (a !== ME) next.add(a)
+    for (const t of tasks) {
+      next.add(t.owner)
+      if (t.assignee_kind === 'person' && t.assignee) next.add(t.assignee)
+    }
+    for (const a of [...assignees, ...owners]) if (a !== ME) next.add(a)
     if (next.size > seen.length) setSeen([...next].sort())
-  }, [assignees, seen, tasks])
+  }, [assignees, owners, seen, tasks])
   return seen
 }

@@ -144,6 +144,7 @@ with one output port has no port name.
 | `ticket_state_changed` | Ticket state changed | Triggers | One |
 | `ticket_commented` | Ticket commented | Triggers | One |
 | `ticket_fields_changed` | Ticket fields changed | Triggers | One |
+| `ticket_labels_changed` | Ticket labels changed | Triggers | One |
 | `deployment_recorded` | Deployment recorded | Triggers | One |
 | `release_recorded` | Release recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
@@ -156,7 +157,7 @@ with one output port has no port name.
 | `slack` | Slack message | Actions | `Posted`, `No Slack user` |
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
 | `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
-| `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found` |
+| `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found`, `Stage refused` |
 | `create_ticket` | Create ticket | Actions | `Created`, `Failed` |
 | `deploy` | Deploy | Actions | `Succeeded`, `Failed` |
 | `release` | Release | Actions | `Succeeded`, `Failed` |
@@ -379,7 +380,8 @@ field. A person in the UI, an API caller, a Slack form, and an [Update
 ticket](#update-ticket) or [Create ticket](#create-ticket) step all
 start it. A write that leaves every custom field at its value starts no
 run. Labels, roles, the due date, the type, and the team are not custom
-fields and start no run.
+fields and start no run. For labels, use [Ticket labels
+changed](#ticket-labels-changed).
 
 | Parameter | What to enter | Default |
 |---|---|---|
@@ -453,6 +455,68 @@ the trigger fields cannot tell a repeat from a new move:
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a field change started.
+
+### Ticket labels changed
+
+Starts a run when a write adds a label to a ticket or removes one. A
+person in the UI, an API caller, and an [Update ticket](#update-ticket)
+step (`labels_add`, `labels_remove`) all start it. The labels that a
+ticket is made with start no run: use `created` in [Ticket state
+changed](#ticket-state-changed) for a new ticket. A write that leaves
+the labels as they were, or only changes their order, starts no run.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `added` | Start a run when one of these labels was added, for example `["ticket-flow"]` | None |
+| `removed` | Start a run when one of these labels was removed | None |
+
+With both empty, any label added or removed starts a run. With either
+set, a run starts when a label of `added` was added or a label of
+`removed` was removed; other label changes start none. Imbi normalizes
+the labels as it does on tickets, so `Ticket Flow` matches
+`ticket-flow`.
+
+One write starts one run of each trigger that it matches, also when it
+adds or removes several labels. Runs that label changes start count in
+the same chain limits as `Ticket state changed` runs: five levels, and
+25 runs for the tickets of one first ticket. A workflow that triggers
+on a label and adds that label again after removing it starts a run for
+each add, until the ticket's runs reach 25.
+
+During a rolling deploy, a label change can start no run: a pod of the
+previous release records none, and its sweep can clear one that a pod
+of the new release recorded.
+
+**Output:** the labels that the write changed and the attributes of the
+ticket. Use `{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `task_id` | The short id of the ticket, for example `T-12` |
+| `added` | Every label that the write added |
+| `removed` | Every label that the write removed |
+| `status` | The status of the ticket at the write |
+| `origin_kind` | How the ticket was made: `human`, `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who holds the ticket |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `description` | The description of the ticket |
+
+The output also has the ticket attributes of [Ticket state
+changed](#ticket-state-changed), `labels` among them: a snapshot of
+the labels that Imbi takes near the change. Another write can change the
+labels before or after that snapshot, so `labels` can differ from the
+ticket's labels at the change, when Imbi makes the run, and when the run
+starts. `added` and `removed` are exact. Read the ticket with a Get
+ticket step for its current labels.
+
+To start one run per ticket at a time, set **Concurrency** to **One run
+per key**, then set the concurrency key to `{{ trigger.task_id }}`.
+Imbi records each write that changes the labels one time and starts one
+run of each trigger for that record, so you do not need a dedupe key.
+
+A person who cannot read tickets sees only `task_id` and `status` of a
+run that a label change started.
 
 ### Deployment recorded
 
@@ -1157,8 +1221,8 @@ give an agent context in `hand_off.note` instead.
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
-| `stage_from` | Set the stage only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage |
-| `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. `stage_from` guards only the stage: the other fields are set either way |
+| `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
+| `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
@@ -1176,6 +1240,7 @@ give an agent context in `hand_off.note` instead.
 | `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login of nobody, or of a person who left the organization, is skipped |
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
 | `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
+| `fallback_unassigned` | `true` leaves the ticket unassigned when nothing else matches and `fallback_owner` is `false`. Defaults to `false` |
 | `note` | Why, for the new assignee |
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
@@ -1194,10 +1259,11 @@ the ticket but the role is unchanged. When the person has the ticket
 already, the hand-off changes nothing.
 
 The step takes the `Nobody` port when `hand_off` matches no one: no role
-has a person, no other field names someone, and `fallback_owner` is
-`false`. The other changes are still made. It takes the `Not found` port
-when the organization has no such ticket. Otherwise it takes `Updated`,
-also when nothing changed.
+has a person, no other field names someone, and `fallback_owner` and
+`fallback_unassigned` are `false`. The other changes are still made. It takes the `Not found` port
+when the organization has no such ticket, and `Stage refused` when
+`stage_from` does not allow the current stage. Otherwise it takes
+`Updated`, also when nothing changed.
 
 Errors:
 
@@ -1229,6 +1295,7 @@ A workflow with this step needs `ticket:manage` to activate, and
 **Output:** `task_id`, `stage`, `custom_fields`, `assignee`, `assignee_kind`, `roles`,
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
+`stage_refused` (`true` when `stage_from` did not allow the current stage),
 and `error` (`null` unless the step failed after a change).
 
 ### Create ticket
@@ -1253,6 +1320,7 @@ outlives the run.
 | `roles` | People in named roles, as `{role: email}`. Each person must be in the organization | None |
 | `assignee` | The email of the person who gets the ticket, or one plain reference | The owner |
 | `agent_id` | An agent of the organization, as a literal id. The step makes an agent ticket for it. Not with `assignee`. The owner must be able to make agent tickets | None |
+| `unassigned` | `true` makes a person ticket that nobody has yet; anyone in the organization can take it. Not with `assignee` or `agent_id` | `false` |
 | `custom_fields` | The custom fields of the ticket, such as `{"stage": "triage"}`. Templates are allowed. The Ticket blueprints that match the ticket check them, as for a ticket that a person makes. See [Custom fields](tickets.md#custom-fields) | None |
 | `requires` | Prerequisites of the ticket, as `[{"ticket": "T-12", "gates": true}]`. `ticket` is a short id or one plain reference, such as `{{ release.task_id }}`. A gating prerequisite (`gates`, the default) that is open makes the ticket start `held`: an agent ticket starts when its last gating prerequisite closes with a `done_*` outcome. With `gates: false` the dependency is a link only. See [Relations and associated projects](tickets.md#relations-and-associated-projects) | None |
 | `idempotency_key` | A key such as `nightly-{{ trigger.fired_at }}`. A repeat with the key returns the ticket that a step of the same workflow made with it for the same run origin, also in another run: the same scheduler task, webhook, or person. A run of another origin, such as another deployment or another ticket of a trigger, makes its own ticket | The run and the step, so a retry makes no second ticket |
@@ -1549,11 +1617,13 @@ subject selector and an identity connection. When there is no such person, or
 that person cannot make agent tasks, the person who activated the workflow owns
 the task. The activator always owns the task of a scheduled run.
 
-When a change or a comment on a ticket started the run, and the step's
-`parent_ticket` is that same ticket, the ticket's owner owns the task, so the
-agent's requests go to the person whose ticket it works. When that owner
-cannot make agent tasks, the rules above apply. A parent ticket that another
-event started the run for does not change the owner.
+When the ticket owner's own comment on a ticket started the run, and the
+step's `parent_ticket` is that same ticket, the ticket's owner owns the task,
+so the agent's requests go to the person whose ticket it works. When that owner
+cannot make agent tasks, the rules above apply. A comment by another person, a
+state change, or a custom field change does not make the ticket's owner own
+the task, and neither does a parent ticket that another event started the run
+for.
 
 The activator stays the authority for every run. If the activator cannot make
 agent tasks when the step runs, the step fails with `owner_forbidden`, whoever
@@ -2093,6 +2163,7 @@ only. The permissions that steps need:
 | Deploy, Release, Rollback | `project:deployment:write` |
 | Search logs | `project:logs:read` |
 | Ticket state changed | `ticket:read` |
+| Ticket labels changed | `ticket:read` |
 | Deployment recorded | `project:deployment:read` |
 | Agent task | `ticket:create` |
 | Run workflow | `workflow:run` |

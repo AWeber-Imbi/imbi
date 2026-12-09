@@ -1,13 +1,12 @@
 """Client exports for HTTP and API clients.
 
-Provides access to GitHub, Imbi, and Jira API clients along with base HTTP
-client classes and HTTP status codes.
+Provides access to GitHub and Imbi API clients along with base HTTP client
+classes and HTTP status codes.
 """
 
 from .github import GitHub
 from .http import BaseURLHTTPClient, HTTPClient, HTTPStatus
 from .imbi import Imbi
-from .jira import Jira
 
 __all__ = [
     'BaseURLHTTPClient',
@@ -15,5 +14,4 @@ __all__ = [
     'HTTPClient',
     'HTTPStatus',
     'Imbi',
-    'Jira',
 ]

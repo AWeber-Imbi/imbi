@@ -976,7 +976,8 @@ async def lineage_runs(
     lineage: str,
 ) -> int:
     """Return how many ``ticket_state_changed``, ``ticket_commented``,
-    ``ticket_fields_changed``, and ``workflow`` runs, and swarm runs,
+    ``ticket_fields_changed``, ``ticket_labels_changed``, and
+    ``workflow`` runs, and swarm runs,
     have ``lineage`` in their origin
     (:mod:`imbi.api.workflows.ticket_trigger`)."""
     cur = await conn.execute(
@@ -995,6 +996,10 @@ async def lineage_runs(
         " AND organization_id = %s AND origin->>'lineage' = %s"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
+        " WHERE origin_kind = 'ticket_labels_changed'"
+        " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' UNION ALL'
+        ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
         ' UNION ALL'
@@ -1002,7 +1007,7 @@ async def lineage_runs(
         ' SELECT count(*) FROM swarms.runs'
         ' WHERE origin IS NOT NULL AND organization_id = %s'
         " AND origin->>'lineage' = %s",
-        (organization_id, lineage) * 5,
+        (organization_id, lineage) * 6,
     )
     return sum(int(row[0]) for row in await cur.fetchall())
 

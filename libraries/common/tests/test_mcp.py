@@ -445,6 +445,42 @@ class PermissionCacheTests(unittest.IsolatedAsyncioTestCase):
             await self._resolve('Bearer token-a')
         self.assertEqual(2, len(self.calls))
 
+    async def test_service_account_skips_the_profile_later(self) -> None:
+        """Once a credential gets 403 from the profile, later lookups go
+        straight to the permissions route instead of failing again."""
+        paths: list[str] = []
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            paths.append(request.url.path)
+            if request.url.path == '/users/me':
+                return httpx2.Response(403)
+            return httpx2.Response(
+                200, json={'is_admin': False, 'permissions': ['project:read']}
+            )
+
+        self.middleware._client = httpx2.AsyncClient(
+            base_url='http://localhost:8000',
+            transport=httpx2.MockTransport(handler),
+        )
+        await self._resolve('Bearer agent-key')
+        with unittest.mock.patch.object(
+            cache.time,
+            'monotonic',
+            return_value=time.monotonic()
+            + mcp.PermissionFilterMiddleware.CACHE_TTL_SECONDS
+            + 1,
+        ):
+            await self._resolve('Bearer agent-key')
+        await self.middleware._client.aclose()
+        self.assertEqual(
+            [
+                '/users/me',
+                '/users/me/permissions',
+                '/users/me/permissions',
+            ],
+            paths,
+        )
+
     async def test_anonymous_callers_are_not_cached(self) -> None:
         """With no credential there is no key to cache under."""
         await self._resolve(None)
