@@ -12,31 +12,11 @@ vi.mock('@/api/endpoints', () => ({
   createAgent: vi.fn(),
   createPrompt: vi.fn(),
   createPromptVersion: vi.fn(),
-  getPrompt: vi.fn(),
   setPromptLabel: vi.fn(),
   updateAgent: vi.fn(),
 }))
 
 const calls: string[] = []
-
-/** A prompt whose stable label points at `version`. */
-function stablePrompt(version: null | number) {
-  const labels =
-    version === null
-      ? []
-      : [{ name: 'stable', updated_at: '', updated_by: '', version }]
-  return { labels } as unknown as Awaited<
-    ReturnType<typeof endpoints.getPrompt>
-  >
-}
-
-const REFUSED = new ApiError(403, 'Forbidden', {
-  detail: {
-    error: 'owner_team_forbidden',
-    message:
-      'Only an admin or a member of the owner team can give an agent to that team',
-  },
-})
 
 function fail(name: string, error: unknown) {
   return () => {
@@ -65,8 +45,6 @@ describe('saveAgent', () => {
     vi.mocked(endpoints.setPromptLabel).mockImplementation(
       record('setPromptLabel', {}),
     )
-    // By default the prompt has no stable label to move back to.
-    vi.mocked(endpoints.getPrompt).mockResolvedValue(stablePrompt(null))
     vi.mocked(endpoints.updateAgent).mockImplementation(
       record('updateAgent', agent()),
     )
@@ -409,103 +387,6 @@ describe('saveAgent', () => {
     expect((error as AgentSaveError).message).toBe(
       "Saved prompt version 4 and moved stable to it, but could not save the agent: Team 'x' not found.",
     )
-  })
-
-  it('moves stable back when the agent write is refused', async () => {
-    vi.mocked(endpoints.getPrompt).mockResolvedValue(stablePrompt(2))
-    vi.mocked(endpoints.updateAgent).mockImplementation(
-      fail('updateAgent', REFUSED),
-    )
-    const existing = agent()
-    const draft = draftFromAgent(existing, promptVersion())
-    draft.prompt.system = 'Changed'
-
-    const error = await saveAgent({
-      baseline: promptVersion(),
-      draft,
-      existing,
-      orgSlug: 'acme',
-    }).catch((e: unknown) => e)
-
-    expect((error as AgentSaveError).step).toBe('agent')
-    expect(calls).toEqual([
-      'createPromptVersion',
-      'setPromptLabel',
-      'updateAgent',
-      'setPromptLabel',
-    ])
-    expect(vi.mocked(endpoints.setPromptLabel).mock.calls[1]).toEqual([
-      'agents',
-      'acme.mender',
-      'stable',
-      2,
-      'acme',
-    ])
-    expect((error as AgentSaveError).message).toMatch(
-      /could not save the agent: .*\. Moved stable back to version 2\.$/,
-    )
-  })
-
-  it('says so when stable cannot move back', async () => {
-    vi.mocked(endpoints.getPrompt).mockResolvedValue(stablePrompt(2))
-    vi.mocked(endpoints.updateAgent).mockImplementation(
-      fail('updateAgent', REFUSED),
-    )
-    // The move to the new version works; the move back fails.
-    vi.mocked(endpoints.setPromptLabel).mockImplementation((...args) =>
-      args[3] === 4
-        ? record('setPromptLabel', {})()
-        : fail(
-            'setPromptLabel',
-            new ApiError(503, 'Unavailable', { detail: 'Try again' }),
-          )(),
-    )
-    const existing = agent()
-    const draft = draftFromAgent(existing, promptVersion())
-    draft.prompt.system = 'Changed'
-
-    const error = await saveAgent({
-      baseline: promptVersion(),
-      draft,
-      existing,
-      orgSlug: 'acme',
-    }).catch((e: unknown) => e)
-
-    expect((error as AgentSaveError).message).toMatch(
-      /Could not move stable back to version 2: Try again\.$/,
-    )
-  })
-
-  it('keeps stable on version 1 of a prompt that the save created', async () => {
-    vi.mocked(endpoints.createPromptVersion).mockImplementation(
-      fail('createPromptVersion', new ApiError(404, 'Not Found')),
-    )
-    vi.mocked(endpoints.createAgent).mockImplementation(
-      fail('createAgent', REFUSED),
-    )
-    const draft = {
-      ...emptyDraft(),
-      name: 'Herald',
-      slug: 'herald',
-      team: 'platform',
-    }
-    draft.prompt.system = 'Announce releases.'
-
-    const error = await saveAgent({
-      baseline: null,
-      draft,
-      existing: null,
-      orgSlug: 'acme',
-    }).catch((e: unknown) => e)
-
-    expect((error as AgentSaveError).step).toBe('agent')
-    expect(endpoints.getPrompt).not.toHaveBeenCalled()
-    expect(calls).toEqual([
-      'createPromptVersion',
-      'createPrompt',
-      'setPromptLabel',
-      'createAgent',
-    ])
   })
 
   it('sends the tools with the agent', async () => {

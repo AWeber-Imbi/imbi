@@ -29,8 +29,6 @@ vi.mock('@/api/endpoints', () => ({
   getAgentPlatformConfig: vi.fn(),
   getAgentToolCatalog: vi.fn(),
   getAgentUsage: vi.fn(),
-  // The prompt of the save has no stable label to move back to.
-  getPrompt: vi.fn(() => Promise.resolve({ labels: [] })),
   getUploadThumbnailUrl: vi.fn(),
   listAgentMarketplaces: vi.fn(),
   listAgents: vi.fn(),
@@ -485,6 +483,25 @@ describe('AgentsArea', () => {
       await screen.findByText('Agent name is required'),
     ).toBeInTheDocument()
     expect(screen.getByText('Owner team is required')).toBeInTheDocument()
+    expect(endpoints.createAgent).not.toHaveBeenCalled()
+  })
+
+  it('blocks a duplicate for a team that the user is not in', async () => {
+    const permissions = ['agent:create', 'agent:read', 'agent:write']
+    auth.user = {
+      is_admin: false,
+      organizations: [{ organization_slug: 'acme', permissions }],
+      permissions,
+    }
+    renderAt('/agents/manage/new?from=mender')
+    await screen.findByText('New Agent')
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/ }))
+    expect(
+      await screen.findByText(
+        'Only an admin or a member of the owner team can give an agent to that team',
+      ),
+    ).toBeInTheDocument()
+    expect(endpoints.createPromptVersion).not.toHaveBeenCalled()
     expect(endpoints.createAgent).not.toHaveBeenCalled()
   })
 

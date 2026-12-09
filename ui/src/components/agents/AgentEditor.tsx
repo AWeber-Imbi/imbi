@@ -9,6 +9,8 @@ import { toast } from 'sonner'
 import { FormHeader } from '@/components/admin/form-header'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
+import { useAuth } from '@/hooks/useAuth'
+import { useInTeam } from '@/hooks/useHasPermission'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn, slugify } from '@/lib/utils'
@@ -138,6 +140,8 @@ function AgentEditorForm({
   )
   const [tab, setTab] = useState<TabKey>('overview')
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const isAdmin = !!useAuth().user?.is_admin
+  const inTeam = useInTeam(orgSlug, draft.team)
 
   const update = (patch: Partial<AgentDraft>) =>
     setDraft((d) => ({ ...d, ...patch }))
@@ -162,6 +166,12 @@ function AgentEditorForm({
 
   const onSave = () => {
     const found = draftErrors(draft)
+    // A UX guard only: the API refuses the save too
+    // (owner_team_forbidden). It stops the prompt writes before the
+    // agent write that would fail.
+    if (draft.team && draft.team !== agent?.team?.slug && !isAdmin && !inTeam)
+      found.team =
+        'Only an admin or a member of the owner team can give an agent to that team'
     setErrors(found)
     const first = Object.keys(found)[0]
     if (first) {
