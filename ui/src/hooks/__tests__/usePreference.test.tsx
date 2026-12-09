@@ -219,6 +219,52 @@ describe('usePreference', () => {
     await act(() => second)
     server.put = async (value) => ({ value, version: 1 })
   })
+
+  it('keeps changes from elsewhere in the value shown while a change is queued', async () => {
+    const orgs = (raw: unknown) =>
+      raw !== null && typeof raw === 'object'
+        ? (raw as Record<string, unknown>)
+        : {}
+    const calls: {
+      resolve: (body: unknown) => void
+      value: unknown
+    }[] = []
+    server.put = (value) =>
+      new Promise((resolve) => calls.push({ resolve, value }))
+    client.clear()
+    const { result } = renderHook(() => usePreference('shortcuts', orgs), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    let first!: Promise<void>
+    let second!: Promise<void>
+    act(() => {
+      first = result.current.update((v) => ({ ...v, acme: ['a'] }))
+      second = result.current.update((v) => ({ ...v, acme: [] }))
+    })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    vi.mocked(localStorage.setItem).mockClear()
+    // Another browser added beta; the first save keeps it.
+    const saved = { acme: ['a'], beta: ['b'] }
+    calls[0].resolve({ value: saved, version: 1 })
+    await act(() => first)
+    const shown = { acme: [], beta: ['b'] }
+    await waitFor(() => expect(result.current.value).toEqual(shown))
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'preferences.shortcuts',
+      JSON.stringify(shown),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'preferences.shortcuts.pending',
+      JSON.stringify(saved),
+    )
+    // A reload now saves the queued undo and keeps beta.
+    expect(rebase(saved, shown, saved)).toEqual(shown)
+    await waitFor(() => expect(calls).toHaveLength(2))
+    calls[1].resolve({ value: calls[1].value, version: 2 })
+    await act(() => second)
+    server.put = async (value) => ({ value, version: 1 })
+  })
 })
 
 describe('rebase', () => {

@@ -30,6 +30,11 @@ const confirmed = new Map<PreferenceNamespace, Stored>()
 // does not replace it.
 const edits = new Map<PreferenceNamespace, number>()
 
+// The changes made here that are not saved yet, oldest first. When a save
+// finishes before the next one, the value shown is these changes applied
+// to the saved value, so changes from elsewhere in it are kept.
+const unsaved = new Map<PreferenceNamespace, ((raw: unknown) => unknown)[]>()
+
 const path = (namespace: PreferenceNamespace) =>
   `/users/me/preferences/${namespace}`
 
@@ -117,21 +122,43 @@ export function usePreference<T>(
           pendingKey(namespace),
           JSON.stringify(parse(base.value)),
         )
+      const change = (raw: unknown) => apply(parse(raw))
+      unsaved.set(namespace, [...(unsaved.get(namespace) ?? []), change])
+      const done = () =>
+        unsaved.set(
+          namespace,
+          (unsaved.get(namespace) ?? []).filter((c) => c !== change),
+        )
       const run: Promise<void> = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
-        .then(() => save(namespace, (raw) => apply(parse(raw))))
+        .then(() => save(namespace, change))
         .then(
           (body) => {
+            done()
             // A newer change is queued: its save shows the final value.
-            // Until then it stays pending on the value saved now.
+            // Until then it stays pending on the value saved now, and the
+            // value shown is the newer changes applied to the saved value.
             if (queues.get(namespace) !== run) {
-              storage.setItem(pendingKey(namespace), JSON.stringify(body.value))
+              const shown = (unsaved.get(namespace) ?? []).reduce<unknown>(
+                (value, c) => c(value),
+                parse(body.value),
+              )
+              client.setQueryData<Stored>(key, {
+                value: shown,
+                version: body.version,
+              })
+              storage.setItem(cacheKey(namespace), JSON.stringify(shown))
+              storage.setItem(
+                pendingKey(namespace),
+                JSON.stringify(parse(body.value)),
+              )
               return
             }
             keep(namespace, body)
             client.setQueryData<Stored>(key, body)
           },
           (error: unknown) => {
+            done()
             // The server refused it: show the server's value again. A
             // request cut off (a reload) stays pending for the next load.
             // A newer change is queued: it keeps its value and pending
