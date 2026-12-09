@@ -115,7 +115,7 @@ export function TagManagement() {
   const rows = tags.filter(
     (t) => t.name.toLowerCase().includes(q) || t.slug.includes(q),
   )
-  const sort = useSort(rows, TAG_SORT, { dir: 'asc', key: 'name' })
+  const sort = useSort(rows, TAG_SORT)
 
   if (!orgSlug) {
     return (
