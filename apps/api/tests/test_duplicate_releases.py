@@ -6,6 +6,7 @@ import unittest
 import uuid
 
 from imbi.api import duplicate_releases
+from imbi.api.release_promote import service as release_promote_service
 from imbi.common import graph
 
 
@@ -100,15 +101,18 @@ class MergeDuplicateReleasesTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-    async def test_skips_a_tag_with_a_promote_in_flight(self) -> None:
-        """Stale or not: the promote holds an id the merge could delete."""
+    async def _building_since(self, at: str) -> None:
         await self.graph.execute(
             'MATCH (r:Release {{id: {rid}}})'
-            " SET r.promote_status = 'building',"
-            " r.promote_at = '2000-01-01T00:00:00+00:00' RETURN 1 AS ok",
-            {'rid': f'{self.p}-new'},
+            " SET r.promote_status = 'building', r.promote_at = {at}"
+            ' RETURN 1 AS ok',
+            {'rid': f'{self.p}-new', 'at': at},
             ['ok'],
         )
+
+    async def test_skips_a_tag_with_a_promote_in_flight(self) -> None:
+        """The promote holds an id the merge could delete."""
+        await self._building_since(release_promote_service.now_iso())
         summary = await duplicate_releases.merge_duplicate_releases(
             self.graph, self.p
         )
@@ -120,6 +124,15 @@ class MergeDuplicateReleasesTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn(f'{self.p}-old', await self._ids())
         self.assertIn(f'{self.p}-new', await self._ids())
+
+    async def test_merges_a_tag_whose_promote_status_is_stale(self) -> None:
+        """No watcher finishes a stale status, so it must not block."""
+        await self._building_since('2000-01-01T00:00:00+00:00')
+        summary = await duplicate_releases.merge_duplicate_releases(
+            self.graph, self.p
+        )
+        self.assertEqual(1, summary.merged)
+        self.assertNotIn(f'{self.p}-new', await self._ids())
 
     async def test_empty_tags_are_not_duplicates(self) -> None:
         """PATCH can store '' on releases of different commits."""

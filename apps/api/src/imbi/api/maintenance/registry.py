@@ -319,10 +319,11 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'environment links move to the kept release, and the '
                 'others are deleted with their notes, links and SBOM '
                 'component links. Copy what you need from them first. A '
-                'tag where any release has a promote marked building or '
-                'deploying is left alone, however old that status is, so '
-                'run the merge when no promote is running. Run Report '
-                'Duplicate Releases first and review the logs.'
+                'tag where any release has a promote building or '
+                'deploying is left alone, unless the promote status has '
+                'had no update for 75 minutes, so run the merge when no '
+                'promote is running. Run Report Duplicate Releases first '
+                'and review the logs.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_all_projects,

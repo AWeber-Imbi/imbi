@@ -10,9 +10,11 @@ blockers and environment edges come from the others, which are then
 deleted.  The survivor keeps its own properties; the notes, links and
 ``USES_COMPONENT_RELEASE`` edges of a deleted node go with it.
 
-A tag where any Release has a promote marked building or deploying,
-stale or not, is skipped: the promote holds a Release id that the merge
-could delete.  Run the merge when no promote is running.
+A tag where any Release has a promote in flight (building or deploying,
+and not stale) is skipped: the promote holds a Release id that the merge
+could delete.  A stale status counts as finished, so a promote no
+watcher will finish does not block the merge.  Run the merge when no
+promote is running.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import logging
 import typing
 
 from imbi.api.endpoints import releases
+from imbi.api.release_promote import service as release_promote_service
 from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
@@ -40,13 +43,15 @@ class DuplicateSummary(typing.NamedTuple):
 
 # An empty tag is no tag: PATCH can store '' on releases of different
 # commits, and those are not duplicates of one another.
-_TAGGED_RELEASES: typing.Final[typing.LiteralString] = """
+_TAGGED_RELEASES: typing.Final[typing.LiteralString] = (
+    """
 MATCH (:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
 WHERE COALESCE(r.tag, '') <> ''
 RETURN r.id AS id, r.tag AS tag, r.created_at AS created_at,
-       COALESCE(r.promote_status, '') IN ['building', 'deploying']
-           AS in_flight
-"""
+       """
+    + release_promote_service.promote_in_flight('r')
+    + ' AS in_flight'
+)
 
 # Each statement links the survivor ``s`` to what the duplicate ``d``
 # points at by one edge type; the delete of ``d`` then drops its own
@@ -90,7 +95,10 @@ async def merge_duplicate_releases(
     async def work(execute: graph.CypherExecute) -> DuplicateSummary:
         rows = await execute(
             _TAGGED_RELEASES,
-            {'project_id': project_id},
+            {
+                'project_id': project_id,
+                'stale_before': release_promote_service.stale_before(),
+            },
             ['id', 'tag', 'created_at', 'in_flight'],
         )
         groups: dict[str, list[_Release]] = {}

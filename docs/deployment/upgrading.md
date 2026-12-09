@@ -223,13 +223,21 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     2. Before the merge, copy what you need from the releases that the
        logs say are merged: their notes, their links, and their SBOM. The
        merge deletes them, and does not move these to the kept release.
-       Upload an SBOM to the kept release again if you need it.
+       An SBOM upload replaces the SBOM of the kept release. If you need
+       the components of both, do not upload the SBOM of a merged release
+       by itself: upload one SBOM that combines it with the SBOM of the
+       kept release.
     3. Run **Merge Duplicate Releases** (`release-duplicate-merge`) when no
        promote is running. The oldest release of each tag is kept. It gets
        the deployments, blockers and environment links of the others, and
-       the others are deleted. A tag where any release has a promote
-       marked building or deploying, however old that status is, is left
-       alone; run the merge again when the promote finishes.
+       the others are deleted. A tag where any release has a promote that
+       is building or deploying is left alone, and the result counts it
+       as skipped. A promote status with no update for 75 minutes counts
+       as finished and does not stop the merge.
+    4. For each tag that the merge left alone, wait until its promote
+       finishes. Then do steps 1 to 3 again: the dry run shows which
+       releases the merge now deletes, so copy from those before you
+       merge.
 
 ## 2.78.0
 
