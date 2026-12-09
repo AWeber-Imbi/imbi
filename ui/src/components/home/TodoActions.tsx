@@ -270,6 +270,7 @@ export function TodoActions({
         number={openPr.number}
         orgSlug={orgSlug}
         projectId={reviewProject}
+        ticketId={id}
       />,
     )
   return (
@@ -452,10 +453,12 @@ function ReviewerAction({
   number,
   orgSlug,
   projectId,
+  ticketId,
 }: {
   number: number
   orgSlug: string
   projectId: string
+  ticketId: string
 }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
@@ -465,11 +468,13 @@ function ReviewerAction({
       requestPullRequestReviewers(orgSlug, projectId, number, logins),
     // useMutation-level callbacks still run after the form unmounts.
     onError: (e) =>
-      toast.error(`Review request on #${number} failed: ${errorMessage(e)}`),
+      toast.error(
+        `Review request on ${ticketId} #${number} failed: ${errorMessage(e)}`,
+      ),
     onSuccess: () => {
       setOpen(false)
       setText('')
-      toast(`Review requested on #${number}`)
+      toast(`Review requested on ${ticketId} #${number}`)
     },
   })
   return (
