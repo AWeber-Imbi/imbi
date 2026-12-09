@@ -690,6 +690,17 @@ class ConfigTestCase(TaskTestCase):
         self.assertLessEqual(len(prompt.encode()), task.PROMPT_BYTES)
         self.assertIn('[Truncated by the harness.]', prompt)
 
+    def test_system_prompt_argument_is_bounded_utf8(self) -> None:
+        subject = self.make(system_prompt_prefix='é' * 4096)
+        self.assertIn('é', subject.system_prompt_argument())
+        # 2 UTF-8 bytes each: over the limit in bytes, not in characters.
+        subject = self.make(
+            system_prompt_prefix='é' * (task.PROMPT_BYTES // 2 + 1)
+        )
+        with self.assertRaises(task.Failed) as caught:
+            subject.system_prompt_argument()
+        self.assertEqual(caught.exception.reason, 'system_prompt_too_large')
+
     def gitconfig(self, task_id: str, slug: str | None, name: str) -> str:
         """Write the config of a task, then read its identity with git."""
         data = claim()

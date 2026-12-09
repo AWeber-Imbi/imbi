@@ -2314,6 +2314,16 @@ class TaskRun:
         parts = [*head, self.instructions(PROMPT_BYTES - used), *tail]
         return '\n\n'.join(str(part) for part in parts if part)
 
+    def system_prompt_argument(self) -> str:
+        """:meth:`system_prompt` as the CLI argument. The harness and
+        repository instructions fit the budget, but the organization
+        prefix and the agent prompt do not, so a larger argument fails
+        the task."""
+        value = self.system_prompt()
+        if len(value.encode()) > PROMPT_BYTES:
+            raise Failed('system_prompt_too_large')
+        return value
+
     def task_context(self) -> str:
         """Where the task runs, so Imbi tools get the right arguments."""
         lines: list[str] = []
@@ -2464,7 +2474,7 @@ class TaskRun:
             system_prompt={
                 'type': 'preset',
                 'preset': 'claude_code',
-                'append': self.system_prompt(),
+                'append': self.system_prompt_argument(),
             },
             hooks={
                 'PreToolUse': [
