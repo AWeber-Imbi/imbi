@@ -1213,7 +1213,9 @@ most 50 are listed. Each one has:
 Compare `environments` with `project_environments` to tell how far a
 pull request got in its own project's chain. Projects deploy to
 different environments, so one environment slug does not mean the same
-thing for every pull request of a ticket.
+thing for every pull request of a ticket. For a repository that several
+projects share, both lists cover all of those projects, so the
+comparison cannot show how far each one got.
 
 Errors:
 
