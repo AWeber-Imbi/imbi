@@ -667,7 +667,10 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'from before the upgrade. One that is for no existing '
                 'organization stays and is logged. An organization that '
                 'already has a destination with the slug does not get '
-                'it: the result lists the conflict. Run it one time right '
+                'it: the result lists the conflict. A later run does not '
+                'list or copy it again, so keep the conflicts of the '
+                'first run and create those destinations in the '
+                'organization by hand. Run it one time right '
                 'after the upgrade. Safe to re-run.'
             ),
             pause_key=None,

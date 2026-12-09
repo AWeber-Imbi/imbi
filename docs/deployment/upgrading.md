@@ -103,11 +103,12 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        slug of an old destination, that organization does not get the
        old one. The result lists each such conflict as
        `<slug>/<organization id>`, and imbi-api logs a warning for each.
-       The other destinations are copied. To resolve a conflict, compare
-       the two destinations in **Settings > Organization > Egress
-       destinations** and change the one in the organization as needed.
-       Running the copy again does not resolve a conflict for a
-       destination that another organization already got. Run the copy
+       The other destinations are copied. Keep this list: a later run
+       does not show these conflicts again and does not copy them, also
+       after you delete the conflicting destination. To resolve a
+       conflict, compare the two destinations in **Settings >
+       Organization > Egress destinations**, and change or create the
+       destination in that organization by hand. Run the copy
        right after the deploy, before people create destinations, to
        prevent conflicts.
 1. Behavior change: the routes moved from `/harness/egress-destinations`
