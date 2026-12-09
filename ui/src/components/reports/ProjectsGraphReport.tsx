@@ -6,6 +6,7 @@ import { getProjectsGraph } from '@/api/endpoints'
 import { LazyProjectsGraphCanvas } from '@/components/LazyProjectsGraphCanvas'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { queryKeys } from '@/lib/queryKeys'
 import { dependsOnEdge } from '@/lib/relationship-edges'
 
 const CANVAS_HEIGHT = 'calc(100vh - 280px)'
@@ -17,7 +18,7 @@ export function ProjectsGraphReport() {
   const { data, error, isLoading } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => getProjectsGraph(orgSlug, signal),
-    queryKey: ['projects-graph', orgSlug],
+    queryKey: queryKeys.projectsGraph(orgSlug),
   })
 
   const edges = useMemo(

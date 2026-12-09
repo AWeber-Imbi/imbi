@@ -82,6 +82,9 @@ export const queryKeys = {
   pluginPackages: () => ['plugin-packages'] as const,
   problemPackages: (orgSlug: string) => ['problemPackages', orgSlug] as const,
   // Under `projects` so a project-list invalidation refreshes it too.
+  // Under the ``projects`` prefix, so each ``['projects', orgSlug]``
+  // invalidation (create, edit, archive, delete) also refreshes the graph.
+  projectsGraph: (orgSlug: string) => ['projects', orgSlug, 'graph'] as const,
   projectsSlim: (orgSlug: string) => ['projects', orgSlug, 'slim'] as const,
   projectTypes: (orgSlug: string) => ['projectTypes', orgSlug] as const,
   // Nested under `prompts` so invalidating the list also refreshes
