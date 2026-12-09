@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.79.0
 
 1. Egress destinations are per organization (#1436). After you deploy
    imbi-api:
@@ -265,6 +265,19 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
            `prompt_ref` again: if the current version no longer shows
            `prompt v<N>`, or `prompt_ref` no longer ends in `@stable`,
            skip this agent.
+1. Behavior change: release writes (#1402). `POST /deployments`
+   (`action: promote`) and `POST /deployments/releases/cut` return `422`
+   for an empty tag. `POST /releases` with a tag, on a commit that has two
+   or more untagged releases, creates a new tagged release instead of
+   adopting the first one. A `PATCH /releases/{id}` that does not change
+   the tag no longer returns `409` for a duplicate tag.
+1. Behavior change: in an agent task with `permission_mode: plan`, the
+   runner refuses the write tools of the Imbi relay and of plugin relays,
+   even when the Claude settings allow them (#1424).
+1. GitHub plugin: pull requests now sync on the `ready_for_review`,
+   `converted_to_draft` and `edited` events. If a webhook rule filters
+   `pull_request` actions, add these three actions to it, or the draft
+   flag and title of a pull request stay stale.
 
 ## 2.78.0
 
