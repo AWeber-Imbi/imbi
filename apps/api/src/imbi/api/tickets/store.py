@@ -1157,6 +1157,36 @@ class _Relate:
             self.outbox.add(task['id'])
 
 
+#: The tickets that a person owns or is the person assignee of.
+_INVOLVED = sql.SQL(
+    "(lower(owner) = %s OR (assignee_kind = 'person'"
+    ' AND lower(assignee) = %s))'
+)
+
+#: The tickets that a person owns and gave to an agent or to a
+#: different person. A person ticket without an assignee is not given.
+_HANDED_OFF = sql.SQL(
+    "lower(owner) = %s AND (assignee_kind = 'agent' OR lower(assignee) <> %s)"
+)
+
+
+def _person_filters(
+    conditions: list[sql.Composable],
+    params: list[typing.Any],
+    involved: str | None,
+    handed_off_by: str | None,
+) -> None:
+    """Add the ``involved`` and ``handed_off_by`` conditions of
+    :func:`_search_filters` to ``conditions`` and ``params``."""
+    for email, condition in (
+        (involved, _INVOLVED),
+        (handed_off_by, _HANDED_OFF),
+    ):
+        if email:
+            conditions.append(condition)
+            params += [email.lower()] * 2
+
+
 def _search_filters(
     organization_id: str,
     statuses: list[Status] | None,
@@ -1170,11 +1200,16 @@ def _search_filters(
     custom_fields: list[blueprint_attributes.Predicate] | None = None,
     swarm_runs: bool = False,
     assignees: list[str] | None = None,
+    involved: str | None = None,
+    handed_off_by: str | None = None,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
     ``swarm_runs``. ``assignees`` matches the person who has the
     ticket: its assignee when the assignee is a person, else its owner.
+    ``involved`` matches the tickets that this person owns or is the
+    person assignee of. ``handed_off_by`` matches the tickets that this
+    person owns and gave to an agent or to a different person.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
@@ -1206,6 +1241,7 @@ def _search_filters(
             )
         )
         params.append([a.lower() for a in assignees])
+    _person_filters(conditions, params, involved, handed_off_by)
     if labels:
         conditions.append(sql.SQL('labels @> %s'))
         params.append(normalize_labels(labels))
@@ -1664,6 +1700,8 @@ class TicketStore:
         limit: int = 50,
         group_by: GroupBy | None = None,
         assignees: list[str] | None = None,
+        involved: str | None = None,
+        handed_off_by: str | None = None,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -1697,6 +1735,8 @@ class TicketStore:
             custom_fields,
             swarm_runs,
             assignees,
+            involved,
+            handed_off_by,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -1705,6 +1745,11 @@ class TicketStore:
         if group is not None:
             conditions.append(sql.SQL('{group} = %s').format(group=_GROUP))
             params.append(group)
+        if group == 'queued':
+            # Implied by the group; lets the partial open-ticket
+            # indexes apply.
+            conditions.append(sql.SQL('status = ANY(%s)'))
+            params.append(list(BACKLOG_STATUSES))
         if before is not None:
             conditions.append(sql.SQL('(created_at, id) < (%s, %s)'))
             params += list(before)
@@ -1750,6 +1795,8 @@ class TicketStore:
         swarm_runs: bool = False,
         group_by: GroupBy | None = None,
         assignees: list[str] | None = None,
+        involved: str | None = None,
+        handed_off_by: str | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -1769,6 +1816,8 @@ class TicketStore:
             custom_fields,
             swarm_runs,
             assignees,
+            involved,
+            handed_off_by,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -1815,6 +1864,8 @@ class TicketStore:
         swarm_runs: bool = False,
         group_by: GroupBy | None = None,
         assignees: list[str] | None = None,
+        involved: str | None = None,
+        handed_off_by: str | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -1835,6 +1886,8 @@ class TicketStore:
             custom_fields,
             swarm_runs,
             assignees,
+            involved,
+            handed_off_by,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)

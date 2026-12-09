@@ -1097,6 +1097,63 @@ class ReadTaskTests(AgentTaskTestCase):
         )
         self.assertEqual(sum(counts.json().values()), 1, counts.text)
 
+    async def test_involved_and_handed_off(self) -> None:
+        """``involved``: the caller owns the ticket or is its person
+        assignee. ``handed_off``: the caller owns it and an agent or a
+        different person has it."""
+        for assignee in (self.member, self.email):
+            response = await self.client.post(
+                self.url(),
+                json={
+                    'assignee_kind': 'person',
+                    'assignee': assignee,
+                    'title': 'Review it',
+                    'description': 'Review the report.',
+                },
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+        # T-5: the member owns it, the caller has it.
+        for short_id in ('T-3', 'T-5'):
+            response = await self.client.post(
+                self.url(f'{short_id}/reassign'), json={'owner': self.member}
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            await self.list_ids(involved='true'), ['T-5', 'T-4', 'T-2', 'T-1']
+        )
+        self.assertEqual(
+            await self.list_ids(handed_off='true'), ['T-4', 'T-2', 'T-1']
+        )
+        # The queued group also has held tickets.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'held'"
+                " WHERE organization_id = %s AND short_id = 'T-1'",
+                (self.org,),
+            )
+        self.assertEqual(
+            await self.list_ids(involved='true', group='queued'),
+            ['T-5', 'T-4', 'T-2', 'T-1'],
+        )
+        for params, total in (
+            ({'involved': 'true'}, 4),
+            ({'handed_off': 'true'}, 3),
+        ):
+            response = await self.client.get(self.url('counts'), params=params)
+            self.assertEqual(sum(response.json().values()), total, params)
+        response = await self.client.get(
+            self.url('T-4/position'), params={'handed_off': 'true'}
+        )
+        self.assertEqual(response.json(), {'group': 'queued', 'index': 0})
+        for short_id, params in (
+            ('T-3', {'involved': 'true'}),
+            ('T-5', {'handed_off': 'true'}),
+        ):
+            response = await self.client.get(
+                self.url(f'{short_id}/position'), params=params
+            )
+            self.assertEqual(response.status_code, 404, short_id)
+
     async def test_projects(self) -> None:
         response = await self.client.get(self.url('T-2'))
         self.assertEqual(

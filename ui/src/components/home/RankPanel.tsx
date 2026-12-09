@@ -22,12 +22,10 @@ import { defaultSlot } from './todoMath'
  * ticket goes right after the ticket above its slot.
  */
 export function RankPanel({
-  me,
   onClose,
   orgSlug,
   t,
 }: {
-  me: string
   onClose: () => void
   orgSlug: string
   t: TicketTodoItem
@@ -37,17 +35,10 @@ export function RankPanel({
   const rank = useTicketMutation(orgSlug, t.short_id, (after: null | string) =>
     rankTicket(orgSlug, t.short_id, after),
   )
-  const mine = (e?: null | string) => !!e && e.toLowerCase() === me
-  // ponytail: owned-or-assigned is filtered here; the list API has no
-  // such filter.
-  const backlog = (data ?? [])
-    .filter(
-      (b) =>
-        b.backlog_rank != null &&
-        b.short_id !== t.short_id &&
-        (mine(b.owner) || mine(b.assignee)),
-    )
-    .sort((a, b) => (a.backlog_rank ?? 0) - (b.backlog_rank ?? 0))
+  // The server sends the caller's queued tickets, ranked first in order.
+  const backlog = (data ?? []).filter(
+    (b) => b.backlog_rank != null && b.short_id !== t.short_id,
+  )
   // A refetch can shrink the backlog after a pick; keep the slot in range.
   const slot = Math.min(
     picked ?? defaultSlot(backlog, t.priority),
