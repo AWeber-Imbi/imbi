@@ -178,9 +178,16 @@ async function load(namespace: PreferenceNamespace): Promise<Stored> {
     try {
       // Only the change made here: the server's value may have other
       // changes since `base`, for example from another browser.
-      body = await save(namespace, (server) =>
-        base === null ? local.value : rebase(base, local.value, server),
-      )
+      // In the queue: a change made during this save goes after it.
+      const run = (queues.get(namespace) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() =>
+          save(namespace, (server) =>
+            base === null ? local.value : rebase(base, local.value, server),
+          ),
+        )
+      queues.set(namespace, run)
+      body = await run
     } catch (error) {
       // The server refused the value: read its own instead.
       if (!(error instanceof ApiError)) throw error

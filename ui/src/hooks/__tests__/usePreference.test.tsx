@@ -40,8 +40,12 @@ function wrapper({ children }: { children: ReactNode }) {
 
 describe('usePreference', () => {
   it('keeps a change in this browser before the save finishes', async () => {
-    // The save never finishes: a reload now must still show the change.
-    server.put = () => new Promise(() => undefined)
+    // The save does not finish: a reload now must still show the change.
+    let finish = () => undefined as void
+    server.put = (value) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ value, version: 1 })
+      })
     const { result } = renderHook(() => usePreference('ui', parse), {
       wrapper,
     })
@@ -54,6 +58,8 @@ describe('usePreference', () => {
       'preferences.ui',
       JSON.stringify({ rail: true }),
     )
+    // Empty the save queue for the next test.
+    await act(async () => finish())
   })
 
   it('saves a change that a reload cut off, instead of reading the server', async () => {
@@ -79,6 +85,42 @@ describe('usePreference', () => {
     expect(localStorage.removeItem).toHaveBeenCalledWith(
       'preferences.ui.pending',
     )
+    vi.mocked(localStorage.getItem).mockImplementation(() => null)
+  })
+
+  it('saves a change made during recovery after the recovery save', async () => {
+    const saved: unknown[] = []
+    let finishRecovery = () => undefined as void
+    server.put = (value) => {
+      saved.push(value)
+      const body = { value, version: saved.length }
+      if (saved.length > 1) return Promise.resolve(body)
+      return new Promise((resolve) => {
+        finishRecovery = () => resolve(body)
+      })
+    }
+    vi.mocked(localStorage.getItem).mockImplementation((key) =>
+      key === 'preferences.ui'
+        ? JSON.stringify({ rail: true })
+        : key === 'preferences.ui.pending'
+          ? '1'
+          : null,
+    )
+    client.clear()
+    const { result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() => expect(saved).toHaveLength(1))
+    let update!: Promise<void>
+    act(() => {
+      update = result.current.update(() => ({ rail: false }))
+    })
+    // The newer change waits for the recovery save.
+    await Promise.resolve()
+    expect(saved).toHaveLength(1)
+    finishRecovery()
+    await act(() => update)
+    expect(saved).toEqual([{ rail: true }, { rail: false }])
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
   })
 })

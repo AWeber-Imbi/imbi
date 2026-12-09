@@ -49,9 +49,11 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
   const [replay, setReplay] = useState({ count: 0, orgSlug })
   if (replay.orgSlug !== orgSlug) setReplay({ count: 0, orgSlug })
   const onReplay = () => setReplay((r) => ({ ...r, count: r.count + 1 }))
-  // The open drawer is modal: the page behind it takes no focus.
-  const behindDrawer = drawerOpen && !wide
   const side = prefs.nav === 'side'
+  // The top bar has no drawer: close it when the sidebar goes.
+  if (!side && drawerOpen) setDrawerOpen(false)
+  // The open drawer is modal: the page behind it takes no focus.
+  const behindDrawer = side && drawerOpen && !wide
   const settings = pathname.startsWith('/settings')
   // Settings always uses the full 248px slot.
   const rail = side && wide && prefs.rail && !settings
