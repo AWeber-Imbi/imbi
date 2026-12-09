@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 
 import { Link, useLocation } from 'react-router-dom'
 
@@ -66,22 +66,31 @@ type Actions = ReturnType<typeof useCreateActions>['actions']
  * The sidebar of the side navigation: 248px with the zones as groups,
  * or a 60px rail of icons whose zones open a flyout. On a Settings page
  * it holds the Settings nav instead. Below the md breakpoint it is a
- * drawer that `drawerOpen` shows.
+ * modal drawer that `drawerOpen` shows; Escape closes it.
  */
 export function AppSidebar({
   drawerOpen,
   onCloseDrawer,
+  onOpenDrawer,
   onReplay,
   rail,
   settings,
 }: {
   drawerOpen: boolean
   onCloseDrawer: () => void
+  onOpenDrawer: () => void
   onReplay: () => void
   rail: boolean
   settings: boolean
 }) {
   const { actions, dialogs } = useCreateActions()
+  const ref = useRef<HTMLElement>(null)
+  // Move focus into the drawer when it opens, unless it is there (the
+  // search box that Cmd/Ctrl+K focuses).
+  useEffect(() => {
+    if (drawerOpen && !ref.current?.contains(document.activeElement))
+      ref.current?.focus()
+  }, [drawerOpen])
   return (
     <>
       {drawerOpen && (
@@ -92,22 +101,37 @@ export function AppSidebar({
         />
       )}
       <aside
+        aria-label="Main navigation"
+        aria-modal={drawerOpen || undefined}
         className={cn(
-          'border-tertiary bg-primary fixed inset-y-0 left-0 z-50 flex w-62 flex-col border-r transition-transform md:translate-x-0',
-          drawerOpen ? 'translate-x-0' : '-translate-x-full',
+          'border-tertiary bg-primary fixed inset-y-0 left-0 z-50 flex w-62 flex-col border-r transition-transform outline-none md:translate-x-0',
+          // Closed, the drawer is out of the tab order too.
+          drawerOpen ? 'translate-x-0' : '-translate-x-full max-md:invisible',
           rail
             ? 'items-center gap-1 px-0 py-3.5 md:w-15'
             : 'gap-3.5 px-3 py-3.5',
         )}
+        onKeyDown={(e) => {
+          if (drawerOpen && e.key === 'Escape') onCloseDrawer()
+        }}
+        ref={ref}
+        role={drawerOpen ? 'dialog' : undefined}
+        tabIndex={-1}
       >
         {settings ? (
-          <SettingsSidebar onClose={onCloseDrawer} onReplay={onReplay} />
+          <SettingsSidebar
+            actions={actions}
+            onClose={onCloseDrawer}
+            onOpen={onOpenDrawer}
+            onReplay={onReplay}
+          />
         ) : rail ? (
           <Rail actions={actions} onReplay={onReplay} />
         ) : (
           <Expanded
             actions={actions}
             onClose={onCloseDrawer}
+            onOpen={onOpenDrawer}
             onReplay={onReplay}
           />
         )}
@@ -195,10 +219,12 @@ function CreateButton({ actions, rail }: { actions: Actions; rail?: boolean }) {
 function Expanded({
   actions,
   onClose,
+  onOpen,
   onReplay,
 }: {
   actions: Actions
   onClose: () => void
+  onOpen: () => void
   onReplay: () => void
 }) {
   const { set } = useUiPreferences()
@@ -221,7 +247,7 @@ function Expanded({
       </div>
       <OrgPicker />
       <div className="flex gap-1.5">
-        <TopBarSearch actions={actions} variant="sidebar" />
+        <TopBarSearch actions={actions} onOpen={onOpen} variant="sidebar" />
         <CreateButton actions={actions} />
       </div>
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-1">
@@ -418,10 +444,14 @@ function SettingsItem({ rail }: { rail?: boolean }) {
 
 /** Settings mode: the Settings nav in the place of the main nav. */
 function SettingsSidebar({
+  actions,
   onClose,
+  onOpen,
   onReplay,
 }: {
+  actions: Actions
   onClose: () => void
+  onOpen: () => void
   onReplay: () => void
 }) {
   const back = session.getItem(LAST_PAGE_KEY) ?? '/dashboard'
@@ -430,6 +460,10 @@ function SettingsSidebar({
       <div className="flex items-center gap-1">
         <Brand label="Settings" to="/settings" />
         <CloseDrawer onClose={onClose} />
+      </div>
+      {/* Search all of Imbi, so Cmd/Ctrl+K works here too. */}
+      <div className="flex">
+        <TopBarSearch actions={actions} onOpen={onOpen} variant="sidebar" />
       </div>
       <Link className={cn(ITEM, IDLE, 'text-primary')} to={back}>
         <ArrowLeft className="size-4" />

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { usePreference } from '../usePreference'
+import { rebase, usePreference } from '../usePreference'
 
 const server = vi.hoisted(() => ({
   put: undefined as ((value: unknown) => Promise<unknown>) | undefined,
@@ -80,5 +80,18 @@ describe('usePreference', () => {
       'preferences.ui.pending',
     )
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
+  })
+})
+
+describe('rebase', () => {
+  it('applies only the change made here to the server value', () => {
+    const base = { orgs: { acme: { items: [] } } }
+    const local = { orgs: { acme: { items: ['a'] } } }
+    const server = { orgs: { acme: { items: [] }, beta: { items: ['b'] } } }
+    expect(rebase(base, local, server)).toEqual({
+      orgs: { acme: { items: ['a'] }, beta: { items: ['b'] } },
+    })
+    // A key removed here goes; a key not changed here keeps the server's.
+    expect(rebase({ a: 1, b: 1 }, { b: 1 }, { a: 1, b: 2 })).toEqual({ b: 2 })
   })
 })

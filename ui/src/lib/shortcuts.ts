@@ -19,6 +19,12 @@ export interface ShortcutPrefs {
 
 export const MAX_SHORTCUTS = 20
 
+/** The longest label that imbi-api accepts. */
+export const MAX_LABEL = 200
+
+/** `label` cut to the length that imbi-api accepts. */
+export const fitLabel = (label: string) => label.slice(0, MAX_LABEL)
+
 export const DEFAULT_PREFS: ShortcutPrefs = {
   items: [],
   mode: 'label',
@@ -76,19 +82,36 @@ export function parsePrefs(raw: unknown): ShortcutPrefs | undefined {
     // In-app paths only: never another site.
     return isAppPath(href)
   })
-  return { items: valid.slice(0, MAX_SHORTCUTS), mode, visible }
+  return {
+    items: valid
+      .slice(0, MAX_SHORTCUTS)
+      .map((s) => ({ ...s, label: fitLabel(s.label) })),
+    mode,
+    visible,
+  }
 }
 
-/** The prefs with `item` added at the end, unless its href is pinned. */
+/**
+ * The prefs with `item` added at the end, unless its href is pinned.
+ * Give `id` when the change is applied more than once (a save that
+ * retries), so each pass adds the same shortcut.
+ */
 export function pinItem(
   prefs: ShortcutPrefs,
-  item: Omit<Shortcut, 'id'>,
+  item: Omit<Shortcut, 'id'> & { id?: string },
 ): ShortcutPrefs {
   if (prefs.items.length >= MAX_SHORTCUTS) return prefs
   if (prefs.items.some((s) => s.href === item.href)) return prefs
   return {
     ...prefs,
-    items: [...prefs.items, { ...item, id: crypto.randomUUID() }],
+    items: [
+      ...prefs.items,
+      {
+        ...item,
+        id: item.id ?? crypto.randomUUID(),
+        label: fitLabel(item.label),
+      },
+    ],
   }
 }
 

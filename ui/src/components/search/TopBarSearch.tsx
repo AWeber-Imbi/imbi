@@ -81,9 +81,12 @@ const ASK_KEY = 'ask'
 // fallow-ignore-next-line complexity
 export function TopBarSearch({
   actions = [],
+  onOpen,
   variant = 'bar',
 }: {
   actions?: SearchAction[]
+  /** Show the box first, for example the closed mobile drawer. */
+  onOpen?: () => void
   /**
    * `bar`: the box in the top bar. `sidebar`: the box fills the
    * sidebar width. `rail`: an icon; the box opens beside it.
@@ -110,6 +113,8 @@ export function TopBarSearch({
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'k' && !e.shiftKey && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
+        onOpen?.()
+        // A box that was hidden takes focus when the effect below runs.
         setRailOpen(true)
         inputRef.current?.focus()
         inputRef.current?.select()
@@ -117,7 +122,7 @@ export function TopBarSearch({
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [])
+  }, [onOpen])
 
   // The rail box mounts on open; focus it then.
   useEffect(() => {

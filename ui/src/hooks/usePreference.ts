@@ -3,9 +3,11 @@ import { useCallback, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient, ApiError } from '@/api/client'
+import { isRecord } from '@/lib/json'
 import { treatNotFoundAsNull } from '@/lib/queryHelpers'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
+import { useAuthStore } from '@/stores/authStore'
 
 /** The preference namespaces of the web UI (see imbi-api `preferences`). */
 export type PreferenceNamespace = 'shortcuts' | 'ui'
@@ -24,18 +26,50 @@ const queues = new Map<PreferenceNamespace, Promise<unknown>>()
 // to it, and reads the server again only on a conflict (409).
 const confirmed = new Map<PreferenceNamespace, Stored>()
 
+// The count of changes made here. A read that started before a change
+// does not replace it.
+const edits = new Map<PreferenceNamespace, number>()
+
 const path = (namespace: PreferenceNamespace) =>
   `/users/me/preferences/${namespace}`
 
+// The keys in this browser are per user, so a different user who signs
+// in here never gets (or saves) the values of the one before.
+function userKey(namespace: PreferenceNamespace) {
+  const user = useAuthStore.getState().getUsername()
+  return user ? `preferences.${user}.${namespace}` : `preferences.${namespace}`
+}
+
 // The value in this browser: the last one saved or changed here. The
 // next page load renders with it before the GET returns.
-const cacheKey = (namespace: PreferenceNamespace) => `preferences.${namespace}`
+const cacheKey = userKey
 
-// Set while a change made here is not saved on the server yet. A page
-// load then saves the value of this browser instead of reading the
-// server's older one, so a reload right after a click keeps the click.
+// Set while a change made here is not saved on the server yet; it holds
+// the server value that the change started from. A page load then saves
+// the change made here on the server's value, so a reload right after a
+// click keeps the click and keeps changes from other browsers.
 const pendingKey = (namespace: PreferenceNamespace) =>
-  `preferences.${namespace}.pending`
+  `${userKey(namespace)}.pending`
+
+/**
+ * `local` (a change of `base`) applied to `server`: what `local` did not
+ * change comes from `server`. Objects merge key by key; other values
+ * that `local` changed replace the server's.
+ */
+export function rebase(
+  base: unknown,
+  local: unknown,
+  server: unknown,
+): unknown {
+  if (JSON.stringify(local) === JSON.stringify(base)) return server
+  if (!isRecord(base) || !isRecord(local) || !isRecord(server)) return local
+  const merged: Record<string, unknown> = { ...server }
+  for (const key of new Set([...Object.keys(base), ...Object.keys(local)])) {
+    if (key in local) merged[key] = rebase(base[key], local[key], server[key])
+    else delete merged[key]
+  }
+  return merged
+}
 
 /**
  * A preference of the signed-in user, kept by imbi-api so it is the same
@@ -72,7 +106,12 @@ export function usePreference<T>(
         version: old?.version ?? 0,
       })
       storage.setItem(cacheKey(namespace), JSON.stringify(next))
-      storage.setItem(pendingKey(namespace), '1')
+      edits.set(namespace, (edits.get(namespace) ?? 0) + 1)
+      if (storage.getItem(pendingKey(namespace)) === null)
+        storage.setItem(
+          pendingKey(namespace),
+          JSON.stringify(confirmed.get(namespace)?.value ?? null),
+        )
       const run: Promise<void> = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
         .then(() => save(namespace, (raw) => apply(parse(raw))))
@@ -130,19 +169,40 @@ function keep(namespace: PreferenceNamespace, body: Stored) {
 
 /** Read the value; first save one that this browser has not saved yet. */
 async function load(namespace: PreferenceNamespace): Promise<Stored> {
+  const edit = edits.get(namespace) ?? 0
   const local = cached(namespace)
+  const pending = storage.getItem(pendingKey(namespace))
   let body: Stored | undefined
-  if (local && storage.getItem(pendingKey(namespace)) !== null) {
+  if (local && pending !== null) {
+    const base = parseJson(pending)
     try {
-      body = await save(namespace, () => local.value)
+      // Only the change made here: the server's value may have other
+      // changes since `base`, for example from another browser.
+      body = await save(namespace, (server) =>
+        base === null ? local.value : rebase(base, local.value, server),
+      )
     } catch (error) {
       // The server refused the value: read its own instead.
       if (!(error instanceof ApiError)) throw error
     }
   }
   body ??= await fetchStored(namespace)
+  // A change made during the read: its save shows the final value.
+  if ((edits.get(namespace) ?? 0) !== edit)
+    return {
+      value: cached(namespace)?.value ?? body.value,
+      version: body.version,
+    }
   keep(namespace, body)
   return body
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
 }
 
 /** Apply `apply` to the stored value and save it; return the saved one. */

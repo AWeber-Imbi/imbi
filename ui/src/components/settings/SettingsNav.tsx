@@ -36,9 +36,11 @@ export function SettingsNav() {
   const currentKey = current?.group ? groupKey(current) : null
   const openedFor = useRef<null | string>(null)
   useEffect(() => {
-    if (!currentKey || openedFor.current === currentKey) return
+    // A page with no group is a move too, so a return opens the group.
+    if (openedFor.current === currentKey) return
     openedFor.current = currentKey
-    if (!openGroups.includes(currentKey)) setGroupOpen(currentKey, true)
+    if (currentKey && !openGroups.includes(currentKey))
+      setGroupOpen(currentKey, true)
   }, [currentKey, openGroups, setGroupOpen])
   const groups = { onSetOpen: setGroupOpen, open: openGroups }
   const text = filter.trim().toLowerCase()
@@ -106,6 +108,8 @@ function Group({
       <button
         aria-expanded={expanded}
         className="text-secondary hover:bg-secondary hover:text-primary flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm"
+        // A filter shows every group open; a click then saves nothing.
+        disabled={expandAll}
         onClick={() => onSetOpen(!expanded)}
         type="button"
       >

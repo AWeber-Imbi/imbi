@@ -3,6 +3,7 @@ import {
   Suspense,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -35,9 +36,21 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
   const { prefs } = useUiPreferences()
   const wide = useSyncExternalStore(subscribeWide, isWide)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  // Each increment starts the First Look tour again.
-  const [replay, setReplay] = useState(0)
-  const onReplay = () => setReplay((n) => n + 1)
+  const menuRef = useRef<HTMLButtonElement>(null)
+  const closeDrawer = () => {
+    setDrawerOpen(false)
+    menuRef.current?.focus()
+  }
+  // Below md only: Cmd/Ctrl+K shows the drawer for its search box.
+  const openDrawer = () => setDrawerOpen(!isWide())
+  // Each increment starts the First Look tour again. A new organization
+  // starts at 0, so its tour starts only on a new replay.
+  const orgSlug = selectedOrganization?.slug
+  const [replay, setReplay] = useState({ count: 0, orgSlug })
+  if (replay.orgSlug !== orgSlug) setReplay({ count: 0, orgSlug })
+  const onReplay = () => setReplay((r) => ({ ...r, count: r.count + 1 }))
+  // The open drawer is modal: the page behind it takes no focus.
+  const behindDrawer = drawerOpen && !wide
   const side = prefs.nav === 'side'
   const settings = pathname.startsWith('/settings')
   // Settings always uses the full 248px slot.
@@ -66,13 +79,18 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
         {side ? (
           <>
             <AppSidebar
-              drawerOpen={drawerOpen}
-              onCloseDrawer={() => setDrawerOpen(false)}
+              drawerOpen={drawerOpen && !wide}
+              onCloseDrawer={closeDrawer}
+              onOpenDrawer={openDrawer}
               onReplay={onReplay}
               rail={rail}
               settings={settings}
             />
-            <MobileBar onMenu={() => setDrawerOpen(true)} />
+            <MobileBar
+              inert={behindDrawer}
+              menuRef={menuRef}
+              onMenu={() => setDrawerOpen(true)}
+            />
             <CustomizeShortcuts />
           </>
         ) : (
@@ -82,7 +100,7 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
           </>
         )}
         {/* The fixed nav takes --app-top above and --app-left beside. */}
-        <div className="pt-(--app-top) pl-(--app-left)">
+        <div className="pt-(--app-top) pl-(--app-left)" inert={behindDrawer}>
           <Suspense fallback={fallback}>
             <Outlet />
           </Suspense>
@@ -94,7 +112,7 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
           // A new organization has its own tour state.
           key={selectedOrganization.slug}
           orgSlug={selectedOrganization.slug}
-          replay={replay}
+          replay={replay.count}
         />
       )}
     </ShortcutsProvider>
@@ -106,13 +124,25 @@ function isWide() {
 }
 
 /** Below the md breakpoint, the sidebar is a drawer behind this bar. */
-function MobileBar({ onMenu }: { onMenu: () => void }) {
+function MobileBar({
+  inert,
+  menuRef,
+  onMenu,
+}: {
+  inert: boolean
+  menuRef: React.Ref<HTMLButtonElement>
+  onMenu: () => void
+}) {
   return (
-    <div className="border-tertiary bg-primary fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-2 border-b px-3 md:hidden">
+    <div
+      className="border-tertiary bg-primary fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-2 border-b px-3 md:hidden"
+      inert={inert}
+    >
       <Button
         aria-label="Menu"
         className="text-secondary"
         onClick={onMenu}
+        ref={menuRef}
         size="icon"
         variant="ghost"
       >

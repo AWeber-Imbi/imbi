@@ -13,6 +13,7 @@ import { usePreference } from '@/hooks/usePreference'
 import { isRecord } from '@/lib/json'
 import {
   DEFAULT_PREFS,
+  fitLabel,
   moveIndex,
   moveItem,
   parsePrefs,
@@ -81,14 +82,21 @@ function useShortcutState(orgSlug: string) {
     () => ({
       customize: setCustomizing,
       customizing,
-      pin: (item: Omit<Shortcut, 'id'>) => setPrefs((p) => pinItem(p, item)),
+      pin: (item: Omit<Shortcut, 'id'>) => {
+        // One id for every pass of the change (the shown value, the save
+        // and its retries), so an unpin made before the save ends finds it.
+        const id = crypto.randomUUID()
+        setPrefs((p) => pinItem(p, { ...item, id }))
+      },
       pinnedHref: (href: string) =>
         prefs.items.find((s) => s.href === href) ?? null,
       prefs,
       rename: (id: string, label: string) =>
         setPrefs((p) => ({
           ...p,
-          items: p.items.map((s) => (s.id === id ? { ...s, label } : s)),
+          items: p.items.map((s) =>
+            s.id === id ? { ...s, label: fitLabel(label) } : s,
+          ),
         })),
       reorder: (from: number, to: number) =>
         setPrefs((p) => ({ ...p, items: moveIndex(p.items, from, to) })),
