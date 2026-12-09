@@ -123,6 +123,42 @@ describe('usePreference', () => {
     expect(saved).toEqual([{ rail: true }, { rail: false }])
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
   })
+
+  it('keeps a queued change pending when the save before it is refused', async () => {
+    const { ApiError } = await import('@/api/client')
+    const calls: {
+      reject: (error: unknown) => void
+      resolve: (body: unknown) => void
+      value: unknown
+    }[] = []
+    server.put = (value) =>
+      new Promise((resolve, reject) => calls.push({ reject, resolve, value }))
+    client.clear()
+    const { result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    let first!: Promise<void>
+    let second!: Promise<void>
+    act(() => {
+      first = result.current.update(() => ({ rail: true }))
+      second = result.current.update(() => ({ rail: false }))
+    })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    vi.mocked(localStorage.removeItem).mockClear()
+    calls[0].reject(new ApiError(500, 'Server Error'))
+    await act(() => first.catch(() => undefined))
+    // The second change is still queued: its pending marker stays.
+    expect(localStorage.removeItem).not.toHaveBeenCalledWith(
+      'preferences.ui.pending',
+    )
+    expect(result.current.value).toEqual({ rail: false })
+    // Empty the save queue for the next test.
+    await waitFor(() => expect(calls).toHaveLength(2))
+    calls[1].resolve({ value: calls[1].value, version: 1 })
+    await act(() => second)
+    server.put = async (value) => ({ value, version: 1 })
+  })
 })
 
 describe('rebase', () => {

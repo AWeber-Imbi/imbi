@@ -108,7 +108,9 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
           </Suspense>
         </div>
       </div>
-      <AssistantPanel />
+      <div inert={behindDrawer}>
+        <AssistantPanel />
+      </div>
       {selectedOrganization && (
         <FirstLook
           // A new organization has its own tour state.

@@ -122,12 +122,18 @@ export function usePreference<T>(
             keep(namespace, body)
             client.setQueryData<Stored>(key, body)
           },
-          async (error: unknown) => {
+          (error: unknown) => {
             // The server refused it: show the server's value again. A
             // request cut off (a reload) stays pending for the next load.
+            // A newer change is queued: it keeps its value and pending
+            // marker, and its save shows the final value.
             if (!(error instanceof ApiError)) throw error
-            storage.removeItem(pendingKey(namespace))
-            await client.invalidateQueries({ queryKey: key })
+            if (queues.get(namespace) === run) {
+              storage.removeItem(pendingKey(namespace))
+              // Do not wait: the read can queue a recovery save, which
+              // must not wait for this save in turn.
+              void client.invalidateQueries({ queryKey: key })
+            }
             throw error
           },
         )
