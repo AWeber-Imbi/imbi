@@ -147,7 +147,7 @@ export function SettingsArea() {
         </nav>
       </aside>
       <div className="min-w-0 flex-1 p-8">
-        <div className="mb-6 flex items-baseline gap-3">
+        <div className="mb-6 flex min-h-10 items-center gap-3">
           <h1 className="text-primary text-xl font-semibold">
             {slug ? (
               <Link className="hover:text-amber-text" to={current.path}>
