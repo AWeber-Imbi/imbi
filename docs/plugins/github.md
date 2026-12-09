@@ -184,14 +184,15 @@ identity. Imbi publishes the rows to Iggy, and the ClickHouse sink writes
 them to the `commits`, `tags`, `pull_requests`,
 `pull_request_review_requests`, and `pull_request_reviews` tables.
 
-`sync_pull_requests` records the `opened`, `closed`, `reopened`,
-`synchronize`, `review_requested`, and `review_request_removed` actions.
+`sync_pull_requests` records the `opened`, `edited`, `closed`,
+`reopened`, `synchronize`, `ready_for_review`, `converted_to_draft`,
+`review_requested`, and `review_request_removed` actions.
 `sync_pull_request_reviews` records `submitted`, `edited`, and
 `dismissed`. For reviewers to show on the **Open Pull Requests** report,
 the GitHub webhook or App must send **Pull request reviews** events, and
 a webhook rule must run `github#sync_pull_request_reviews` on them. If a
-rule filter limits the `pull_request` actions, add the two review
-request actions.
+rule filter limits the `pull_request` actions, include every action
+above, or Imbi misses title, draft, and reviewer changes.
 
 Use the rule filter to select branches and tags. The webhook body is under
 `payload`. For example: `payload.ref == "refs/heads/main"` or

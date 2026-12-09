@@ -76,13 +76,17 @@ _MAX_HISTORY_PAGES = 100
 # Webhook actions handle these PR lifecycle transitions; synchronize
 # fires when new commits are pushed to the PR branch (title/state may
 # also change). The review-request actions keep ``requested_reviewers``
-# current.
+# current. ``ready_for_review`` and ``converted_to_draft`` change only
+# ``draft``, and ``edited`` the title, which carries the ticket key.
 _SYNC_ACTIONS = frozenset(
     {
         'opened',
+        'edited',
         'closed',
         'reopened',
         'synchronize',
+        'ready_for_review',
+        'converted_to_draft',
         'review_requested',
         'review_request_removed',
     }
@@ -587,7 +591,8 @@ async def sync_pull_requests(
 ) -> None:
     """Sync a pull_request event delivery into the ``pull_requests`` table.
 
-    Handles ``opened``, ``closed``, ``reopened``, ``synchronize``,
+    Handles ``opened``, ``edited``, ``closed``, ``reopened``,
+    ``synchronize``, ``ready_for_review``, ``converted_to_draft``,
     ``review_requested``, and ``review_request_removed`` actions.  Other
     actions (e.g. ``labeled``) are silently ignored -- the rule's CEL
     filter can pre-screen them, but this action is defensive too.
@@ -653,9 +658,10 @@ sync_pull_requests_descriptor = ActionDescriptor(
     name='sync_pull_requests',
     label='Sync Pull Request History',
     description=(
-        'Record pull_request webhook events (opened, closed, reopened, '
-        'synchronize, review_requested, review_request_removed) directly '
-        'into the ClickHouse pull_requests table.'
+        'Record pull_request webhook events (opened, edited, closed, '
+        'reopened, synchronize, ready_for_review, converted_to_draft, '
+        'review_requested, review_request_removed) directly into the '
+        'ClickHouse pull_requests table.'
     ),
     callable=typing.cast(
         'typing.Any',

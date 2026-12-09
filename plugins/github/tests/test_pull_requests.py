@@ -252,6 +252,39 @@ class SyncPullRequestsActionTestCase(unittest.IsolatedAsyncioTestCase):
         requests = _published(insert, 'pull_request_review_requests')
         self.assertEqual(requests[0].requested_reviewers, ['alice'])
 
+    async def _sync_action(
+        self, action: str, pr: dict[str, typing.Any]
+    ) -> mock.AsyncMock:
+        with mock.patch(_INSERT_WEBHOOK, new=mock.AsyncMock()) as insert:
+            await pull_requests.sync_pull_requests(
+                ctx=_ctx(),
+                credentials=_CREDS,
+                external_identifier='',
+                action_config=pull_requests.SyncPRsConfig(),
+                event=_event({'action': action, 'pull_request': pr}),
+            )
+        return insert
+
+    async def test_ready_for_review_records_not_draft(self) -> None:
+        insert = await self._sync_action('ready_for_review', _pr(draft=False))
+        records = _published(insert, 'pull_requests')
+        self.assertEqual(len(records), 1)
+        self.assertFalse(records[0].draft)
+
+    async def test_converted_to_draft_records_draft(self) -> None:
+        insert = await self._sync_action('converted_to_draft', _pr(draft=True))
+        records = _published(insert, 'pull_requests')
+        self.assertEqual(len(records), 1)
+        self.assertTrue(records[0].draft)
+
+    async def test_edited_records_new_title(self) -> None:
+        insert = await self._sync_action(
+            'edited', _pr(title='PSE-123 Add feature')
+        )
+        records = _published(insert, 'pull_requests')
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].title, 'PSE-123 Add feature')
+
     async def test_ignored_action_no_insert(self) -> None:
         with mock.patch(_INSERT_WEBHOOK, new=mock.AsyncMock()) as insert:
             await pull_requests.sync_pull_requests(
