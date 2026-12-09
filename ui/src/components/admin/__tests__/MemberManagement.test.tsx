@@ -18,6 +18,7 @@ vi.mock('@/api/endpoints', () => ({
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
+  useOptionalOrganization: () => null,
   useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))
 
@@ -151,5 +152,64 @@ describe('MemberManagement', () => {
     render(<MemberManagement />)
     expect(await screen.findByText('Failed to load roles')).toBeInTheDocument()
     expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  const names = () =>
+    screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => within(r).getAllByRole('cell')[0].textContent)
+
+  it.each([
+    ['Role', 'Developer'],
+    ['Status', 'Inactive'],
+  ])('filters by %s from the header', async (label, option) => {
+    vi.mocked(endpoints.listOrganizationMembers).mockResolvedValue([
+      member('ana@example.com', 'admin'),
+      { ...member('bo@example.com', 'developer'), is_active: false },
+    ])
+    render(<MemberManagement />)
+    await screen.findByText('bo@example.com')
+    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText(option))
+    await waitFor(() =>
+      expect(screen.queryByText('ana@example.com')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('bo@example.com')).toBeInTheDocument()
+  })
+
+  it('sorts by member name and links each row to the profile', async () => {
+    render(<MemberManagement />)
+    await screen.findByText('bo@example.com')
+    const member = () => screen.getByRole('button', { name: /^Member/ })
+    fireEvent.click(member())
+    await waitFor(() => expect(names()[0]).toContain('ana'))
+    fireEvent.click(member())
+    await waitFor(() => expect(names()[0]).toContain('bo'))
+    expect(screen.getByRole('link', { name: 'Open bo' })).toHaveAttribute(
+      'href',
+      '/users/bo%40example.com',
+    )
+  })
+
+  it('hides a column from the column picker', async () => {
+    render(<MemberManagement />)
+    await screen.findByText('bo@example.com')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Status' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('columnheader', { name: /Status/ }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.members',
+      '["status"]',
+    )
   })
 })
