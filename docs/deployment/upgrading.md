@@ -137,7 +137,7 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 1. Workflows: the lineage limit is now 25 runs per hour instead of 25
    runs over the life of a lineage, so long-lived tickets keep starting
    runs. A change that the limit stops now also gets a comment on its
-   ticket, at most once per hour. At startup, imbi-api rebuilds the five
+   ticket, at most once per UTC clock hour. At startup, imbi-api rebuilds the five
    lineage indexes (`workflow_runtime.runs_lineage_idx`,
    `runs_fields_lineage_idx`, `runs_labels_lineage_idx`,
    `runs_workflow_lineage_idx`, and `swarms.runs_lineage_idx`) with
