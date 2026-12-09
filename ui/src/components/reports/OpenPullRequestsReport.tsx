@@ -98,7 +98,7 @@ const PR_SORT = {
   number: (pr) => pr.pr_number,
   opened: (pr) => Date.parse(pr.created_at),
   project: (pr) => pr.project_name,
-  project_type: (pr) => pr.project_types[0]?.slug,
+  project_type: (pr) => pr.project_types[0]?.name,
   reviewers: (pr) => (pr.reviewers ?? []).length,
   team: (pr) => pr.team_slug,
   title: (pr) => pr.title,
@@ -171,13 +171,9 @@ export function OpenPullRequestsReport() {
         facet('project_type', 'Project type', labelOf('project_type')),
       ),
       render: (pr) => (
-        <div className="flex flex-wrap gap-1">
-          {pr.project_types.map((pt) => (
-            <Badge key={pt.slug} variant="neutral">
-              {pt.slug}
-            </Badge>
-          ))}
-        </div>
+        <span className="text-secondary text-sm">
+          {pr.project_types.map((pt) => pt.name).join(', ')}
+        </span>
       ),
     },
     {

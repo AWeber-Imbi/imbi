@@ -181,4 +181,13 @@ describe('OpenPullRequestsReport', () => {
       '["reviewers"]',
     )
   })
+
+  it('shows project and project type names as plain text', async () => {
+    renderReport()
+    const row = (await screen.findByText('Elsewhere')).closest('tr')!
+    expect(within(row).getByText('Finder')).toBeTruthy()
+    const type = within(row).getByText('Library')
+    expect(type).not.toHaveClass('rounded')
+    expect(within(row).queryByText('library')).toBeNull()
+  })
 })
