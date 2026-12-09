@@ -335,7 +335,7 @@ class OrgDashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             ),
             session_id='test-session',
             auth_method='jwt',
-            permissions={'project:read'},
+            permissions={'operations_log:read'},
         )
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             lambda: self.context
@@ -456,7 +456,8 @@ class OrgDashboardMetricsEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(422, response.status_code)
         self.assertEqual(['query', 'tz'], response.json()['detail'][0]['loc'])
 
-    def test_requires_project_read(self) -> None:
-        self.context.permissions = set()
+    def test_requires_operations_log_read(self) -> None:
+        """project:read alone does not reveal ops-log counts."""
+        self.context.permissions = {'project:read'}
         response = self.client.get(self.URL)
         self.assertEqual(403, response.status_code)

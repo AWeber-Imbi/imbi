@@ -73,8 +73,8 @@ describe('Home Overview', () => {
     ] as unknown as Awaited<ReturnType<typeof endpoints.getProjectsSlim>>)
   })
 
-  it('shows the activity tiles, project health and resources to a project reader', async () => {
-    member(false, ['project:read'])
+  it('shows the activity tiles, project health and resources to a reader', async () => {
+    member(false, ['project:read', 'operations_log:read'])
     render(<Overview orgSlug="acme" />)
     const catalog = await screen.findByRole('region', {
       name: 'Catalog activity',
@@ -96,8 +96,8 @@ describe('Home Overview', () => {
     )
   })
 
-  it('shows no activity tiles to a member who cannot read projects', async () => {
-    member(false, ['ticket:read'])
+  it('shows no activity tiles to a member who cannot read the ops log', async () => {
+    member(false, ['ticket:read', 'project:read'])
     render(<Overview orgSlug="acme" />)
     expect(
       await screen.findByRole('region', { name: 'Agents' }),

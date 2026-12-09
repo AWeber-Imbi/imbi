@@ -404,7 +404,8 @@ async def get_org_dashboard_metrics(
     org_id: organizations.MemberOrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('project:read')),
+        # Ops-log and release counts need the ops-log permission.
+        fastapi.Depends(permissions.require_permission('operations_log:read')),
     ],
     zone: _local_time.LocalZone,
 ) -> DashboardMetrics:

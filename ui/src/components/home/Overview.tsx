@@ -355,7 +355,7 @@ function useFigures(orgSlug: string) {
   const access = useOverviewAccess(orgSlug)
   const agents = useAgentsGroup(orgSlug, access.tickets)
   const delivery = useDeliveryGroup(orgSlug, access)
-  const catalog = useCatalogGroup(orgSlug, access.projects)
+  const catalog = useCatalogGroup(orgSlug, access.deploys)
   const health = useHealthSummary(orgSlug, access.projects)
   const summary: SummaryFigures = { ...agents.summary, ...delivery.summary }
   if (health.health) summary.health = health.health
