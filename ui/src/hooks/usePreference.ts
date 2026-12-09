@@ -212,20 +212,23 @@ function keep(namespace: PreferenceNamespace, body: Stored) {
 /** Read the value; first save one that this browser has not saved yet. */
 async function load(namespace: PreferenceNamespace): Promise<Stored> {
   const edit = edits.get(namespace) ?? 0
-  const local = cached(namespace)
-  const pending = storage.getItem(pendingKey(namespace))
   let body: Stored | undefined
-  const base = pending === null ? null : parseJson(pending)
-  if (local && base !== null) {
+  if (storage.getItem(pendingKey(namespace)) !== null) {
     try {
-      // Only the change made here: the server's value may have other
-      // changes since `base`, for example from another browser.
       // In the queue: a change made during this save goes after it.
+      // Read the value and its base when the save starts, because the
+      // saves before it can change both (or save the change already).
       const run = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
-        .then(() =>
-          save(namespace, (server) => rebase(base, local.value, server)),
-        )
+        .then(() => {
+          const local = cached(namespace)
+          const pending = storage.getItem(pendingKey(namespace))
+          const base = pending === null ? null : parseJson(pending)
+          if (!local || base === null) return undefined
+          // Only the change made here: the server's value may have other
+          // changes since `base`, for example from another browser.
+          return save(namespace, (server) => rebase(base, local.value, server))
+        })
       queues.set(namespace, run)
       body = await run
     } catch (error) {

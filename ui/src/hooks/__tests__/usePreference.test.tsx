@@ -146,6 +146,41 @@ describe('usePreference', () => {
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
   })
 
+  it('does not save a recovery that a save before it made needless', async () => {
+    const calls: {
+      resolve: (body: unknown) => void
+      value: unknown
+    }[] = []
+    server.put = (value) =>
+      new Promise((resolve) => calls.push({ resolve, value }))
+    client.clear()
+    const { result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    let first!: Promise<void>
+    act(() => {
+      first = result.current.update(() => ({ rail: true }))
+    })
+    await waitFor(() => expect(calls).toHaveLength(1))
+    // A read starts while the save is pending: it queues a recovery.
+    vi.mocked(localStorage.getItem).mockImplementation((key) =>
+      key === 'preferences.ui'
+        ? JSON.stringify({ rail: true })
+        : key === 'preferences.ui.pending'
+          ? JSON.stringify({ rail: false })
+          : null,
+    )
+    const read = client.refetchQueries({ queryKey: ['preferences', 'ui'] })
+    // The save finishes and clears the pending marker.
+    vi.mocked(localStorage.getItem).mockImplementation(() => null)
+    calls[0].resolve({ value: calls[0].value, version: 1 })
+    await act(() => first)
+    await act(() => read)
+    expect(calls).toHaveLength(1)
+    server.put = async (value) => ({ value, version: 1 })
+  })
+
   it('keeps a queued change pending when the save before it is refused', async () => {
     const { ApiError } = await import('@/api/client')
     const calls: {
