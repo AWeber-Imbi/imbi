@@ -19,6 +19,7 @@ import contextlib
 import dataclasses
 import datetime
 import decimal
+import fnmatch
 import functools
 import hashlib
 import http
@@ -557,12 +558,17 @@ def _deny_rule(rule: str) -> list[str]:
     return [] if rule == policy.REPORT_OUTCOME else [rule]
 
 
-def _rule_match(name: str, rules: abc.Iterable[str]) -> bool:
+def _rule_match(
+    name: str, rules: abc.Iterable[str], *, glob: bool = False
+) -> bool:
     """Whether a CLI permission rule names the tool: the tool name,
     or ``mcp__<server>`` or ``mcp__<server>__*`` for all of a server's
-    tools."""
+    tools. With ``glob``, also a glob such as ``mcp__imbi__run_*``: a
+    deny or ask rule fails closed."""
     return any(
-        name == rule or name.startswith(f'{rule.removesuffix("__*")}__')
+        name == rule
+        or name.startswith(f'{rule.removesuffix("__*")}__')
+        or (glob and fnmatch.fnmatchcase(name, rule))
         for rule in rules
     )
 
@@ -2924,7 +2930,8 @@ class TaskRun:
 
         A forged ``hook_callback`` skips the CLI's own check, so a call
         is kept only if the CLI's allow and deny rules (:meth:`settings`)
-        also let it run. In plan mode no relayed write tool is kept.
+        also let it run: no deny or ask rule names it. In plan mode no
+        relayed write tool is kept.
         """
         output = await self.pre_tool_use(data, tool_use_id, context)
         fields = typing.cast('Body', data)
@@ -2938,7 +2945,9 @@ class TaskRun:
             not output
             and not plan_write
             and _rule_match(name, rules['allow'])
-            and not _rule_match(name, rules['deny'])
+            and not _rule_match(name, rules['deny'], glob=True)
+            # dontAsk and plan mode: the CLI asks no one and refuses.
+            and not _rule_match(name, rules.get('ask', []), glob=True)
         ):
             self.hooked.add(name, fields.get('tool_input'))
         return output

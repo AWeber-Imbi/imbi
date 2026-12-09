@@ -3115,6 +3115,24 @@ class PolicyHookTestCase(RoutedTestCase):
         self.assertEqual(output, {})  # The policy passes it.
         self.assertEqual(dict(subject.hooked.calls), {})
 
+    async def test_deny_and_ask_globs_apply(self) -> None:
+        """#1424: a deny or ask glob of ``claude_settings`` keeps the
+        call out of the gate; the CLI asks no one in dontAsk mode."""
+        for kind in ('deny', 'ask'):
+            subject = self.with_tools({})
+            subject.config['claude_settings'] = {
+                'permissions': {kind: ['mcp__imbi__run_*']}
+            }
+            for name in ('mcp__imbi__run_with_secret', 'mcp__imbi__add_link'):
+                await subject.hook_pre_tool_use(
+                    self.hook_input(name), 'tu1', {'signal': None}
+                )
+            self.assertEqual(
+                [name for name, _ in subject.hooked.calls],
+                ['mcp__imbi__add_link'],
+                kind,
+            )
+
     async def test_plan_mode_keeps_no_relayed_write(self) -> None:
         """#1424: in plan mode the gate keeps no relayed write tool,
         even when the CLI would allow it."""
