@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
 import { Textarea } from '@/components/ui/textarea'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 import { drawable, type DrawableSchema, fieldKind, jsonObject } from './schema'
@@ -113,9 +114,11 @@ export function ResolutionChip({
   title: string
 }) {
   return (
-    <Button onClick={onClear} size="sm" title={title} variant="outline">
-      Resolution <span className="font-mono">{id.slice(0, 8)}</span> ×
-    </Button>
+    <IconTooltip label={title}>
+      <Button onClick={onClear} size="sm" variant="outline">
+        Resolution <span className="font-mono">{id.slice(0, 8)}</span> ×
+      </Button>
+    </IconTooltip>
   )
 }
 

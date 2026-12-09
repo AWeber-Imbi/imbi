@@ -11,16 +11,22 @@ import {
   testSecretProvider,
   updateSecretProvider,
 } from '@/api/endpoints'
+import { AdminSection } from '@/components/admin/AdminSection'
 import { toTitleCase } from '@/components/admin/blueprints/blueprint-schema-utils'
-import { AdminTable } from '@/components/ui/admin-table'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import { useTableFacets } from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { CopyId } from './CopyId'
 import { ProviderDialog } from './ProviderDialog'
+import { sortHeader } from './tableHeader'
 import type {
   SecretProvider,
   SecretProviderCreate,
@@ -46,6 +52,19 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
   const typeLabels = new Map(
     (typesQuery.data ?? []).map((t) => [t.type, t.label]),
   )
+  const typeLabel = (type: string) => typeLabels.get(type) ?? toTitleCase(type)
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-secret-providers')
+  const q = search.trim().toLowerCase()
+  const searched = (providersQuery.data ?? []).filter(
+    (p) => !q || `${p.name} ${p.id} ${p.type}`.toLowerCase().includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    PROVIDER_FACETS,
+    providerFacetValues,
+    searched,
+  )
+  const sort = useSort(searched.filter(matches), PROVIDER_SORT)
   const refresh = () => queryClient.invalidateQueries({ queryKey })
 
   const saveMutation = useMutation({
@@ -91,92 +110,117 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
   })
 
   return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button onClick={() => open('new')}>New provider</Button>
-      </div>
+    <AdminSection
+      createLabel="New provider"
+      errorTitle="Failed to load secret providers"
+      headerActions={
+        <ColumnPicker
+          columns={PROVIDER_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
+      onCreate={() => open('new')}
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder="Search providers..."
+    >
       <AdminTable<SecretProvider>
         actions={(row) => (
           <>
             <Button onClick={() => open(row)} size="sm" variant="outline">
               Edit
             </Button>
-            <Button
-              disabled={testMutation.isPending || !canTest(row)}
+            <TestButton
+              disabled={testMutation.isPending}
               onClick={() => testMutation.mutate(row.id)}
-              size="sm"
-              title={
-                canTest(row) ? undefined : 'This provider type has no test'
-              }
-              variant="outline"
-            >
-              Test
-            </Button>
+              row={row}
+            />
           </>
         )}
-        columns={[
-          { header: 'Name', key: 'name', render: (row) => row.name },
-          {
-            header: 'Id',
-            interactive: true,
-            key: 'id',
-            render: (row) => <CopyId id={row.id} />,
-          },
-          {
-            header: 'Type',
-            key: 'type',
-            render: (row) => typeLabels.get(row.type) ?? toTitleCase(row.type),
-          },
-          {
-            header: 'Health',
-            key: 'health',
-            render: (row) =>
-              !canTest(row) ? (
-                <span className="text-tertiary">No test</span>
-              ) : row.health_status ? (
-                <Badge
-                  variant={
-                    row.health_status === 'healthy' ? 'success' : 'danger'
+        columns={(
+          [
+            {
+              ...sortHeader(sort, 'name', 'Name'),
+              render: (row) => row.name,
+            },
+            {
+              header: 'Id',
+              interactive: true,
+              key: 'id',
+              render: (row) => <CopyId id={row.id} />,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'type',
+                'Type',
+                facet('type', 'Type', typeLabel),
+              ),
+              render: (row) => typeLabel(row.type),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'health',
+                'Health',
+                facet('health', 'Health', (h) => HEALTH_LABEL[h] ?? h),
+              ),
+              render: (row) =>
+                !canTest(row) ? (
+                  <span className="text-tertiary">No test</span>
+                ) : row.health_status ? (
+                  <Badge
+                    variant={
+                      row.health_status === 'healthy' ? 'success' : 'danger'
+                    }
+                  >
+                    {row.health_reason ?? row.health_status}
+                  </Badge>
+                ) : (
+                  <span className="text-tertiary">Not tested</span>
+                ),
+            },
+            {
+              ...sortHeader(sort, 'checked', 'Checked'),
+              render: (row) =>
+                canTest(row) ? (
+                  <RelativeTime value={row.health_checked_at} />
+                ) : (
+                  <span className="text-tertiary">—</span>
+                ),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'enabled',
+                'Enabled',
+                facet('enabled', 'Enabled', (e) => ENABLED_LABEL[e] ?? e),
+              ),
+              interactive: true,
+              render: (row) => (
+                <Switch
+                  aria-label={`Enable ${row.name}`}
+                  checked={row.enabled}
+                  onCheckedChange={(enabled) =>
+                    enableMutation.mutate({ enabled, id: row.id })
                   }
-                >
-                  {row.health_reason ?? row.health_status}
-                </Badge>
-              ) : (
-                <span className="text-tertiary">Not tested</span>
+                />
               ),
-          },
-          {
-            header: 'Checked',
-            key: 'checked',
-            render: (row) =>
-              canTest(row) ? (
-                <RelativeTime value={row.health_checked_at} />
-              ) : (
-                <span className="text-tertiary">—</span>
-              ),
-          },
-          {
-            header: 'Enabled',
-            interactive: true,
-            key: 'enabled',
-            render: (row) => (
-              <Switch
-                aria-label={`Enable ${row.name}`}
-                checked={row.enabled}
-                onCheckedChange={(enabled) =>
-                  enableMutation.mutate({ enabled, id: row.id })
-                }
-              />
-            ),
-          },
-        ]}
-        emptyMessage="No secret providers."
+            },
+          ] satisfies AdminTableColumn<SecretProvider>[]
+        ).filter((c) => !hidden.includes(c.key))}
+        emptyMessage={
+          providersQuery.data?.length
+            ? 'No providers match.'
+            : 'No secret providers.'
+        }
         getRowKey={(row) => row.id}
         getRowLabel={(row) => row.name}
         isDeleting={deleteMutation.isPending}
         loading={providersQuery.isLoading}
         onDelete={(row) => deleteMutation.mutate(row.id)}
-        rows={providersQuery.data ?? []}
+        rows={sort.sorted}
       />
       {editing && (
         <ProviderDialog
@@ -195,10 +239,78 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
           types={typesQuery.data ?? []}
         />
       )}
-    </div>
+    </AdminSection>
   )
 }
 
 /** Whether the provider type has a health check that Test can run. */
 const canTest = (row: SecretProvider) =>
   row.capabilities.includes('health_check')
+
+const ENABLED_LABEL: Record<string, string> = { no: 'Disabled', yes: 'Enabled' }
+const HEALTH_LABEL: Record<string, string> = {
+  healthy: 'Healthy',
+  'no-test': 'No test',
+  'not-tested': 'Not tested',
+  unhealthy: 'Unhealthy',
+}
+const PROVIDER_FACETS = ['enabled', 'health', 'type'] as const
+// The columns the user can hide; Name always shows.
+const PROVIDER_COLUMNS: [string, string][] = [
+  ['id', 'Id'],
+  ['type', 'Type'],
+  ['health', 'Health'],
+  ['checked', 'Checked'],
+  ['enabled', 'Enabled'],
+]
+const PROVIDER_SORT = {
+  checked: (row: SecretProvider) =>
+    row.health_checked_at ? new Date(row.health_checked_at) : null,
+  enabled: (row: SecretProvider) => (row.enabled ? 1 : 0),
+  health: (row: SecretProvider) => providerFacetValues(row, 'health')[0],
+  name: (row: SecretProvider) => row.name,
+  type: (row: SecretProvider) => row.type,
+}
+
+function providerFacetValues(
+  row: SecretProvider,
+  key: (typeof PROVIDER_FACETS)[number],
+): string[] {
+  if (key === 'type') return [row.type]
+  if (key === 'enabled') return [row.enabled ? 'yes' : 'no']
+  if (!canTest(row)) return ['no-test']
+  if (!row.health_status) return ['not-tested']
+  return [row.health_status === 'healthy' ? 'healthy' : 'unhealthy']
+}
+
+/** Test runs the health check; a type with none says so on hover. */
+function TestButton({
+  disabled,
+  onClick,
+  row,
+}: {
+  disabled: boolean
+  onClick: () => void
+  row: SecretProvider
+}) {
+  const button = (
+    <Button
+      disabled={disabled || !canTest(row)}
+      onClick={onClick}
+      size="sm"
+      variant="outline"
+    >
+      Test
+    </Button>
+  )
+  return canTest(row) ? (
+    button
+  ) : (
+    <IconTooltip label="This provider type has no test">
+      {/* A span, so the tooltip also shows on a disabled button. */}
+      <span className="inline-flex" tabIndex={0}>
+        {button}
+      </span>
+    </IconTooltip>
+  )
+}

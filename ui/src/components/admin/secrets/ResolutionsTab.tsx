@@ -11,8 +11,9 @@ import {
   releaseSecretResolution,
   revokeSecretProviderLease,
 } from '@/api/endpoints'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -21,9 +22,12 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { ResolutionChip } from './controls'
+import { sortHeader } from './tableHeader'
 import type { SecretResolution } from './types'
 
 const onError = (err: unknown) => toast.error(extractApiErrorDetail(err))
@@ -61,6 +65,16 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
     queryKey: [...queryKey, resolutionId || state],
   })
   const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const [hidden, setHidden] = useHiddenColumns('settings-secret-resolutions')
+  const { facet, matches } = useTableFacets(
+    RESOLUTION_FACETS,
+    resolutionFacetValues,
+    resolutionsQuery.data ?? [],
+  )
+  const sort = useSort(
+    (resolutionsQuery.data ?? []).filter(matches),
+    RESOLUTION_SORT,
+  )
   const releaseMutation = useMutation({
     mutationFn: (id: string) => releaseSecretResolution(orgSlug, id),
     onError,
@@ -77,25 +91,32 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
 
   return (
     <div className="space-y-4">
-      {resolutionId ? (
-        <ResolutionChip
-          id={resolutionId}
-          onClear={() => setParams({})}
-          title="Show all resolutions"
+      <div className="flex items-center justify-between gap-3">
+        {resolutionId ? (
+          <ResolutionChip
+            id={resolutionId}
+            onClear={() => setParams({})}
+            title="Show all resolutions"
+          />
+        ) : (
+          <SegmentedControl
+            ariaLabel="State"
+            onValueChange={setState}
+            value={state}
+          >
+            {[...STATES, 'all'].map((s) => (
+              <SegmentedControlItem className="capitalize" key={s} value={s}>
+                {s}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        )}
+        <ColumnPicker
+          columns={RESOLUTION_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
         />
-      ) : (
-        <SegmentedControl
-          ariaLabel="State"
-          onValueChange={setState}
-          value={state}
-        >
-          {[...STATES, 'all'].map((s) => (
-            <SegmentedControlItem className="capitalize" key={s} value={s}>
-              {s}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-      )}
+      </div>
       {resolutionsQuery.error ? (
         <ErrorBanner
           error={resolutionsQuery.error}
@@ -136,75 +157,96 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
               )}
             </div>
           )}
-          columns={[
-            {
-              header: 'Reference',
-              key: 'reference',
-              render: (row) => (
-                <span className="font-mono text-xs">{row.reference}</span>
-              ),
-            },
-            { header: 'Purpose', key: 'purpose', render: (row) => row.purpose },
-            { header: 'Agent', key: 'agent', render: (row) => row.agent_id },
-            {
-              header: 'Delivery',
-              key: 'delivery',
-              render: (row) =>
-                row.delivery_target
-                  ? `${row.delivery_mode}: ${row.delivery_target}`
-                  : row.delivery_mode,
-            },
-            {
-              header: 'State',
-              key: 'state',
-              render: (row) => (
-                <Badge
-                  variant={
-                    STATE_VARIANT[row.state as keyof typeof STATE_VARIANT] ??
-                    'neutral'
-                  }
-                >
-                  {row.failure_reason ?? row.state}
-                </Badge>
-              ),
-            },
-            {
-              header: 'Lease',
-              key: 'lease',
-              render: (row) =>
-                row.provider_lease.revocation_state === 'not_applicable' ? (
-                  <span className="text-tertiary">None</span>
-                ) : (
+          columns={(
+            [
+              {
+                ...sortHeader(sort, 'reference', 'Reference'),
+                render: (row) => (
+                  <span className="font-mono text-xs">{row.reference}</span>
+                ),
+              },
+              {
+                ...sortHeader(
+                  sort,
+                  'purpose',
+                  'Purpose',
+                  facet('purpose', 'Purpose', (v) => v),
+                ),
+                render: (row) => row.purpose,
+              },
+              {
+                ...sortHeader(
+                  sort,
+                  'agent',
+                  'Agent',
+                  facet('agent', 'Agent', (v) => v),
+                ),
+                render: (row) => row.agent_id,
+              },
+              {
+                ...sortHeader(
+                  sort,
+                  'delivery',
+                  'Delivery',
+                  facet('delivery', 'Delivery', (v) => v),
+                ),
+                render: (row) =>
+                  row.delivery_target
+                    ? `${row.delivery_mode}: ${row.delivery_target}`
+                    : row.delivery_mode,
+              },
+              {
+                ...sortHeader(sort, 'state', 'State'),
+                render: (row) => (
                   <Badge
                     variant={
-                      row.provider_lease.revocation_state === 'failed'
-                        ? 'danger'
-                        : 'neutral'
+                      STATE_VARIANT[row.state as keyof typeof STATE_VARIANT] ??
+                      'neutral'
                     }
                   >
-                    {row.provider_lease.revocation_state}
+                    {row.failure_reason ?? row.state}
                   </Badge>
                 ),
-            },
-            {
-              cellAlign: 'right',
-              header: 'Used',
-              headerAlign: 'right',
-              key: 'used',
-              render: (row) =>
-                `${row.materialization_count}/${row.materialization_limit}`,
-            },
-            {
-              header: 'Created',
-              key: 'created',
-              render: (row) => <RelativeTime value={row.created_at} />,
-            },
-            {
-              header: 'Expires',
-              key: 'expires',
-              render: (row) => <RelativeTime value={row.expires_at} />,
-            },
-          ]}
+              },
+              {
+                ...sortHeader(
+                  sort,
+                  'lease',
+                  'Lease',
+                  facet('lease', 'Lease', (v) => v),
+                ),
+                render: (row) =>
+                  row.provider_lease.revocation_state === 'not_applicable' ? (
+                    <span className="text-tertiary">None</span>
+                  ) : (
+                    <Badge
+                      variant={
+                        row.provider_lease.revocation_state === 'failed'
+                          ? 'danger'
+                          : 'neutral'
+                      }
+                    >
+                      {row.provider_lease.revocation_state}
+                    </Badge>
+                  ),
+              },
+              {
+                ...sortHeader(sort, 'used', 'Used'),
+                cellAlign: 'right',
+                headerAlign: 'right',
+                render: (row) =>
+                  `${row.materialization_count}/${row.materialization_limit}`,
+              },
+              {
+                ...sortHeader(sort, 'created', 'Created'),
+                render: (row) => <RelativeTime value={row.created_at} />,
+              },
+              {
+                ...sortHeader(sort, 'expires', 'Expires'),
+                render: (row) => <RelativeTime value={row.expires_at} />,
+              },
+            ] satisfies AdminTableColumn<SecretResolution>[]
+          ).filter((c) => !hidden.includes(c.key))}
           emptyMessage={
             state === 'active' && !resolutionId
               ? 'No active secret resolutions.'
@@ -212,9 +254,43 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
           }
           getRowKey={(row) => row.id}
           loading={resolutionsQuery.isLoading}
-          rows={resolutionsQuery.data ?? []}
+          rows={sort.sorted}
         />
       )}
     </div>
   )
+}
+
+const RESOLUTION_FACETS = ['agent', 'delivery', 'lease', 'purpose'] as const
+// The columns the user can hide; Reference always shows.
+const RESOLUTION_COLUMNS: [string, string][] = [
+  ['purpose', 'Purpose'],
+  ['agent', 'Agent'],
+  ['delivery', 'Delivery'],
+  ['state', 'State'],
+  ['lease', 'Lease'],
+  ['used', 'Used'],
+  ['created', 'Created'],
+  ['expires', 'Expires'],
+]
+const RESOLUTION_SORT = {
+  agent: (r: SecretResolution) => r.agent_id,
+  created: (r: SecretResolution) => new Date(r.created_at),
+  delivery: (r: SecretResolution) => r.delivery_mode,
+  expires: (r: SecretResolution) => new Date(r.expires_at),
+  lease: (r: SecretResolution) => r.provider_lease.revocation_state,
+  purpose: (r: SecretResolution) => r.purpose,
+  reference: (r: SecretResolution) => r.reference,
+  state: (r: SecretResolution) => r.state,
+  used: (r: SecretResolution) => r.materialization_count,
+}
+
+function resolutionFacetValues(
+  r: SecretResolution,
+  key: (typeof RESOLUTION_FACETS)[number],
+): string[] {
+  if (key === 'agent') return [r.agent_id]
+  if (key === 'delivery') return [r.delivery_mode]
+  if (key === 'lease') return [r.provider_lease.revocation_state]
+  return [r.purpose]
 }

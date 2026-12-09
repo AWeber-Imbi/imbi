@@ -13,14 +13,19 @@ import {
   listWorkflows,
   updateSecretGrant,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminSection } from '@/components/admin/AdminSection'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
+import { useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { CopyId } from './CopyId'
 import { GrantDialog } from './GrantDialog'
+import { sortHeader } from './tableHeader'
 import {
   type SecretGrant,
   type SecretGrantCreate,
@@ -69,6 +74,44 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
     (workflowsQuery.data ?? []).map((w) => [w.id, w.name]),
   )
   const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const agentList = (g: SecretGrant) =>
+    g.agent_ids.map((id) => agentNames.get(id) ?? id).join(', ')
+  const workflowList = (g: SecretGrant) =>
+    g.workflow_ids.map((id) => workflowNames.get(id) ?? id).join(', ')
+  const bindingList = (g: SecretGrant) =>
+    g.binding_ids.map((id) => references.get(id) ?? id).join(', ')
+  const projectList = (g: SecretGrant) =>
+    g.project_ids.map((id) => projectNames.get(id) ?? id).join(', ') || 'Any'
+  const [search, setSearch] = useState('')
+  const [hidden, setHidden] = useHiddenColumns('settings-secret-grants')
+  const grants = grantsQuery.data ?? []
+  const q = search.trim().toLowerCase()
+  const searched = grants.filter(
+    (g) =>
+      !q ||
+      [g.id, g.description ?? '', agentList(g), workflowList(g), bindingList(g)]
+        .join(' ')
+        .toLowerCase()
+        .includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    GRANT_FACETS,
+    grantFacetValues,
+    searched,
+  )
+  // Rebuilt each render: the name maps come from four queries.
+  const sort = useSort(searched.filter(matches), {
+    agents: agentList,
+    bindings: bindingList,
+    delivery: (g: SecretGrant) => titleList(g.delivery_modes),
+    enabled: (g: SecretGrant) => (g.enabled ? 1 : 0),
+    projects: projectList,
+    purposes: (g: SecretGrant) => titleList(g.purposes),
+    ttl: (g: SecretGrant) => g.max_ttl_seconds,
+    workflows: workflowList,
+  })
+  const nameOf = (names: Map<string, string>) => (id: string) =>
+    names.get(id) ?? id
 
   const saveMutation = useMutation({
     mutationFn: ({
@@ -101,95 +144,125 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
   })
 
   return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button onClick={() => open('new')}>New grant</Button>
-      </div>
+    <AdminSection
+      createLabel="New grant"
+      errorTitle="Failed to load secret grants"
+      headerActions={
+        <ColumnPicker
+          columns={GRANT_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
+      onCreate={() => open('new')}
+      onSearchChange={setSearch}
+      search={search}
+      searchPlaceholder="Search grants..."
+    >
       <AdminTable<SecretGrant>
         actions={(row) => (
           <Button onClick={() => open(row)} size="sm" variant="outline">
             Edit
           </Button>
         )}
-        columns={[
-          {
-            header: 'Id',
-            interactive: true,
-            key: 'id',
-            render: (row) => <CopyId id={row.id} />,
-          },
-          {
-            header: 'Agents',
-            key: 'agents',
-            render: (row) =>
-              row.agent_ids.map((id) => agentNames.get(id) ?? id).join(', '),
-          },
-          {
-            header: 'Workflows',
-            key: 'workflows',
-            render: (row) =>
-              row.workflow_ids
-                .map((id) => workflowNames.get(id) ?? id)
-                .join(', '),
-          },
-          {
-            header: 'Bindings',
-            key: 'bindings',
-            render: (row) => (
-              <span className="font-mono text-xs">
-                {row.binding_ids
-                  .map((id) => references.get(id) ?? id)
-                  .join(', ')}
-              </span>
-            ),
-          },
-          {
-            header: 'Projects',
-            key: 'projects',
-            render: (row) =>
-              row.project_ids
-                .map((id) => projectNames.get(id) ?? id)
-                .join(', ') || 'Any',
-          },
-          {
-            header: 'Purposes',
-            key: 'purposes',
-            render: (row) => titleList(row.purposes),
-          },
-          {
-            header: 'Delivery',
-            key: 'delivery',
-            render: (row) => titleList(row.delivery_modes),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Max TTL',
-            headerAlign: 'right',
-            key: 'ttl',
-            render: (row) => `${row.max_ttl_seconds}s`,
-          },
-          {
-            header: 'Enabled',
-            interactive: true,
-            key: 'enabled',
-            render: (row) => (
-              <Switch
-                aria-label="Enable grant"
-                checked={row.enabled}
-                onCheckedChange={(enabled) =>
-                  enableMutation.mutate({ enabled, id: row.id })
-                }
-              />
-            ),
-          },
-        ]}
-        emptyMessage="No secret grants. Without a grant, every request is denied."
+        columns={(
+          [
+            {
+              header: 'Id',
+              interactive: true,
+              key: 'id',
+              render: (row) => <CopyId id={row.id} />,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'agents',
+                'Agents',
+                facet('agents', 'Agent', nameOf(agentNames)),
+              ),
+              render: agentList,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'workflows',
+                'Workflows',
+                facet('workflows', 'Workflow', nameOf(workflowNames)),
+              ),
+              render: workflowList,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'bindings',
+                'Bindings',
+                facet('bindings', 'Binding', nameOf(references)),
+              ),
+              render: (row) => (
+                <span className="font-mono text-xs">{bindingList(row)}</span>
+              ),
+            },
+            {
+              ...sortHeader(sort, 'projects', 'Projects'),
+              render: projectList,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'purposes',
+                'Purposes',
+                facet('purposes', 'Purpose', (p) => titleList([p])),
+              ),
+              render: (row) => titleList(row.purposes),
+            },
+            {
+              ...sortHeader(
+                sort,
+                'delivery',
+                'Delivery',
+                facet('delivery', 'Delivery', (d) => titleList([d])),
+              ),
+              render: (row) => titleList(row.delivery_modes),
+            },
+            {
+              ...sortHeader(sort, 'ttl', 'Max TTL'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: (row) => `${row.max_ttl_seconds}s`,
+            },
+            {
+              ...sortHeader(
+                sort,
+                'enabled',
+                'Enabled',
+                facet('enabled', 'Enabled', (e) =>
+                  e === 'yes' ? 'Enabled' : 'Disabled',
+                ),
+              ),
+              interactive: true,
+              render: (row) => (
+                <Switch
+                  aria-label="Enable grant"
+                  checked={row.enabled}
+                  onCheckedChange={(enabled) =>
+                    enableMutation.mutate({ enabled, id: row.id })
+                  }
+                />
+              ),
+            },
+          ] satisfies AdminTableColumn<SecretGrant>[]
+        ).filter((c) => !hidden.includes(c.key))}
+        emptyMessage={
+          grants.length
+            ? 'No grants match.'
+            : 'No secret grants. Without a grant, every request is denied.'
+        }
         getRowKey={(row) => row.id}
         getRowLabel={(row) => row.description || 'this grant'}
         isDeleting={deleteMutation.isPending}
         loading={grantsQuery.isLoading}
         onDelete={(row) => deleteMutation.mutate(row.id)}
-        rows={grantsQuery.data ?? []}
+        rows={sort.sorted}
       />
       {editing && (
         <GrantDialog
@@ -224,6 +297,39 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
           }))}
         />
       )}
-    </div>
+    </AdminSection>
   )
+}
+
+const GRANT_FACETS = [
+  'agents',
+  'bindings',
+  'delivery',
+  'enabled',
+  'purposes',
+  'workflows',
+] as const
+// The columns the user can hide.
+const GRANT_COLUMNS: [string, string][] = [
+  ['id', 'Id'],
+  ['agents', 'Agents'],
+  ['workflows', 'Workflows'],
+  ['bindings', 'Bindings'],
+  ['projects', 'Projects'],
+  ['purposes', 'Purposes'],
+  ['delivery', 'Delivery'],
+  ['ttl', 'Max TTL'],
+  ['enabled', 'Enabled'],
+]
+
+function grantFacetValues(
+  g: SecretGrant,
+  key: (typeof GRANT_FACETS)[number],
+): string[] {
+  if (key === 'agents') return g.agent_ids
+  if (key === 'bindings') return g.binding_ids
+  if (key === 'delivery') return g.delivery_modes
+  if (key === 'enabled') return [g.enabled ? 'yes' : 'no']
+  if (key === 'purposes') return g.purposes
+  return g.workflow_ids
 }
