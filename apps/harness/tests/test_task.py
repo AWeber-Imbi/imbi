@@ -3088,6 +3088,24 @@ class PolicyHookTestCase(RoutedTestCase):
         }
         self.assertTrue(subject.hooked.forged(forged))
 
+    async def test_plan_mode_keeps_no_relayed_write(self) -> None:
+        """#1424: in plan mode the gate keeps no relayed write tool,
+        even when the CLI would allow it."""
+        name = 'mcp__plugin_p_s__create'
+        subject = self.with_tools({})
+        subject.plugin_servers = ['mcp__plugin_p_s']
+        subject.recorder.writes = {name}
+        for mode, kept in (('plan', False), ('default', True)):
+            subject.config['permission_mode'] = mode
+            subject.hooked.calls.clear()
+            self.assertEqual(
+                await subject.hook_pre_tool_use(
+                    self.hook_input(name), 'tu1', {'signal': None}
+                ),
+                {},
+            )
+            self.assertEqual(bool(subject.hooked.calls), kept)
+
     async def test_opt_in_builtin_tool(self) -> None:
         def make(tools: dict[str, typing.Any]) -> task.TaskRun:
             subject = self.with_tools(tools)
