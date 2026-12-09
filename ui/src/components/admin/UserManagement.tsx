@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Crown, Power } from 'lucide-react'
@@ -11,36 +11,55 @@ import {
   listAdminUsers,
   updateAdminUser,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
+import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import { buildDiffPatch, buildReplacePatch } from '@/lib/json-patch'
+import { cn } from '@/lib/utils'
 import type { AdminUser, AdminUserCreate, PatchOperation } from '@/types'
 
-import { Badge } from '../ui/badge'
+import { Badge, badgeVariants } from '../ui/badge'
 import { UserIdentity } from '../ui/user-identity'
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { UserDetail } from './users/UserDetail'
 import { UserForm } from './users/UserForm'
 
-type StatusFilter = 'active' | 'all' | 'inactive'
-type UserFilter = 'admins' | 'all' | 'users'
+const FACET_KEYS = ['status', 'type'] as const
+
+const SORT = {
+  email: (u: AdminUser) => u.email,
+  last_login: (u: AdminUser) =>
+    u.last_login ? Date.parse(u.last_login) : null,
+  status: (u: AdminUser) => statusOf(u),
+  type: (u: AdminUser) => typeOf(u),
+  user: (u: AdminUser) => u.display_name || u.email,
+}
+
+type SortKey = keyof typeof SORT
+
+// The columns the user can hide; User always shows.
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['email', 'Email'],
+  ['type', 'Type'],
+  ['status', 'Status'],
+  ['last_login', 'Last login'],
+]
 
 export function UserManagement() {
   const queryClient = useQueryClient()
   const {
-    editPath,
+    detailPath,
     goToCreate,
     goToEdit,
     goToList,
@@ -48,8 +67,7 @@ export function UserManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
-  const [userFilter, setUserFilter] = useState<UserFilter>('all')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [hidden, setHidden] = useHiddenColumns('settings-users')
 
   const {
     createMutation,
@@ -103,14 +121,27 @@ export function UserManagement() {
       if (!matches) return false
     }
 
-    if (userFilter === 'admins' && !user.is_admin) return false
-    if (userFilter === 'users' && user.is_admin) return false
-
-    if (statusFilter === 'active' && !user.is_active) return false
-    if (statusFilter === 'inactive' && user.is_active) return false
-
     return true
   })
+
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    facetValues,
+    filteredUsers,
+  )
+  const sort = useSort(filteredUsers.filter(matches), SORT)
+  const header = (key: SortKey, label: string, filter?: ReactNode) => {
+    const button = (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    )
+    return {
+      ariaSort: sort.ariaSort(key),
+      header: filter ? headerWithFilter(button, filter) : button,
+      key,
+    }
+  }
 
   const handleToggleActive = (user: AdminUser) => {
     toggleActiveMutation.mutate({
@@ -220,35 +251,12 @@ export function UserManagement() {
       createLabel="New User"
       error={error}
       errorTitle="Failed to load users"
-      headerExtras={
-        <>
-          <Select
-            onValueChange={(v) => setUserFilter(v as UserFilter)}
-            value={userFilter}
-          >
-            <SelectTrigger aria-label="Filter users by type" className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Types</SelectItem>
-              <SelectItem value="users">Regular Users</SelectItem>
-              <SelectItem value="admins">Administrators</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select
-            onValueChange={(v) => setStatusFilter(v as StatusFilter)}
-            value={statusFilter}
-          >
-            <SelectTrigger aria-label="Filter users by status" className="w-35">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="inactive">Inactive</SelectItem>
-            </SelectContent>
-          </Select>
-        </>
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
       }
       onCreate={goToCreate}
       onSearchChange={setSearchQuery}
@@ -256,93 +264,105 @@ export function UserManagement() {
       searchPlaceholder="Search users..."
     >
       <AdminTable
-        columns={[
-          {
-            cellAlign: 'left',
-            header: 'User',
-            headerAlign: 'left',
-            key: 'user',
-            render: (user) => (
-              <UserIdentity
-                displayName={user.display_name}
-                email={user.email}
-                linkToProfile={false}
-                size="small"
-              />
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Email',
-            headerAlign: 'left',
-            key: 'email',
-            render: (user) => (
-              <span className="text-secondary text-sm">{user.email}</span>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Type',
-            headerAlign: 'left',
-            key: 'type',
-            render: (user) =>
-              user.is_admin ? (
-                <Badge className="gap-1" variant="danger">
-                  <Crown className="size-3" />
-                  Admin
-                </Badge>
-              ) : (
-                <Badge variant="info">User</Badge>
+        columns={(
+          [
+            {
+              ...header('user', 'User'),
+              render: (user) => (
+                <UserIdentity
+                  displayName={user.display_name}
+                  email={user.email}
+                  linkToProfile={false}
+                  size="small"
+                />
               ),
-          },
-          {
-            cellAlign: 'center',
-            header: 'Status',
-            headerAlign: 'center',
-            interactive: true,
-            key: 'status',
-            render: (user) => (
-              <button
-                className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium ${
-                  user.is_active
-                    ? 'bg-success text-success'
-                    : 'bg-secondary text-secondary'
-                }`}
-                disabled={toggleActiveMutation.isPending}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleToggleActive(user)
-                }}
-              >
-                <Power className="size-3" />
-                {user.is_active ? 'Active' : 'Inactive'}
-              </button>
-            ),
-          },
-          {
-            cellAlign: 'left',
-            header: 'Last Login',
-            headerAlign: 'left',
-            key: 'last_login',
-            render: (user) => (
-              <span className="text-secondary text-xs">
-                {formatDateTime(user.last_login, { fallback: 'Never' })}
-              </span>
-            ),
-          },
-        ]}
+            },
+            {
+              ...header('email', 'Email'),
+              render: (user) => (
+                <span className="text-secondary text-sm">{user.email}</span>
+              ),
+            },
+            {
+              ...header(
+                'type',
+                'Type',
+                facet('type', 'Type', (t) => t),
+              ),
+              render: (user) =>
+                user.is_admin ? (
+                  <Badge className="gap-1" variant="danger">
+                    <Crown className="size-3" />
+                    Admin
+                  </Badge>
+                ) : (
+                  <Badge variant="info">User</Badge>
+                ),
+            },
+            {
+              ...header(
+                'status',
+                'Status',
+                facet('status', 'Status', (t) => t),
+              ),
+              // The badge is a button: it turns the user on or off.
+              interactive: true,
+              render: (user) => (
+                <Button
+                  aria-label={`${user.is_active ? 'Deactivate' : 'Activate'} ${user.email}`}
+                  className={cn(
+                    badgeVariants({
+                      variant: user.is_active ? 'success' : 'neutral',
+                    }),
+                    'h-auto gap-1',
+                  )}
+                  disabled={toggleActiveMutation.isPending}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleToggleActive(user)
+                  }}
+                  variant="ghost"
+                >
+                  <Power className="size-3" />
+                  {statusOf(user)}
+                </Button>
+              ),
+            },
+            {
+              ...header('last_login', 'Last login'),
+              render: (user) => (
+                <span className="text-secondary text-xs">
+                  {formatDateTime(user.last_login, { fallback: 'Never' })}
+                </span>
+              ),
+            },
+          ] satisfies AdminTableColumn<AdminUser>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={
-          searchQuery || userFilter !== 'all' || statusFilter !== 'all'
+          users.some((u) => !u.is_service_account)
             ? 'No users match your filters'
             : 'No users created yet'
         }
-        getRowHref={(user) => editPath(user.email)}
+        getRowHref={(user) => detailPath(user.email)}
         getRowKey={(user) => user.email}
+        getRowLabel={(user) => user.display_name || user.email}
         loading={isLoading}
-        rows={filteredUsers}
+        rows={sort.sorted}
       />
     </AdminSection>
   )
+}
+
+function facetValues(u: AdminUser, key: (typeof FACET_KEYS)[number]) {
+  return [key === 'status' ? statusOf(u) : typeOf(u)]
+}
+
+function statusOf(u: AdminUser) {
+  return u.is_active ? 'Active' : 'Inactive'
+}
+
+function typeOf(u: AdminUser) {
+  return u.is_admin ? 'Admin' : 'User'
 }
 
 function UserDetailSkeleton() {
