@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { useMutation } from '@tanstack/react-query'
 import {
@@ -17,15 +17,13 @@ import {
   rescoreAll,
   updateScoringPolicy,
 } from '@/api/endpoints'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import {
   Tooltip,
   TooltipContent,
@@ -46,6 +44,7 @@ import type {
 } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 import { ImportScoringPolicyDialog } from './scoring-policies/ImportScoringPolicyDialog'
 import { ScoringPolicyForm } from './scoring-policies/ScoringPolicyForm'
 
@@ -60,6 +59,19 @@ const CATEGORY_LABELS: Record<ScoringPolicyCategory, string> = {
   presence: 'Presence',
 }
 
+const FACET_KEYS = ['category', 'enabled', 'targets'] as const
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['category', 'Category'],
+  ['subject', 'Subject'],
+  ['weight', 'Weight'],
+  ['priority', 'Priority'],
+  ['targets', 'Targets'],
+  ['enabled', 'Enabled'],
+]
+
+const enabledLabel = (p: ScoringPolicy) => (p.enabled ? 'Enabled' : 'Disabled')
+
 // fallow-ignore-next-line complexity
 export function ScoringPolicyManagement() {
   const {
@@ -70,8 +82,7 @@ export function ScoringPolicyManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
-  // 'all' acts as the unfiltered sentinel; Radix Select disallows '' values.
-  const [enabledFilter, setEnabledFilter] = useState('all')
+  const [hidden, setHidden] = useHiddenColumns('scoring-policies')
   const [rescoreResult, setRescoreResult] = useState<null | number>(null)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const { copied: copiedSlug, copy } = useClipboard()
@@ -111,23 +122,51 @@ export function ScoringPolicyManagement() {
     [policies, selectedSlug],
   )
 
-  // fallow-ignore-next-line complexity
-  const filteredPolicies = policies.filter((p) => {
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase()
-      const subjectKey = policySubjectKey(p).toLowerCase()
-      if (
-        !p.name.toLowerCase().includes(q) &&
-        !p.slug.toLowerCase().includes(q) &&
-        !(p.description?.toLowerCase().includes(q) ?? false) &&
-        !subjectKey.includes(q)
-      )
-        return false
-    }
-    if (enabledFilter === 'enabled' && !p.enabled) return false
-    if (enabledFilter === 'disabled' && p.enabled) return false
-    return true
+  const q = searchQuery.toLowerCase()
+  const searched = policies.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.slug.toLowerCase().includes(q) ||
+      (p.description?.toLowerCase().includes(q) ?? false) ||
+      policySubjectKey(p).toLowerCase().includes(q),
+  )
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (p, key) =>
+      key === 'category'
+        ? [p.category]
+        : key === 'enabled'
+          ? [enabledLabel(p)]
+          : (p.targets ?? []).length
+            ? (p.targets ?? [])
+            : ['All types'],
+    searched,
+  )
+  const filteredPolicies = searched.filter(matches)
+  const sort = useSort(filteredPolicies, {
+    category: (p: ScoringPolicy) => CATEGORY_LABELS[p.category],
+    enabled: enabledLabel,
+    name: (p: ScoringPolicy) => p.name,
+    priority: (p: ScoringPolicy) => p.priority,
+    subject: (p: ScoringPolicy) => policySubjectKey(p),
+    weight: (p: ScoringPolicy) => p.weight,
   })
+  const header = (
+    key: Parameters<typeof sort.toggle>[0],
+    label: string,
+    filter?: ReactNode,
+  ) => {
+    const button = (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    )
+    return {
+      ariaSort: sort.ariaSort(key),
+      header: filter ? headerWithFilter(button, filter) : button,
+      key,
+    }
+  }
 
   const handleCopy = (policy: ScoringPolicy) => {
     const exportObj = policyToExportPayload(policy)
@@ -189,6 +228,11 @@ export function ScoringPolicyManagement() {
         errorTitle="Failed to load scoring policies"
         headerActions={
           <>
+            <ColumnPicker
+              columns={OPTIONAL_COLUMNS}
+              hidden={hidden}
+              onChange={setHidden}
+            />
             <Button onClick={handleOpenImport} variant="outline">
               <Upload className="mr-2 size-4" />
               Import
@@ -206,18 +250,6 @@ export function ScoringPolicyManagement() {
                 : 'Recompute Scores'}
             </Button>
           </>
-        }
-        headerExtras={
-          <Select onValueChange={setEnabledFilter} value={enabledFilter}>
-            <SelectTrigger className="w-35">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="enabled">Enabled</SelectItem>
-              <SelectItem value="disabled">Disabled</SelectItem>
-            </SelectContent>
-          </Select>
         }
         onCreate={goToCreate}
         onSearchChange={setSearchQuery}
@@ -251,89 +283,100 @@ export function ScoringPolicyManagement() {
               </Tooltip>
             </TooltipProvider>
           )}
-          columns={[
-            {
-              cellAlign: 'left',
-              header: 'Policy',
-              headerAlign: 'left',
-              key: 'name',
-              render: (p) => (
-                <div>
-                  <div className="text-primary font-medium">{p.name}</div>
-                  {p.description && (
-                    <div className="text-tertiary mt-0.5 text-xs">
-                      {p.description}
-                    </div>
-                  )}
-                </div>
-              ),
-            },
-            {
-              cellAlign: 'left',
-              header: 'Category',
-              headerAlign: 'left',
-              key: 'category',
-              render: (p) => (
-                <span className="bg-secondary text-secondary rounded px-1.5 py-0.5 text-xs">
-                  {CATEGORY_LABELS[p.category]}
-                </span>
-              ),
-            },
-            {
-              cellAlign: 'left',
-              header: 'Subject',
-              headerAlign: 'left',
-              key: 'subject',
-              render: (p) => (
-                <code className="bg-secondary text-primary rounded px-1.5 py-0.5 text-xs">
-                  {policySubjectKey(p)}
-                </code>
-              ),
-            },
-            {
-              cellAlign: 'center',
-              header: 'Weight',
-              headerAlign: 'center',
-              key: 'weight',
-              render: (p) => <span className="text-secondary">{p.weight}</span>,
-            },
-            {
-              cellAlign: 'center',
-              header: 'Priority',
-              headerAlign: 'center',
-              key: 'priority',
-              render: (p) => (
-                <span className="text-secondary">{p.priority}</span>
-              ),
-            },
-            {
-              cellAlign: 'left',
-              header: 'Targets',
-              headerAlign: 'left',
-              key: 'targets',
-              render: (p) => (
-                <span className="text-tertiary text-xs">
-                  {(p.targets ?? []).length === 0
-                    ? 'All types'
-                    : (p.targets ?? []).join(', ')}
-                </span>
-              ),
-            },
-            {
-              cellAlign: 'center',
-              header: 'Enabled',
-              headerAlign: 'center',
-              key: 'enabled',
-              render: (p) =>
-                p.enabled ? (
-                  <CheckCircle className="text-success mx-auto size-4" />
-                ) : (
-                  <XCircle className="text-tertiary mx-auto size-4" />
+          columns={(
+            [
+              {
+                ...header('name', 'Policy'),
+                render: (p) => (
+                  <div>
+                    <div className="text-primary font-medium">{p.name}</div>
+                    {p.description && (
+                      <div className="text-tertiary mt-0.5 text-xs">
+                        {p.description}
+                      </div>
+                    )}
+                  </div>
                 ),
-            },
-          ]}
+              },
+              {
+                ...header(
+                  'category',
+                  'Category',
+                  facet(
+                    'category',
+                    'Category',
+                    (c) => CATEGORY_LABELS[c as ScoringPolicyCategory] ?? c,
+                  ),
+                ),
+                render: (p) => (
+                  <span className="bg-secondary text-secondary rounded px-1.5 py-0.5 text-xs whitespace-nowrap">
+                    {CATEGORY_LABELS[p.category]}
+                  </span>
+                ),
+              },
+              {
+                ...header('subject', 'Subject'),
+                render: (p) => (
+                  <span className="text-secondary font-mono text-xs">
+                    {policySubjectKey(p)}
+                  </span>
+                ),
+              },
+              {
+                ...header('weight', 'Weight'),
+                cellAlign: 'right',
+                headerAlign: 'right',
+                render: (p) => (
+                  <span className="text-secondary">{p.weight}</span>
+                ),
+              },
+              {
+                ...header('priority', 'Priority'),
+                cellAlign: 'right',
+                headerAlign: 'right',
+                render: (p) => (
+                  <span className="text-secondary">{p.priority}</span>
+                ),
+              },
+              {
+                header: headerWithFilter(
+                  'Targets',
+                  facet('targets', 'Targets', (t) => t),
+                ),
+                key: 'targets',
+                render: (p) => (
+                  <span className="text-tertiary text-xs">
+                    {(p.targets ?? []).length === 0
+                      ? 'All types'
+                      : (p.targets ?? []).join(', ')}
+                  </span>
+                ),
+              },
+              {
+                ...header(
+                  'enabled',
+                  'Enabled',
+                  facet('enabled', 'Enabled', (v) => v),
+                ),
+                cellAlign: 'center',
+                headerAlign: 'center',
+                render: (p) =>
+                  p.enabled ? (
+                    <CheckCircle
+                      aria-label="Enabled"
+                      className="text-success mx-auto size-4"
+                    />
+                  ) : (
+                    <XCircle
+                      aria-label="Disabled"
+                      className="text-tertiary mx-auto size-4"
+                    />
+                  ),
+              },
+            ] satisfies AdminTableColumn<ScoringPolicy>[]
+          ).filter((c) => !hidden.includes(c.key))}
           emptyMessage={
-            searchQuery || enabledFilter !== 'all'
+            filteredPolicies.length < policies.length
               ? 'No policies match your filters.'
               : 'No scoring policies defined yet.'
           }
@@ -343,7 +386,7 @@ export function ScoringPolicyManagement() {
           isDeleting={deleteMutation.isPending}
           loading={isLoading}
           onDelete={(p) => deleteMutation.mutate(p.slug)}
-          rows={filteredPolicies}
+          rows={sort.sorted}
         />
       </AdminSection>
 
