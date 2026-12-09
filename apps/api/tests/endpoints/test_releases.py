@@ -160,8 +160,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
     def test_create_success(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],  # project_exists
-            [],  # existing-by-tag
-            [],  # existing-by-committish
+            [],  # tag claim probe: nothing to claim
             [{'release': _release_row()}],  # create
         ]
 
@@ -215,10 +214,8 @@ class CreateReleaseTestCase(_ReleasesTestBase):
     def test_create_with_explicit_created_by(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [],  # pre-lock check, by tag
-            [],  # pre-lock check, by committish
-            [],
-            [],
+            [],  # pre-lock check
+            [],  # tag claim probe
             [{'release': _release_row(created_by='deploy-bot')}],
         ]
         with (
@@ -249,10 +246,8 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         # UI's release history shows the "What's Changed" markdown.
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],  # project_exists
-            [],  # pre-lock check, by tag
-            [],  # pre-lock check, by committish
-            [],  # existing-by-tag
-            [],  # existing-by-committish
+            [],  # pre-lock check
+            [],  # tag claim probe
             [{'release': _release_row()}],  # create
         ]
         notes = "## What's Changed\n- Fixed the breadcrumb"
@@ -283,15 +278,14 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         enrich.assert_awaited_once()
         self.assertEqual(enrich.await_args.kwargs['tag'], '3.23.4')
         # The fetched body is what gets persisted as the node description.
-        create_params = self.mock_db.execute.call_args_list[5].args[1]
+        create_params = self.mock_db.execute.call_args_list[3].args[1]
         self.assertEqual(create_params['description'], notes)
 
     def test_create_does_not_enrich_when_description_supplied(self) -> None:
         # An explicit description is authoritative; no remote lookup runs.
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [],
-            [],
+            [],  # tag claim probe
             [{'release': _release_row()}],
         ]
         with (
@@ -320,7 +314,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
             )
         self.assertEqual(response.status_code, 201, response.text)
         enrich.assert_not_awaited()
-        create_params = self.mock_db.execute.call_args_list[3].args[1]
+        create_params = self.mock_db.execute.call_args_list[2].args[1]
         self.assertEqual(create_params['description'], 'Author-supplied notes')
 
     def test_create_project_not_found(self) -> None:
@@ -348,8 +342,10 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         """
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [{'id': RELEASE_ID}],  # pre-lock check: exists, skip the notes
-            [{'id': RELEASE_ID}],  # duplicate, matched on the tag
+            # pre-lock check: exists, skip the notes
+            [{'id': RELEASE_ID, 'untagged': False}],
+            # duplicate, matched on the tag
+            [{'id': RELEASE_ID, 'untagged': False}],
             [{'release': _release_row()}],  # re-read for the response
         ]
         with mock.patch(
@@ -366,7 +362,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
             )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['id'], RELEASE_ID)
-        # No CREATE ran: project_exists, pre-lock by-tag, by-tag, re-read.
+        # No CREATE ran: project_exists, pre-lock check, claim, re-read.
         self.assertEqual(self.mock_db.execute.await_count, 4)
 
     def test_create_dedupes_on_the_tag_not_the_committish(self) -> None:
@@ -378,8 +374,9 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         """
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [{'id': RELEASE_ID}],  # pre-lock check
-            [{'id': RELEASE_ID}],  # matched on the tag alone
+            [{'id': RELEASE_ID, 'untagged': False}],  # pre-lock check
+            # matched on the tag alone
+            [{'id': RELEASE_ID, 'untagged': False}],
             [{'release': _release_row()}],
         ]
         with mock.patch(
@@ -410,11 +407,12 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         """
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [],  # pre-lock check, by tag
-            [{'id': RELEASE_ID}],  # pre-lock check, by committish
-            [],  # nothing carries this tag yet
-            [{'id': RELEASE_ID}],  # but an untagged node has the commit
+            [{'id': RELEASE_ID, 'untagged': True}],  # pre-lock check
+            # nothing carries this tag yet, but an untagged node has the
+            # commit
+            [{'id': RELEASE_ID, 'untagged': True}],
             [{'id': RELEASE_ID}],  # adopt the tag
+            [{'id': RELEASE_ID}],  # clear an idle promote
             [{'release': _release_row(tag='5.0.2')}],
         ]
         with mock.patch(
@@ -432,9 +430,14 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['id'], RELEASE_ID)
         adopt_query, adopt_params, _ = self.mock_db.execute.call_args_list[
-            5
+            3
         ].args
-        self.assertIn("WHERE COALESCE(r.tag, '') = ''", adopt_query)
+        self.assertIn('SET r.tag = {tag}', adopt_query)
+        # The same claim as a promote's: an earlier promote's state goes,
+        # unless that promote is still in flight.
+        clear_query = self.mock_db.execute.call_args_list[4].args[0]
+        self.assertIn('WHERE NOT', clear_query)
+        self.assertIn('r.promote_owner = NULL', clear_query)
         self.assertEqual('5.0.2', adopt_params['tag'])
         self.assertEqual(RELEASE_ID, adopt_params['release_id'])
         # The untagged create dispatched without a tag; send it again.
@@ -445,25 +448,38 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(DEFAULT_COMMITTISH, tracked.committish)
         self.assertEqual('alice@example.com', tracked.created_by)
 
-    def test_create_losing_adopt_race_does_not_dispatch(self) -> None:
-        """A create whose adopt wrote nothing sends no event.
+    def test_create_does_not_adopt_when_two_untagged_share_the_commit(
+        self,
+    ) -> None:
+        """Tagging both untagged nodes would put one tag on two releases.
 
-        A concurrent create adopted the tag first, so the guarded adopt
-        query matches no row. Dispatching here would send a second event
-        for the same release.
+        The create makes a new tagged node instead, as a promote does,
+        so it fetches the notes for that node.
         """
+        two = [
+            {'id': 'rel-a', 'untagged': True},
+            {'id': 'rel-b', 'untagged': True},
+        ]
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [],
-            [{'id': RELEASE_ID}],
-            [],
-            [{'id': RELEASE_ID}],
-            [],  # adopt: another create already named the release
-            [{'release': _release_row(tag='5.0.2')}],
+            two,  # pre-lock check
+            two,  # tag claim probe
+            [{'release': _release_row(tag='5.0.2')}],  # create
         ]
-        with mock.patch(
-            'imbi.common.graph.parse_agtype',
-            side_effect=lambda x: x,
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype',
+                side_effect=lambda x: x,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.releases.nanoid.generate',
+                return_value=RELEASE_ID,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.project_deployments'
+                '.fetch_release_notes_for_tag',
+                new=mock.AsyncMock(return_value=None),
+            ) as enrich,
         ):
             response = self.client.post(
                 self._url('/'),
@@ -473,8 +489,12 @@ class CreateReleaseTestCase(_ReleasesTestBase):
                     'title': 'x',
                 },
             )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.dispatch_release.assert_not_called()
+        self.assertEqual(response.status_code, 201, response.text)
+        enrich.assert_awaited_once()
+        self.assertNotIn(
+            'SET r.tag',
+            self.mock_db.execute.call_args_list[3].args[0],
+        )
 
     def test_create_untagged_does_not_claim_a_tagged_release(self) -> None:
         """An untagged create never adopts a tagged node.
@@ -509,10 +529,8 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         """Uniqueness is per-project: another project may reuse 1.2.3."""
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [],  # pre-lock check, by tag
-            [],  # pre-lock check, by committish
-            [],  # no existing release under THIS project, by tag
-            [],  # nor by committish
+            [],  # pre-lock check
+            [],  # nothing to claim under THIS project
             [{'release': _release_row()}],
         ]
         with (
@@ -552,10 +570,8 @@ class CreateReleaseTestCase(_ReleasesTestBase):
             ],
             # Second create: tagged
             [{'id': PROJECT_ID}],
-            [],
-            [],
-            [],
-            [],
+            [],  # pre-lock check
+            [],  # tag claim probe
             [
                 {
                     'release': _release_row(
@@ -608,10 +624,8 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         """
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],  # project_exists
-            [],  # pre-lock check, by tag
-            [],  # pre-lock check, by committish
-            [],  # existing-by-tag
-            [],  # existing-by-committish
+            [],  # pre-lock check
+            [],  # tag claim probe
             [{'release': _release_row(tag='5.0.2')}],  # create
         ]
         with (
@@ -643,7 +657,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         )
         self.assertEqual(
             '9b2356a',
-            self.mock_db.execute.call_args_list[5].args[1]['committish'],
+            self.mock_db.execute.call_args_list[3].args[1]['committish'],
         )
 
     def test_create_unresolvable_tag_is_422(self) -> None:
@@ -681,6 +695,20 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 422)
         self.mock_db.execute.assert_not_awaited()
 
+    def test_create_with_a_whitespace_tag_is_422(self) -> None:
+        """A tag of only whitespace is refused, with or without a commit.
+
+        It reached the tag claim, which raises on a blank tag: a 500.
+        """
+        for body in (
+            {'tag': '   ', 'title': 'x'},
+            {'tag': '\t', 'committish': DEFAULT_COMMITTISH, 'title': 'x'},
+        ):
+            with self.subTest(body=body):
+                response = self.client.post(self._url('/'), json=body)
+                self.assertEqual(response.status_code, 422, response.text)
+        self.mock_db.execute.assert_not_awaited()
+
     def test_create_normalizes_an_empty_tag_to_none(self) -> None:
         """An empty tag must not reach the graph.
 
@@ -716,20 +744,17 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         )
 
     def test_adopt_names_a_release_whose_tag_is_empty(self) -> None:
-        """The adopt predicate matches what the lookup matched on.
+        """A node stored with '' by an older writer counts as untagged.
 
-        ``COALESCE(r.tag, {tag})`` replaces only NULL, so a node stored
-        with '' by an older writer would be adopted and left untagged --
-        dropping the incoming tag and answering 200 with a release that
-        still has none.
+        The claim matches it and writes the tag over the ''.
         """
         self.mock_db.execute.side_effect = [
             [{'id': PROJECT_ID}],
-            [],  # pre-lock check, by tag
-            [{'id': RELEASE_ID}],  # pre-lock check, by committish
-            [],  # nothing carries this tag
-            [{'id': RELEASE_ID}],  # an ''-tagged node has the commit
+            [{'id': RELEASE_ID, 'untagged': True}],  # pre-lock check
+            # an ''-tagged node has the commit
+            [{'id': RELEASE_ID, 'untagged': True}],
             [{'id': RELEASE_ID}],  # adopt
+            [{'id': RELEASE_ID}],  # clear an idle promote
             [{'release': _release_row(tag='5.0.2')}],
         ]
         with mock.patch(
@@ -745,8 +770,10 @@ class CreateReleaseTestCase(_ReleasesTestBase):
                 },
             )
         self.assertEqual(response.status_code, 200, response.text)
-        adopt_query, _params, _ = self.mock_db.execute.call_args_list[5].args
-        self.assertIn("WHERE COALESCE(r.tag, '') = ''", adopt_query)
+        probe, _params, _ = self.mock_db.execute.call_args_list[2].args
+        self.assertIn("COALESCE(r.tag, '') = ''", probe)
+        adopt_query, _params, _ = self.mock_db.execute.call_args_list[3].args
+        self.assertIn('SET r.tag = {tag}', adopt_query)
 
 
 class CreateReleaseConcurrencyTestCase(unittest.IsolatedAsyncioTestCase):
@@ -963,7 +990,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
     def test_patch_title(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row(title='Updated')}],
         ]
         with mock.patch(
@@ -979,10 +1005,35 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['title'], 'Updated')
 
+    def test_patch_title_does_not_write_the_tag(self) -> None:
+        """A title-only patch leaves ``r.tag`` alone and takes no lock.
+
+        Writing the tag read before the update would put it back over
+        one a concurrent tag write set in between.
+        """
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],
+            [{'release': _release_row(title='Updated')}],
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.patch(
+                self._url(f'/{RELEASE_ID}'),
+                json=[
+                    {'op': 'replace', 'path': '/title', 'value': 'Updated'},
+                ],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        query, params, _ = self.mock_db.execute.await_args_list[1].args
+        self.assertNotIn('r.tag', query)
+        self.assertNotIn('tag', params)
+        self.mock_db.locked.assert_not_awaited()
+
     def test_patch_description_and_links(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [
                 {
                     'release': _release_row(
@@ -1033,7 +1084,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         """A changed embeddable field re-embeds the release."""
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row(title='Updated')}],
         ]
         with mock.patch(
@@ -1062,7 +1112,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         """
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row()}],
         ]
         with mock.patch(
@@ -1091,7 +1140,6 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         """Explicit empty-string patches of ``title`` must persist."""
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
-            [],  # _conflict_query — no collision
             [{'release': _release_row(title='')}],
         ]
         with mock.patch(
@@ -1108,8 +1156,8 @@ class PatchReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.json()['title'], '')
         # Confirm the SET clause received the empty string, not the old
         # title — i.e. the fix for truthiness-vs-presence is effective.
-        # Index 2 = [fetch_release, conflict_query, update_query].
-        update_call = self.mock_db.execute.await_args_list[2]
+        # Index 1 = [fetch_release, update_query].
+        update_call = self.mock_db.execute.await_args_list[1]
         self.assertEqual(update_call.args[1]['title'], '')
 
     def test_patch_readonly_committish(self) -> None:
@@ -1180,6 +1228,31 @@ class PatchReleaseTestCase(_ReleasesTestBase):
             )
         self.assertEqual(response.status_code, 409)
         self.assertIn('already exists', response.json()['detail'])
+
+    def test_patch_tag_checks_and_writes_under_the_lock(self) -> None:
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row(tag=None)}],
+            [],  # _conflict_query — no collision
+            [{'release': _release_row(tag='v1.2.3')}],
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.patch(
+                self._url(f'/{RELEASE_ID}'),
+                json=[
+                    {'op': 'replace', 'path': '/tag', 'value': 'v1.2.3'},
+                ],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            releases.release_lock_key(PROJECT_ID),
+            self.mock_db.locked.await_args.args[0],
+        )
+        query, params, _ = self.mock_db.execute.await_args_list[2].args
+        self.assertIn('r.tag = {tag}', query)
+        self.assertEqual('v1.2.3', params['tag'])
 
 
 class DeploymentEdgeTestCase(_ReleasesTestBase):

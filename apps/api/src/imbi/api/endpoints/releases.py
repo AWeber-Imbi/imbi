@@ -35,6 +35,7 @@ from imbi.api.endpoints.projects import (
     lookup_ops_log_performed_by,
 )
 from imbi.api.plugins import call_with_timeout, release_dispatch
+from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
 from imbi.common import deployments as deployment_nodes
@@ -112,10 +113,14 @@ class ReleaseCreate(pydantic.BaseModel):
         An empty ``tag`` is normalized to ``None`` first, so it cannot
         reach the graph: the untagged-release lookup treats ``''`` and
         NULL alike, and a node stored with ``''`` would be matched as
-        untagged but could not then be named.
+        untagged but could not then be named.  A tag of only whitespace
+        is refused: it is no tag either, and normalizing it to ``None``
+        would silently create an untagged release.
         """
         if self.tag == '':
             self.tag = None
+        elif self.tag is not None and not self.tag.strip():
+            raise ValueError('tag must not be only whitespace')
         if not self.committish and not self.tag:
             raise ValueError('one of committish or tag is required')
         return self
@@ -353,10 +358,15 @@ async def _fetch_release(
 #
 # AGE has no NULL equality, so nullable comparisons go through COALESCE
 # to a sentinel.
-_RELEASE_BY_TAG: typing.Final[typing.LiteralString] = """
+#
+# A tagged write probes both clauses at once: the node that carries the
+# tag, or the untagged nodes on its commit.  An empty-string tag counts
+# as untagged, the same as NULL.
+_RELEASE_TAG_PROBE: typing.Final[typing.LiteralString] = """
 MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
 WHERE r.tag = {tag}
-RETURN r.id AS id
+   OR (r.committish = {committish} AND COALESCE(r.tag, '') = '')
+RETURN r.id AS id, COALESCE(r.tag, '') = '' AS untagged
 """
 
 _RELEASE_BY_COMMITTISH: typing.Final[typing.LiteralString] = """
@@ -365,81 +375,151 @@ WHERE r.committish = {committish} AND COALESCE(r.tag, '') = ''
 RETURN r.id AS id
 """
 
-# The predicate has to be the same one ``_RELEASE_BY_COMMITTISH``
-# matched on.  ``COALESCE(r.tag, {tag})`` replaces only NULL, so a node
-# stored with an empty-string tag would be matched as untagged, adopted,
-# and left untagged -- dropping the incoming tag and answering 200 with
-# a release that still has none.  ``ReleaseCreate`` now normalizes ``''``
-# to NULL so this endpoint cannot create such a node, but rows predating
-# that (or written by another client) still have to be nameable.
-_RELEASE_ADOPT_TAG: typing.Final[typing.LiteralString] = """
-MATCH (r:Release {{id: {release_id}}})
-WHERE COALESCE(r.tag, '') = ''
-SET r.tag = {tag},
-    r.updated_at = {now}
-RETURN r.id AS id
-"""
+# Cypher SET items: clear the promote claim and record on Release ``r``.
+# A Release that gets or loses a tag must not keep the owner or the state
+# of an earlier promote into a new claim.
+CLEAR_PROMOTE_OF_R: typing.Final[typing.LiteralString] = (
+    'r.promote_owner = NULL, r.promote_status = NULL,'
+    ' r.promote_at = NULL, r.promote_by = NULL, r.promote_tag = NULL,'
+    ' r.promote_committish = NULL, r.promote_environment = NULL,'
+    ' r.promote_from_environment = NULL, r.promote_run_id = NULL,'
+    ' r.promote_run_url = NULL, r.promote_error = NULL'
+)
+
+_RELEASE_ADOPT_TAG: typing.Final[typing.LiteralString] = (
+    'MATCH (r:Release {{id: {release_id}}})'
+    ' SET r.tag = {tag}, r.updated_at = {now}'
+    ' RETURN r.id AS id'
+)
+
+# Run after the adopt, in its transaction: an earlier promote's owner and
+# state must not go into a new claim, but a promote still in flight keeps
+# them, so a second promote of the tag cannot claim it while that build
+# runs.  Needs ``{stale_before}``.
+_RELEASE_CLEAR_IDLE_PROMOTE: typing.Final[typing.LiteralString] = (
+    'MATCH (r:Release {{id: {release_id}}})'
+    ' WHERE NOT '
+    + release_promote_service.promote_in_flight('r')
+    + ' SET '
+    + CLEAR_PROMOTE_OF_R
+    + ' RETURN r.id AS id'
+)
 
 
 def release_lock_key(project_id: str) -> str:
-    """Return the advisory lock key of every Release create in a project."""
+    """Return the advisory lock key of every Release tag write in a project.
+
+    The key string keeps its old ``release-create:`` prefix, so old and
+    new pods take the same lock during a rolling deploy.
+    """
     return f'release-create:{project_id}'
 
 
-class _ExistingRelease(typing.NamedTuple):
-    """A release a create would duplicate, and how it was matched."""
-
-    id: str
-    #: False when the match came from the committish, meaning the node is
-    #: untagged and a tagged create should adopt it.
-    by_tag: bool
-
-
-async def _find_existing_release(
+async def _tag_claim_finds_a_release(
     execute: graph.CypherExecute,
     *,
     project_id: str,
-    tag: str | None,
+    tag: str,
     committish: str,
-) -> _ExistingRelease | None:
-    """Return the release this create would duplicate, if any."""
-    if tag:
-        rows = await execute(
-            _RELEASE_BY_TAG,
-            {'project_id': project_id, 'tag': tag},
-            ['id'],
-        )
-        if rows:
-            return _ExistingRelease(
-                str(graph.parse_agtype(rows[0]['id'])), True
-            )
+) -> bool:
+    """Whether :func:`claim_release_tag` would return an existing Release.
+
+    True when a Release carries the tag, or exactly one untagged Release
+    is on the commit.  Several untagged ones mean the claim creates a new
+    Release.  Read only; the answer can change before the claim runs.
+    """
     rows = await execute(
-        _RELEASE_BY_COMMITTISH,
-        {'project_id': project_id, 'committish': committish},
-        ['id'],
+        _RELEASE_TAG_PROBE,
+        {'project_id': project_id, 'tag': tag, 'committish': committish},
+        ['id', 'untagged'],
     )
-    if rows:
-        return _ExistingRelease(str(graph.parse_agtype(rows[0]['id'])), False)
-    return None
+    return len(rows) == 1 or any(
+        graph.parse_agtype(row['untagged']) is not True for row in rows
+    )
 
 
-async def _adopt_release_tag(
+class TagClaim(typing.NamedTuple):
+    """The Release that carries a tag after :func:`claim_release_tag`."""
+
+    id: str
+    #: True when this call put the tag on an untagged node.
+    adopted: bool
+
+
+async def claim_release_tag(
     execute: graph.CypherExecute,
     *,
-    release_id: str,
+    project_id: str,
     tag: str,
-) -> bool:
-    """Name an untagged release; return whether this call named it."""
+    committish: str,
+) -> TagClaim | None:
+    """Find the Release of *tag*, or put *tag* on the untagged one.
+
+    Run it under :func:`release_lock_key`: AGE has no composite unique
+    constraint, and the lock is what keeps a concurrent writer from
+    giving the tag to a second node between the probe and the write.
+
+    Returns the Release that already carries the tag, else the one
+    untagged Release on *committish*, now tagged; that one loses the
+    state of an earlier promote unless the promote is still in flight.
+    Returns ``None`` when
+    neither exists, or when more than one untagged Release is on the
+    commit -- tagging every match would put one tag on several nodes.
+    The caller then creates the tagged node.
+
+    Raises:
+        ValueError: *tag* is empty or only whitespace.  That counts as no
+            tag, so claiming it would write it over an untagged Release.
+    """
+    if not tag.strip():
+        raise ValueError('claim_release_tag needs a tag that is not blank')
     rows = await execute(
+        _RELEASE_TAG_PROBE,
+        {'project_id': project_id, 'tag': tag, 'committish': committish},
+        ['id', 'untagged'],
+    )
+    untagged: list[str] = []
+    for row in rows:
+        release_id = str(graph.parse_agtype(row['id']))
+        if graph.parse_agtype(row['untagged']) is not True:
+            return TagClaim(release_id, False)
+        untagged.append(release_id)
+    if len(untagged) != 1:
+        if untagged:
+            LOGGER.warning(
+                'Not adopting a Release for tag %s on project %s: %d '
+                'untagged nodes carry commit %s',
+                tag,
+                project_id,
+                len(untagged),
+                committish,
+            )
+        return None
+    await execute(
         _RELEASE_ADOPT_TAG,
         {
-            'release_id': release_id,
+            'release_id': untagged[0],
             'tag': tag,
             'now': datetime.datetime.now(datetime.UTC).isoformat(),
         },
         ['id'],
     )
-    return bool(rows)
+    await execute(
+        _RELEASE_CLEAR_IDLE_PROMOTE,
+        {
+            'release_id': untagged[0],
+            'stale_before': release_promote_service.stale_before(),
+        },
+        ['id'],
+    )
+    LOGGER.info(
+        'Adopted untagged Release %s on commit %s for project %s as tag %s',
+        untagged[0],
+        committish,
+        project_id,
+        tag,
+    )
+    return TagClaim(untagged[0], True)
 
 
 #: Alias kept for readers of this module; the map is shared with the
@@ -817,13 +897,12 @@ async def create_release(
     if (
         data.tag
         and not description
-        and await _find_existing_release(
+        and not await _tag_claim_finds_a_release(
             db.execute,
             project_id=project_id,
             tag=data.tag,
             committish=committish,
         )
-        is None
     ):
         description = await fetch_release_notes_for_tag(
             db,
@@ -870,23 +949,36 @@ async def create_release(
         ``release`` is None when the project is gone. ``adopted_tag``
         is the tag this call wrote on an untagged node, else None.
         """
-        match = await _find_existing_release(
-            execute, project_id=project_id, tag=data.tag, committish=committish
-        )
-        if match is not None:
-            # A tagged create that matched an untagged node adopts it:
+        match_id: str | None = None
+        adopted_tag: str | None = None
+        if data.tag:
+            # A tagged create that matches an untagged node adopts it:
             # the deployment webhook records the commit before the
             # release webhook names it, and leaving them apart is what
             # produces the duplicate this endpoint exists to avoid.
-            adopted_tag = None if match.by_tag else (data.tag or None)
-            adopted = adopted_tag is not None and await _adopt_release_tag(
-                execute, release_id=match.id, tag=adopted_tag
+            claim = await claim_release_tag(
+                execute,
+                project_id=project_id,
+                tag=data.tag,
+                committish=committish,
             )
+            if claim is not None:
+                match_id = claim.id
+                adopted_tag = data.tag if claim.adopted else None
+        else:
+            rows = await execute(
+                _RELEASE_BY_COMMITTISH,
+                {'project_id': project_id, 'committish': committish},
+                ['id'],
+            )
+            if rows:
+                match_id = str(graph.parse_agtype(rows[0]['id']))
+        if match_id is not None:
             existing = await _fetch_release(
-                execute, org_slug, project_id, match.id
+                execute, org_slug, project_id, match_id
             )
             if existing is not None:
-                return existing, False, adopted_tag if adopted else None
+                return existing, False, adopted_tag
             # Raced with a delete between the two reads; fall through
             # and create the node rather than 404 a create.
         rows = await execute(
@@ -1340,49 +1432,63 @@ async def patch_release(
     RETURN other.id AS id
     LIMIT 1
     """
-    conflict = await db.execute(
-        conflict_query,
-        {
-            'project_id': project_id,
-            'release_id': release_id,
-            'committish': data['committish'],
-            'tag': merged_tag,
-        },
-        ['id'],
+    update_match: typing.LiteralString = (
+        'MATCH (p:Project {{id: {project_id}}})'
+        '-[:HAS_RELEASE]->(r:Release {{id: {release_id}}}) SET '
     )
-    if conflict:
-        raise fastapi.HTTPException(
-            status_code=409,
-            detail=(
-                f'Release tag={merged_tag!r}'
-                f' committish={data["committish"]!r} already exists for'
-                f' project {project_id!r}'
-            ),
+    update_rest: typing.LiteralString = (
+        'r.title = {title}, r.description = {description},'
+        ' r.links = {links}, r.updated_at = {updated_at}'
+        ' RETURN r{{.*}} AS release'
+    )
+    params: dict[str, typing.Any] = {
+        'project_id': project_id,
+        'release_id': release_id,
+        'title': merged_title,
+        'description': merged_description,
+        'links': serialized_links,
+        'updated_at': now.isoformat(),
+    }
+
+    # A tag change runs the check and the write under the lock of every
+    # Release tag write of the project, so no other writer can give the
+    # tag to a second node between them.
+    async def check_and_update(
+        execute: graph.CypherExecute,
+    ) -> list[dict[str, typing.Any]]:
+        conflict = await execute(
+            conflict_query,
+            {
+                'project_id': project_id,
+                'release_id': release_id,
+                'committish': data['committish'],
+                'tag': merged_tag,
+            },
+            ['id'],
+        )
+        if conflict:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=(
+                    f'Release tag={merged_tag!r}'
+                    f' committish={data["committish"]!r} already exists for'
+                    f' project {project_id!r}'
+                ),
+            )
+        return await execute(
+            update_match + 'r.tag = {tag}, ' + update_rest,
+            {**params, 'tag': merged_tag},
+            ['release'],
         )
 
-    update_query: typing.LiteralString = """
-    MATCH (p:Project {{id: {project_id}}})
-          -[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
-    SET r.tag = {tag},
-        r.title = {title},
-        r.description = {description},
-        r.links = {links},
-        r.updated_at = {updated_at}
-    RETURN r{{.*}} AS release
-    """
-    rows = await db.execute(
-        update_query,
-        {
-            'project_id': project_id,
-            'release_id': release_id,
-            'tag': merged_tag,
-            'title': merged_title,
-            'description': merged_description,
-            'links': serialized_links,
-            'updated_at': now.isoformat(),
-        },
-        ['release'],
-    )
+    if merged_tag != data.get('tag'):
+        rows = await db.locked(release_lock_key(project_id), check_and_update)
+    else:
+        # The tag is not in the write: it would put back the tag read
+        # before the lock over one a concurrent tag write has set.
+        rows = await db.execute(
+            update_match + update_rest, params, ['release']
+        )
     if not rows:
         raise fastapi.HTTPException(
             status_code=404,

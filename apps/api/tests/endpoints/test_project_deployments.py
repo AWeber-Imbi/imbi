@@ -778,6 +778,36 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
             )
         self.assertEqual(response.status_code, 422)
 
+    def test_blank_tag_is_rejected_at_cut_and_promote(self) -> None:
+        """A Release claims the tag, and a blank tag is no tag (#1402).
+
+        Claimed, '' was written over an untagged Release, and the build
+        was dispatched with an empty version.  Whitespace alone is the
+        same.
+        """
+        base = '/organizations/myorg/projects/proj1/deployments'
+        for tag in ('', '   ', '\t'):
+            with (
+                self.subTest(tag=tag),
+                testclient.TestClient(self.test_app) as client,
+            ):
+                promote = client.post(
+                    base,
+                    json={
+                        'action': 'promote',
+                        'from_environment': 'testing',
+                        'to_environment': 'production',
+                        'from_committish': 'abc1234',
+                        'tag': tag,
+                    },
+                )
+                cut = client.post(
+                    f'{base}/releases/cut',
+                    json={'committish': 'abc1234', 'tag': tag},
+                )
+                self.assertEqual(promote.status_code, 422, promote.text)
+                self.assertEqual(cut.status_code, 422, cut.text)
+
     def test_no_credentials_returns_503(self) -> None:
         self.mocks['decrypt_integration_credentials'].return_value = {}
         with testclient.TestClient(self.test_app) as client:
@@ -8538,48 +8568,41 @@ class AdoptUntaggedReleaseTestCase(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def _db(*results: list[dict[str, typing.Any]]) -> mock.AsyncMock:
-        db = mock.AsyncMock(spec=graph.Graph)
+        db = support.lock_on_execute(mock.AsyncMock(spec=graph.Graph))
         db.execute = mock.AsyncMock(side_effect=list(results))
         return db
 
     async def test_tags_the_untagged_release_for_the_commit(self) -> None:
-        db = self._db([], [{'rid': 'rel-1'}], [{'rid': 'rel-1'}])
+        db = self._db(
+            [{'id': 'rel-1', 'untagged': True}],
+            [{'id': 'rel-1'}],  # adopt
+            [{'id': 'rel-1'}],  # clear an idle promote
+        )
         result = await project_deployments._adopt_untagged_release(
             db, project_id='pid', committish='1A9C610FFFF', tag='v1.0.0'
         )
         self.assertEqual(result, 'rel-1')
+        # The probe and the write share the lock of every Release write.
+        self.assertEqual(
+            releases.release_lock_key('pid'), db.locked.await_args.args[0]
+        )
         # Normalized, because the untagged node was keyed on the short
         # form when the resync created it.
         self.assertEqual(
-            db.execute.await_args_list[1].args[1]['committish'], '1a9c610'
+            db.execute.await_args_list[0].args[1]['committish'], '1a9c610'
         )
-        query, params, _ = db.execute.await_args_list[2].args
+        query, params, _ = db.execute.await_args_list[1].args
         self.assertIn('SET r.tag', query)
-        self.assertIn('WHERE r.tag IS NULL', query)
         self.assertEqual(params['release_id'], 'rel-1')
         self.assertEqual(params['tag'], 'v1.0.0')
 
-    async def test_skips_when_the_node_is_tagged_before_the_write(
-        self,
-    ) -> None:
-        """Two tags promoting the same commit at once.
-
-        Both probes see the node untagged, so both reach the write.  The
-        write's own ``r.tag IS NULL`` is what makes the loser match
-        nothing rather than overwrite the winner's tag.
-        """
-        db = self._db([], [{'rid': 'rel-1'}], [])
-        with self.assertLogs('imbi.api.endpoints', level='WARNING') as logs:
-            result = await project_deployments._adopt_untagged_release(
-                db, project_id='pid', committish='1a9c610', tag='v2.0.0'
-            )
-        self.assertIsNone(result)
-        self.assertTrue(
-            any('tagged between the probe' in line for line in logs.output),
-        )
-
     async def test_skips_when_a_release_already_carries_the_tag(self) -> None:
-        db = self._db([{'rid': 'rel-existing'}])
+        db = self._db(
+            [
+                {'id': 'rel-1', 'untagged': True},
+                {'id': 'rel-existing', 'untagged': False},
+            ]
+        )
         result = await project_deployments._adopt_untagged_release(
             db, project_id='pid', committish='1a9c610', tag='v1.0.0'
         )
@@ -8587,7 +8610,7 @@ class AdoptUntaggedReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.execute.await_count, 1)
 
     async def test_returns_none_when_nothing_to_adopt(self) -> None:
-        db = self._db([], [])
+        db = self._db([])
         result = await project_deployments._adopt_untagged_release(
             db, project_id='pid', committish='1a9c610', tag='v1.0.0'
         )
@@ -8597,16 +8620,181 @@ class AdoptUntaggedReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """Tagging every match would create the duplicate we avoid."""
-        db = self._db([], [{'rid': 'rel-1'}, {'rid': 'rel-2'}])
+        db = self._db(
+            [
+                {'id': 'rel-1', 'untagged': True},
+                {'id': 'rel-2', 'untagged': True},
+            ]
+        )
         with self.assertLogs('imbi.api.endpoints', level='WARNING') as logs:
             result = await project_deployments._adopt_untagged_release(
                 db, project_id='pid', committish='1a9c610', tag='v1.0.0'
             )
         self.assertIsNone(result)
-        self.assertEqual(db.execute.await_count, 2)
+        self.assertEqual(db.execute.await_count, 1)
         self.assertTrue(
             any('Not adopting' in line for line in logs.output),
         )
+
+
+class ClaimReleaseTagTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_a_blank_tag(self) -> None:
+        execute = mock.AsyncMock()
+        for tag in ('', '   '):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                await releases.claim_release_tag(
+                    execute, project_id='pid', tag=tag, committish='1a9c610'
+                )
+        execute.assert_not_awaited()
+
+
+class AdoptUntaggedReleaseConcurrencyTestCase(
+    unittest.IsolatedAsyncioTestCase
+):
+    """Adoption against the real graph, racing a tagged upsert (#1402)."""
+
+    async def asyncSetUp(self) -> None:
+        self.project_id = f'proj-{uuid.uuid4().hex[:10]}'
+        await graph.initialize()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        self.addAsyncCleanup(self.graph.close)
+        await self.graph.execute(
+            """
+            CREATE (p:Project {{id: {project}}}),
+                   (p)-[:HAS_RELEASE]->(:Release {{id: {rid},
+                       committish: '1a9c610', title: 'x'}})
+            RETURN 1 AS ok
+            """,
+            {'project': self.project_id, 'rid': f'{self.project_id}-u'},
+            ['ok'],
+        )
+        self.addAsyncCleanup(self._cleanup)
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            """
+            MATCH (p:Project {{id: {project}}})
+            OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release)
+            DETACH DELETE r, p
+            RETURN 1 AS ok
+            """,
+            {'project': self.project_id},
+            ['ok'],
+        )
+
+    async def test_adopts_a_release_whose_tag_is_empty(self) -> None:
+        """An older writer stored '' as the tag; that is untagged.
+
+        Read as tagged, it was not adopted, and the upsert then made a
+        second node for the tag.
+        """
+        await self.graph.execute(
+            "MATCH (r:Release {{id: {rid}}}) SET r.tag = '' RETURN 1 AS ok",
+            {'rid': f'{self.project_id}-u'},
+            ['ok'],
+        )
+        self.assertEqual(
+            f'{self.project_id}-u',
+            await project_deployments._adopt_untagged_release(
+                self.graph,
+                project_id=self.project_id,
+                committish='1a9c610',
+                tag='v1.0.0',
+            ),
+        )
+        rows = await self.graph.execute(
+            """
+            MATCH (:Project {{id: {project}}})-[:HAS_RELEASE]->(r:Release)
+            RETURN r.tag AS tag
+            """,
+            {'project': self.project_id},
+            ['tag'],
+        )
+        self.assertEqual(
+            ['v1.0.0'], [graph.parse_agtype(r['tag']) for r in rows]
+        )
+
+    async def test_keeps_the_state_of_a_promote_in_flight(self) -> None:
+        """Cleared, a second promote of the tag could claim it mid-build."""
+        rid = f'{self.project_id}-u'
+        await self.graph.execute(
+            'MATCH (r:Release {{id: {rid}}})'
+            " SET r.promote_status = 'building', r.promote_owner = 'a',"
+            ' r.promote_at = {at} RETURN 1 AS ok',
+            {'rid': rid, 'at': release_promote_service.now_iso()},
+            ['ok'],
+        )
+        self.assertEqual(
+            rid,
+            await project_deployments._adopt_untagged_release(
+                self.graph,
+                project_id=self.project_id,
+                committish='1a9c610',
+                tag='v1.0.0',
+            ),
+        )
+        rows = await self.graph.execute(
+            'MATCH (r:Release {{id: {rid}}})'
+            ' RETURN r.promote_owner AS owner, r.promote_status AS status',
+            {'rid': rid},
+            ['owner', 'status'],
+        )
+        self.assertEqual(
+            ['a', 'building'],
+            [graph.parse_agtype(rows[0][k]) for k in ('owner', 'status')],
+        )
+
+    async def test_waits_for_a_tagged_upsert_and_does_not_duplicate(
+        self,
+    ) -> None:
+        """A tagged upsert holding the lock makes adoption wait.
+
+        Without the lock the adoption probes, finds no Release with the
+        tag, and tags the untagged node while the upsert writes a tagged
+        node of its own: two Releases for one tag.
+        """
+
+        async def upsert_while_adoption_waits(
+            execute: graph.CypherExecute,
+            conn: psycopg.AsyncConnection[typing.Any],
+        ) -> asyncio.Task[str | None]:
+            adoption = asyncio.create_task(
+                project_deployments._adopt_untagged_release(
+                    self.graph,
+                    project_id=self.project_id,
+                    committish='1a9c610',
+                    tag='v1.0.0',
+                )
+            )
+            await support.until_blocked_by(self.graph.pool, conn)
+            await execute(
+                """
+                MATCH (p:Project {{id: {project}}})
+                CREATE (p)-[:HAS_RELEASE]->(:Release {{id: {rid},
+                    tag: 'v1.0.0', committish: 'bump123', title: 'x'}})
+                RETURN 1 AS ok
+                """,
+                {'project': self.project_id, 'rid': f'{self.project_id}-t'},
+                ['ok'],
+            )
+            return adoption
+
+        adoption = await self.graph.locked_with_connection(
+            releases.release_lock_key(self.project_id),
+            upsert_while_adoption_waits,
+        )
+        self.assertIsNone(await adoption)
+        rows = await self.graph.execute(
+            """
+            MATCH (:Project {{id: {project}}})-[:HAS_RELEASE]->(r:Release)
+            WHERE r.tag = 'v1.0.0'
+            RETURN r.id AS id
+            """,
+            {'project': self.project_id},
+            ['id'],
+        )
+        self.assertEqual(1, len(rows))
 
 
 class ReleaseCommittishHealTestCase(unittest.IsolatedAsyncioTestCase):

@@ -35,6 +35,8 @@ MaintenanceSlug = typing.Literal[
     'opslog-released-backfill',
     'orphan-release-check',
     'orphan-release-purge',
+    'release-duplicate-check',
+    'release-duplicate-merge',
     'commit-sync',
     'pr-sync',
     'search-reindex',
@@ -295,6 +297,37 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_all_projects,
             execute=operations.execute_orphan_release_purge,
+        ),
+        OperationDefinition(
+            slug='release-duplicate-check',
+            label='Report Duplicate Releases (dry run)',
+            description=(
+                'Report tags that more than one release of a project '
+                'carries, and which release each would keep, without '
+                'changing anything.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_all_projects,
+            execute=operations.execute_release_duplicate_check,
+        ),
+        OperationDefinition(
+            slug='release-duplicate-merge',
+            label='Merge Duplicate Releases',
+            description=(
+                'Merge the releases of a project that share one tag. The '
+                'oldest release is kept. Its deployments, blockers and '
+                'environment links move to the kept release, and the '
+                'others are deleted with their notes, links and SBOM '
+                'component links. Copy what you need from them first. A '
+                'tag where any release has a promote building or '
+                'deploying is left alone, unless the promote status has '
+                'had no update for 75 minutes, so run the merge when no '
+                'promote is running. Run Report Duplicate Releases first '
+                'and review the logs.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_all_projects,
+            execute=operations.execute_release_duplicate_merge,
         ),
         OperationDefinition(
             slug='commit-sync',
