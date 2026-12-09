@@ -82,6 +82,7 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
             'team': {'name': 'Platform', 'slug': 'platform'},
             'pt': None,
             'u': None,
+            'ag': None,
             'ptype_names': [],
             'tags': kwargs.get('tags', []),
             'comment_count': 0,
