@@ -16,9 +16,20 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
 import { useMaintenanceLog } from '@/hooks/useMaintenanceLog'
 import { extractApiErrorDetail } from '@/lib/apiError'
+
+// The operation filter's value for every operation; a Select item
+// cannot have an empty value.
+const ALL_OPERATIONS = '__all__'
 
 const DISPOSITIONS = [
   'succeeded',
@@ -144,19 +155,25 @@ export function MaintenanceActivityLog({
           ))}
         </SegmentedControl>
 
-        <select
-          aria-label="Filter by operation"
-          className="border-secondary bg-primary text-primary rounded-md border px-2 py-1 text-xs"
-          onChange={(e) => setSlug(e.target.value)}
-          value={slug}
+        <Select
+          onValueChange={(v) => setSlug(v === ALL_OPERATIONS ? '' : v)}
+          value={slug || ALL_OPERATIONS}
         >
-          <option value="">All operations</option>
-          {operations.map((op) => (
-            <option key={op.slug} value={op.slug}>
-              {op.label}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            aria-label="Filter by operation"
+            className="h-8 w-56 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_OPERATIONS}>All operations</SelectItem>
+            {operations.map((op) => (
+              <SelectItem key={op.slug} value={op.slug}>
+                {op.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
         <Button
           aria-label="Refresh activity"
@@ -230,14 +247,14 @@ function AttemptDetail({ entry }: { entry: MaintenanceLogEntry }) {
           past a page, so an attempt that recorded per release needs its
           own way to keep reading. */}
       {hasNextPage && (
-        <button
-          className="text-amber-text hover:underline disabled:opacity-50"
+        <Button
+          className="text-amber-text h-auto p-0 text-xs"
           disabled={isFetchingNextPage}
           onClick={() => void fetchNextPage()}
-          type="button"
+          variant="link"
         >
           {isFetchingNextPage ? 'Loading…' : 'Load more activity'}
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -248,11 +265,11 @@ function AttemptRow({ entry }: { entry: MaintenanceLogEntry }) {
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (
     <div className="px-4 py-2.5">
-      <button
+      <Button
         aria-expanded={expanded}
-        className="flex w-full items-center gap-3 text-left"
+        className="h-auto w-full justify-start gap-3 p-0 text-left font-normal hover:bg-transparent"
         onClick={() => setExpanded((prev) => !prev)}
-        type="button"
+        variant="ghost"
       >
         <Chevron className="text-tertiary size-3.5 shrink-0" />
         <RelativeTime
@@ -274,7 +291,7 @@ function AttemptRow({ entry }: { entry: MaintenanceLogEntry }) {
         >
           {entry.disposition}
         </Badge>
-      </button>
+      </Button>
       {expanded && <AttemptDetail entry={entry} />}
     </div>
   )

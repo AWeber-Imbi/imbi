@@ -92,6 +92,25 @@ describe('MaintenanceActivityLog', () => {
     expect(screen.getByText(/failed 2/)).toBeInTheDocument()
   })
 
+  it('filters by operation with the operation select', async () => {
+    const endpoints = await import('@/api/endpoints')
+    await renderLog()
+    const select = await screen.findByRole('combobox', {
+      name: 'Filter by operation',
+    })
+    fireEvent.keyDown(select, { key: 'ArrowDown' })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Sweep Deployments' }),
+    )
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(endpoints.getMaintenanceLog)
+          .mock.calls.some(([a]) => a.filters?.slug === 'deployment-sweep'),
+      ).toBe(true),
+    )
+  })
+
   it('filters by disposition', async () => {
     const endpoints = await import('@/api/endpoints')
     await renderLog()
