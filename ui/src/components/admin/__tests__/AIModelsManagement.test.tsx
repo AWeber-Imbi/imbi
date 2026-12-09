@@ -276,6 +276,34 @@ describe('AIModelsManagement', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['Type', /Not set up/, 'OpenAI', 'Anthropic'],
+    ['Credentials', /Key set/, 'Anthropic', 'OpenAI'],
+  ])('filters by the %s header facet', async (label, option, kept, gone) => {
+    await mountAt('/admin/ai-models')
+    await screen.findByText(gone)
+    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: option }))
+    expect(screen.getByText(kept)).toBeInTheDocument()
+    expect(screen.queryByText(gone)).not.toBeInTheDocument()
+  })
+
+  it('hides a provider column from the column picker', async () => {
+    await mountAt('/admin/ai-models')
+    await screen.findByText('Anthropic')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Base URL' }),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.ai-providers',
+      '["url"]',
+    )
+  })
+
   it('lists a provider’s models when the row is expanded', async () => {
     await mountAt('/admin/ai-models')
 

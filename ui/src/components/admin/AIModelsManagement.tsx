@@ -23,13 +23,6 @@ import {
 } from '@/api/endpoints'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -59,8 +52,7 @@ import {
   type ProviderFormValues,
 } from './ai-models/ProviderDialog'
 import { type ProviderRow, ProviderTable } from './ai-models/ProviderTable'
-
-type ProviderFilter = 'all' | 'builtin' | 'custom' | 'missing-credentials'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 
 const LIST_PATH = settingsPath('ai-models')
 
@@ -111,6 +103,13 @@ const MODEL_PATCH_FIELDS = [
 ]
 
 // fallow-ignore-next-line complexity
+// The provider columns a user may hide (ProviderTable keys).
+const PROVIDER_COLUMNS: [string, string][] = [
+  ['url', 'Base URL'],
+  ['credentials', 'Credentials'],
+  ['models', 'Models'],
+]
+
 export function AIModelsManagement() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
@@ -123,7 +122,7 @@ export function AIModelsManagement() {
   const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const [searchQuery, setSearchQuery] = useState('')
-  const [filter, setFilter] = useState<ProviderFilter>('all')
+  const [hidden, setHidden] = useHiddenColumns('ai-providers')
   const [expandKey, setExpandKey] = useState<null | string>(null)
   const [priceSyncOpen, setPriceSyncOpen] = useState(false)
 
@@ -307,9 +306,7 @@ export function AIModelsManagement() {
     () => buildRows(providers, models, drivers),
     [providers, models, drivers],
   )
-  const visibleRows = rows.filter(
-    (row) => matchesFilter(row, filter) && matchesQuery(row, searchQuery),
-  )
+  const visibleRows = rows.filter((row) => matchesQuery(row, searchQuery))
 
   const editingModel =
     action === 'edit' && slug
@@ -390,6 +387,11 @@ export function AIModelsManagement() {
         errorTitle="Failed to load AI models"
         headerActions={
           <>
+            <ColumnPicker
+              columns={PROVIDER_COLUMNS}
+              hidden={hidden}
+              onChange={setHidden}
+            />
             <Button onClick={() => setPriceSyncOpen(true)} variant="secondary">
               <DollarSign className="mr-2 size-4" />
               Sync prices
@@ -403,24 +405,6 @@ export function AIModelsManagement() {
             </Button>
           </>
         }
-        headerExtras={
-          <Select
-            onValueChange={(v) => setFilter(v as ProviderFilter)}
-            value={filter}
-          >
-            <SelectTrigger aria-label="Filter providers" className="w-56">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All providers</SelectItem>
-              <SelectItem value="builtin">Built-in only</SelectItem>
-              <SelectItem value="custom">Custom only</SelectItem>
-              <SelectItem value="missing-credentials">
-                Missing credentials
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        }
         onCreate={() => navigate(`${LIST_PATH}/new-model`)}
         onSearchChange={setSearchQuery}
         search={searchQuery}
@@ -428,14 +412,12 @@ export function AIModelsManagement() {
       >
         <ProviderTable
           expandKey={expandKey}
+          hidden={hidden}
           loading={providersQuery.isLoading || modelsQuery.isLoading}
           onAddModel={(providerId) =>
             navigate(`${LIST_PATH}/new-model?provider=${providerId}`)
           }
-          onClearFilters={() => {
-            setSearchQuery('')
-            setFilter('all')
-          }}
+          onClearFilters={() => setSearchQuery('')}
           onCredentials={(providerId) =>
             navigate(`${LIST_PATH}/${providerId}/credentials`)
           }
@@ -705,20 +687,6 @@ function currentProviderState(
 function importSummary(created: number, skipped: number): string {
   const head = `Imported ${created} model${created === 1 ? '' : 's'}`
   return skipped === 0 ? head : `${head}; ${skipped} already configured`
-}
-
-function matchesFilter(row: ProviderRow, filter: ProviderFilter): boolean {
-  if (filter === 'builtin') {
-    return row.provider ? row.provider.is_builtin_driver : true
-  }
-  if (filter === 'custom') {
-    return !!row.provider && !row.provider.is_builtin_driver
-  }
-  if (filter === 'missing-credentials') {
-    if (!row.provider) return true
-    return row.provider.auth_kind === 'none'
-  }
-  return true
 }
 
 function matchesQuery(row: ProviderRow, query: string): boolean {

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useState } from 'react'
 
 import {
   ChevronDown,
@@ -13,6 +13,8 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import {
   Table,
@@ -22,6 +24,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { AIModel, AIProvider, AIProviderDriver } from '@/types'
 
@@ -39,6 +46,30 @@ export interface ProviderRow {
   provider: AIProvider | null
 }
 
+const FACET_KEYS = ['credentials', 'type'] as const
+
+/** The credential state, as the Credentials badge words it. */
+function credentialLabel(provider: AIProvider | null): string {
+  if (!provider) return 'Not configured'
+  if (provider.auth_kind === 'iam') return 'IAM role'
+  if (provider.auth_kind === 'workload_identity') return 'Workload identity'
+  return provider.has_credentials ? 'Key set' : 'No key'
+}
+
+function typeOf(row: ProviderRow): string {
+  if (!row.provider) return 'Not set up'
+  return row.provider.is_builtin_driver ? 'Built-in' : 'Custom'
+}
+
+const SORT = {
+  credentials: (row: ProviderRow) => credentialLabel(row.provider),
+  models: (row: ProviderRow) => row.provider?.enabled_model_count ?? null,
+  provider: (row: ProviderRow) =>
+    row.provider?.name ?? row.driver?.name ?? row.key,
+  url: (row: ProviderRow) =>
+    row.provider?.base_url ?? row.driver?.default_base_url ?? null,
+}
+
 interface CredentialsCellProps {
   provider: AIProvider | null
 }
@@ -53,6 +84,8 @@ interface ModelRowProps {
 interface ProviderTableProps {
   /** Row key to force open, e.g. after an import lands. */
   expandKey?: null | string
+  /** Keys of the optional columns the user hid. */
+  hidden: string[]
   loading: boolean
   onAddModel: (providerId: string) => void
   onClearFilters: () => void
@@ -67,8 +100,11 @@ interface ProviderTableProps {
   togglePendingId: null | string
 }
 
+type SortKey = keyof typeof SORT
+
 export function ProviderTable({
   expandKey,
+  hidden,
   loading,
   onAddModel,
   onClearFilters,
@@ -82,6 +118,28 @@ export function ProviderTable({
   togglePendingId,
 }: ProviderTableProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const { facet, matches } = useTableFacets(
+    FACET_KEYS,
+    (row: ProviderRow, key) =>
+      key === 'type' ? [typeOf(row)] : [credentialLabel(row.provider)],
+    rows,
+  )
+  const sort = useSort(rows.filter(matches), SORT)
+  const shows = (key: string) => !hidden.includes(key)
+  const colSpan = 3 + ['url', 'credentials', 'models'].filter(shows).length
+  const head = (key: SortKey, label: string, control?: ReactNode) => (
+    <TableHead
+      aria-sort={sort.ariaSort(key)}
+      className={key === 'models' ? 'text-right' : undefined}
+    >
+      {headerWithFilter(
+        <SortButton column={key} sort={sort}>
+          {label}
+        </SortButton>,
+        control,
+      )}
+    </TableHead>
+  )
 
   useEffect(() => {
     if (!expandKey) return
@@ -124,25 +182,42 @@ export function ProviderTable({
           <TableHeader>
             <TableRow>
               <TableHead className="w-8" />
-              <TableHead>Provider</TableHead>
-              <TableHead>Base URL</TableHead>
-              <TableHead>Credentials</TableHead>
-              <TableHead className="text-right">Models</TableHead>
+              {head(
+                'provider',
+                'Provider',
+                facet('type', 'Type', (v) => v),
+              )}
+              {shows('url') && head('url', 'Base URL')}
+              {shows('credentials') &&
+                head(
+                  'credentials',
+                  'Credentials',
+                  facet('credentials', 'Credentials', (v) => v),
+                )}
+              {shows('models') && head('models', 'Models')}
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody aria-busy={loading || undefined}>
             {loading && rows.length === 0 ? (
+              [0, 1, 2, 3].map((i) => (
+                <TableRow key={i}>
+                  <TableCell colSpan={colSpan}>
+                    <Sk h={14} w="60%" />
+                  </TableCell>
+                </TableRow>
+              ))
+            ) : sort.sorted.length === 0 ? (
               <TableRow>
                 <TableCell
-                  className="text-tertiary py-12 text-center"
-                  colSpan={6}
+                  className="text-tertiary py-8 text-center"
+                  colSpan={colSpan}
                 >
-                  Loading providers…
+                  No providers match these filters.
                 </TableCell>
               </TableRow>
             ) : (
-              rows.map((row) => {
+              sort.sorted.map((row) => {
                 const isOpen = expanded.has(row.key)
                 const name = row.provider?.name ?? row.driver?.name ?? row.key
                 const description =
@@ -196,31 +271,28 @@ export function ProviderTable({
                           </div>
                         )}
                       </TableCell>
-                      <TableCell>
-                        <span
-                          className={cn(
-                            'block max-w-[16rem] truncate font-mono text-xs',
-                            customBaseUrl ? 'text-secondary' : 'text-tertiary',
+                      {shows('url') && (
+                        <TableCell>
+                          <BaseUrl custom={!!customBaseUrl} url={baseUrl} />
+                        </TableCell>
+                      )}
+                      {shows('credentials') && (
+                        <TableCell>
+                          <CredentialsCell provider={row.provider} />
+                        </TableCell>
+                      )}
+                      {shows('models') && (
+                        <TableCell className="text-right">
+                          {row.provider ? (
+                            <span className="text-secondary font-mono text-sm tabular-nums">
+                              {row.provider.enabled_model_count} /{' '}
+                              {row.provider.model_count}
+                            </span>
+                          ) : (
+                            <span className="text-tertiary">—</span>
                           )}
-                          title={baseUrl ?? undefined}
-                        >
-                          {baseUrl ?? '—'}
-                          {baseUrl && !customBaseUrl && ' (default)'}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <CredentialsCell provider={row.provider} />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {row.provider ? (
-                          <span className="text-secondary font-mono text-sm tabular-nums">
-                            {row.provider.enabled_model_count} /{' '}
-                            {row.provider.model_count}
-                          </span>
-                        ) : (
-                          <span className="text-tertiary">—</span>
-                        )}
-                      </TableCell>
+                        </TableCell>
+                      )}
                       <TableCell
                         className="text-right"
                         onClick={(e) => e.stopPropagation()}
@@ -275,7 +347,10 @@ export function ProviderTable({
                     </TableRow>
                     {isOpen && (
                       <TableRow>
-                        <TableCell className="bg-secondary p-0" colSpan={6}>
+                        <TableCell
+                          className="bg-secondary p-0"
+                          colSpan={colSpan}
+                        >
                           {row.provider ? (
                             <div className="px-6 py-3">
                               {row.models.length === 0 ? (
@@ -343,6 +418,22 @@ const currency = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
   style: 'currency',
 })
+
+/** The base URL, with the full URL in a tooltip. */
+function BaseUrl({ custom, url }: { custom: boolean; url: null | string }) {
+  const text = (
+    <span
+      className={cn(
+        'block max-w-[16rem] truncate font-mono text-xs',
+        custom ? 'text-secondary' : 'text-tertiary',
+      )}
+    >
+      {url ?? '—'}
+      {url && !custom && ' (default)'}
+    </span>
+  )
+  return url ? <IconTooltip label={url}>{text}</IconTooltip> : text
+}
 
 function CredentialsCell({ provider }: CredentialsCellProps) {
   if (!provider) {
@@ -415,15 +506,16 @@ function ModelRow({
           {model.enabled ? 'Enabled' : 'Disabled'}
         </span>
       </div>
-      <span
-        className={cn(
-          'w-40 shrink-0 text-right font-mono text-xs tabular-nums',
-          spend.atCap ? 'text-danger' : 'text-tertiary',
-        )}
-        title="Spend this month (UTC) / monthly spend cap"
-      >
-        {spend.text}
-      </span>
+      <IconTooltip label="Spend this month (UTC) / monthly spend cap">
+        <span
+          className={cn(
+            'w-40 shrink-0 text-right font-mono text-xs tabular-nums',
+            spend.atCap ? 'text-danger' : 'text-tertiary',
+          )}
+        >
+          {spend.text}
+        </span>
+      </IconTooltip>
       <Button
         aria-label={`Edit ${model.name}`}
         onClick={() => onEditModel(model.id)}

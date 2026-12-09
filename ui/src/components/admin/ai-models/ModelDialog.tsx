@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   Dialog,
@@ -492,52 +493,48 @@ export function ModelDialog({
 
         <DialogFooter>
           {step === 2 && model && onDelete && (
-            <button
-              className="text-destructive mr-auto text-sm font-medium"
+            <Button
+              className="text-destructive mr-auto"
               onClick={() => setConfirmingDelete(true)}
+              size="sm"
               type="button"
+              variant="ghost"
             >
               Delete model
-            </button>
+            </Button>
           )}
           {step === 1 ? (
             <>
-              <button
-                className="text-secondary hover:text-primary text-sm font-medium"
-                onClick={onClose}
-                type="button"
-              >
+              <Button onClick={onClose} size="sm" variant="ghost">
                 Cancel
-              </button>
-              <button
-                className={cn(
-                  'rounded-md bg-action px-4 py-2 text-sm font-medium text-action-foreground hover:bg-action-hover',
-                  !canContinue && 'pointer-events-none opacity-50',
-                )}
+              </Button>
+              <Button
+                className="bg-action text-action-foreground hover:bg-action-hover"
                 disabled={!canContinue}
                 onClick={() => setStep(2)}
-                type="button"
+                size="sm"
               >
                 Continue
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <button
-                className="text-secondary hover:text-primary text-sm font-medium"
+              <Button
                 onClick={() => setStep(1)}
+                size="sm"
                 type="button"
+                variant="ghost"
               >
                 Back
-              </button>
-              <button
-                className="bg-action text-action-foreground hover:bg-action-hover rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+              </Button>
+              <Button
+                className="bg-action text-action-foreground hover:bg-action-hover"
                 disabled={isPending || hasNumericErrors}
                 onClick={handleSubmit}
-                type="button"
+                size="sm"
               >
                 {model ? 'Save changes' : 'Create model'}
-              </button>
+              </Button>
             </>
           )}
         </DialogFooter>
@@ -683,18 +680,18 @@ function TeamChip({
   onClick: () => void
 }) {
   return (
-    <button
+    <Button
       aria-pressed={active}
       className={cn(
-        'rounded-sm border px-2 py-0.5 text-xs font-medium',
+        'h-auto rounded-sm px-2 py-0.5 text-xs font-medium',
         active
-          ? 'border-transparent bg-amber-bg text-amber-text'
+          ? 'border-transparent bg-amber-bg text-amber-text hover:bg-amber-bg'
           : 'border-secondary text-secondary',
       )}
       onClick={onClick}
-      type="button"
+      variant="outline"
     >
       {label}
-    </button>
+    </Button>
   )
 }
