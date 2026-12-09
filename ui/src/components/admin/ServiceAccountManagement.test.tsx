@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { getServiceAccount, listServiceAccounts } from '@/api/endpoints'
-import { render, screen } from '@/test/utils'
+import { fireEvent, render, screen } from '@/test/utils'
 import type { ServiceAccount } from '@/types'
 
 import { ServiceAccountManagement } from './ServiceAccountManagement'
@@ -49,6 +49,67 @@ describe('ServiceAccountManagement', () => {
       'acme',
       expect.any(AbortSignal),
     )
+  })
+
+  const accounts = [
+    {
+      created_at: '2026-12-01T00:00:00Z',
+      display_name: 'Deploy Bot',
+      is_active: true,
+      slug: 'deploy-bot',
+    },
+    {
+      created_at: '2026-12-01T00:00:00Z',
+      display_name: 'Audit Bot',
+      is_active: false,
+      slug: 'audit-bot',
+    },
+  ] as ServiceAccount[]
+
+  const names = () =>
+    screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => r.textContent ?? '')
+      .map((t) => (t.includes('Deploy Bot') ? 'Deploy Bot' : 'Audit Bot'))
+
+  it('sorts by a column header', async () => {
+    vi.mocked(listServiceAccounts).mockResolvedValue(accounts)
+    render(<ServiceAccountManagement />)
+    await screen.findByText('Audit Bot')
+    expect(names()).toEqual(['Deploy Bot', 'Audit Bot'])
+    fireEvent.click(screen.getByRole('button', { name: 'Service account' }))
+    expect(names()).toEqual(['Audit Bot', 'Deploy Bot'])
+  })
+
+  it('filters by the Status header facet', async () => {
+    vi.mocked(listServiceAccounts).mockResolvedValue(accounts)
+    render(<ServiceAccountManagement />)
+    await screen.findByText('Audit Bot')
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Status' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Inactive/ }))
+    expect(screen.getByText('Audit Bot')).toBeInTheDocument()
+    expect(screen.queryByText('Deploy Bot')).not.toBeInTheDocument()
+  })
+
+  it('hides a column from the column picker', async () => {
+    vi.mocked(listServiceAccounts).mockResolvedValue(accounts)
+    render(<ServiceAccountManagement />)
+    await screen.findByText('Audit Bot')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Columns' }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitemcheckbox', { name: 'Slug' }),
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'columns.service-accounts',
+      JSON.stringify(['slug']),
+    )
+    expect(
+      screen.queryByRole('columnheader', { name: 'Slug' }),
+    ).not.toBeInTheDocument()
   })
 
   it('shows an error, not skeletons, when the account fails to load', async () => {
