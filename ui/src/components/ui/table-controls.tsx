@@ -7,6 +7,10 @@ import { FilterPopover } from './filter-popover'
 
 type SortValue = number | string
 
+/** The class of a ghost sort button in a column header. */
+export const SORT_BUTTON_CLASS =
+  'hover:text-primary h-auto gap-1 rounded-sm p-0 font-[inherit] text-[length:inherit] text-inherit hover:bg-transparent [&_svg]:size-3'
+
 /** A column header with a filter control after the title. */
 export function headerWithFilter(text: ReactNode, control: ReactNode) {
   return (
@@ -82,7 +86,7 @@ export function useTableSort<K extends string, T>(
         : ChevronDown
     return (
       <Button
-        className="hover:text-primary h-auto gap-1 rounded-sm p-0 font-[inherit] text-[length:inherit] text-inherit hover:bg-transparent [&_svg]:size-3"
+        className={SORT_BUTTON_CLASS}
         onClick={() =>
           setSort((s) =>
             s?.key === key

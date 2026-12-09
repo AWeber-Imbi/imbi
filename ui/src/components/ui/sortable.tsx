@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
 import { Button } from './button'
-import { headerWithFilter } from './table-controls'
+import { headerWithFilter, SORT_BUTTON_CLASS } from './table-controls'
 
 export type SortDir = 'asc' | 'desc'
 
@@ -34,7 +34,7 @@ export function SortButton<K extends string>({
       : ChevronDown
   return (
     <Button
-      className="hover:text-primary h-auto gap-1 rounded-sm p-0 font-[inherit] text-[length:inherit] text-inherit hover:bg-transparent [&_svg]:size-3"
+      className={SORT_BUTTON_CLASS}
       onClick={() => sort.toggle(column)}
       type="button"
       variant="ghost"
