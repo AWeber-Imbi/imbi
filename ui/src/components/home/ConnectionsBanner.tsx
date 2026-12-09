@@ -1,15 +1,13 @@
-import { useState } from 'react'
-
 import { useNavigate } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
 
 import { getMyIdentities } from '@/api/endpoints'
+import { useStoredState } from '@/components/agents/useStoredState'
 import { pluginWidgetText } from '@/components/plugin-packages'
 import { Button } from '@/components/ui/button'
 import { useConnectableIdentities } from '@/hooks/useConnectableIdentities'
 import { settingsPath } from '@/lib/nav'
-import { storage } from '@/lib/storage'
 import type { IdentityConnectionResponse } from '@/types'
 
 // Integration id → the time (ms) until which "Not now" hides its row.
@@ -23,7 +21,7 @@ const SNOOZE_MS = 86_400_000
  */
 export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
   const navigate = useNavigate()
-  const [snoozes, setSnoozes] = useState(loadSnoozes)
+  const [snoozes, setSnoozes] = useStoredState(SNOOZE_KEY, {}, parseSnoozes)
   const { connectable } = useConnectableIdentities(orgSlug)
   const { data: identities } = useQuery({
     queryFn: ({ signal }) => getMyIdentities(signal),
@@ -42,9 +40,7 @@ export function ConnectionsBanner({ orgSlug }: { orgSlug: string }) {
   if (rows.length === 0) return null
 
   const snooze = (id: string) => {
-    const next = { ...snoozes, [id]: Date.now() + SNOOZE_MS }
-    storage.setItem(SNOOZE_KEY, JSON.stringify(next))
-    setSnoozes(next)
+    setSnoozes((current) => ({ ...current, [id]: Date.now() + SNOOZE_MS }))
   }
 
   return (
@@ -106,13 +102,8 @@ function headline(label: string, c?: IdentityConnectionResponse): string {
   return `${label} is not connected.`
 }
 
-function loadSnoozes(): Record<string, number> {
-  try {
-    const parsed: unknown = JSON.parse(storage.getItem(SNOOZE_KEY) ?? '{}')
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, number>)
-      : {}
-  } catch {
-    return {}
-  }
+function parseSnoozes(raw: unknown): Record<string, number> | undefined {
+  return raw && typeof raw === 'object'
+    ? (raw as Record<string, number>)
+    : undefined
 }
