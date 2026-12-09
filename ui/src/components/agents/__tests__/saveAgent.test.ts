@@ -53,7 +53,7 @@ describe('saveAgent', () => {
     )
   })
 
-  it('writes the prompt version, moves stable, then updates the agent', async () => {
+  it('writes the prompt version, updates the agent, then moves stable', async () => {
     const existing = agent({ prompt_ref: 'agents/acme.mender@stable' })
     const baseline = promptVersion()
     const draft = draftFromAgent(existing, baseline)
@@ -68,8 +68,8 @@ describe('saveAgent', () => {
 
     expect(calls).toEqual([
       'createPromptVersion',
-      'setPromptLabel',
       'updateAgent',
+      'setPromptLabel',
     ])
     expect(result.promptVersion).toBe(4)
     expect(endpoints.setPromptLabel).toHaveBeenCalledWith(
@@ -197,8 +197,8 @@ describe('saveAgent', () => {
     expect(calls).toEqual([
       'createPromptVersion',
       'createPrompt',
-      'setPromptLabel',
       'createAgent',
+      'setPromptLabel',
     ])
     const created = vi.mocked(endpoints.createPrompt).mock.calls[0][0]
     expect(created).toMatchObject({
@@ -313,7 +313,7 @@ describe('saveAgent', () => {
     expect(calls).toEqual(['createPromptVersion'])
   })
 
-  it('stops before the agent write when the label move fails', async () => {
+  it('reports a label move failure after the agent was saved', async () => {
     vi.mocked(endpoints.setPromptLabel).mockImplementation(
       fail(
         'setPromptLabel',
@@ -335,9 +335,13 @@ describe('saveAgent', () => {
     expect(error).toBeInstanceOf(AgentSaveError)
     expect((error as AgentSaveError).step).toBe('prompt-label')
     expect((error as AgentSaveError).message).toBe(
-      'Saved prompt version 4, but could not move the stable label to it: Missing prompt:promote. The agent was not saved.',
+      'Saved prompt version 4 and the agent, but could not move the stable label to it: Missing prompt:promote. The agent uses version 4.',
     )
-    expect(calls).toEqual(['createPromptVersion', 'setPromptLabel'])
+    expect(calls).toEqual([
+      'createPromptVersion',
+      'updateAgent',
+      'setPromptLabel',
+    ])
   })
 
   it('stops before the label move when the version write fails', async () => {
@@ -365,6 +369,41 @@ describe('saveAgent', () => {
     expect(calls).toEqual(['createPromptVersion'])
   })
 
+  it('does not move stable when the agent write is refused', async () => {
+    // The API refuses an agent for a team that the caller is not in. The
+    // label must stay, because other consumers read stable.
+    vi.mocked(endpoints.createAgent).mockImplementation(
+      fail(
+        'createAgent',
+        new ApiError(403, 'Forbidden', {
+          detail: {
+            error: 'owner_team_forbidden',
+            message:
+              'Only an admin or a member of the owner team can give an agent to that team',
+          },
+        }),
+      ),
+    )
+    const draft = {
+      ...emptyDraft(),
+      name: 'Herald',
+      slug: 'herald',
+      team: 'platform',
+    }
+    draft.prompt.system = 'Announce releases.'
+
+    const error = await saveAgent({
+      baseline: null,
+      draft,
+      existing: null,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).step).toBe('agent')
+    expect(calls).toEqual(['createPromptVersion', 'createAgent'])
+    expect(endpoints.setPromptLabel).not.toHaveBeenCalled()
+  })
+
   it('reports an agent write failure after the prompt was saved', async () => {
     vi.mocked(endpoints.updateAgent).mockImplementation(
       fail(
@@ -385,7 +424,7 @@ describe('saveAgent', () => {
 
     expect((error as AgentSaveError).step).toBe('agent')
     expect((error as AgentSaveError).message).toBe(
-      "Saved prompt version 4 and moved stable to it, but could not save the agent: Team 'x' not found.",
+      "Saved prompt version 4, but could not save the agent: Team 'x' not found. The stable label did not move.",
     )
   })
 

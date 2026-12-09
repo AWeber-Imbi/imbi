@@ -364,7 +364,7 @@ describe('AgentsArea', () => {
     expect(redirectFor('/agents/usage')).toBe('/reports/agent-usage')
   })
 
-  it('saves a prompt change: version, then label, then agent', async () => {
+  it('saves a prompt change: version, then agent, then label', async () => {
     const order: string[] = []
     vi.mocked(endpoints.createPromptVersion).mockImplementation(async () => {
       order.push('version')
@@ -388,7 +388,7 @@ describe('AgentsArea', () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe('/agents/manage/mender'),
     )
-    expect(order).toEqual(['version', 'label', 'agent'])
+    expect(order).toEqual(['version', 'agent', 'label'])
     expect(vi.mocked(endpoints.setPromptLabel).mock.calls[0]).toEqual([
       'agents',
       'acme.mender',
@@ -398,11 +398,11 @@ describe('AgentsArea', () => {
     ])
   })
 
-  it('shows the failed step and does not write the agent', async () => {
+  it('shows the failed step and does not move the label', async () => {
     vi.mocked(endpoints.createPromptVersion).mockResolvedValue(
       promptVersion({ n: 3 }),
     )
-    vi.mocked(endpoints.setPromptLabel).mockRejectedValue(
+    vi.mocked(endpoints.updateAgent).mockRejectedValue(
       new ApiError(403, 'Forbidden', { detail: 'Permission denied' }),
     )
     renderAt('/agents/manage/mender/edit')
@@ -414,9 +414,9 @@ describe('AgentsArea', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }))
     expect(await screen.findByText('Save failed')).toBeInTheDocument()
     expect(
-      screen.getByText(/Saved prompt version 3, but could not move the stable/),
+      screen.getByText(/Saved prompt version 3, but could not save the agent/),
     ).toBeInTheDocument()
-    expect(endpoints.updateAgent).not.toHaveBeenCalled()
+    expect(endpoints.setPromptLabel).not.toHaveBeenCalled()
     expect(window.location.pathname).toBe('/agents/manage/mender/edit')
   })
 

@@ -62,11 +62,14 @@ export class AgentSaveError extends Error {
 /**
  * Save the editor draft. When the system prompt, the model, or a model
  * parameter changed, write a new prompt version (create the prompt if
- * it does not exist), then move the `stable` label to it. Then create or
- * update the agent with `prompt_ref` set to
- * `<namespace>/<org-slug>.<slug>@stable`
- * and `prompt_version` set to the new version, so that one save writes
- * one agent version that records both.
+ * it does not exist). Then create or update the agent with `prompt_ref`
+ * set to `<namespace>/<org-slug>.<slug>@stable` and `prompt_version` set
+ * to the new version, so that one save writes one agent version that
+ * records both. Then move the `stable` label to the new version. The
+ * label moves last because other consumers read `stable`: when the API
+ * refuses the agent (for example `owner_team_forbidden`), the label must
+ * stay where it was. The agent write does not need the label, because
+ * `prompt_version` pins the version.
  *
  * When the prompt did not change, `prompt_version` stays as it is. An
  * agent saved before `prompt_version` existed has none; it then gets
@@ -102,17 +105,6 @@ export async function saveAgent({
     } catch (error) {
       throw new AgentSaveError('prompt-version', error, null)
     }
-    try {
-      await setPromptLabel(
-        target.namespace,
-        target.slug,
-        AGENT_PROMPT_LABEL,
-        promptVersion,
-        orgSlug,
-      )
-    } catch (error) {
-      throw new AgentSaveError('prompt-label', error, promptVersion)
-    }
     promptRef = agentPromptRef(target.namespace, target.slug)
   }
 
@@ -130,14 +122,28 @@ export async function saveAgent({
     tools: draft.tools,
     version_summary: versionSummary(existing, draft, promptVersion),
   }
+  let agent: Agent
   try {
-    const agent = existing
+    agent = existing
       ? await updateAgent(orgSlug, existing.slug, document)
       : await createAgent(orgSlug, { ...document, enabled: true })
-    return { agent, promptVersion }
   } catch (error) {
     throw new AgentSaveError('agent', error, promptVersion)
   }
+  if (promptVersion !== null) {
+    try {
+      await setPromptLabel(
+        target.namespace,
+        target.slug,
+        AGENT_PROMPT_LABEL,
+        promptVersion,
+        orgSlug,
+      )
+    } catch (error) {
+      throw new AgentSaveError('prompt-label', error, promptVersion)
+    }
+  }
+  return { agent, promptVersion }
 }
 
 /** The prompt version that a stored agent uses now, if known. */
@@ -187,9 +193,9 @@ function saveErrorMessage(
   if (step === 'prompt-version')
     return `Could not save the system prompt and model to the prompt CMS: ${detail}. Nothing was saved.`
   if (step === 'prompt-label')
-    return `Saved prompt version ${promptVersion}, but could not move the ${AGENT_PROMPT_LABEL} label to it: ${detail}. The agent was not saved.`
+    return `Saved prompt version ${promptVersion} and the agent, but could not move the ${AGENT_PROMPT_LABEL} label to it: ${detail}. The agent uses version ${promptVersion}.`
   if (promptVersion !== null)
-    return `Saved prompt version ${promptVersion} and moved ${AGENT_PROMPT_LABEL} to it, but could not save the agent: ${detail}.`
+    return `Saved prompt version ${promptVersion}, but could not save the agent: ${detail}. The ${AGENT_PROMPT_LABEL} label did not move.`
   return `Could not save the agent: ${detail}.`
 }
 
