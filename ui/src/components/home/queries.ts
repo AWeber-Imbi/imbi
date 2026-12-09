@@ -12,6 +12,7 @@ import {
 } from '@/api/endpoints'
 import { useOrgEnvironments } from '@/components/agents/agentQueries'
 import { useTeamScoreRollup } from '@/components/teams/teamData'
+import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
 import { queryKeys } from '@/lib/queryKeys'
@@ -166,16 +167,18 @@ const OPEN_STATUSES: TicketStatus[] = [
  * or are assigned, ranked first and in rank order.
  */
 export function useBacklog(orgSlug: string, enabled: boolean) {
+  const caller = useCaller()
   const params = { group: 'queued', involved: true, limit: LIST_LIMIT } as const
   return useQuery({
     enabled,
     queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
-    queryKey: queryKeys.tickets(orgSlug, params),
+    queryKey: queryKeys.tickets(orgSlug, params, caller),
   })
 }
 
 /** The open tickets the caller handed off, for Handed off. */
 export function useHandedOffTickets(orgSlug: string, enabled: boolean) {
+  const caller = useCaller()
   const params = {
     handed_off: true,
     limit: LIST_LIMIT,
@@ -184,7 +187,7 @@ export function useHandedOffTickets(orgSlug: string, enabled: boolean) {
   return useQuery({
     enabled,
     queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
-    queryKey: queryKeys.tickets(orgSlug, params),
+    queryKey: queryKeys.tickets(orgSlug, params, caller),
     refetchInterval: POLL_MS,
   })
 }
@@ -196,4 +199,12 @@ export function useProjectScores(orgSlug: string, enabled: boolean) {
     queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
     queryKey: queryKeys.projectsSlim(orgSlug),
   })
+}
+
+/**
+ * The caller, for the keys of the lists that the server filters by the
+ * caller, so a second user in the same browser does not see them.
+ */
+function useCaller() {
+  return { caller: useAuth().user?.email ?? '' }
 }

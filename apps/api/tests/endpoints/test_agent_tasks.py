@@ -1115,7 +1115,8 @@ class ReadTaskTests(AgentTaskTestCase):
         async with self.pool.connection() as conn:
             await conn.execute(
                 "UPDATE tickets.tickets SET status = 'held'"
-                " WHERE short_id = 'T-1'"
+                " WHERE organization_id = %s AND short_id = 'T-1'",
+                (self.org,),
             )
         self.assertEqual(
             await self.list_ids(involved='true', group='queued'),
