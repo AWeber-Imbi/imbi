@@ -19,7 +19,8 @@ interface AdminNavState {
 
 /**
  * List, detail, create, and edit routes for one admin page. The page is
- * `/admin/<section>` unless `basePath` names a different list path.
+ * `/settings/<scope>/<section>` unless `basePath` names a different list
+ * path.
  */
 export function useAdminNav(basePath?: string): AdminNavState {
   const { action, scope, section, slug } = useParams<{
@@ -40,9 +41,7 @@ export function useAdminNav(basePath?: string): AdminNavState {
     viewMode = action === 'edit' ? 'edit' : 'detail'
   }
 
-  const base =
-    basePath ??
-    (scope && section ? `/settings/${scope}/${section}` : `/admin/${section}`)
+  const base = basePath ?? `/settings/${scope}/${section}`
 
   const listPath = base
   const createPath = `${base}/new`

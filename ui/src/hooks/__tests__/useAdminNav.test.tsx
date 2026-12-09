@@ -43,7 +43,7 @@ function wrap(initialPath: string) {
       <Routes>
         <Route
           element={<>{children}</>}
-          path="/admin/:section?/:slug?/:action?"
+          path="/settings/:scope?/:section?/:slug?/:action?"
         />
       </Routes>
     </MemoryRouter>
@@ -61,7 +61,7 @@ describe('useAdminNav hotkeys', () => {
 
   it('pressing "e" on a detail view navigates to edit', () => {
     const { result } = renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     expect(result.current.viewMode).toBe('detail')
@@ -71,48 +71,50 @@ describe('useAdminNav hotkeys', () => {
       pressKey('e')
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube/edit')
+    expect(latestPath).toBe(
+      '/settings/organization/integrations/sonarqube/edit',
+    )
   })
 
   it('pressing Escape on an edit view navigates to the list', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube/edit'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube/edit'),
     })
 
     act(() => {
       pressKey('Escape')
     })
 
-    expect(latestPath).toBe('/admin/integrations')
+    expect(latestPath).toBe('/settings/organization/integrations')
   })
 
   it('pressing Escape on a create view navigates to the list', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/new'),
+      wrapper: wrap('/settings/organization/integrations/new'),
     })
 
     act(() => {
       pressKey('Escape')
     })
 
-    expect(latestPath).toBe('/admin/integrations')
+    expect(latestPath).toBe('/settings/organization/integrations')
   })
 
   it('does not navigate when "e" is pressed in a list view', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations'),
+      wrapper: wrap('/settings/organization/integrations'),
     })
 
     act(() => {
       pressKey('e')
     })
 
-    expect(latestPath).toBe('/admin/integrations')
+    expect(latestPath).toBe('/settings/organization/integrations')
   })
 
   it('does not navigate when "e" is pressed inside an input', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     const input = document.createElement('input')
@@ -123,12 +125,12 @@ describe('useAdminNav hotkeys', () => {
       pressKey('e', { target: input })
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 
   it('does not navigate when "e" is pressed inside a textarea', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     const textarea = document.createElement('textarea')
@@ -139,12 +141,12 @@ describe('useAdminNav hotkeys', () => {
       pressKey('e', { target: textarea })
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 
   it('does not navigate when "e" is pressed in a contenteditable element', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     const div = document.createElement('div')
@@ -156,24 +158,24 @@ describe('useAdminNav hotkeys', () => {
       pressKey('e', { target: div })
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 
   it('skips hotkey when a modifier key is held', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     act(() => {
       pressKey('e', { metaKey: true })
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 
   it('skips hotkey when an overlay (Radix data-state="open") is present', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     const dialog = document.createElement('div')
@@ -185,12 +187,12 @@ describe('useAdminNav hotkeys', () => {
       pressKey('e')
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 
   it('skips hotkey when the event was already handled', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     act(() => {
@@ -200,18 +202,18 @@ describe('useAdminNav hotkeys', () => {
       window.removeEventListener('keydown', consumer, { capture: true })
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 
   it('does not act on Escape from a detail view', () => {
     renderHook(() => useAdminNav(), {
-      wrapper: wrap('/admin/integrations/sonarqube'),
+      wrapper: wrap('/settings/organization/integrations/sonarqube'),
     })
 
     act(() => {
       pressKey('Escape')
     })
 
-    expect(latestPath).toBe('/admin/integrations/sonarqube')
+    expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
   })
 })

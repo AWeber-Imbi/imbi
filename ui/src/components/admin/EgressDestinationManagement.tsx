@@ -9,7 +9,6 @@ import {
   listEgressDestinations,
   updateEgressDestination,
 } from '@/api/endpoints'
-import { agentsPath } from '@/components/agents/agentsNav'
 import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
@@ -33,9 +32,7 @@ import { formatPorts } from './egress-destinations/ports'
  * makes the network policy of its current generation.
  */
 export function EgressDestinationManagement() {
-  const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav(
-    agentsPath('egress'),
-  )
+  const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav()
   const [search, setSearch] = useState('')
   const [hidden, setHidden] = useHiddenColumns('settings-egress')
   const sync = useQuery({
