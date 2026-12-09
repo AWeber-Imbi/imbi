@@ -21,7 +21,10 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         self.prs: dict[str, ticket_todo.TodoPullRequest] = {}
 
         async def pull_requests(
-            _db: object, _org_slug: str, urls: list[str]
+            _db: object,
+            _org_slug: str,
+            urls: list[str],
+            _envs: list[dict[str, typing.Any]],
         ) -> dict[str, ticket_todo.TodoPullRequest]:
             return {
                 u: self.prs.get(u)

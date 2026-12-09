@@ -879,8 +879,7 @@ async def get_pull_request_counts(
         _fetch_project_teams(db, org_slug),
         _fetch_terminal_environments(db, org_slug),
     )
-    deployed = await _last_terminal_deploys(db, list(teams), list(envs))
-    open_rows, unshipped_rows = await asyncio.gather(
+    open_rows, deployed = await asyncio.gather(
         clickhouse.query(
             'SELECT project_id, count() AS c FROM pull_requests FINAL'
             ' WHERE project_id IN (SELECT project_id FROM project_ids)'
@@ -891,7 +890,10 @@ async def get_pull_request_counts(
         )
         if teams
         else _no_rows(),
-        clickhouse.query(
+        _last_terminal_deploys(db, list(teams), list(envs)),
+    )
+    unshipped_rows = (
+        await clickhouse.query(
             'SELECT pr.project_id AS project_id, count() AS c'
             ' FROM pull_requests AS pr FINAL'
             ' INNER JOIN project_ids AS d ON d.project_id = pr.project_id'
@@ -904,7 +906,7 @@ async def get_pull_request_counts(
             columns=_DEPLOYED_COLUMNS,
         )
         if deployed
-        else _no_rows(),
+        else []
     )
     projects: dict[str, ProjectPullRequestCounts] = {}
     for field, rows in (('open', open_rows), ('unshipped', unshipped_rows)):

@@ -83,16 +83,16 @@ class TodoPullRequestsTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             mock.patch.object(
                 pull_requests,
-                '_fetch_terminal_environments',
-                mock.AsyncMock(return_value={'production': 'Production'}),
-            ),
-            mock.patch.object(
-                pull_requests,
                 '_last_terminal_deploys',
                 deploys,
             ),
         ):
-            found = await ticket_todo._pull_requests(mock.Mock(), 'octo', urls)
+            found = await ticket_todo._pull_requests(
+                mock.Mock(),
+                'octo',
+                urls,
+                [{'slug': 'production', 'sort_order': 1, 'terminal': True}],
+            )
         self.assertEqual(
             {(p.number, p.state, p.unshipped) for p in found.values()},
             {
@@ -106,3 +106,4 @@ class TodoPullRequestsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('unknown', found[records[3].url].state)
         # Only the projects of the organization are read for deploys.
         self.assertEqual([self.project], deploys.call_args.args[1])
+        self.assertEqual(['production'], deploys.call_args.args[2])

@@ -139,7 +139,8 @@ MATCH (o:Organization {{id: {org_id}}})
 OPTIONAL MATCH (e:Environment)-[:BELONGS_TO]->(o)
 RETURN o.stage_targets AS targets,
        collect({{slug: e.slug, name: e.name,
-                 sort_order: coalesce(e.sort_order, 0)}}) AS envs
+                 sort_order: coalesce(e.sort_order, 0),
+                 terminal: coalesce(e.terminal, false)}}) AS envs
 """
 
 
@@ -167,13 +168,17 @@ async def _org_settings(
 
 
 async def _pull_requests(
-    db: graph.Graph, org_slug: str, urls: list[str]
+    db: graph.Graph,
+    org_slug: str,
+    urls: list[str],
+    envs: list[dict[str, typing.Any]],
 ) -> dict[str, TodoPullRequest]:
     """The synced state of each PR url, with ``unshipped`` set.
 
-    Only the PRs of the projects of the organization count: a link to
-    the PR of another organization is ``unknown``, like a PR that is
-    not synced.
+    ``envs`` are the environments of the organization, from
+    :func:`_org_settings`. Only the PRs of the projects of the
+    organization count: a link to the PR of another organization is
+    ``unknown``, like a PR that is not synced.
     """
     found = {url: TodoPullRequest(url=url, state='unknown') for url in urls}
     fetch_projects = pull_requests._fetch_org_projects  # pyright: ignore[reportPrivateUsage]
@@ -198,30 +203,28 @@ async def _pull_requests(
             project_id=str(row['project_id']),
             number=int(row['pr_number']),
             state='merged' if merged else row['state'],
-            created_at=_utc(row['created_at']),
-            merged_at=_utc(row['merged_at']),
+            created_at=clickhouse.as_utc_or_none(row['created_at']),
+            merged_at=clickhouse.as_utc_or_none(row['merged_at']),
         )
     if not merged_projects:
         return found
-    fetch_envs = pull_requests._fetch_terminal_environments  # pyright: ignore[reportPrivateUsage]
-    envs = await fetch_envs(db, org_slug)
     deployed = await pull_requests._last_terminal_deploys(  # pyright: ignore[reportPrivateUsage]
-        db, sorted(merged_projects), list(envs)
+        db,
+        sorted(merged_projects),
+        pull_requests.terminal_environment_slugs(envs),
     )
-    if not deployed:
-        return found
-    unshipped = await clickhouse.query(
-        'SELECT pr.url AS url FROM pull_requests AS pr FINAL'
-        ' INNER JOIN project_ids AS d ON d.project_id = pr.project_id'
-        ' WHERE pr.url IN {urls:Array(String)}'
-        ' AND pr.project_id IN (SELECT project_id FROM project_ids)'
-        ' AND pr.merged AND d.last_deployed_at <= pr.merged_at',
-        {'urls': urls},
-        project_ids=deployed,
-        columns=pull_requests._DEPLOYED_COLUMNS,  # pyright: ignore[reportPrivateUsage]
-    )
-    for row in unshipped:
-        found[str(row['url'])].unshipped = True
+    # A merge is unshipped when its project's last terminal deploy
+    # started at or before it. A project with no such deploy has none.
+    last_deployed = {
+        project_id: datetime.datetime.fromisoformat(started_at).replace(
+            tzinfo=datetime.UTC
+        )
+        for project_id, started_at, _ in deployed
+    }
+    for pr in found.values():
+        at = last_deployed.get(pr.project_id or '')
+        if pr.state == 'merged' and pr.merged_at and at and at <= pr.merged_at:
+            pr.unshipped = True
     return found
 
 
@@ -282,13 +285,6 @@ def _release_index(
     return next(
         (i for i, (at, _) in enumerate(releases) if at >= merged_at), None
     )
-
-
-def _utc(value: typing.Any) -> datetime.datetime | None:
-    """A ClickHouse timestamp (naive UTC) as an aware one."""
-    if not isinstance(value, datetime.datetime):
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=datetime.UTC)
 
 
 def _classify(
@@ -369,15 +365,33 @@ async def list_ticket_todo(
             if len(row['projects']) == 1
         }
     )
-    every = sorted({str(p['id']) for row in rows for p in row['projects']})
-    prs, releases, tagged = await asyncio.gather(
-        _pull_requests(db, org_slug, urls),
+    prs, releases = await asyncio.gather(
+        _pull_requests(db, org_slug, urls, envs),
         projects._fetch_current_releases(db, single)  # pyright: ignore[reportPrivateUsage]
         if single
         else asyncio.sleep(
             0, projects.CurrentReleaseState(current={}, latest={})
         ),
-        _releases(db, org_slug, every),
+    )
+    # Releases count only for merged PRs: their own projects, and the
+    # one project of a ticket that has a merged PR (its track).
+    merged = {
+        url
+        for url, pr in prs.items()
+        if pr.state == 'merged' and pr.merged_at and pr.project_id
+    }
+    tagged = await _releases(
+        db,
+        org_slug,
+        sorted(
+            {str(prs[url].project_id) for url in merged}
+            | {
+                str(row['projects'][0]['id'])
+                for row in rows
+                if len(row['projects']) == 1
+                and merged.intersection(row['pr_urls'])
+            }
+        ),
     )
     # The release of each merged PR, by index in its project's list.
     shipped_in: dict[str, int | None] = {}
