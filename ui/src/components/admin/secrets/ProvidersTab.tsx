@@ -137,7 +137,7 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
             />
           </>
         )}
-        columns={(
+        columns={
           [
             {
               ...sortHeader(sort, 'name', 'Name'),
@@ -208,7 +208,7 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
               ),
             },
           ] satisfies AdminTableColumn<SecretProvider>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           providersQuery.data?.length
             ? 'No providers match.'
@@ -216,6 +216,7 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
         }
         getRowKey={(row) => row.id}
         getRowLabel={(row) => row.name}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={providersQuery.isLoading}
         onDelete={(row) => deleteMutation.mutate(row.id)}

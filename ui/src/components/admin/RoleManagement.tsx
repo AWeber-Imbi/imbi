@@ -231,7 +231,7 @@ export function RoleManagement() {
       <SettingsCreateButton label="New role" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteRole}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Role'),
@@ -277,7 +277,7 @@ export function RoleManagement() {
               render: (role) => formatRelativeDate(role.updated_at),
             },
           ] satisfies AdminTableColumn<Role>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           roles.length > 0
             ? 'No roles match your search'
@@ -286,6 +286,7 @@ export function RoleManagement() {
         getDeleteLabel={(role) => role.name}
         getRowHref={(role) => detailPath(role.slug)}
         getRowKey={(role) => role.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

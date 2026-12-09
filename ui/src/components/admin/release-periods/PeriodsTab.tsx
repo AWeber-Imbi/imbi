@@ -167,7 +167,7 @@ export function PeriodsTab({
                 reason: 'A started period keeps its record; edit its end date.',
               }
         }
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Name'),
@@ -214,17 +214,15 @@ export function PeriodsTab({
             {
               ...header('pending', 'Pending'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (p) => counts(p).pending,
             },
             {
               ...header('approved', 'Approved'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (p) => counts(p).approved,
             },
           ] satisfies AdminTableColumn<ReleasePeriod>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           periods.length
             ? 'No release periods match.'
@@ -235,6 +233,7 @@ export function PeriodsTab({
         }
         getDeleteLabel={(p) => p.name}
         getRowKey={(p) => p.slug}
+        hiddenColumns={hidden}
         isDeleting={remove.isPending}
         loading={loading}
         onDelete={canWrite ? (p) => remove.mutate(p.slug) : undefined}

@@ -251,7 +251,7 @@ export function UserManagement() {
     >
       <SettingsCreateButton label="New user" onClick={goToCreate} />
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header('user', 'User'),
@@ -316,7 +316,7 @@ export function UserManagement() {
               ),
             },
           ] satisfies AdminTableColumn<AdminUser>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           users.some((u) => !u.is_service_account)
             ? 'No users match your filters'
@@ -325,6 +325,7 @@ export function UserManagement() {
         getRowHref={(user) => detailPath(user.email)}
         getRowKey={(user) => user.email}
         getRowLabel={(user) => user.display_name || user.email}
+        hiddenColumns={hidden}
         loading={isLoading}
         rows={sort.sorted}
       />

@@ -98,7 +98,6 @@ export function TeamsPage() {
               ([key, label]): AdminTableColumn<TeamRow> => ({
                 ...header(key, label),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (t) => {
                   const v = stats.get(t.slug)?.[key]
                   if (key === 'trend') return <Trend value={v ?? null} />

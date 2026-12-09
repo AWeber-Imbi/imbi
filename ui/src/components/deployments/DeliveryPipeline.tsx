@@ -178,7 +178,7 @@ export function DeliveryPipeline({
             skeleton rows match the height of a loaded pipeline row. */}
         <div className="[&_tbody[aria-busy]_td]:h-18 [&_td:has(>[data-pipeline])]:w-full [&_td:has(>[data-pipeline])]:max-w-0">
           <AdminTable
-            columns={(
+            columns={
               [
                 {
                   ...header('name', 'Project'),
@@ -227,7 +227,6 @@ export function DeliveryPipeline({
                 {
                   cellAlign: 'center',
                   header: 'Pipeline',
-                  headerAlign: 'center',
                   // Its cards link to the deployments; they sit above the
                   // row link.
                   interactive: true,
@@ -241,7 +240,6 @@ export function DeliveryPipeline({
                 {
                   ...header('unshipped', 'Unshipped merges'),
                   cellAlign: 'right',
-                  headerAlign: 'right',
                   render: (p) => (
                     <span className="font-mono text-sm tabular-nums">
                       {unshipped.get(p.id) ?? 0}
@@ -251,13 +249,12 @@ export function DeliveryPipeline({
                 {
                   ...header('last', 'Last deploy'),
                   cellAlign: 'right',
-                  headerAlign: 'right',
                   render: (p) => (
                     <LastDeploy project={p} terminals={terminals} />
                   ),
                 },
               ] satisfies AdminTableColumn<PipelineProject>[]
-            ).filter((c) => !hidden.includes(c.key))}
+            }
             emptyMessage={
               shipping.length === 0
                 ? 'No project ships yet.'
@@ -266,6 +263,7 @@ export function DeliveryPipeline({
             getRowHref={(p) => projectPath(p)}
             getRowKey={(p) => p.id}
             getRowLabel={(p) => p.name}
+            hiddenColumns={hidden}
             loading={projectsQuery.isLoading}
             rows={sort.sorted}
           />

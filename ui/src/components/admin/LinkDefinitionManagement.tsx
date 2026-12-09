@@ -197,7 +197,7 @@ export function LinkDefinitionManagement() {
       <SettingsCreateButton label="New link definition" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteLinkDefinition}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Name'),
@@ -246,7 +246,6 @@ export function LinkDefinitionManagement() {
             {
               ...header('projects', 'Projects'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (ld) => <Count value={projectCount(ld)} />,
             },
             {
@@ -255,7 +254,7 @@ export function LinkDefinitionManagement() {
                 formatRelativeDate(ld.updated_at ?? ld.created_at),
             },
           ] satisfies AdminTableColumn<LinkDefinition>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery
             ? 'No link definitions found matching your search.'
@@ -266,6 +265,7 @@ export function LinkDefinitionManagement() {
         getDeleteLabel={(ld) => ld.name}
         getRowHref={(ld) => editPath(ld.slug)}
         getRowKey={(ld) => ld.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

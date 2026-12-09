@@ -165,7 +165,7 @@ export function MemberManagement() {
         onClick={canManage && rolesReady ? () => setInviting(true) : undefined}
       />
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header('member', 'Member'),
@@ -215,7 +215,7 @@ export function MemberManagement() {
                 ),
             },
           ] satisfies AdminTableColumn<OrganizationMember>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           members.length === 0 ? 'No members yet.' : 'No members match.'
         }
@@ -226,6 +226,7 @@ export function MemberManagement() {
         getRowHref={(m) => `/users/${encodeURIComponent(m.email)}`}
         getRowKey={(m) => m.email}
         getRowLabel={(m) => m.display_name || m.email}
+        hiddenColumns={hidden}
         isDeleting={remove.isPending}
         loading={isLoading}
         onDelete={canManage ? (m) => remove.mutate(m.email) : undefined}

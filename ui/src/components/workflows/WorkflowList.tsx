@@ -233,7 +233,7 @@ export function WorkflowList({
       searchPlaceholder="Search workflows"
     >
       <AdminTable
-        columns={(
+        columns={
           [
             {
               header: sortButton('name', 'Name'),
@@ -274,7 +274,6 @@ export function WorkflowList({
                 sortButton('author', 'Author'),
                 facet('author', 'Author', nameOf),
               ),
-              headerAlign: 'center',
               // The profile link stacks above the row link.
               interactive: true,
               key: 'author',
@@ -328,7 +327,6 @@ export function WorkflowList({
             {
               cellAlign: 'right',
               header: sortButton('runs', 'Runs 30d'),
-              headerAlign: 'right',
               key: 'runs',
               render: (w) => (
                 <span className="font-mono text-sm">{w.runs_30d ?? '—'}</span>
@@ -360,7 +358,7 @@ export function WorkflowList({
               render: (w) => <StatusBadge status={w.status} />,
             },
           ] satisfies AdminTableColumn<WorkflowSummary>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           workflows.length === 0
             ? 'No workflows yet.'
@@ -370,6 +368,7 @@ export function WorkflowList({
         getRowKey={(w) => w.slug}
         getRowLabel={(w) => w.name}
         getRowTooltip={(w) => w.description}
+        hiddenColumns={hidden}
         loading={loading}
         rows={starredFirst(sorted(rows))}
       />

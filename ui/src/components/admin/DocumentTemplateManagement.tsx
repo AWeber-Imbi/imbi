@@ -210,7 +210,7 @@ export function DocumentTemplateManagement() {
         onClick={goToCreate}
       />
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Name'),
@@ -248,7 +248,6 @@ export function DocumentTemplateManagement() {
             {
               ...header('project_types', 'Project types'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (nt) => {
                 const count = nt.project_type_slugs?.length ?? 0
                 return (
@@ -263,13 +262,11 @@ export function DocumentTemplateManagement() {
             {
               ...header('tags', 'Tags'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (nt) => <Count value={nt.tags?.length ?? 0} />,
             },
             {
               ...header('sort_order', 'Sort order'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (nt) => (
                 <span className="text-secondary">{nt.sort_order ?? 0}</span>
               ),
@@ -280,7 +277,7 @@ export function DocumentTemplateManagement() {
                 formatRelativeDate(nt.updated_at ?? nt.created_at),
             },
           ] satisfies AdminTableColumn<DocumentTemplate>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery
             ? 'No document templates found matching your search.'
@@ -291,6 +288,7 @@ export function DocumentTemplateManagement() {
         getDeleteLabel={(nt) => nt.name}
         getRowHref={(nt) => editPath(nt.slug)}
         getRowKey={(nt) => nt.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

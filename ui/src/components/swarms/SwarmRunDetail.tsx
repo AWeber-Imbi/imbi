@@ -298,7 +298,6 @@ export function SwarmRunDetail({
           {
             cellAlign: 'right',
             header: 'Attempt',
-            headerAlign: 'right',
             key: 'attempt',
             render: (p) => (
               <span className="font-mono text-sm">{p.attempt}</span>
@@ -307,7 +306,6 @@ export function SwarmRunDetail({
           {
             cellAlign: 'right',
             header: 'Duration',
-            headerAlign: 'right',
             key: 'duration',
             render: (p) => (
               <span className="font-mono text-sm">
@@ -318,7 +316,6 @@ export function SwarmRunDetail({
           {
             cellAlign: 'right',
             header: 'Cost',
-            headerAlign: 'right',
             key: 'cost',
             render: (p) => (
               <span className="font-mono text-sm">

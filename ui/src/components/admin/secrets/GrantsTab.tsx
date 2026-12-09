@@ -164,7 +164,7 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
             Edit
           </Button>
         )}
-        columns={(
+        columns={
           [
             {
               header: 'Id',
@@ -226,7 +226,6 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
             {
               ...sortHeader(sort, 'ttl', 'Max TTL'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (row) => `${row.max_ttl_seconds}s`,
             },
             {
@@ -250,7 +249,7 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
               ),
             },
           ] satisfies AdminTableColumn<SecretGrant>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           grants.length
             ? 'No grants match.'
@@ -258,6 +257,7 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
         }
         getRowKey={(row) => row.id}
         getRowLabel={(row) => row.description || 'this grant'}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={grantsQuery.isLoading}
         onDelete={(row) => deleteMutation.mutate(row.id)}

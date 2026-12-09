@@ -282,7 +282,7 @@ function PromptList({
         }
       />
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header(
@@ -330,7 +330,6 @@ function PromptList({
             {
               cellAlign: 'right',
               ...header('latest', 'Latest'),
-              headerAlign: 'right',
               render: (p) => (
                 <span className="font-mono text-xs">v{p.latest_version}</span>
               ),
@@ -341,13 +340,14 @@ function PromptList({
                 p.updated_at ? <RelativeTime value={p.updated_at} /> : '—',
             },
           ] satisfies AdminTableColumn<Prompt>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           prompts.length ? 'No prompts match this filter.' : 'No prompts yet.'
         }
         getRowHref={(p) => pathFor(p.ref)}
         getRowKey={(p) => p.id}
         getRowLabel={(p) => p.ref}
+        hiddenColumns={hidden}
         loading={promptsQuery.isLoading}
         rows={sort.sorted}
       />

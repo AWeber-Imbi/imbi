@@ -252,7 +252,7 @@ function AgentsList({
       setSearch={setSearch}
     >
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...sortHeader(sort, 'name', 'Agent'),
@@ -263,7 +263,6 @@ function AgentsList({
             {
               ...sortHeader(sort, 'runs', 'Runs 30d'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (a) => (
                 <span className="text-secondary font-mono tabular-nums">
                   {(a.id && runs.get(a.id)) || 0}
@@ -282,7 +281,7 @@ function AgentsList({
               render: (a) => <AgentStatusBadge enabled={a.enabled} />,
             },
           ] satisfies AdminTableColumn<Agent>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         embedded={!full}
         emptyMessage={
           agents.length === 0
@@ -292,6 +291,7 @@ function AgentsList({
         getRowHref={(a) => agentsPath('manage', a.slug)}
         getRowKey={(a) => a.slug}
         getRowLabel={(a) => a.name}
+        hiddenColumns={hidden}
         rows={starredFirst(sort.sorted)}
       />
     </Frame>
@@ -334,7 +334,7 @@ function MembersList({
       setSearch={setSearch}
     >
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...sortHeader(sort, 'name', 'Name'),
@@ -349,7 +349,7 @@ function MembersList({
               ),
             },
           ] satisfies AdminTableColumn<Member>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         embedded={!full}
         emptyMessage={
           members?.length === 0
@@ -359,6 +359,7 @@ function MembersList({
         getRowHref={(m) => `/users/${encodeURIComponent(m.email)}`}
         getRowKey={(m) => m.email}
         getRowLabel={(m) => m.display_name}
+        hiddenColumns={hidden}
         loading={members === undefined}
         rows={sort.sorted}
       />
@@ -429,7 +430,7 @@ function ProjectsTable({
       setSearch={setSearch}
     >
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...sortHeader(sort, 'name', 'Project'),
@@ -451,7 +452,6 @@ function ProjectsTable({
             {
               ...sortHeader(sort, 'score', 'Score'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (p) => <ScoreBadge score={p.score} />,
             },
             {
@@ -465,7 +465,6 @@ function ProjectsTable({
             {
               ...sortHeader(sort, 'unshipped', 'Unshipped'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (p) => (
                 <span className="text-secondary font-mono tabular-nums">
                   {sortKeys.unshipped(p)}
@@ -473,7 +472,7 @@ function ProjectsTable({
               ),
             },
           ] satisfies AdminTableColumn<Project>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         embedded={!full}
         emptyMessage={
           projects.length === 0
@@ -483,6 +482,7 @@ function ProjectsTable({
         getRowHref={(p) => projectPath(p)}
         getRowKey={(p) => p.id}
         getRowLabel={(p) => p.name}
+        hiddenColumns={hidden}
         loading={loading}
         rows={starredFirst(sort.sorted)}
       />

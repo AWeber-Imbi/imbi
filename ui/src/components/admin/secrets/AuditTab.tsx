@@ -121,7 +121,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
         />
       ) : (
         <AdminTable<SecretAuditEvent>
-          columns={(
+          columns={
             [
               {
                 ...sortHeader(sort, 'at', 'When'),
@@ -175,9 +175,10 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
                   ),
               },
             ] satisfies AdminTableColumn<SecretAuditEvent>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage="No audit events."
           getRowKey={(row) => row.event_id}
+          hiddenColumns={hidden}
           loading={auditQuery.isLoading}
           rows={sort.sorted}
         />

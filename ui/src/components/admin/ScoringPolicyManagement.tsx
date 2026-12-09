@@ -272,7 +272,7 @@ export function ScoringPolicyManagement() {
               </Tooltip>
             </TooltipProvider>
           )}
-          columns={(
+          columns={
             [
               {
                 ...header('name', 'Policy'),
@@ -314,7 +314,6 @@ export function ScoringPolicyManagement() {
               {
                 ...header('weight', 'Weight'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (p) => (
                   <span className="text-secondary">{p.weight}</span>
                 ),
@@ -322,7 +321,6 @@ export function ScoringPolicyManagement() {
               {
                 ...header('priority', 'Priority'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (p) => (
                   <span className="text-secondary">{p.priority}</span>
                 ),
@@ -344,7 +342,6 @@ export function ScoringPolicyManagement() {
               {
                 ...header('enabled', 'Enabled', facet('enabled', 'Enabled')),
                 cellAlign: 'center',
-                headerAlign: 'center',
                 render: (p) =>
                   p.enabled ? (
                     <CheckCircle
@@ -359,7 +356,7 @@ export function ScoringPolicyManagement() {
                   ),
               },
             ] satisfies AdminTableColumn<ScoringPolicy>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage={
             filteredPolicies.length < policies.length
               ? 'No policies match your filters.'
@@ -368,6 +365,7 @@ export function ScoringPolicyManagement() {
           getDeleteLabel={(p) => p.name}
           getRowHref={(p) => editPath(p.slug)}
           getRowKey={(p) => p.slug}
+          hiddenColumns={hidden}
           isDeleting={deleteMutation.isPending}
           loading={isLoading}
           onDelete={(p) => deleteMutation.mutate(p.slug)}

@@ -324,7 +324,7 @@ function MarketplacesCard({
                 )
               : undefined
           }
-          columns={(
+          columns={
             [
               {
                 ...header('marketplace', 'Marketplace'),
@@ -367,7 +367,6 @@ function MarketplacesCard({
               {
                 ...header('plugins', 'Plugins'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (m) => (
                   <span className="text-secondary text-xs">
                     {m.plugins?.length ?? 0}
@@ -399,10 +398,11 @@ function MarketplacesCard({
                   ),
               },
             ] satisfies AdminTableColumn<AgentMarketplace>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage="No marketplaces."
           getDeleteLabel={(m) => m.slug}
           getRowKey={(m) => m.slug}
+          hiddenColumns={hidden}
           isDeleting={remove.isPending}
           loading={loading}
           onDelete={canWrite ? (m) => remove.mutate(m.slug) : undefined}

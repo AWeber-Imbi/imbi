@@ -361,7 +361,7 @@ export function BlueprintManagement() {
             </TooltipProvider>
           )
         }}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Name'),
@@ -408,7 +408,6 @@ export function BlueprintManagement() {
             {
               ...header('enabled', 'Enabled', facet('enabled', 'Enabled')),
               cellAlign: 'center',
-              headerAlign: 'center',
               render: (bp) =>
                 bp.enabled ? (
                   <CheckCircle
@@ -425,7 +424,6 @@ export function BlueprintManagement() {
             {
               cellAlign: 'center',
               header: 'Filter',
-              headerAlign: 'center',
               // The filter tooltip stacks above the row link.
               interactive: true,
               key: 'filter',
@@ -437,7 +435,6 @@ export function BlueprintManagement() {
             {
               ...header('priority', 'Priority'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (bp) => (
                 <span className="text-primary text-sm whitespace-nowrap">
                   {bp.priority}
@@ -447,7 +444,6 @@ export function BlueprintManagement() {
             {
               ...header('version', 'Version'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (bp) => (
                 <span className="text-secondary font-mono text-sm whitespace-nowrap">
                   v{bp.version}
@@ -455,7 +451,7 @@ export function BlueprintManagement() {
               ),
             },
           ] satisfies AdminTableColumn<Blueprint>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           filteredBlueprints.length < blueprints.length
             ? 'No blueprints match your filters'
@@ -468,6 +464,7 @@ export function BlueprintManagement() {
             : undefined
         }
         getRowKey={(bp) => `${blueprintPathType(bp)}/${bp.slug}`}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={(bp) => {

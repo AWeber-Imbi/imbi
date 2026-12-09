@@ -187,7 +187,7 @@ export function WebhookManagement() {
       <SettingsCreateButton label="New webhook" onClick={goToCreate} />
       {/* Webhooks Table */}
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Webhook'),
@@ -231,13 +231,12 @@ export function WebhookManagement() {
             {
               ...header('rules', 'Rules'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (wh) => (
                 <span className="text-secondary">{wh.rules.length}</span>
               ),
             },
           ] satisfies AdminTableColumn<Webhook>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           filteredWebhooks.length < webhooks.length
             ? 'No webhooks found matching your search.'
@@ -248,6 +247,7 @@ export function WebhookManagement() {
         getDeleteLabel={(wh) => wh.name}
         getRowHref={(wh) => editPath(wh.slug)}
         getRowKey={(wh) => wh.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

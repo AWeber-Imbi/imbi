@@ -318,7 +318,6 @@ export function RunsTab({
             {
               cellAlign: 'right',
               ...header('duration', 'Duration'),
-              headerAlign: 'right',
               render: (r) => <RunDuration run={r} />,
             },
           ]}

@@ -125,7 +125,7 @@ export function PluginsManagement() {
         searchPlaceholder="Search plugins..."
       >
         <AdminTable
-          columns={(
+          columns={
             [
               {
                 ...header('name', 'Plugin'),
@@ -207,7 +207,6 @@ export function PluginsManagement() {
               {
                 ...header('status', 'Status', facet('status', 'Status')),
                 cellAlign: 'center',
-                headerAlign: 'center',
                 render: (plugin) => (
                   <Badge variant={plugin.enabled ? 'success' : 'warning'}>
                     {statusOf(plugin)}
@@ -217,7 +216,6 @@ export function PluginsManagement() {
               {
                 cellAlign: 'right',
                 header: 'Enabled',
-                headerAlign: 'right',
                 interactive: true,
                 key: 'enabled',
                 render: (plugin) => (
@@ -241,13 +239,14 @@ export function PluginsManagement() {
                 ),
               },
             ] satisfies AdminTableColumn<PluginPackage>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage={
             plugins.length === 0
               ? 'No plugins are installed.'
               : 'No plugins match these filters.'
           }
           getRowKey={(plugin) => plugin.slug}
+          hiddenColumns={hidden}
           loading={isLoading}
           rows={sort.sorted}
         />

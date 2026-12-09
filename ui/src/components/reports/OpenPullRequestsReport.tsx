@@ -205,7 +205,6 @@ export function OpenPullRequestsReport() {
         ),
       ),
       cellAlign: 'center',
-      headerAlign: 'center',
       interactive: true,
       render: (pr) => (
         <div className="flex justify-center">
@@ -229,7 +228,6 @@ export function OpenPullRequestsReport() {
     {
       ...header('files', 'Files'),
       cellAlign: 'center',
-      headerAlign: 'center',
       render: (pr) => (
         <span className="text-secondary text-sm">{pr.changed_files}</span>
       ),
@@ -237,7 +235,6 @@ export function OpenPullRequestsReport() {
     {
       ...header('diff', 'Diff'),
       cellAlign: 'center',
-      headerAlign: 'center',
       render: (pr) => (
         <DiffBar additions={pr.additions} deletions={pr.deletions} />
       ),
@@ -245,7 +242,6 @@ export function OpenPullRequestsReport() {
     {
       ...header('opened', 'Opened'),
       cellAlign: 'right',
-      headerAlign: 'right',
       render: (pr) => (
         <span className="text-tertiary text-xs tabular-nums">
           <RelativeTime value={pr.created_at} variant="narrow" />
@@ -255,7 +251,6 @@ export function OpenPullRequestsReport() {
     {
       ...header('updated', 'Updated'),
       cellAlign: 'right',
-      headerAlign: 'right',
       render: (pr) => (
         <span className="text-tertiary text-xs tabular-nums">
           <RelativeTime value={pr.updated_at} variant="narrow" />
@@ -315,11 +310,12 @@ export function OpenPullRequestsReport() {
           </div>
         ) : (
           <AdminTable
-            columns={columns.filter((c) => !hidden.includes(c.key))}
+            columns={columns}
             emptyMessage="No open pull requests match the current filters."
             getRowHref={(pr) => `/projects/${pr.project_id}`}
             getRowKey={(pr) => pr.pr_id}
             getRowLabel={(pr) => pr.project_name}
+            hiddenColumns={hidden}
             loading={data.isLoading && data.enriched.length === 0}
             rows={sort.sorted}
           />

@@ -240,7 +240,6 @@ export function IntegrationsManagement() {
     {
       ...sortHeader(sort, 'status', 'Status', facet('status', 'Status')),
       cellAlign: 'center',
-      headerAlign: 'center',
       render: (i) =>
         enabledPluginSlugs.has(i.plugin) ? (
           <Badge variant={statusBadgeVariant(i.status)}>{i.status}</Badge>
@@ -267,7 +266,7 @@ export function IntegrationsManagement() {
     >
       <SettingsCreateButton label="New integration" onClick={goToCreate} />
       <AdminTable<Integration>
-        columns={columns.filter((c) => !hidden.includes(c.key))}
+        columns={columns}
         emptyMessage={
           filtered.length < integrations.length
             ? 'No integrations match your filter.'
@@ -276,6 +275,7 @@ export function IntegrationsManagement() {
         getDeleteLabel={(i) => i.name}
         getRowHref={(i) => detailPath(i.slug)}
         getRowKey={(i) => i.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={(i) => deleteMutation.mutate(i)}

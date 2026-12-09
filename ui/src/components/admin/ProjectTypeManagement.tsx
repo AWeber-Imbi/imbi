@@ -179,7 +179,7 @@ export function ProjectTypeManagement() {
       <SettingsCreateButton label="New project type" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteProjectType}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Project type'),
@@ -217,7 +217,6 @@ export function ProjectTypeManagement() {
             {
               ...header('projects', 'Projects'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (pt) => <Count value={projectCount(pt)} />,
             },
             {
@@ -226,7 +225,7 @@ export function ProjectTypeManagement() {
                 formatRelativeDate(pt.updated_at ?? pt.created_at),
             },
           ] satisfies AdminTableColumn<ProjectType>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery
             ? 'No project types found matching your search.'
@@ -237,6 +236,7 @@ export function ProjectTypeManagement() {
         getDeleteLabel={(pt) => pt.name}
         getRowHref={(pt) => editPath(pt.slug)}
         getRowKey={(pt) => pt.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

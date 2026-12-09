@@ -185,7 +185,7 @@ export function MergedNotDeployedReport() {
         />
       ) : (
         <AdminTable
-          columns={(
+          columns={
             [
               {
                 ...header('title', 'Pull request'),
@@ -236,7 +236,6 @@ export function MergedNotDeployedReport() {
               {
                 ...header('merged', 'Merged'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (pr) => (
                   <span className="text-secondary text-sm">
                     <RelativeTime value={pr.merged_at} />
@@ -246,7 +245,6 @@ export function MergedNotDeployedReport() {
               {
                 ...header('deployed', 'Last terminal deploy'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (pr) => (
                   <span className="text-secondary text-sm">
                     <RelativeTime value={pr.last_deployed_at} />
@@ -254,7 +252,7 @@ export function MergedNotDeployedReport() {
                 ),
               },
             ] satisfies AdminTableColumn<PendingDeployPullRequest>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage={
             prs.length > 0
               ? 'No pull requests match these filters.'
@@ -267,6 +265,7 @@ export function MergedNotDeployedReport() {
           getRowHref={(pr) => `/projects/${pr.project_id}/deployments`}
           getRowKey={(pr) => pr.pr_id}
           getRowLabel={(pr) => pr.title}
+          hiddenColumns={hidden}
           loading={isLoading}
           rows={sort.sorted}
         />

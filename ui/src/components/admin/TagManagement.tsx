@@ -167,7 +167,7 @@ export function TagManagement() {
             )}
           </>
         )}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Tag'),
@@ -184,23 +184,22 @@ export function TagManagement() {
             {
               ...header('documents', 'Documents'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: documentCount,
             },
             {
               ...header('agents', 'Agents'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: agentCount,
             },
           ] satisfies AdminTableColumn<Tag>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={search ? 'No tags match.' : 'No tags yet.'}
         getDeleteDescription={(t) =>
           `Removes the tag from ${usage(t)}. This action cannot be undone.`
         }
         getDeleteLabel={(t) => t.name}
         getRowKey={(t) => t.slug}
+        hiddenColumns={hidden}
         isDeleting={remove.isPending}
         loading={isLoading}
         onDelete={canDelete ? (t) => remove.mutate(t.slug) : undefined}

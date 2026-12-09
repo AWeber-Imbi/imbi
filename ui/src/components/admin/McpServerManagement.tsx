@@ -212,7 +212,7 @@ export function McpServerManagement() {
         >
           <SettingsCreateButton label="New MCP server" onClick={goToCreate} />
           <AdminTable
-            columns={(
+            columns={
               [
                 {
                   ...header('server', 'Server'),
@@ -264,7 +264,6 @@ export function McpServerManagement() {
                 {
                   ...header('tools', 'Tools'),
                   cellAlign: 'right',
-                  headerAlign: 'right',
                   render: (srv) => (
                     <span className="text-secondary font-mono text-sm tabular-nums">
                       {srv.tools_discovered ?? '—'}
@@ -302,7 +301,7 @@ export function McpServerManagement() {
                   ),
                 },
               ] satisfies AdminTableColumn<MCPServer>[]
-            ).filter((c) => !hidden.includes(c.key))}
+            }
             emptyMessage={
               filtered.length < servers.length
                 ? 'No servers match your filters.'
@@ -311,6 +310,7 @@ export function McpServerManagement() {
             getDeleteLabel={(srv) => srv.name}
             getRowHref={(srv) => editPath(srv.slug)}
             getRowKey={(srv) => srv.slug}
+            hiddenColumns={hidden}
             isDeleting={deleteMutation.isPending}
             loading={isLoading}
             onDelete={(srv) => deleteMutation.mutate(srv.id)}

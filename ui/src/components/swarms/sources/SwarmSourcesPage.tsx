@@ -358,7 +358,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
           onClick={canWrite ? () => setAdding(true) : undefined}
         />
         <AdminTable
-          columns={(
+          columns={
             [
               {
                 ...header('name', 'Name'),
@@ -410,7 +410,6 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
               {
                 ...header('swarms', 'Swarms'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (s) => s.swarm_count,
               },
               {
@@ -420,7 +419,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
                 render: (s) => <SyncState source={s} />,
               },
             ] satisfies AdminTableColumn<SwarmSource>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage={
             rows.length
               ? 'No sources match.'
@@ -429,6 +428,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
           getRowHref={(s) => agentsPath('swarm-sources', s.slug)}
           getRowKey={(s) => s.slug}
           getRowLabel={(s) => s.name}
+          hiddenColumns={hidden}
           loading={sources.isLoading}
           rows={sort.sorted}
         />

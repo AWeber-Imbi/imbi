@@ -337,9 +337,10 @@ function PoolCard({
       ) : (
         <div className="p-3">
           <AdminTable
-            columns={columns.filter((c) => !hidden.includes(c.key))}
+            columns={columns}
             emptyMessage="No runners match."
             getRowKey={(r) => r.id}
+            hiddenColumns={hidden}
             rows={sort.sorted}
           />
         </div>

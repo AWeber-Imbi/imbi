@@ -198,7 +198,7 @@ export function OrganizationManagement() {
       <SettingsCreateButton label="New organization" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteOrganization}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Organization'),
@@ -236,19 +236,16 @@ export function OrganizationManagement() {
             {
               ...header('teams', 'Teams'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (org) => <Count value={SORT.teams(org)} />,
             },
             {
               ...header('members', 'Members'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (org) => <Count value={SORT.members(org)} />,
             },
             {
               ...header('projects', 'Projects'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (org) => <Count value={SORT.projects(org)} />,
             },
             {
@@ -257,7 +254,7 @@ export function OrganizationManagement() {
                 formatRelativeDate(org.updated_at ?? org.created_at),
             },
           ] satisfies AdminTableColumn<Organization>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery
             ? 'No organizations match your search.'
@@ -266,6 +263,7 @@ export function OrganizationManagement() {
         getDeleteLabel={(org) => org.name}
         getRowHref={(org) => detailPath(org.slug)}
         getRowKey={(org) => org.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

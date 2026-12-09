@@ -90,7 +90,6 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
   const usageColumn = (key: UsageKey, header: string) => ({
     cellAlign: 'right' as const,
     header: sortButton(key, header),
-    headerAlign: 'right' as const,
     key,
     render: (a: Agent) => {
       const u = usageOf(a)
@@ -139,7 +138,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
       searchPlaceholder="Search agents, teams, authors, tags…"
     >
       <AdminTable
-        columns={(
+        columns={
           [
             {
               header: sortButton('name', 'Name'),
@@ -164,7 +163,6 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
                 sortButton('author', 'Author'),
                 facet('author', 'Author', nameOf),
               ),
-              headerAlign: 'center',
               // The profile link stacks above the row link.
               interactive: true,
               key: 'author',
@@ -203,7 +201,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
               render: (a) => <AgentStatusBadge enabled={a.enabled} />,
             },
           ] satisfies AdminTableColumn<Agent>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           agents.length === 0
             ? 'No agents yet.'
@@ -212,6 +210,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
         getRowHref={(a) => agentsPath('manage', a.slug)}
         getRowKey={(a) => a.slug}
         getRowLabel={(a) => a.name}
+        hiddenColumns={hidden}
         loading={loading}
         rows={starredFirst(sorted(rows))}
       />

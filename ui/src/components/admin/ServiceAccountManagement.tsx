@@ -193,7 +193,7 @@ export function ServiceAccountManagement() {
       <SettingsCreateButton label="New service account" onClick={goToCreate} />
       {/* Service Accounts Table */}
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Service account'),
@@ -245,7 +245,7 @@ export function ServiceAccountManagement() {
               ),
             },
           ] satisfies AdminTableColumn<ServiceAccount>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery || filteredAccounts.length < serviceAccounts.length
             ? 'No service accounts match your filters'
@@ -254,6 +254,7 @@ export function ServiceAccountManagement() {
         getDeleteLabel={(account) => account.display_name}
         getRowHref={(account) => editPath(account.slug)}
         getRowKey={(account) => account.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

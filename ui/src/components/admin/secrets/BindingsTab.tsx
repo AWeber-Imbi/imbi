@@ -204,7 +204,7 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
             </Button>
           </>
         )}
-        columns={(
+        columns={
           [
             {
               ...sortHeader(sort, 'reference', 'Reference'),
@@ -246,7 +246,6 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
             {
               ...sortHeader(sort, 'ttl', 'Max TTL'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (row) => `${row.max_ttl_seconds}s`,
             },
             {
@@ -270,12 +269,13 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
               ),
             },
           ] satisfies AdminTableColumn<SecretBinding>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           bindings.length ? 'No bindings match.' : 'No secret bindings.'
         }
         getRowKey={(row) => row.id}
         getRowLabel={(row) => row.reference}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={bindingsQuery.isLoading}
         onDelete={(row) => deleteMutation.mutate(row.id)}

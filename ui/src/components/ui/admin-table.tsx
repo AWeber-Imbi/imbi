@@ -48,6 +48,7 @@ export interface AdminTableColumn<T> {
   cellAlign?: 'center' | 'left' | 'right'
   // A node, so a header can hold a control such as a FilterPopover.
   header: ReactNode
+  /** Defaults to ``cellAlign``. */
   headerAlign?: 'center' | 'left' | 'right'
   // When the cell renders its own interactive content (links, buttons,
   // toggles), set this so the cell stacks above the row link overlay and
@@ -91,6 +92,8 @@ interface AdminTableProps<T> {
   getRowLabel?: (row: T) => string
   /** Text shown in a tooltip when the pointer is over a linked row. */
   getRowTooltip?: (row: T) => string | undefined
+  /** Keys of the columns to leave out (a ColumnPicker's choice). */
+  hiddenColumns?: string[]
   isDeleting?: boolean
   isRowClickable?: (row: T) => boolean
   /** Render footprint-matched skeleton rows instead of data while loading. */
@@ -164,7 +167,7 @@ interface AdminTableRowProps<T> {
 export function AdminTable<T>({
   actions,
   canDelete,
-  columns,
+  columns: allColumns,
   embedded = false,
   emptyMessage = 'No items found.',
   getDeleteDescription,
@@ -173,6 +176,7 @@ export function AdminTable<T>({
   getRowKey,
   getRowLabel,
   getRowTooltip,
+  hiddenColumns,
   isDeleting = false,
   isRowClickable,
   loading = false,
@@ -180,6 +184,9 @@ export function AdminTable<T>({
   rows,
   skeletonRows = 5,
 }: AdminTableProps<T>) {
+  const columns = hiddenColumns
+    ? allColumns.filter((c) => !hiddenColumns.includes(c.key))
+    : allColumns
   const navigate = useNavigate()
   const [deleteTarget, setDeleteTarget] = useState<null | T>(null)
   const [blockedTarget, setBlockedTarget] = useState<null | {
@@ -342,7 +349,9 @@ export function AdminTable<T>({
                 {columns.map((col) => (
                   <TableHead
                     aria-sort={col.ariaSort}
-                    className={HEADER_ALIGN[col.headerAlign ?? 'left']}
+                    className={
+                      HEADER_ALIGN[col.headerAlign ?? col.cellAlign ?? 'left']
+                    }
                     key={col.key}
                   >
                     {col.header}

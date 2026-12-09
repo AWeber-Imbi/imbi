@@ -209,7 +209,7 @@ export function EnvironmentManagement() {
       <SettingsCreateButton label="New environment" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteEnvironment}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Environment'),
@@ -252,7 +252,6 @@ export function EnvironmentManagement() {
             {
               ...header('order', 'Order'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (env) => (
                 <span className="text-secondary">
                   {env.sort_order ?? 0}
@@ -272,7 +271,6 @@ export function EnvironmentManagement() {
             {
               ...header('projects', 'Projects'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (env) => <Count value={projectCount(env)} />,
             },
             {
@@ -281,7 +279,7 @@ export function EnvironmentManagement() {
                 formatRelativeDate(env.updated_at ?? env.created_at),
             },
           ] satisfies AdminTableColumn<Environment>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery
             ? 'No environments found matching your search.'
@@ -292,6 +290,7 @@ export function EnvironmentManagement() {
         getDeleteLabel={(env) => env.name}
         getRowHref={(env) => detailPath(env.slug)}
         getRowKey={(env) => env.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

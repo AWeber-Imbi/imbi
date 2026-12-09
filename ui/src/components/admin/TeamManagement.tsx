@@ -192,7 +192,7 @@ export function TeamManagement() {
       <SettingsCreateButton label="New team" onClick={goToCreate} />
       <AdminTable
         canDelete={canDeleteTeam}
-        columns={(
+        columns={
           [
             {
               ...header('name', 'Team'),
@@ -230,13 +230,11 @@ export function TeamManagement() {
             {
               ...header('projects', 'Projects'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (team) => <Count value={projectCount(team)} />,
             },
             {
               ...header('members', 'Members'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (team) => <Count value={memberCount(team)} />,
             },
             {
@@ -245,7 +243,7 @@ export function TeamManagement() {
                 formatRelativeDate(team.updated_at ?? team.created_at),
             },
           ] satisfies AdminTableColumn<Team>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           searchQuery
             ? 'No teams found matching your search.'
@@ -256,6 +254,7 @@ export function TeamManagement() {
         getDeleteLabel={(team) => team.name}
         getRowHref={(team) => detailPath(team.slug)}
         getRowKey={(team) => team.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={handleDelete}

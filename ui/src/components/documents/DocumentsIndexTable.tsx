@@ -151,7 +151,6 @@ export function DocumentsIndexTable({
     {
       cellAlign: 'right',
       header: sortButton('updated', 'Updated'),
-      headerAlign: 'right',
       key: 'updated',
       render: (d) => (
         <span className="text-tertiary font-mono text-xs whitespace-nowrap">
@@ -184,11 +183,12 @@ export function DocumentsIndexTable({
           </IconTooltip>
         )
       }}
-      columns={columns.filter((c) => !hidden.includes(c.key))}
+      columns={columns}
       emptyMessage="No documents match."
       getRowHref={(d) => `/documents/${encodeURIComponent(d.id)}`}
       getRowKey={(d) => d.id}
       getRowLabel={(d) => documentTitle(d)}
+      hiddenColumns={hidden}
       rows={rows}
     />
   )

@@ -239,7 +239,7 @@ function ScheduledJobsList() {
       searchPlaceholder="Search jobs"
     >
       <AdminTable
-        columns={(
+        columns={
           [
             {
               ...header('job', 'Job', facetOf('kind', 'Kind')),
@@ -310,11 +310,12 @@ function ScheduledJobsList() {
               ),
             },
           ] satisfies AdminTableColumn<ScheduledTask>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage="No jobs match this filter."
         getRowHref={(t) => detailPath(jobKey(t))}
         getRowKey={(t) => t.id}
         getRowLabel={(t) => t.name}
+        hiddenColumns={hidden}
         loading={tasksQuery.isLoading}
         rows={sort.sorted}
       />

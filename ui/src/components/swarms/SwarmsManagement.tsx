@@ -197,7 +197,7 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
               </Button>
             ) : null
           }
-          columns={(
+          columns={
             [
               {
                 ...header('name', 'Name'),
@@ -269,7 +269,7 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
                 render: (s) => <SwarmStateBadge swarm={s} />,
               },
             ] satisfies AdminTableColumn<Swarm>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage={
             list.data?.length
               ? 'No swarms match the filters.'
@@ -278,6 +278,7 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
           getRowHref={(s) => agentsPath('swarms', s.slug)}
           getRowKey={(s) => s.slug}
           getRowLabel={(s) => s.name}
+          hiddenColumns={hidden}
           loading={list.isLoading}
           rows={sort.sorted}
         />

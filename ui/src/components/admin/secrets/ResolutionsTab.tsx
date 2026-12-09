@@ -156,7 +156,7 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
               )}
             </div>
           )}
-          columns={(
+          columns={
             [
               {
                 ...sortHeader(sort, 'reference', 'Reference'),
@@ -222,7 +222,6 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
               {
                 ...sortHeader(sort, 'used', 'Used'),
                 cellAlign: 'right',
-                headerAlign: 'right',
                 render: (row) =>
                   `${row.materialization_count}/${row.materialization_limit}`,
               },
@@ -235,13 +234,14 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
                 render: (row) => <RelativeTime value={row.expires_at} />,
               },
             ] satisfies AdminTableColumn<SecretResolution>[]
-          ).filter((c) => !hidden.includes(c.key))}
+          }
           emptyMessage={
             state === 'active' && !resolutionId
               ? 'No active secret resolutions.'
               : 'No secret resolutions.'
           }
           getRowKey={(row) => row.id}
+          hiddenColumns={hidden}
           loading={resolutionsQuery.isLoading}
           rows={sort.sorted}
         />

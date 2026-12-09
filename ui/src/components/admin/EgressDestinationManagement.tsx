@@ -134,7 +134,7 @@ export function EgressDestinationManagement() {
               }
             : { allowed: true }
         }
-        columns={(
+        columns={
           [
             {
               ...sortHeader(sort, 'name', 'Destination'),
@@ -212,11 +212,10 @@ export function EgressDestinationManagement() {
             {
               ...sortHeader(sort, 'agents', 'Agents'),
               cellAlign: 'right',
-              headerAlign: 'right',
               render: (d) => d.agents.length,
             },
           ] satisfies AdminTableColumn<EgressDestination>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage={
           items.length
             ? 'No destinations match.'
@@ -225,6 +224,7 @@ export function EgressDestinationManagement() {
         getDeleteLabel={(d) => d.name}
         getRowHref={(d) => editPath(d.slug)}
         getRowKey={(d) => d.slug}
+        hiddenColumns={hidden}
         isDeleting={deleteMutation.isPending}
         loading={isLoading}
         onDelete={(d) => deleteMutation.mutate(d.slug)}

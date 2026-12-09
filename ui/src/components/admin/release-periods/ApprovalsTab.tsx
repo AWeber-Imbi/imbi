@@ -291,7 +291,7 @@ function ApprovedTable({
           </Button>
         )
       }
-      columns={(
+      columns={
         [
           {
             ...header('project', 'Project'),
@@ -320,7 +320,6 @@ function ApprovedTable({
               facet('approved_by', 'Approved by', nameOf),
             ),
             cellAlign: 'center',
-            headerAlign: 'center',
             // The profile link stacks above the row link.
             interactive: true,
             render: (a) => (
@@ -346,10 +345,11 @@ function ApprovedTable({
             render: (a) => <span className="text-secondary">{a.reason}</span>,
           },
         ] satisfies AdminTableColumn<ReleaseApproval>[]
-      ).filter((c) => !hidden.includes(c.key))}
+      }
       emptyMessage="No active approvals."
       getRowHref={(a) => (a.project ? `/projects/${a.project.id}` : undefined)}
       getRowKey={(a) => a.id}
+      hiddenColumns={hidden}
       rows={sort.sorted}
     />
   )
@@ -477,7 +477,7 @@ function PendingTable({
             </Button>
           )
         }
-        columns={(
+        columns={
           [
             ...(canWrite
               ? [
@@ -542,10 +542,11 @@ function PendingTable({
               ),
             },
           ] satisfies AdminTableColumn<PendingReleaseApproval>[]
-        ).filter((c) => !hidden.includes(c.key))}
+        }
         emptyMessage="No pending approvals."
         getRowHref={(r) => `/projects/${r.project.id}`}
         getRowKey={rowKey}
+        hiddenColumns={hidden}
         loading={loading}
         rows={sort.sorted}
       />
