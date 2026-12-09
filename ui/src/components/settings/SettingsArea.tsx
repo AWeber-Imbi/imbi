@@ -40,6 +40,7 @@ import { canSee, SETTINGS_PAGES, type SettingsPage } from '@/lib/nav'
 import { SettingsAccount } from './SettingsAccount'
 import { SettingsApiKeys } from './SettingsApiKeys'
 import { SettingsConnections } from './SettingsConnections'
+import { SettingsActionsSlot } from './SettingsCreateButton'
 import { SettingsSecurity } from './SettingsSecurity'
 
 // The page of each Settings entry, by the entry's id. The ids come from
@@ -98,6 +99,7 @@ export function SettingsArea() {
   const access = useNavAccess()
   const { selectedOrganization } = useOrganization()
   const [filter, setFilter] = useState('')
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const visible = SETTINGS_PAGES.filter((p) => canSee(p.gate, access))
   const current = visible.find((p) => p.scope === scope && p.id === section)
 
@@ -145,15 +147,19 @@ export function SettingsArea() {
         </nav>
       </aside>
       <div className="min-w-0 flex-1 p-8">
-        <h1 className="text-primary mb-6 text-xl font-semibold">
-          {slug ? (
-            <Link className="hover:text-amber-text" to={current.path}>
-              {current.label}
-            </Link>
-          ) : (
-            current.label
-          )}
-        </h1>
+        <div className="mb-6 flex items-baseline gap-3">
+          <h1 className="text-primary text-xl font-semibold">
+            {slug ? (
+              <Link className="hover:text-amber-text" to={current.path}>
+                {current.label}
+              </Link>
+            ) : (
+              current.label
+            )}
+          </h1>
+          {/* SettingsCreateButton renders the page's create button here. */}
+          <div className="ml-auto flex gap-2" ref={setActions} />
+        </div>
         {current.scope === 'organization' && !orgSlug ? (
           <p className="text-tertiary py-12 text-center">
             Select an organization to manage {current.label.toLowerCase()}.
@@ -165,7 +171,9 @@ export function SettingsArea() {
           <PromptOrgContext.Provider
             value={current.scope === 'organization' ? orgSlug : null}
           >
-            <Content key={`${current.id}:${orgSlug ?? ''}`} />
+            <SettingsActionsSlot.Provider value={actions}>
+              <Content key={`${current.id}:${orgSlug ?? ''}`} />
+            </SettingsActionsSlot.Provider>
           </PromptOrgContext.Provider>
         )}
       </div>
