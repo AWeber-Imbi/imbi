@@ -146,10 +146,8 @@ export function YourShortcuts({
     }),
   )
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over || active.id === over.id) return
-    const from = items.findIndex((s) => s.id === active.id)
-    const to = items.findIndex((s) => s.id === over.id)
-    if (from >= 0 && to >= 0) shortcuts.reorder(from, to)
+    if (over && active.id !== over.id)
+      shortcuts.reorder(String(active.id), String(over.id))
   }
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-3 px-6 py-4">
@@ -163,8 +161,8 @@ export function YourShortcuts({
       )}
       {items.length === 0 ? (
         <p className="border-secondary text-secondary rounded-lg border border-dashed p-6 text-center text-[13px]">
-          No shortcuts yet. Add some from the left, or use the pin button on any
-          page.
+          No shortcuts yet. Use the pin button on any page, or search for pages
+          and projects to pin.
         </p>
       ) : (
         <DndContext

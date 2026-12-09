@@ -10,6 +10,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { type ThemeChoice, useTheme } from '@/contexts/ThemeContext'
 import { type UiPreferences, useUiPreferences } from '@/hooks/useUiPreferences'
+import { radioGroupKeyDown } from '@/lib/radioGroup'
 import { cn } from '@/lib/utils'
 
 import { SettingRow, SettingsCard, SettingsHeading } from './SettingsSection'
@@ -28,6 +29,7 @@ export function SettingsAppearance() {
         <div
           aria-label="Navigation layout"
           className="grid grid-cols-1 gap-4 md:grid-cols-2"
+          onKeyDown={radioGroupKeyDown}
           role="radiogroup"
         >
           {LAYOUTS.map((l) => {
