@@ -238,6 +238,33 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        finishes. Then do steps 1 to 3 again: the dry run shows which
        releases the merge now deletes, so copy from those before you
        merge.
+1. The agent editor moves the `stable` label of the agent prompt in the
+   transaction of the agent save (#1450). An older imbi-api ignores the
+   new `move_prompt_label` field, so a prompt change saved from the new
+   UI through an old imbi-api does not move `stable`.
+    - If imbi-api and the UI are separate releases, deploy imbi-api
+      first.
+    - In the `all` mode, a save during the rollout can reach an old pod.
+      After the rollout, check each agent with a save during the rollout
+      that changed a field on the **System prompt** or **Model** tab of
+      the agent editor (the system prompt, the model, effort, **Max
+      tokens**, **Prompt caching**). Each such save writes a prompt
+      version. For each agent:
+        1. Read its `prompt_ref` from
+           `GET /organizations/{org_slug}/agents/{slug}`. The UI does
+           not show it, and it does not change when the agent slug
+           changes.
+        2. Read the prompt version that the agent saved: the
+           **Version history** tab of the agent editor shows it as
+           `prompt v<N>` on the current version.
+        3. Open that prompt on **Automate > Prompts**. If the label of
+           the `prompt_ref` (`stable`) is not on version N, use
+           **Promote** to move it to version N. **Promote** needs
+           `prompt:promote` in the organization. Right before you
+           promote, reload the **Version history** tab and read
+           `prompt_ref` again: if the current version no longer shows
+           `prompt v<N>`, or `prompt_ref` no longer ends in `@stable`,
+           skip this agent.
 
 ## 2.78.0
 

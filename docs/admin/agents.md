@@ -85,12 +85,14 @@ Imbi does these steps:
 
 1. It writes a new version of the prompt. For a new agent, it creates the
    prompt.
-2. It moves the `stable` label to the new version.
-3. It saves the agent, with the number of the prompt version.
+2. It saves the agent, with the number of the prompt version, and moves
+   the `stable` label to that version. These two writes are in one
+   transaction: if Imbi does not save the agent, the label does not move.
 
-Step 2 needs `agent:write` or `prompt:promote`. `agent:write` is enough
-because the prompt belongs to the agent. On any other prompt, a label
-move needs `prompt:promote`.
+The label move needs `agent:write` or `prompt:promote`. `agent:write` is
+enough because the prompt belongs to the agent. On any other prompt, a
+label move needs `prompt:promote`. A failed save can leave a new prompt
+version that no label points at. It has no effect on the agent.
 
 The system prompt can use these variables. Imbi fills them in when a
 runner starts a task. Each prompt version that the editor saves declares

@@ -12,7 +12,6 @@ vi.mock('@/api/endpoints', () => ({
   createAgent: vi.fn(),
   createPrompt: vi.fn(),
   createPromptVersion: vi.fn(),
-  setPromptLabel: vi.fn(),
   updateAgent: vi.fn(),
 }))
 
@@ -42,9 +41,6 @@ describe('saveAgent', () => {
     vi.mocked(endpoints.createPrompt).mockImplementation(
       record('createPrompt', { latest_version: 1 }),
     )
-    vi.mocked(endpoints.setPromptLabel).mockImplementation(
-      record('setPromptLabel', {}),
-    )
     vi.mocked(endpoints.updateAgent).mockImplementation(
       record('updateAgent', agent()),
     )
@@ -53,7 +49,7 @@ describe('saveAgent', () => {
     )
   })
 
-  it('writes the prompt version, moves stable, then updates the agent', async () => {
+  it('writes the prompt version, then updates the agent and moves stable', async () => {
     const existing = agent({ prompt_ref: 'agents/acme.mender@stable' })
     const baseline = promptVersion()
     const draft = draftFromAgent(existing, baseline)
@@ -66,19 +62,8 @@ describe('saveAgent', () => {
       orgSlug: 'acme',
     })
 
-    expect(calls).toEqual([
-      'createPromptVersion',
-      'setPromptLabel',
-      'updateAgent',
-    ])
+    expect(calls).toEqual(['createPromptVersion', 'updateAgent'])
     expect(result.promptVersion).toBe(4)
-    expect(endpoints.setPromptLabel).toHaveBeenCalledWith(
-      'agents',
-      'acme.mender',
-      'stable',
-      4,
-      'acme',
-    )
     const [ns, slug, body] = vi.mocked(endpoints.createPromptVersion).mock
       .calls[0]
     expect([ns, slug]).toEqual(['agents', 'acme.mender'])
@@ -96,6 +81,8 @@ describe('saveAgent', () => {
     expect(agentSlug).toBe('mender')
     expect(doc.prompt_ref).toBe('agents/acme.mender@stable')
     expect(doc.prompt_version).toBe(4)
+    // The API moves stable in the transaction of the agent write.
+    expect(doc.move_prompt_label).toBe(true)
     expect(doc.version_summary).toBe('prompt v4')
   })
 
@@ -163,6 +150,7 @@ describe('saveAgent', () => {
 
     expect(calls).toEqual(['updateAgent'])
     const doc = vi.mocked(endpoints.updateAgent).mock.calls[0][2]
+    expect(doc.move_prompt_label).toBe(false)
     expect(doc.prompt_ref).toBe('agents/mender@stable')
     expect(doc.prompt_version).toBe(7)
     expect(doc.version_summary).toBe('Changed Slack channel')
@@ -197,7 +185,6 @@ describe('saveAgent', () => {
     expect(calls).toEqual([
       'createPromptVersion',
       'createPrompt',
-      'setPromptLabel',
       'createAgent',
     ])
     const created = vi.mocked(endpoints.createPrompt).mock.calls[0][0]
@@ -207,16 +194,10 @@ describe('saveAgent', () => {
       namespace: 'agents',
       slug: 'acme.herald',
     })
-    expect(endpoints.setPromptLabel).toHaveBeenCalledWith(
-      'agents',
-      'acme.herald',
-      'stable',
-      1,
-      'acme',
-    )
     const doc = vi.mocked(endpoints.createAgent).mock.calls[0][1]
     expect(doc).toMatchObject({
       enabled: true,
+      move_prompt_label: true,
       name: 'Herald',
       prompt_ref: 'agents/acme.herald@stable',
       prompt_version: 1,
@@ -266,13 +247,6 @@ describe('saveAgent', () => {
     expect(vi.mocked(endpoints.createPromptVersion).mock.calls[0][1]).toBe(
       'acme.mender',
     )
-    expect(endpoints.setPromptLabel).toHaveBeenCalledWith(
-      'agents',
-      'acme.mender',
-      'stable',
-      4,
-      'acme',
-    )
     expect(vi.mocked(endpoints.updateAgent).mock.calls[0][2].prompt_ref).toBe(
       'agents/acme.mender@stable',
     )
@@ -313,34 +287,7 @@ describe('saveAgent', () => {
     expect(calls).toEqual(['createPromptVersion'])
   })
 
-  it('stops before the agent write when the label move fails', async () => {
-    vi.mocked(endpoints.setPromptLabel).mockImplementation(
-      fail(
-        'setPromptLabel',
-        new ApiError(403, 'Forbidden', { detail: 'Missing prompt:promote' }),
-      ),
-    )
-    const existing = agent()
-    const baseline = promptVersion()
-    const draft = draftFromAgent(existing, baseline)
-    draft.prompt.system = 'Changed'
-
-    const error = await saveAgent({
-      baseline,
-      draft,
-      existing,
-      orgSlug: 'acme',
-    }).catch((e: unknown) => e)
-
-    expect(error).toBeInstanceOf(AgentSaveError)
-    expect((error as AgentSaveError).step).toBe('prompt-label')
-    expect((error as AgentSaveError).message).toBe(
-      'Saved prompt version 4, but could not move the stable label to it: Missing prompt:promote. The agent was not saved.',
-    )
-    expect(calls).toEqual(['createPromptVersion', 'setPromptLabel'])
-  })
-
-  it('stops before the label move when the version write fails', async () => {
+  it('stops before the agent write when the version write fails', async () => {
     vi.mocked(endpoints.createPromptVersion).mockImplementation(
       fail(
         'createPromptVersion',
@@ -385,7 +332,49 @@ describe('saveAgent', () => {
 
     expect((error as AgentSaveError).step).toBe('agent')
     expect((error as AgentSaveError).message).toBe(
-      "Saved prompt version 4 and moved stable to it, but could not save the agent: Team 'x' not found.",
+      "Saved prompt version 4, but could not save the agent: Team 'x' not found. The stable label did not move.",
+    )
+  })
+
+  it('says the result is not known after a network failure', async () => {
+    vi.mocked(endpoints.updateAgent).mockImplementation(
+      fail('updateAgent', new TypeError('Failed to fetch')),
+    )
+    const existing = agent()
+    const draft = draftFromAgent(existing, promptVersion())
+    draft.prompt.system = 'Changed'
+
+    const error = await saveAgent({
+      baseline: promptVersion(),
+      draft,
+      existing,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).step).toBe('agent')
+    expect((error as AgentSaveError).message).toContain(
+      'The result is not known. Reload the page',
+    )
+    expect((error as AgentSaveError).message).not.toContain('did not move')
+  })
+
+  it('says the result is not known after a server error', async () => {
+    vi.mocked(endpoints.updateAgent).mockImplementation(
+      fail('updateAgent', new ApiError(502, 'Bad Gateway')),
+    )
+    const existing = agent()
+    const draft = draftFromAgent(existing, promptVersion())
+    draft.prompt.system = 'Changed'
+
+    const error = await saveAgent({
+      baseline: promptVersion(),
+      draft,
+      existing,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).message).toContain(
+      'The result is not known. Reload the page',
     )
   })
 
