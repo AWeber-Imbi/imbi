@@ -8573,7 +8573,11 @@ class AdoptUntaggedReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         return db
 
     async def test_tags_the_untagged_release_for_the_commit(self) -> None:
-        db = self._db([{'id': 'rel-1', 'untagged': True}], [{'rid': 'rel-1'}])
+        db = self._db(
+            [{'id': 'rel-1', 'untagged': True}],
+            [{'id': 'rel-1'}],  # adopt
+            [{'id': 'rel-1'}],  # clear an idle promote
+        )
         result = await project_deployments._adopt_untagged_release(
             db, project_id='pid', committish='1A9C610FFFF', tag='v1.0.0'
         )
@@ -8709,6 +8713,36 @@ class AdoptUntaggedReleaseConcurrencyTestCase(
         )
         self.assertEqual(
             ['v1.0.0'], [graph.parse_agtype(r['tag']) for r in rows]
+        )
+
+    async def test_keeps_the_state_of_a_promote_in_flight(self) -> None:
+        """Cleared, a second promote of the tag could claim it mid-build."""
+        rid = f'{self.project_id}-u'
+        await self.graph.execute(
+            'MATCH (r:Release {{id: {rid}}})'
+            " SET r.promote_status = 'building', r.promote_owner = 'a',"
+            ' r.promote_at = {at} RETURN 1 AS ok',
+            {'rid': rid, 'at': release_promote_service.now_iso()},
+            ['ok'],
+        )
+        self.assertEqual(
+            rid,
+            await project_deployments._adopt_untagged_release(
+                self.graph,
+                project_id=self.project_id,
+                committish='1a9c610',
+                tag='v1.0.0',
+            ),
+        )
+        rows = await self.graph.execute(
+            'MATCH (r:Release {{id: {rid}}})'
+            ' RETURN r.promote_owner AS owner, r.promote_status AS status',
+            {'rid': rid},
+            ['owner', 'status'],
+        )
+        self.assertEqual(
+            ['a', 'building'],
+            [graph.parse_agtype(rows[0][k]) for k in ('owner', 'status')],
         )
 
     async def test_waits_for_a_tagged_upsert_and_does_not_duplicate(

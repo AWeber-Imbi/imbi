@@ -35,6 +35,7 @@ from imbi.api.endpoints.projects import (
     lookup_ops_log_performed_by,
 )
 from imbi.api.plugins import call_with_timeout, release_dispatch
+from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
 from imbi.common import deployments as deployment_nodes
@@ -387,7 +388,19 @@ CLEAR_PROMOTE_OF_R: typing.Final[typing.LiteralString] = (
 
 _RELEASE_ADOPT_TAG: typing.Final[typing.LiteralString] = (
     'MATCH (r:Release {{id: {release_id}}})'
-    ' SET r.tag = {tag}, r.updated_at = {now}, '
+    ' SET r.tag = {tag}, r.updated_at = {now}'
+    ' RETURN r.id AS id'
+)
+
+# Run after the adopt, in its transaction: an earlier promote's owner and
+# state must not go into a new claim, but a promote still in flight keeps
+# them, so a second promote of the tag cannot claim it while that build
+# runs.  Needs ``{stale_before}``.
+_RELEASE_CLEAR_IDLE_PROMOTE: typing.Final[typing.LiteralString] = (
+    'MATCH (r:Release {{id: {release_id}}})'
+    ' WHERE NOT '
+    + release_promote_service.promote_in_flight('r')
+    + ' SET '
     + CLEAR_PROMOTE_OF_R
     + ' RETURN r.id AS id'
 )
@@ -447,7 +460,9 @@ async def claim_release_tag(
     giving the tag to a second node between the probe and the write.
 
     Returns the Release that already carries the tag, else the one
-    untagged Release on *committish*, now tagged.  Returns ``None`` when
+    untagged Release on *committish*, now tagged; that one loses the
+    state of an earlier promote unless the promote is still in flight.
+    Returns ``None`` when
     neither exists, or when more than one untagged Release is on the
     commit -- tagging every match would put one tag on several nodes.
     The caller then creates the tagged node.
@@ -486,6 +501,14 @@ async def claim_release_tag(
             'release_id': untagged[0],
             'tag': tag,
             'now': datetime.datetime.now(datetime.UTC).isoformat(),
+        },
+        ['id'],
+    )
+    await execute(
+        _RELEASE_CLEAR_IDLE_PROMOTE,
+        {
+            'release_id': untagged[0],
+            'stale_before': release_promote_service.stale_before(),
         },
         ['id'],
     )

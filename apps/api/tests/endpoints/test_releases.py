@@ -412,6 +412,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
             # commit
             [{'id': RELEASE_ID, 'untagged': True}],
             [{'id': RELEASE_ID}],  # adopt the tag
+            [{'id': RELEASE_ID}],  # clear an idle promote
             [{'release': _release_row(tag='5.0.2')}],
         ]
         with mock.patch(
@@ -432,8 +433,11 @@ class CreateReleaseTestCase(_ReleasesTestBase):
             3
         ].args
         self.assertIn('SET r.tag = {tag}', adopt_query)
-        # The same claim as a promote's: an earlier promote's state goes.
-        self.assertIn('r.promote_owner = NULL', adopt_query)
+        # The same claim as a promote's: an earlier promote's state goes,
+        # unless that promote is still in flight.
+        clear_query = self.mock_db.execute.call_args_list[4].args[0]
+        self.assertIn('WHERE NOT', clear_query)
+        self.assertIn('r.promote_owner = NULL', clear_query)
         self.assertEqual('5.0.2', adopt_params['tag'])
         self.assertEqual(RELEASE_ID, adopt_params['release_id'])
         # The untagged create dispatched without a tag; send it again.
@@ -750,6 +754,7 @@ class CreateReleaseTestCase(_ReleasesTestBase):
             # an ''-tagged node has the commit
             [{'id': RELEASE_ID, 'untagged': True}],
             [{'id': RELEASE_ID}],  # adopt
+            [{'id': RELEASE_ID}],  # clear an idle promote
             [{'release': _release_row(tag='5.0.2')}],
         ]
         with mock.patch(
