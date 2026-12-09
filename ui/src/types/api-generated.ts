@@ -6849,9 +6849,9 @@ export interface paths {
          * List Documents
          * @description Org-wide document index.
          *
-         *     Filter by tag slug, project id, project-type slug, user email,
-         *     and/or agent slug. Agent documents are left out unless
-         *     ``include_agents`` is true or ``agent`` names an agent.
+         *     Filter by tag slug, project id, project-type slug, and/or user
+         *     email. Agent documents are left out unless ``include_agents`` is
+         *     true.
          */
         get: operations["list_documents_api_organizations__org_slug__documents__get"];
         put?: never;
@@ -41937,7 +41937,6 @@ export interface operations {
                 project_id?: string | null;
                 project_type?: string | null;
                 user?: string | null;
-                agent?: string | null;
                 include_agents?: boolean;
             };
             header?: never;
