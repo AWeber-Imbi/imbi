@@ -2444,6 +2444,27 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
         response = await self.client.post(self.url(), json=body)
         self.assertEqual(response.status_code, 201, response.text)
 
+    async def test_move_needs_target_team_member_or_admin(self) -> None:
+        # The same hole as on create: the caller could move the agent to
+        # a team that they are not in, and then not delete it.
+        response = await self.client.post(
+            self.url(),
+            json={'name': 'Triage', 'slug': 'triage', 'team': self.team},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        patch = [
+            {'op': 'replace', 'path': '/team', 'value': self.foreign_team}
+        ]
+        response = await self.client.patch(self.url('triage'), json=patch)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'owner_team_forbidden'
+        )
+        self.user.is_admin = True
+        response = await self.client.patch(self.url('triage'), json=patch)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['team']['slug'], self.foreign_team)
+
     async def test_created_by_is_first_version_writer(self) -> None:
         response = await self.client.post(
             self.url(),

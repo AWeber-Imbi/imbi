@@ -1224,6 +1224,21 @@ async def _check_team_move(
         )
 
 
+async def _check_owner_team(
+    db: graph.Pool, auth: permissions.AuthContext, team_id: str
+) -> None:
+    """Raise 403 unless the caller is an admin or a member of the team
+    that will own the agent. Without this check the caller could make
+    an agent that they cannot then delete (see :func:`delete_agent`).
+    """
+    if not auth.is_admin and not await teams.is_member(db, auth, team_id):
+        raise autonomous.forbidden(
+            'owner_team_forbidden',
+            'Only an admin or a member of the owner team can give an '
+            'agent to that team',
+        )
+
+
 async def _check_target(
     db: graph.Pool,
     auth: permissions.AuthContext,
@@ -1248,6 +1263,7 @@ async def _check_target(
     if target.team != current.team:
         await _check_team_move(db, auth, org_id, agent_id)
         team_id = await _team_id(db, org_id, target.team)
+        await _check_owner_team(db, auth, team_id)
     if (target.team, target.prompt_ref, target.prompt_version) != (
         current.team,
         current.prompt_ref,
@@ -1474,18 +1490,11 @@ async def create_agent(
     """
     snapshot = _snapshot_from(data)
     _check_prompt_scope(org_slug, snapshot.prompt_ref)
+    team_id = await _team_id(db, org_id, data.team)
+    await _check_owner_team(db, auth, team_id)
     snapshot.settings = await _check_platform(
         store, org_id, snapshot.settings, None
     )
-    team_id = await _team_id(db, org_id, data.team)
-    # Without this check the caller could make an agent that they
-    # cannot then delete (see delete_agent).
-    if not auth.is_admin and not await teams.is_member(db, auth, team_id):
-        raise autonomous.forbidden(
-            'owner_team_forbidden',
-            'Only an admin or a member of the owner team can make an '
-            'agent for that team',
-        )
     await _check_model_teams(db, org_id, snapshot, team_id)
     await org_tags.require_ids(db, org_slug, snapshot.tags)
     await _validate_tools(db, org_slug, snapshot.tools)

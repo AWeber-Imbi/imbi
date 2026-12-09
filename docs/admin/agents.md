@@ -435,8 +435,9 @@ owner team. Without either, the API returns `403`.
 The owner team can delete the agent and grant it secrets, so changing
 the **Team** of an agent also needs `agent:delete` or membership of the
 current owner team (`403 owner_team_forbidden`). For the same reason,
-to create or duplicate an agent you must be a member of its team, or a
-platform administrator (`403 owner_team_forbidden`).
+to create or duplicate an agent, or to move it to a new team, you must be
+a member of the new owner team, or a platform administrator
+(`403 owner_team_forbidden`).
 
 The delete returns `409` when:
 
