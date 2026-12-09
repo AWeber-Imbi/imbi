@@ -1461,6 +1461,8 @@ async def create_agent(
     writes the description (see :func:`_describe`).
 
     Raises:
+        403: ``owner_team_forbidden``: the caller is not an admin or a
+            member of the owner team.
         404: No such organization.
         409: The org has an agent with this slug.
         422: The team, a tag, a tool environment, or a subagent is not
@@ -1476,6 +1478,14 @@ async def create_agent(
         store, org_id, snapshot.settings, None
     )
     team_id = await _team_id(db, org_id, data.team)
+    # Without this check the caller could make an agent that they
+    # cannot then delete (see delete_agent).
+    if not auth.is_admin and not await teams.is_member(db, auth, team_id):
+        raise autonomous.forbidden(
+            'owner_team_forbidden',
+            'Only an admin or a member of the owner team can make an '
+            'agent for that team',
+        )
     await _check_model_teams(db, org_id, snapshot, team_id)
     await org_tags.require_ids(db, org_slug, snapshot.tags)
     await _validate_tools(db, org_slug, snapshot.tools)

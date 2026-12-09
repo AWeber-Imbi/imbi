@@ -172,6 +172,19 @@ class AgentTaskTestCase(support.InternalServiceTestCase):
             base_url='http://test',
         )
 
+    async def join_team(self) -> None:
+        """Make the caller a member of the team, as an agent create
+        needs."""
+        await self.graph.execute(
+            """
+            MATCH (u:User {{id: {user_id}}}), (t:Team {{id: {team}}})
+            CREATE (u)-[:MEMBER_OF]->(t)
+            RETURN t.id AS id
+            """,
+            {'user_id': self.user_id, 'team': self.team_id},
+            ['id'],
+        )
+
     async def without_review(self) -> None:
         """Close agent tickets on every outcome for the rest of the test.
         A person made the test tickets, so they would go to their owner
@@ -1981,6 +1994,10 @@ class OldPathTests(AgentTaskTestCase):
 
 
 class ServiceAccountTests(AgentTaskTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await self.join_team()
+
     async def create_agent(self, slug: str) -> dict[str, typing.Any]:
         response = await self.client.post(
             f'/organizations/{self.org}/agents/',

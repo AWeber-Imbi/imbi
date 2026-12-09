@@ -26,7 +26,7 @@ The area has these pages:
 | Permission | Lets you | Roles that have it |
 |---|---|---|
 | `agent:read` | See agents, their versions, and the tool catalog | `admin`, `developer`, `default`, `readonly` |
-| `agent:create` | Create and duplicate agents | `admin`, `developer` |
+| `agent:create` | Create and duplicate agents for a team that you are in. A platform administrator can choose any team | `admin`, `developer` |
 | `agent:write` | Edit, enable, disable, and restore agents. Refresh the tool catalog | `admin`, `developer` |
 | `agent:delete` | Delete any agent. With `agent:write` only, you can delete an agent of a team that you are in | `admin` |
 | `agent_platform_config:write` | Change the base configuration and the marketplaces | `admin` |
@@ -434,7 +434,9 @@ owner team. Without either, the API returns `403`.
 
 The owner team can delete the agent and grant it secrets, so changing
 the **Team** of an agent also needs `agent:delete` or membership of the
-current owner team (`403 owner_team_forbidden`).
+current owner team (`403 owner_team_forbidden`). For the same reason,
+to create or duplicate an agent you must be a member of its team, or a
+platform administrator (`403 owner_team_forbidden`).
 
 The delete returns `409` when:
 

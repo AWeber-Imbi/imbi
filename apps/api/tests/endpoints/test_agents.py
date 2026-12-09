@@ -110,6 +110,13 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         patcher = mock.patch.object(agents, '_check_model_teams')
         self.check_model_teams = patcher.start()
         self.addCleanup(patcher.stop)
+        # The user is a member of the owner team on create.
+        # AgentMembershipTests tests the check with a real graph.
+        patcher = mock.patch.object(
+            agents.teams, 'is_member', return_value=True
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.client = testclient.TestClient(self.test_app)
 
@@ -2242,6 +2249,7 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
         self.other_org = f'am-other-{suffix}'
         self.team = f'team-{suffix}'
         self.other_team = f'team-other-{suffix}'
+        self.foreign_team = f'team-foreign-{suffix}'
         self.email = f'dev-{suffix}@example.com'
 
         await graph.initialize()
@@ -2262,6 +2270,11 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
                              display_name: 'Dev User', is_active: true}})
             CREATE (u)-[:MEMBER_OF {{role: 'developer'}}]->(o)
             CREATE (u)-[:MEMBER_OF {{role: 'developer'}}]->(x)
+            CREATE (u)-[:MEMBER_OF]->(t)
+            CREATE (u)-[:MEMBER_OF]->(y)
+            CREATE (z:Team {{id: {foreign_team}, slug: {foreign_team},
+                             name: 'Dev'}})
+            CREATE (z)-[:BELONGS_TO]->(o)
             RETURN o.id AS id
             """,
             {
@@ -2269,12 +2282,13 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
                 'other': self.other_org,
                 'team': self.team,
                 'other_team': self.other_team,
+                'foreign_team': self.foreign_team,
                 'email': self.email,
             },
             ['id'],
         )
 
-        user = models.User(
+        self.user = user = models.User(
             id=self.email,
             email=self.email,
             display_name='Dev User',
@@ -2346,6 +2360,7 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
                     self.other_org,
                     self.team,
                     self.other_team,
+                    self.foreign_team,
                     self.email,
                 ]
             },
@@ -2415,6 +2430,19 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
         response = await self.client.get(self.url('triage'))
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['organization']['slug'], self.org)
+
+    async def test_create_needs_owner_team_member_or_admin(self) -> None:
+        # A non-member could make an agent that they cannot delete.
+        body = {'name': 'Triage', 'slug': 'triage', 'team': self.foreign_team}
+        response = await self.client.post(self.url(), json=body)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'owner_team_forbidden'
+        )
+        self.assertEqual(await self.agents(self.org), [])
+        self.user.is_admin = True
+        response = await self.client.post(self.url(), json=body)
+        self.assertEqual(response.status_code, 201, response.text)
 
     async def test_created_by_is_first_version_writer(self) -> None:
         response = await self.client.post(
