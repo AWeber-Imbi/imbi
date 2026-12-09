@@ -176,4 +176,17 @@ describe('Customize shortcut bar', () => {
       expect(saved().items.map((s) => s.label)).toEqual(['Teams', 'a']),
     )
   })
+
+  it('offers no coming page in the catalog', async () => {
+    stored({ items: [item('a')] })
+    renderBar()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Customize shortcut bar' }),
+    )
+    await screen.findByRole('button', { name: 'Pin Teams' })
+    expect(
+      screen.getByRole('button', { name: 'Pin Deployments' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pin Errors' })).toBeNull()
+  })
 })

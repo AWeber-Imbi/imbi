@@ -2,6 +2,7 @@ import {
   BarChart3,
   Bot,
   Boxes,
+  Bug,
   CalendarClock,
   FileText,
   FolderKanban,
@@ -52,6 +53,11 @@ export interface NavPage {
   match?: string[]
   note: string
   path: string
+  /**
+   * A page that is coming: the zone menu shows it disabled, with a Soon
+   * badge. It has no route; nothing else lists it.
+   */
+  soon?: true
   zone: ZoneId
 }
 
@@ -97,7 +103,7 @@ export const ZONES: NavZone[] = [
 
 const ADMIN: NavGate = { admin: true }
 
-export const PAGES: NavPage[] = [
+const ALL_PAGES: NavPage[] = [
   {
     icon: House,
     id: 'home',
@@ -182,6 +188,15 @@ export const PAGES: NavPage[] = [
     zone: 'work',
   },
   {
+    icon: Bug,
+    id: 'errors',
+    label: 'Errors',
+    note: 'The errors of every project',
+    path: '/errors',
+    soon: true,
+    zone: 'work',
+  },
+  {
     gate: { anyPermission: ['agent:read'] },
     icon: Bot,
     id: 'agents',
@@ -240,6 +255,12 @@ export const PAGES: NavPage[] = [
 ]
 
 // The reports that stay in Reports. The others are pages of a zone.
+/** The pages that open. Only the zone menu reads {@link SOON_PAGES}. */
+export const PAGES = ALL_PAGES.filter((p) => !p.soon)
+
+/** The pages that are coming; see `NavPage.soon`. */
+export const SOON_PAGES = ALL_PAGES.filter((p) => p.soon)
+
 export const REPORTS: ReportEntry[] = [
   report('Quality', 'monthly-improvement', 'Monthly Improvement'),
   report('Quality', 'score-history', 'Score History'),

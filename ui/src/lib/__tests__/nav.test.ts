@@ -10,6 +10,7 @@ import {
   REPORTS,
   SETTINGS_PAGES,
   settingsPath,
+  SOON_PAGES,
   ZONES,
 } from '../nav'
 
@@ -50,6 +51,16 @@ describe('nav registry', () => {
     expect(pageForPath('/teams/pse/members')?.id).toBe('teams')
     expect(pageForPath('/projectsx')).toBeUndefined()
     expect(pageForPath('/settings/account')).toBeUndefined()
+  })
+
+  it('keeps a coming page out of PAGES, paths and redirects', () => {
+    expect(SOON_PAGES.map((p) => [p.id, p.zone])).toContainEqual([
+      'errors',
+      'work',
+    ])
+    expect(PAGES.some((p) => p.soon)).toBe(false)
+    expect(pageForPath('/errors')).toBeUndefined()
+    expect(REDIRECTS.some(([, to]) => to === '/errors')).toBe(false)
   })
 
   it('lists Pull requests in Work right after Deployments', () => {

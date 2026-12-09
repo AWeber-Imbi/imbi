@@ -9,10 +9,12 @@ import {
   type NavZone,
   pageForPath,
   PAGES,
+  SOON_PAGES,
   ZONES,
 } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 
+import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
@@ -97,6 +99,7 @@ export function ZoneNav() {
                   {pages.map((page) => (
                     <PageItem key={page.id} page={page} />
                   ))}
+                  <SoonItems zone={zone.id} />
                 </DropdownMenuContent>
               </DropdownMenu>
             )
@@ -124,6 +127,7 @@ export function ZoneNav() {
                 {pages.map((page) => (
                   <PageItem key={page.id} page={page} />
                 ))}
+                <SoonItems zone={zone.id} />
               </div>
             ))}
           </DropdownMenuContent>
@@ -146,4 +150,23 @@ function PageItem({ page }: { page: NavPage }) {
       </Link>
     </DropdownMenuItem>
   )
+}
+
+/** The coming pages of a zone: disabled items with a Soon badge. */
+function SoonItems({ zone }: { zone: NavZone['id'] }) {
+  return SOON_PAGES.filter((p) => p.zone === zone).map((page) => {
+    const Icon = page.icon
+    return (
+      <DropdownMenuItem className="gap-3 py-2" disabled key={page.id}>
+        <Icon className="text-tertiary size-4" />
+        <span className="flex flex-col">
+          <span className="text-sm font-medium">{page.label}</span>
+          <span className="text-tertiary text-xs">{page.note}</span>
+        </span>
+        <Badge className="ml-auto" variant="neutral">
+          Soon
+        </Badge>
+      </DropdownMenuItem>
+    )
+  })
 }
