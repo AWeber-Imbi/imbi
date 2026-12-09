@@ -85,31 +85,6 @@ export function HandedOffActions({
   )
 }
 
-/** A link styled as a small button. */
-function LinkAction({
-  children,
-  external,
-  to,
-  variant = 'outline',
-}: {
-  children: ReactNode
-  external?: boolean
-  to: string
-  variant?: Variant
-}) {
-  return (
-    <Button asChild size="sm" variant={variant}>
-      {external ? (
-        <a href={to} rel="noreferrer" target="_blank">
-          {children}
-        </a>
-      ) : (
-        <Link to={to}>{children}</Link>
-      )}
-    </Button>
-  )
-}
-
 /**
  * The actions of a To do row, by stage. Request reviewer waits for its
  * API (the GitHub permission check).
@@ -316,6 +291,31 @@ function asTicket(t: TicketTodoItem, me: string) {
     short_id: t.short_id,
     status: t.status as Ticket['status'],
   }
+}
+
+/** A link styled as a small button. */
+function LinkAction({
+  children,
+  external,
+  to,
+  variant = 'outline',
+}: {
+  children: ReactNode
+  external?: boolean
+  to: string
+  variant?: Variant
+}) {
+  return (
+    <Button asChild size="sm" variant={variant}>
+      {external ? (
+        <a href={to} rel="noreferrer" target="_blank">
+          {children}
+        </a>
+      ) : (
+        <Link to={to}>{children}</Link>
+      )}
+    </Button>
+  )
 }
 
 /** A button that runs one ticket mutation and shows its error. */

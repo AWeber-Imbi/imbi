@@ -146,28 +146,6 @@ export function HealthCardSkeleton({
   )
 }
 
-/**
- * The "Update to X" text for an attribute policy below its best score,
- * from the policy's score map. Null when there is no better value.
- */
-function recommendation(
-  c: AttributeContribution,
-  policy: ScoringPolicy | undefined,
-): null | string {
-  if (c.hint) return c.hint
-  if (!policy || policy.category !== 'attribute') return null
-  const map = policy.value_score_map ?? policy.range_score_map
-  if (!map) return null
-  const better = Object.entries(map)
-    .filter(([, s]) => s > c.mapped_score)
-    .sort((a, b) => b[1] - a[1])
-  if (better.length === 0) return null
-  const top = better.filter(([, s]) => s === better[0][1]).map(([v]) => v)
-  if (!policy.value_score_map) return `Update to reach ${top[0]}`
-  if (top.length === 1) return `Update to ${top[0]}`
-  return `Update to ${top.slice(0, -1).join(', ')} or ${top[top.length - 1]}`
-}
-
 /** Points earned and available for each contribution. */
 export function scoreContributions(
   contributions: AttributeContribution[],
@@ -254,4 +232,26 @@ function ImproveCard({
       )}
     </div>
   )
+}
+
+/**
+ * The "Update to X" text for an attribute policy below its best score,
+ * from the policy's score map. Null when there is no better value.
+ */
+function recommendation(
+  c: AttributeContribution,
+  policy: ScoringPolicy | undefined,
+): null | string {
+  if (c.hint) return c.hint
+  if (!policy || policy.category !== 'attribute') return null
+  const map = policy.value_score_map ?? policy.range_score_map
+  if (!map) return null
+  const better = Object.entries(map)
+    .filter(([, s]) => s > c.mapped_score)
+    .sort((a, b) => b[1] - a[1])
+  if (better.length === 0) return null
+  const top = better.filter(([, s]) => s === better[0][1]).map(([v]) => v)
+  if (!policy.value_score_map) return `Update to reach ${top[0]}`
+  if (top.length === 1) return `Update to ${top[0]}`
+  return `Update to ${top.slice(0, -1).join(', ')} or ${top[top.length - 1]}`
 }
