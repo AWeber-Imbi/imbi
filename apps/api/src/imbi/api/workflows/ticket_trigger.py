@@ -36,7 +36,10 @@ every delegated child shares.
 Each ticket changes state many times, so each level can start several
 runs, and the depth alone does not bound the work. The run origin also
 records the lineage: the id of the first ticket, which no run started.
-:data:`MAX_LINEAGE_RUNS` caps the runs of one lineage.
+:data:`MAX_LINEAGE_RUNS` caps the runs of one lineage that workflows
+cause. The runs of a person's comment or change record ``by_person``
+in their origin: they neither count nor stop at the cap, since people,
+not workflows, bound them.
 """
 
 import dataclasses
@@ -83,9 +86,11 @@ CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND, task_store.SWARM_RUN_ORIGIN}
 MAX_DEPTH = 5
 
 #: The most runs of one lineage, at all depths: the runs that its
-#: tickets start, and the child runs and swarm runs of its steps. Each
-#: write counts the lineage under its lock, so calls of one lineage at
-#: the same time cannot go past it.
+#: tickets start, and the child runs and swarm runs of its steps. The
+#: runs of a person's comment or change do not count
+#: (:func:`imbi.api.workflows.runs.lineage_runs`). Each write counts the
+#: lineage under its lock, so calls of one lineage at the same time
+#: cannot go past it.
 MAX_LINEAGE_RUNS = 25
 
 
@@ -336,10 +341,13 @@ def _depth(root: store.Row | None) -> int:
 
 @dataclasses.dataclass
 class _Chain:
-    """The depth and lineage of the runs that a ticket starts."""
+    """The depth and lineage of the runs that a ticket starts, and
+    whether a person caused them: those runs do not count in the
+    lineage cap."""
 
     depth: int
     lineage: str
+    by_person: bool = False
 
 
 class TaskTrigger:
@@ -388,34 +396,36 @@ class TaskTrigger:
                 task,
                 change,
                 [b for b in bindings if b['type'] == KIND],
-                chain,
+                dataclasses.replace(chain, by_person=change['by_person']),
             ):
                 started.append(change['id'])
         await self._tasks.triggers_started(started)
         started = []
         for comment in comments:
+            # The comment outbox holds only the comments of people.
             if await self._start_comment(
                 task,
                 comment,
                 [b for b in bindings if b['type'] == COMMENT_KIND],
-                chain,
+                dataclasses.replace(chain, by_person=True),
             ):
                 started.append(comment['id'])
         await self._tasks.comments_started(started)
         started = []
         for row in fields:
+            row_chain = dataclasses.replace(chain, by_person=row['by_person'])
             # Both run, so a failure of one does not skip the other.
             fields_ok = await self._start_fields(
                 task,
                 row,
                 [b for b in bindings if b['type'] == FIELDS_KIND],
-                chain,
+                row_chain,
             )
             labels_ok = await self._start_labels(
                 task,
                 row,
                 [b for b in bindings if b['type'] == LABELS_KIND],
-                chain,
+                row_chain,
             )
             if fields_ok and labels_ok:
                 started.append(row['id'])
@@ -612,10 +622,18 @@ class TaskTrigger:
         chain: _Chain,
     ) -> bool:
         """Start the run of ``binding`` for the outbox row ``key``, unless
-        its lineage holds :data:`MAX_LINEAGE_RUNS` runs. Return ``False``
-        when it failed to start for a reason other than an inactive
-        workflow or the lineage cap."""
+        its lineage holds :data:`MAX_LINEAGE_RUNS` runs and a workflow
+        caused it. Return ``False`` when it failed to start for a reason
+        other than an inactive workflow or the lineage cap."""
         workflow_id = binding['workflow_id']
+        origin: dict[str, typing.Any] = {
+            'kind': kind,
+            'task_id': task['short_id'],
+            'depth': chain.depth,
+            'lineage': chain.lineage,
+        }
+        if chain.by_person:
+            origin['by_person'] = True
         try:
             settings = graph.Settings.model_validate(binding['settings'])
             await self._runs.create(
@@ -626,12 +644,7 @@ class TaskTrigger:
                     trigger_node_id=binding['node_id'],
                     origin_kind=kind,
                     origin_id=str(task['id']),
-                    origin={
-                        'kind': kind,
-                        'task_id': task['short_id'],
-                        'depth': chain.depth,
-                        'lineage': chain.lineage,
-                    },
+                    origin=origin,
                     # One run per binding and outbox row.
                     idempotency_key=f'{binding["node_id"]}:{key}',
                     payload=payload,
@@ -643,7 +656,7 @@ class TaskTrigger:
                     dedupe_window_seconds=settings.dedupe_window_seconds,
                     skip_duplicate=True,
                 ),
-                MAX_LINEAGE_RUNS,
+                None if chain.by_person else MAX_LINEAGE_RUNS,
             )
         except runs_module.LineageLimitReached:
             self._warn_capped(task, chain.lineage)

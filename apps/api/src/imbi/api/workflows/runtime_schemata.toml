@@ -40,28 +40,18 @@ CREATE INDEX CONCURRENTLY runs_lineage_idx
 """,
 ]
 
-# The lineage cap counts `ticket_commented` runs too, with their own
-# partial index, built as `runs-lineage-index` is.
+# The lineage cap no longer counts `ticket_commented` runs: only
+# people's comments start one. No query reads their partial index, so
+# the step drops it, CONCURRENTLY so run writes do not wait.
 [[steps]]
-name = "runs-comment-lineage-index"
+name = "drop-runs-comment-lineage-index"
 after_tables = true
 transaction = false
-when = """
-SELECT NOT EXISTS (
-  SELECT 1 FROM pg_index
-   WHERE indexrelid = to_regclass('workflow_runtime.runs_comment_lineage_idx')
-     AND indisvalid)
-"""
-sql = [
-  "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_comment_lineage_idx",
-  """
-CREATE INDEX CONCURRENTLY runs_comment_lineage_idx
-  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
-  WHERE origin_kind = 'ticket_commented'
-""",
-]
+when = "SELECT to_regclass('workflow_runtime.runs_comment_lineage_idx') IS NOT NULL"
+sql = "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_comment_lineage_idx"
 
-# The same for `ticket_fields_changed` runs.
+# The lineage cap counts `ticket_fields_changed` runs with their own
+# partial index, built as `runs-lineage-index` is.
 [[steps]]
 name = "runs-fields-lineage-index"
 after_tables = true

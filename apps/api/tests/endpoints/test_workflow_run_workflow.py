@@ -733,7 +733,7 @@ class ChildRunRefusalTestCase(EngineRunWorkflowTestCase):
     async def test_mixed_lineage_is_lineage_limit_reached(self) -> None:
         third = ticket_trigger.MAX_LINEAGE_RUNS // 3
         await self._seed_lineage('ticket_state_changed', third)
-        await self._seed_lineage('ticket_commented', third)
+        await self._seed_lineage('ticket_fields_changed', third)
         await self._seed_lineage(
             'workflow', ticket_trigger.MAX_LINEAGE_RUNS - 2 * third
         )

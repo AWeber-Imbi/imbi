@@ -975,29 +975,30 @@ async def lineage_runs(
     organization_id: str,
     lineage: str,
 ) -> int:
-    """Return how many ``ticket_state_changed``, ``ticket_commented``,
+    """Return how many ``ticket_state_changed``,
     ``ticket_fields_changed``, ``ticket_labels_changed``, and
-    ``workflow`` runs, and swarm runs,
-    have ``lineage`` in their origin
-    (:mod:`imbi.api.workflows.ticket_trigger`)."""
+    ``workflow`` runs, and swarm runs, have ``lineage`` in their origin
+    (:mod:`imbi.api.workflows.ticket_trigger`). A ticket run whose
+    origin has ``by_person`` does not count: a person's change started
+    it, not a workflow. No ``ticket_commented`` run counts: only a
+    person's comment starts one, also before ``by_person``."""
     cur = await conn.execute(
         'SELECT count(*) FROM workflow_runtime.runs'
         # A literal kind per branch, so the planner uses the partial
-        # index of each kind.
+        # index of each kind; by_person filters the rows it finds.
         " WHERE origin_kind = 'ticket_state_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
-        ' UNION ALL'
-        ' SELECT count(*) FROM workflow_runtime.runs'
-        " WHERE origin_kind = 'ticket_commented'"
-        " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_fields_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'ticket_labels_changed'"
         " AND organization_id = %s AND origin->>'lineage' = %s"
+        " AND origin->>'by_person' IS NULL"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"
@@ -1007,7 +1008,7 @@ async def lineage_runs(
         ' SELECT count(*) FROM swarms.runs'
         ' WHERE origin IS NOT NULL AND organization_id = %s'
         " AND origin->>'lineage' = %s",
-        (organization_id, lineage) * 6,
+        (organization_id, lineage) * 5,
     )
     return sum(int(row[0]) for row in await cur.fetchall())
 

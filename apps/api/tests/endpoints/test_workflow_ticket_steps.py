@@ -705,6 +705,8 @@ class UpdateTicketTestCase(TicketStepTestCase):
             row['changes'],
             [{'field': 'stage', 'from': None, 'to': 'implementing'}],
         )
+        # A workflow made the write: its runs count in the lineage cap.
+        self.assertFalse(row['by_person'])
 
     async def test_labels_start_a_labels_changed_run(self) -> None:
         """Labels that an ``update_ticket`` step adds and removes write

@@ -737,6 +737,30 @@ class GatingTests(RelationTestCase):
             {'from': 'held', 'to': 'queued', 'reason': 'released'},
         )
 
+    async def test_release_by_a_person_is_not_by_person(self) -> None:
+        """A person's close is their own change of the prerequisite, not
+        of the dependent that it releases."""
+        await self.gate('T-1', 'T-2')
+        await self.bind(states=['queued', 'closed'])
+        await self.without_review()
+        with mock.patch.object(tickets.store, '_change_hooks', []):
+            await self.store.set_outcome(
+                self.org,
+                'T-2',
+                'done_acted',
+                None,
+                tickets.Actor('human', self.email, 'web'),
+            )
+        [closed] = await self.store.state_changes(
+            uuid.UUID(self.tickets['T-2']['id'])
+        )
+        self.assertTrue(closed['by_person'])
+        [released] = await self.store.state_changes(
+            uuid.UUID(self.tickets['T-1']['id'])
+        )
+        self.assertEqual(released['to_state'], 'queued')
+        self.assertFalse(released['by_person'])
+
     async def test_release_is_in_the_close_transaction(self) -> None:
         await self.gate('T-1', 'T-2')
         with (

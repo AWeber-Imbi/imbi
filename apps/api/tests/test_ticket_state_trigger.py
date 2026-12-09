@@ -74,10 +74,12 @@ class FakeTasks:
         *changes: tuple[str, typing.Any, typing.Any],
         status: str = 'open',
         created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
+        by_person: bool = False,
     ) -> dict[str, typing.Any]:
         """Add a ``fields_outbox`` row for ``task`` with each
         ``(field, from, to)`` of ``changes`` and return it."""
         row = {
+            'by_person': by_person,
             'id': uuid.uuid4(),
             'ticket_id': task['id'],
             'status': status,
@@ -97,10 +99,12 @@ class FakeTasks:
         added: list[str] | None = None,
         removed: list[str] | None = None,
         created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
+        by_person: bool = False,
     ) -> dict[str, typing.Any]:
         """Add a ``fields_outbox`` row for ``task`` that only changed
         labels and return it."""
         row = {
+            'by_person': by_person,
             'id': uuid.uuid4(),
             'ticket_id': task['id'],
             'status': 'open',
@@ -170,6 +174,7 @@ class FakeTasks:
         from_assignee_kind: str | None = None,
         from_assignee: str | None = None,
         legacy: bool = False,
+        by_person: bool = False,
     ) -> dict[str, typing.Any]:
         """Add an outbox row for a change of ``task`` and return it.
         ``agent_id`` defaults to the agent of ``task``, and the holder
@@ -189,6 +194,7 @@ class FakeTasks:
             'agent_id': agent_id or task['agent_id'],
             'from_assignee_kind': from_assignee_kind,
             'from_assignee': from_assignee,
+            'by_person': by_person,
             'created_at': created_at,
         }
         self.changes.setdefault(task['id'], []).append(row)
@@ -648,6 +654,116 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
             await self.trigger(task)
         self.assertEqual(len(await self._runs()), 2)
         self.assertEqual(len(self.tasks.started), 3)  # every row cleared
+
+    async def _lineage_runs(self, lineage: str) -> int:
+        async with self.pool.connection() as conn:
+            return await runs_module.lineage_runs(conn, self.org, lineage)
+
+    async def test_person_comments_past_the_cap_start_runs(self) -> None:
+        """A person's comments start runs past the cap, and those runs
+        do not count in the lineage."""
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(organization_id=self.org)
+        cap = ticket_trigger.MAX_LINEAGE_RUNS
+        for _ in range(cap + 2):
+            self.tasks.comment(task)
+        await self.trigger(task)
+        found = await self._runs()
+        self.assertEqual(len(found), cap + 2)
+        self.assertEqual({r['origin']['by_person'] for r in found}, {True})
+        self.assertEqual(await self._lineage_runs(str(task['id'])), 0)
+
+    async def test_comment_runs_before_by_person_do_not_count(
+        self,
+    ) -> None:
+        """A comment run of an earlier release has no ``by_person``;
+        only people's comments start one, so it does not count."""
+        workflow = await self.definitions.get(self.org, self.slug)
+        assert workflow is not None
+        await support.seed_lineage(
+            self.pool,
+            self.org,
+            workflow['id'],
+            'ops@example.com',
+            3,
+            ticket_trigger.COMMENT_KIND,
+            'first',
+        )
+        self.assertEqual(await self._lineage_runs('first'), 0)
+
+    async def test_person_changes_past_the_cap_start_runs(self) -> None:
+        """A person's own state, field, and label changes start runs
+        past the cap."""
+        await self.definitions.activate(
+            self.org,
+            self.slug,
+            1,
+            'ops@example.com',
+            [
+                workflows.Trigger('state', ticket_trigger.KIND, {}),
+                workflows.Trigger('fields', ticket_trigger.FIELDS_KIND, {}),
+                workflows.Trigger('labels', ticket_trigger.LABELS_KIND, {}),
+            ],
+        )
+        task = _task(organization_id=self.org)
+        for _ in range(2):
+            self.tasks.change(task, by_person=True)
+            self.tasks.fields(task, by_person=True)
+            self.tasks.labels(task, added=['a'], by_person=True)
+        with mock.patch.object(ticket_trigger, 'MAX_LINEAGE_RUNS', 1):
+            await self.trigger(task)
+        found = await self._runs()
+        self.assertEqual(
+            sorted(r['trigger_node_id'] for r in found),
+            ['fields'] * 2 + ['labels'] * 2 + ['state'] * 2,
+        )
+        self.assertEqual(await self._lineage_runs(str(task['id'])), 0)
+
+    async def test_workflow_changes_stop_at_the_cap(self) -> None:
+        """The changes that a workflow makes still stop at the cap, and
+        their runs record no ``by_person``."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        for _ in range(4):
+            self.tasks.change(task)
+        with mock.patch.object(ticket_trigger, 'MAX_LINEAGE_RUNS', 2):
+            await self.trigger(task)
+        found = await self._runs()
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all('by_person' not in r['origin'] for r in found))
+        self.assertEqual(await self._lineage_runs(str(task['id'])), 2)
+
+    async def test_mixed_lineage_counts_only_workflow_runs(self) -> None:
+        """In a lineage of person and workflow runs, only the workflow
+        runs count: the cap stops them, not the person's."""
+        await self.definitions.activate(
+            self.org,
+            self.slug,
+            1,
+            'ops@example.com',
+            [
+                workflows.Trigger('state', ticket_trigger.KIND, {}),
+                workflows.Trigger('comment', ticket_trigger.COMMENT_KIND, {}),
+            ],
+        )
+        task = _task(organization_id=self.org)
+        with mock.patch.object(ticket_trigger, 'MAX_LINEAGE_RUNS', 3):
+            for _ in range(3):
+                self.tasks.comment(task)
+                self.tasks.change(task)
+                await self.trigger(task)
+            # Past the cap, a person's comment still starts its run.
+            for _ in range(2):
+                self.tasks.comment(task)
+                self.tasks.change(task)
+                await self.trigger(task)
+        found = await self._runs()
+        self.assertEqual(
+            sorted(r['trigger_node_id'] for r in found),
+            ['comment'] * 5 + ['state'] * 3,
+        )
+        self.assertEqual(await self._lineage_runs(str(task['id'])), 3)
+        self.assertEqual(len(self.tasks.started), 5)  # every row cleared
 
     async def test_previous_release_close_is_not_a_creation(self) -> None:
         """A close row of the release before ``ticket_state_changed``

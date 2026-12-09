@@ -1078,6 +1078,12 @@ class _Write:
     #: owner for review, for the ``trigger_outbox`` row of the change:
     #: the ticket keeps no outcome until the owner closes it.
     review: tuple[str, str | None] | None = None
+    #: Whether a person wrote an event of the transaction, for the
+    #: outbox rows of its changes: a change writes its event first.
+    by_person: bool = False
+    #: ``False`` for a ticket that a change of another ticket changes,
+    #: such as a gate release: its changes stay out of ``by_person``.
+    own: bool = True
 
     async def event(
         self, event_type: str, payload: Row, actor: Actor, **kwargs: typing.Any
@@ -1087,6 +1093,7 @@ class _Write:
             self.conn, self.task['id'], event_type, payload, actor, **kwargs
         )
         self.events.append(row)
+        self.by_person |= self.own and actor.kind == 'human'
         return row
 
     async def update(self, changes: Row) -> Row:
@@ -1099,7 +1106,7 @@ class _Write:
         self.task = await _update_task(self.conn, self.task['id'], changes)
         if self.task['status'] != before['status']:
             self.outbox |= await _write_outbox(
-                self.conn, self.task, before, self.review
+                self.conn, self.task, before, self.by_person, self.review
             )
         return self.task
 
@@ -1542,11 +1549,12 @@ class TicketStore:
                     conn, task_id, 'ticket.created', event_payload, actor
                 )
                 row = await _fetch_task(conn, task_id)
-                outbox = await _write_outbox(conn, row, None)
+                by_person = actor.kind == 'human'
+                outbox = await _write_outbox(conn, row, None, by_person)
                 # A ticket made with custom fields changes each of them
                 # from nothing.
                 outbox |= await _write_fields_outbox(
-                    conn, row, {}, row['custom_fields'] or {}
+                    conn, row, by_person, {}, row['custom_fields'] or {}
                 )
                 linked += await _note_child(conn, parent, row, actor)
                 for prerequisite in prerequisites:
@@ -2795,6 +2803,7 @@ class TicketStore:
                 write.outbox |= await _write_fields_outbox(
                     write.conn,
                     write.task,
+                    write.by_person,
                     before['custom_fields'] or {},
                     write.task['custom_fields'] or {},
                     _Labels(
@@ -4907,7 +4916,9 @@ async def _release_dependents(
         dependents = await cursor.fetchall()
     released: list[_Write] = []
     for dependent in dependents:
-        write = _Write(conn, dependent)
+        # A person's close of the prerequisite is not their own change
+        # of the dependent: its release counts in the lineage cap.
+        write = _Write(conn, dependent, own=False)
         await _sync_gate(write, actor)
         if write.events:
             released.append(write)
@@ -5575,12 +5586,14 @@ async def _write_outbox(
     conn: Conn,
     task: Row,
     before: Row | None,
+    by_person: bool,
     review: tuple[str, str | None] | None = None,
 ) -> bool:
     """Write the ``trigger_outbox`` row of a creation (``before`` is
     ``None``) or a status change of ``task`` from the row ``before``, in
     its transaction, so its ``ticket_state_changed`` runs start even
-    when the change hook fails.
+    when the change hook fails. ``by_person``: a person made the
+    change.
 
     The row keeps the outcome and reason of a close, or ``review`` of a
     ticket that goes to ``needs_review``, and who held the ticket
@@ -5610,8 +5623,8 @@ async def _write_outbox(
         'INSERT INTO tickets.trigger_outbox'
         ' (ticket_id, from_state, to_state, outcome, reason, agent_id,'
         ' from_assignee_kind, from_assignee, to_assignee_kind,'
-        ' to_assignee, created_at)'
-        ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
+        ' to_assignee, by_person, created_at)'
+        ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
         ' clock_timestamp())',
         (
             task['id'],
@@ -5624,6 +5637,7 @@ async def _write_outbox(
             None if before is None else _holder(before),
             task['assignee_kind'],
             _holder(task),
+            by_person,
         ),
     )
     return True
@@ -5722,6 +5736,7 @@ async def _allows(
 async def _write_fields_outbox(
     conn: Conn,
     task: Row,
+    by_person: bool,
     old: Row,
     new: Row,
     labels: _Labels | None = None,
@@ -5730,9 +5745,9 @@ async def _write_fields_outbox(
     fields of ``task`` from ``old`` to ``new``, or its ``labels``, in
     its transaction, so its ``ticket_fields_changed`` and
     ``ticket_labels_changed`` runs start even when the change hook
-    fails. Each part is written only when it changed and its filter
-    says the org can start a run; the row only when a part is. Return
-    whether it was."""
+    fails. ``by_person``: a person made the write. Each part is
+    written only when it changed and its filter says the org can start
+    a run; the row only when a part is. Return whether it was."""
     changes = field_changes(old, new)
     if changes and not await _allows(conn, task, _fields_filter):
         changes = []
@@ -5746,13 +5761,14 @@ async def _write_fields_outbox(
     # clock_timestamp(), as in _write_outbox.
     await conn.execute(
         'INSERT INTO tickets.fields_outbox'
-        ' (ticket_id, status, changes, labels, created_at)'
-        ' VALUES (%s, %s, %s, %s, clock_timestamp())',
+        ' (ticket_id, status, changes, labels, by_person, created_at)'
+        ' VALUES (%s, %s, %s, %s, %s, clock_timestamp())',
         (
             task['id'],
             task['status'],
             pg_json.Jsonb(changes),
             None if label_changes is None else pg_json.Jsonb(label_changes),
+            by_person,
         ),
     )
     return True
