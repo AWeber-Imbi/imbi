@@ -251,9 +251,9 @@ unique = true
 # before destinations had an organization has no `organization_id`
 # until the `egress-destination-org-copy` maintenance operation sets
 # it; until then, no claim gives it. `organization_ids` is not read
-# any more. `history_since` is set when the migration gives a row that
-# was global or for other organizations too to one organization: the
-# organization sees only the changes from then on. A deleted row stays with `deleted_at`, so a new destination
+# any more. `history_since` is set when the migration gives a row to
+# an organization: the organization sees only the changes from then
+# on, because older changes can name other organizations. A deleted row stays with `deleted_at`, so a new destination
 # with the same slug in the organization continues the generations
 # and never reuses the label of an old pod.
 [[tables]]

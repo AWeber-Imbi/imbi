@@ -1056,14 +1056,13 @@ class HarnessStore:
                 if not targets:
                     unplaced.append(row['slug'])
                     continue
-                # The changes of a shared row name other organizations.
-                shared = row['is_global'] or len(row['organization_ids']) != 1
+                # Older changes can name other organizations and actors.
                 await conn.execute(
                     'UPDATE harness.egress_destinations'
                     ' SET organization_id = %s, local_slug = slug,'
-                    ' history_since = CASE WHEN %s THEN NOW() END,'
-                    ' updated_at = NOW() WHERE slug = %s',
-                    (targets[0], shared, row['slug']),
+                    ' history_since = NOW(), updated_at = NOW()'
+                    ' WHERE slug = %s',
+                    (targets[0], row['slug']),
                 )
                 for organization_id in targets[1:]:
                     copy = await _insert_egress(

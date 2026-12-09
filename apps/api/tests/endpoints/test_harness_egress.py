@@ -621,17 +621,11 @@ class OrgCopyTests(EgressTestCase):
                 assert row is not None
                 self.assertEqual(row['slug'], slug)
                 self.assertEqual(row['applied_generation'], 1)
-        # A shared row hides the changes from before it moved to the
-        # organization; a row of one organization keeps them.
+        # A moved row hides the changes from before the move: they can
+        # name other organizations.
         owner = first if first in orgs else self.org
         self.assertEqual(await self.harness.egress_changes(owner, shared), [])
-        self.assertEqual(
-            [
-                c['actor']
-                for c in await self.harness.egress_changes(self.org, mine)
-            ],
-            ['someone-else'],
-        )
+        self.assertEqual(await self.harness.egress_changes(self.org, mine), [])
         copy = await self.harness.egress_destination(second, everyone)
         assert copy is not None
         self.assertNotEqual(copy['slug'], everyone)

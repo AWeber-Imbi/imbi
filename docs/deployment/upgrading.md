@@ -94,9 +94,9 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        same slug, so the agents keep working. The first organization (by
        ID) keeps the original row and its network policies. A CIDR copy
        in each other organization gets a new policy: it is pending until
-       the next round of `egress-sync`. For a destination that was global or
-       shared, the change history in the organization starts at the copy:
-       the older changes stay in the database but are not shown. A
+       the next round of `egress-sync`. For each destination that it moves, the
+       change history in the organization starts at the move: the older
+       changes stay in the database but are not shown. A
        destination for no existing organization stays and is logged.
 1. Behavior change: the routes moved from `/harness/egress-destinations`
    to `/organizations/{org_slug}/egress-destinations/`. The `organizations`
