@@ -1506,9 +1506,12 @@ async def _apply(
     return await _fetch_agent(db, org_slug, target.slug)
 
 
-#: Matches the agent before a label move in an agent write batch.
+#: Matches the agent before a label move in an agent write batch. The
+#: no-op ``SET`` takes the row lock until the batch commits, so a
+#: concurrent delete waits for the commit, or this batch fails and
+#: rolls the label move back.
 _AGENT_EXISTS_QUERY: typing.LiteralString = (
-    'MATCH (a:Agent {{id: {agent_id}}}) RETURN a.id AS id'
+    'MATCH (a:Agent {{id: {agent_id}}}) SET a.id = a.id RETURN a.id AS id'
 )
 
 #: The first statement of each agent write batch (:func:`_execute`).

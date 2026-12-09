@@ -2654,6 +2654,38 @@ class AgentMembershipTests(support.SharedAppAsyncTestCase):
                 )
         self.assertEqual(await self.agents(self.other_org), before)
 
+    async def test_label_move_guard_locks_the_agent(self) -> None:
+        # The agent match before a label move holds the row lock until
+        # the batch commits, so a concurrent delete waits (#1450).
+        rows = await self.graph.execute(
+            'MATCH (a:Agent)-[:BELONGS_TO]->(:Organization {{slug: {org}}})'
+            ' RETURN a.id AS id',
+            {'org': self.other_org},
+            ['id'],
+        )
+        agent_id = str(graph.parse_agtype(rows[0]['id']))
+        deletes: list[asyncio.Task[typing.Any]] = []
+
+        async def work(execute: typing.Any) -> None:
+            found = await execute(
+                agents._AGENT_EXISTS_QUERY, {'agent_id': agent_id}, ['id']
+            )
+            self.assertTrue(found)
+            deletes.append(
+                asyncio.create_task(
+                    self.graph.execute(
+                        agents._DELETE_AGENT_QUERY,
+                        {'id': agent_id},
+                        ['deleted'],
+                    )
+                )
+            )
+            await asyncio.sleep(0.5)
+            self.assertFalse(deletes[0].done())
+
+        await self.graph.locked(f'test-agent-lock-{agent_id}', work)
+        await deletes[0]
+
     async def test_member_is_allowed(self) -> None:
         response = await self.client.post(
             self.url(),
