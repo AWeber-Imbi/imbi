@@ -1081,6 +1081,9 @@ class _Write:
     #: Whether a person wrote an event of the transaction, for the
     #: outbox rows of its changes: a change writes its event first.
     by_person: bool = False
+    #: ``False`` for a ticket that a change of another ticket changes,
+    #: such as a gate release: its changes stay out of ``by_person``.
+    own: bool = True
 
     async def event(
         self, event_type: str, payload: Row, actor: Actor, **kwargs: typing.Any
@@ -1090,7 +1093,7 @@ class _Write:
             self.conn, self.task['id'], event_type, payload, actor, **kwargs
         )
         self.events.append(row)
-        self.by_person |= actor.kind == 'human'
+        self.by_person |= self.own and actor.kind == 'human'
         return row
 
     async def update(self, changes: Row) -> Row:
@@ -4913,7 +4916,9 @@ async def _release_dependents(
         dependents = await cursor.fetchall()
     released: list[_Write] = []
     for dependent in dependents:
-        write = _Write(conn, dependent)
+        # A person's close of the prerequisite is not their own change
+        # of the dependent: its release counts in the lineage cap.
+        write = _Write(conn, dependent, own=False)
         await _sync_gate(write, actor)
         if write.events:
             released.append(write)

@@ -40,8 +40,9 @@ CREATE INDEX CONCURRENTLY runs_lineage_idx
 """,
 ]
 
-# The lineage cap counts `ticket_commented` runs too, with their own
-# partial index, built as `runs-lineage-index` is.
+# The lineage cap counted `ticket_commented` runs too, with their own
+# partial index, built as `runs-lineage-index` is. It no longer counts
+# them: only people's comments start one.
 [[steps]]
 name = "runs-comment-lineage-index"
 after_tables = true

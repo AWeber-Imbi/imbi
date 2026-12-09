@@ -673,6 +673,24 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({r['origin']['by_person'] for r in found}, {True})
         self.assertEqual(await self._lineage_runs(str(task['id'])), 0)
 
+    async def test_comment_runs_before_by_person_do_not_count(
+        self,
+    ) -> None:
+        """A comment run of an earlier release has no ``by_person``;
+        only people's comments start one, so it does not count."""
+        workflow = await self.definitions.get(self.org, self.slug)
+        assert workflow is not None
+        await support.seed_lineage(
+            self.pool,
+            self.org,
+            workflow['id'],
+            'ops@example.com',
+            3,
+            ticket_trigger.COMMENT_KIND,
+            'first',
+        )
+        self.assertEqual(await self._lineage_runs('first'), 0)
+
     async def test_person_changes_past_the_cap_start_runs(self) -> None:
         """A person's own state, field, and label changes start runs
         past the cap."""

@@ -301,7 +301,8 @@ makes. A person's comment and a person's own change of the status,
 custom fields, or labels of a ticket always start their runs, and those
 runs do not count. People cannot loop the way workflows can, so a busy
 ticket keeps working however much people comment on it. The child runs
-and the tickets of a run that a person started do count. When a change
+and the tickets of a run that a person started do count, and so does a
+ticket that a person's close of its prerequisite releases. When a change
 reaches the limit, Imbi starts no run for it and logs a warning
 (`starts no more workflow runs`) with the ticket and its lineage. The
 run history shows no run for that change.
