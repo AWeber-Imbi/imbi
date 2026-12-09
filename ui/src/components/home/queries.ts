@@ -19,8 +19,9 @@ import { queryKeys } from '@/lib/queryKeys'
 import { previousMonth } from './overviewMath'
 
 const POLL_MS = 60_000
-// The pending-deploy API returns at most 500 rows (oldest first).
-const PENDING_LIMIT = 500
+// Only the total and the oldest merge are read; the API sorts by
+// merged_at, oldest first, so one row is enough.
+const PENDING_LIMIT = 1
 
 /**
  * Releases, events, ops log entries and pull requests per day, 7 days,
