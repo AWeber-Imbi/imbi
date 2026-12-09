@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { deleteTag, mergeTag, patchTag } from '@/api/endpoints'
 import { TagChip } from '@/components/tags/TagChip'
 import { orgTagsQuery } from '@/components/tags/useOrgTags'
-import { AdminTable } from '@/components/ui/admin-table'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { Textarea } from '@/components/ui/textarea'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -36,9 +37,25 @@ import { queryKeys } from '@/lib/queryKeys'
 import type { PatchOperation, Tag } from '@/types'
 
 import { AdminSection } from './AdminSection'
+import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
 
 const documentCount = (t: Tag) => t.relationships?.documents?.count ?? 0
 const agentCount = (t: Tag) => t.relationships?.agents?.count ?? 0
+
+type SortKey = 'agents' | 'documents' | 'name' | 'slug'
+
+const TAG_SORT: Record<SortKey, (t: Tag) => number | string> = {
+  agents: agentCount,
+  documents: documentCount,
+  name: (t) => t.name,
+  slug: (t) => t.slug,
+}
+
+const OPTIONAL_COLUMNS: [string, string][] = [
+  ['slug', 'Slug'],
+  ['documents', 'Documents'],
+  ['agents', 'Agents'],
+]
 
 /**
  * The tags of the organization. Users create tags from the label and
@@ -93,6 +110,13 @@ export function TagManagement() {
     onSuccess,
   })
 
+  const [hidden, setHidden] = useHiddenColumns('tags', [])
+  const q = search.toLowerCase()
+  const rows = tags.filter(
+    (t) => t.name.toLowerCase().includes(q) || t.slug.includes(q),
+  )
+  const sort = useSort(rows, TAG_SORT, { dir: 'asc', key: 'name' })
+
   if (!orgSlug) {
     return (
       <div className="text-tertiary py-12 text-center">
@@ -101,15 +125,27 @@ export function TagManagement() {
     )
   }
 
-  const q = search.toLowerCase()
-  const rows = tags.filter(
-    (t) => t.name.toLowerCase().includes(q) || t.slug.includes(q),
-  )
+  const header = (key: SortKey, label: string) => ({
+    ariaSort: sort.ariaSort(key),
+    header: (
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>
+    ),
+    key,
+  })
 
   return (
     <AdminSection
       error={error}
       errorTitle="Failed to load tags"
+      headerActions={
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search tags..."
@@ -139,34 +175,34 @@ export function TagManagement() {
             )}
           </>
         )}
-        columns={[
-          {
-            header: 'Tag',
-            key: 'name',
-            render: (t) => <TagChip tag={t} />,
-          },
-          {
-            header: 'Slug',
-            key: 'slug',
-            render: (t) => (
-              <span className="text-tertiary font-mono text-xs">{t.slug}</span>
-            ),
-          },
-          {
-            cellAlign: 'right',
-            header: 'Documents',
-            headerAlign: 'right',
-            key: 'documents',
-            render: documentCount,
-          },
-          {
-            cellAlign: 'right',
-            header: 'Agents',
-            headerAlign: 'right',
-            key: 'agents',
-            render: agentCount,
-          },
-        ]}
+        columns={(
+          [
+            {
+              ...header('name', 'Tag'),
+              render: (t) => <TagChip tag={t} />,
+            },
+            {
+              ...header('slug', 'Slug'),
+              render: (t) => (
+                <span className="text-tertiary font-mono text-xs">
+                  {t.slug}
+                </span>
+              ),
+            },
+            {
+              ...header('documents', 'Documents'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: documentCount,
+            },
+            {
+              ...header('agents', 'Agents'),
+              cellAlign: 'right',
+              headerAlign: 'right',
+              render: agentCount,
+            },
+          ] satisfies AdminTableColumn<Tag>[]
+        ).filter((c) => !hidden.includes(c.key))}
         emptyMessage={search ? 'No tags match.' : 'No tags yet.'}
         getDeleteDescription={(t) =>
           `Removes the tag from ${usage(t)}. This action cannot be undone.`
@@ -176,7 +212,7 @@ export function TagManagement() {
         isDeleting={remove.isPending}
         loading={isLoading}
         onDelete={canDelete ? (t) => remove.mutate(t.slug) : undefined}
-        rows={rows}
+        rows={sort.sorted}
       />
       {editing && (
         <EditTagDialog
