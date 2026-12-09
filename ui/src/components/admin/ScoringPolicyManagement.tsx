@@ -330,7 +330,7 @@ export function ScoringPolicyManagement() {
               {
                 header: headerWithFilter(
                   'Targets',
-                  facet('targets', 'Targets', (t) => t),
+                  facet('targets', 'Targets'),
                 ),
                 key: 'targets',
                 render: (p) => (
@@ -342,11 +342,7 @@ export function ScoringPolicyManagement() {
                 ),
               },
               {
-                ...header(
-                  'enabled',
-                  'Enabled',
-                  facet('enabled', 'Enabled', (v) => v),
-                ),
+                ...header('enabled', 'Enabled', facet('enabled', 'Enabled')),
                 cellAlign: 'center',
                 headerAlign: 'center',
                 render: (p) =>

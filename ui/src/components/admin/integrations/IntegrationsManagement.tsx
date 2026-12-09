@@ -173,12 +173,7 @@ export function IntegrationsManagement() {
 
   const columns: AdminTableColumn<Integration>[] = [
     {
-      ...sortHeader(
-        sort,
-        'name',
-        'Name',
-        facet('plugin', 'Plugin', (v) => v),
-      ),
+      ...sortHeader(sort, 'name', 'Name', facet('plugin', 'Plugin')),
       render: (i) => {
         const unavailable = !enabledPluginSlugs.has(i.plugin)
         const icon = pluginIconBySlug.get(i.plugin)
@@ -243,12 +238,7 @@ export function IntegrationsManagement() {
       },
     },
     {
-      ...sortHeader(
-        sort,
-        'status',
-        'Status',
-        facet('status', 'Status', (v) => v),
-      ),
+      ...sortHeader(sort, 'status', 'Status', facet('status', 'Status')),
       cellAlign: 'center',
       headerAlign: 'center',
       render: (i) =>

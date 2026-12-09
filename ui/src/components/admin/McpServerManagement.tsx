@@ -250,11 +250,7 @@ export function McpServerManagement() {
                   ),
                 },
                 {
-                  ...header(
-                    'auth',
-                    'Auth',
-                    facet('auth', 'Auth', (v) => v),
-                  ),
+                  ...header('auth', 'Auth', facet('auth', 'Auth')),
                   render: (srv) => {
                     const { Icon, text } = authSummary(srv)
                     return (
@@ -282,11 +278,7 @@ export function McpServerManagement() {
                   ),
                 },
                 {
-                  ...header(
-                    'status',
-                    'Status',
-                    facet('status', 'Status', (v) => v),
-                  ),
+                  ...header('status', 'Status', facet('status', 'Status')),
                   render: (srv) => <McpServerStatusPill server={srv} />,
                 },
                 {

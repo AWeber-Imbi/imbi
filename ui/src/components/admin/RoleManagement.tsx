@@ -261,11 +261,7 @@ export function RoleManagement() {
               ),
             },
             {
-              ...header(
-                'type',
-                'Type',
-                facet('type', 'Type', (t) => t),
-              ),
+              ...header('type', 'Type', facet('type', 'Type')),
               render: (role) =>
                 isSystemRole(role) ? (
                   <Badge className="gap-1" variant="warning">

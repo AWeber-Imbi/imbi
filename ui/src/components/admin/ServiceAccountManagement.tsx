@@ -222,11 +222,7 @@ export function ServiceAccountManagement() {
               ),
             },
             {
-              ...header(
-                'status',
-                'Status',
-                facet('status', 'Status', (v) => v),
-              ),
+              ...header('status', 'Status', facet('status', 'Status')),
               render: (account) => (
                 <Badge
                   className="gap-1.5"

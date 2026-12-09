@@ -221,11 +221,7 @@ export function MergedNotDeployedReport() {
                 ? []
                 : [
                     {
-                      ...header(
-                        'author',
-                        'Author',
-                        facet('author', 'Author', (a) => a),
-                      ),
+                      ...header('author', 'Author', facet('author', 'Author')),
                       render: (pr: PendingDeployPullRequest) => (
                         <span className="text-secondary text-sm">
                           {pr.author}

@@ -146,12 +146,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
                 ),
               },
               {
-                ...sortHeader(
-                  sort,
-                  'actor',
-                  'Actor',
-                  facet('actor', 'Actor', (v) => v),
-                ),
+                ...sortHeader(sort, 'actor', 'Actor', facet('actor', 'Actor')),
                 render: (row) => row.actor,
               },
               {
@@ -159,7 +154,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
                   sort,
                   'purpose',
                   'Purpose',
-                  facet('purpose', 'Purpose', (v) => v),
+                  facet('purpose', 'Purpose'),
                 ),
                 render: (row) => row.purpose,
               },

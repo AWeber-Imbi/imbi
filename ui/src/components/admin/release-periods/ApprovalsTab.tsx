@@ -303,7 +303,7 @@ function ApprovedTable({
             ...header(
               'environment',
               'Environment',
-              facet('environment', 'Environment', (v) => v),
+              facet('environment', 'Environment'),
             ),
             render: (a) => a.environment,
           },

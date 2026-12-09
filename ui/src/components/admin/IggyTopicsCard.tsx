@@ -212,7 +212,7 @@ export function IggyTopicsCard() {
                       <SortButton column={c.key} sort={sortState}>
                         {c.label}
                       </SortButton>,
-                      facet('stream', 'Stream', (v) => v),
+                      facet('stream', 'Stream'),
                     )
                   ) : (
                     <SortButton column={c.key} sort={sortState}>

@@ -182,17 +182,13 @@ export function ProviderTable({
           <TableHeader>
             <TableRow>
               <TableHead className="w-8" />
-              {head(
-                'provider',
-                'Provider',
-                facet('type', 'Type', (v) => v),
-              )}
+              {head('provider', 'Provider', facet('type', 'Type'))}
               {shows('url') && head('url', 'Base URL')}
               {shows('credentials') &&
                 head(
                   'credentials',
                   'Credentials',
-                  facet('credentials', 'Credentials', (v) => v),
+                  facet('credentials', 'Credentials'),
                 )}
               {shows('models') && head('models', 'Models')}
               <TableHead className="text-right">Actions</TableHead>

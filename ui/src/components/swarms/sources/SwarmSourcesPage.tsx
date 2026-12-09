@@ -414,11 +414,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
                 render: (s) => s.swarm_count,
               },
               {
-                ...header(
-                  'state',
-                  'State',
-                  facet('state', 'State', (v) => v),
-                ),
+                ...header('state', 'State', facet('state', 'State')),
                 // Above the row link, so the sync error tooltip gets hover.
                 interactive: true,
                 render: (s) => <SyncState source={s} />,

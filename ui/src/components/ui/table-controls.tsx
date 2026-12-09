@@ -44,7 +44,11 @@ export function useTableFacets<K extends string, T>(
         facets[k].length === 0 ||
         values(row, k).some((v) => facets[k].includes(v)),
     )
-  const facet = (key: K, label: string, labelOf: (slug: string) => string) => {
+  const facet = (
+    key: K,
+    label: string,
+    labelOf: (slug: string) => string = (slug) => slug,
+  ) => {
     const counts = new Map<string, number>()
     for (const row of rows)
       for (const v of new Set(values(row, key)))

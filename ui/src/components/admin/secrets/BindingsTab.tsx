@@ -228,12 +228,7 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
               render: (row) => providerName(row.provider_id),
             },
             {
-              ...sortHeader(
-                sort,
-                'class',
-                'Class',
-                facet('class', 'Class', (c) => c),
-              ),
+              ...sortHeader(sort, 'class', 'Class', facet('class', 'Class')),
               render: (row) => row.credential_class,
             },
             {

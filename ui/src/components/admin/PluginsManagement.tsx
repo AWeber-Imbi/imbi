@@ -205,11 +205,7 @@ export function PluginsManagement() {
                 },
               },
               {
-                ...header(
-                  'status',
-                  'Status',
-                  facet('status', 'Status', (s) => s),
-                ),
+                ...header('status', 'Status', facet('status', 'Status')),
                 cellAlign: 'center',
                 headerAlign: 'center',
                 render: (plugin) => (

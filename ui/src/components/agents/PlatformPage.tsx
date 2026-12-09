@@ -384,11 +384,7 @@ function MarketplacesCard({
                 ),
               },
               {
-                ...header(
-                  'synced',
-                  'Synced',
-                  facet('sync', 'Sync', (v) => v),
-                ),
+                ...header('synced', 'Synced', facet('sync', 'Sync')),
                 // Above the row, so the sync error tooltip gets hover.
                 interactive: true,
                 render: (m) =>

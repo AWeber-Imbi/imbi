@@ -309,17 +309,14 @@ function PromptList({
               ...header(
                 'namespace',
                 'Namespace',
-                facet('namespace', 'Namespace', (n) => n),
+                facet('namespace', 'Namespace'),
               ),
               render: (p) => (
                 <span className="font-mono text-xs">{p.namespace}</span>
               ),
             },
             {
-              header: headerWithFilter(
-                'Labels',
-                facet('labels', 'Labels', (l) => l),
-              ),
+              header: headerWithFilter('Labels', facet('labels', 'Labels')),
               key: 'labels',
               render: (p) =>
                 p.labels.length ? (

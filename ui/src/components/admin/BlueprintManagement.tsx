@@ -406,11 +406,7 @@ export function BlueprintManagement() {
               ),
             },
             {
-              ...header(
-                'enabled',
-                'Enabled',
-                facet('enabled', 'Enabled', (v) => v),
-              ),
+              ...header('enabled', 'Enabled', facet('enabled', 'Enabled')),
               cellAlign: 'center',
               headerAlign: 'center',
               render: (bp) =>

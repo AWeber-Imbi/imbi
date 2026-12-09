@@ -206,11 +206,7 @@ export function MemberManagement() {
                 ),
             },
             {
-              ...header(
-                'status',
-                'Status',
-                facet('status', 'Status', (s) => s),
-              ),
+              ...header('status', 'Status', facet('status', 'Status')),
               render: (m) =>
                 m.is_active ? (
                   <Badge variant="success">Active</Badge>

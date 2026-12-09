@@ -169,17 +169,12 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
                   sort,
                   'purpose',
                   'Purpose',
-                  facet('purpose', 'Purpose', (v) => v),
+                  facet('purpose', 'Purpose'),
                 ),
                 render: (row) => row.purpose,
               },
               {
-                ...sortHeader(
-                  sort,
-                  'agent',
-                  'Agent',
-                  facet('agent', 'Agent', (v) => v),
-                ),
+                ...sortHeader(sort, 'agent', 'Agent', facet('agent', 'Agent')),
                 render: (row) => row.agent_id,
               },
               {
@@ -187,7 +182,7 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
                   sort,
                   'delivery',
                   'Delivery',
-                  facet('delivery', 'Delivery', (v) => v),
+                  facet('delivery', 'Delivery'),
                 ),
                 render: (row) =>
                   row.delivery_target
@@ -208,12 +203,7 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
                 ),
               },
               {
-                ...sortHeader(
-                  sort,
-                  'lease',
-                  'Lease',
-                  facet('lease', 'Lease', (v) => v),
-                ),
+                ...sortHeader(sort, 'lease', 'Lease', facet('lease', 'Lease')),
                 render: (row) =>
                   row.provider_lease.revocation_state === 'not_applicable' ? (
                     <span className="text-tertiary">None</span>

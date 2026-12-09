@@ -271,11 +271,7 @@ export function UserManagement() {
               ),
             },
             {
-              ...header(
-                'type',
-                'Type',
-                facet('type', 'Type', (t) => t),
-              ),
+              ...header('type', 'Type', facet('type', 'Type')),
               render: (user) =>
                 user.is_admin ? (
                   <Badge className="gap-1" variant="danger">
@@ -287,11 +283,7 @@ export function UserManagement() {
                 ),
             },
             {
-              ...header(
-                'status',
-                'Status',
-                facet('status', 'Status', (t) => t),
-              ),
+              ...header('status', 'Status', facet('status', 'Status')),
               // The badge is a button: it turns the user on or off.
               interactive: true,
               render: (user) => (

@@ -238,10 +238,7 @@ function PoolCard({
       ),
     },
     {
-      header: headerWithFilter(
-        'Labels',
-        facet('labels', 'Labels', (v) => v),
-      ),
+      header: headerWithFilter('Labels', facet('labels', 'Labels')),
       key: 'labels',
       render: (r) => (
         <span className="text-secondary text-xs">
@@ -250,11 +247,7 @@ function PoolCard({
       ),
     },
     {
-      ...header(
-        'state',
-        'State',
-        facet('state', 'State', (v) => v),
-      ),
+      ...header('state', 'State', facet('state', 'State')),
       render: (r) => <Badge variant={STATE_VARIANT[r.state]}>{r.state}</Badge>,
     },
     {
