@@ -311,17 +311,19 @@ reaches the limit, Imbi starts no run of the workflows that it would
 still start, and logs a warning (`starts no more workflow runs`) with
 the ticket and its lineage. Runs that the change started before it
 reached the limit stay. When the ticket is open, Imbi also tries to
-comment on it, at most once per UTC clock hour on each ticket, that it
+comment on it, at most once per UTC clock hour for each ticket and
+lineage, that it
 stopped starting workflow runs for the ticket because 25 workflow runs
 started in the last hour, which usually means two workflows trigger
 each other. A closed ticket gets no comment, and a comment that fails
 to write is logged and skipped. The comment comes from the system, so
 it starts no `Ticket commented` run. A stopped run is not started later,
-unless another workflow of the same change failed to start and the
-workflow sweep retries the change once the count has dropped. The count
-is of the 60 minutes before each change, not of a clock hour: a change
-starts runs again once fewer than 25 runs of the lineage started in the
-60 minutes before it, which happens within an hour.
+unless its change stays pending (for example, because another workflow
+of the change failed to start) and the workflow sweep retries it. The
+count is of the 60 minutes before each attempt to start a run, not of a
+clock hour: runs start again once fewer than 25 runs of the lineage
+started in the 60 minutes before the attempt, which happens within an
+hour.
 
 Activate a workflow with this trigger only after every imbi-api pod runs
 the release that adds it. During a rolling deploy, the workflow sweep of
