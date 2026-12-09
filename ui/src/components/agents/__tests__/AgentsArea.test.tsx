@@ -486,6 +486,25 @@ describe('AgentsArea', () => {
     expect(endpoints.createAgent).not.toHaveBeenCalled()
   })
 
+  it('blocks a duplicate for a team that the user is not in', async () => {
+    const permissions = ['agent:create', 'agent:read', 'agent:write']
+    auth.user = {
+      is_admin: false,
+      organizations: [{ organization_slug: 'acme', permissions }],
+      permissions,
+    }
+    renderAt('/agents/manage/new?from=mender')
+    await screen.findByText('New Agent')
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/ }))
+    expect(
+      await screen.findByText(
+        'Only an admin or a member of the owner team can give an agent to that team',
+      ),
+    ).toBeInTheDocument()
+    expect(endpoints.createPromptVersion).not.toHaveBeenCalled()
+    expect(endpoints.createAgent).not.toHaveBeenCalled()
+  })
+
   it('counts the built-in tools in the detail page total', async () => {
     vi.mocked(endpoints.getAgentToolCatalog).mockResolvedValue({
       ...catalog(),

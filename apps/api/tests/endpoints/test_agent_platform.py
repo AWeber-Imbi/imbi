@@ -51,6 +51,7 @@ class PlatformTestCase(test_harness.RunnerTestCase):
             'agent_platform_config:write',
         }
         self.act_as_user()
+        await self.join_team()
         self.addAsyncCleanup(self._cleanup_platform)
 
     async def _cleanup_platform(self) -> None:

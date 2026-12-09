@@ -7271,6 +7271,8 @@ export interface paths {
          *     writes the description (see :func:`_describe`).
          *
          *     Raises:
+         *         403: ``owner_team_forbidden``: the caller is not an admin or a
+         *             member of the owner team.
          *         404: No such organization.
          *         409: The org has an agent with this slug.
          *         422: The team, a tag, a tool environment, or a subagent is not
