@@ -357,7 +357,12 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   org('Agent platform', 'runners', 'Runners', 'harness_pool:read'),
   org('Agent platform', 'swarm-sources', 'Swarm sources', 'swarm:read'),
   org('Agent platform', 'secrets', 'Secrets'),
-  org('Agent platform', 'egress', 'Egress destinations'),
+  org(
+    'Agent platform',
+    'egress',
+    'Egress destinations',
+    'egress_destination:read',
+  ),
   platform('Access', 'organizations', 'Organizations'),
   platform('Access', 'users', 'Users'),
   platform('Access', 'roles', 'Roles'),

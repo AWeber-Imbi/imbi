@@ -1597,125 +1597,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/harness/egress-destinations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Egress Destinations
-         * @description List the live egress destinations.
-         *
-         *     A platform administrator sees every destination and the agents
-         *     that have it. Every other caller needs ``agent:read`` and
-         *     ``organization``, must be a member of it, and sees only the
-         *     destinations that its agents may get.
-         *
-         *     Raises:
-         *         403: No ``agent:read``, or not a member.
-         *         422: ``organization`` is missing.
-         */
-        get: operations["list_egress_destinations_api_harness_egress_destinations_get"];
-        put?: never;
-        /**
-         * Create Egress Destination
-         * @description Create an egress destination. Claims give a CIDR destination
-         *     after the egress sync makes its policy, and a host name destination
-         *     at once.
-         *
-         *     Raises:
-         *         403: Not a platform administrator.
-         *         409: ``egress_destination_exists``.
-         *         422: A CIDR, host name, or port is not valid, both or neither
-         *             of ``cidrs`` and ``hostnames``, a host name destination
-         *             with a port other than 443/TCP, a CIDR gets more than 24
-         *             port pairs, or an unknown organization.
-         */
-        post: operations["create_egress_destination_api_harness_egress_destinations_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/harness/egress-destinations/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Egress Destination
-         * @description Return an egress destination and the agents that have it.
-         *
-         *     Raises:
-         *         403: Not a platform administrator.
-         *         404: No such live destination.
-         */
-        get: operations["get_egress_destination_api_harness_egress_destinations__slug__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Egress Destination
-         * @description Delete an egress destination. New chains stop getting it at
-         *     once. Running chains keep it until they end; to stop them, delete
-         *     their runner pods.
-         *
-         *     Raises:
-         *         403: Not a platform administrator.
-         *         404: No such live destination.
-         *         409: ``egress_destination_in_use``: agents have it.
-         */
-        delete: operations["delete_egress_destination_api_harness_egress_destinations__slug__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Update Egress Destination
-         * @description Change an egress destination.
-         *
-         *     A change to ``cidrs``, ``hostnames``, or ``ports`` starts a new
-         *     generation: new chains do not get a CIDR destination until the
-         *     sync applies it, and get a host name destination at once. Running
-         *     chains keep the generation that they have.
-         *
-         *     Raises:
-         *         403: Not a platform administrator.
-         *         404: No such live destination.
-         *         422: A CIDR, host name, or port is not valid, the changed
-         *             destination has both or neither of ``cidrs`` and
-         *             ``hostnames``, a host name destination with a port other
-         *             than 443/TCP, a CIDR gets more than 24 port pairs, or an
-         *             unknown organization.
-         */
-        patch: operations["update_egress_destination_api_harness_egress_destinations__slug__patch"];
-        trace?: never;
-    };
-    "/api/harness/egress-destinations/{slug}/changes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Egress Destination Changes
-         * @description The audit trail of an egress destination, the newest first.
-         *
-         *     Raises:
-         *         403: Not a platform administrator.
-         */
-        get: operations["list_egress_destination_changes_api_harness_egress_destinations__slug__changes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/harness/egress-sync/status": {
         parameters: {
             query?: never;
@@ -10989,6 +10870,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/egress-destinations/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Egress Destinations
+         * @description List the live egress destinations of the organization, and the
+         *     agents that have each one.
+         */
+        get: operations["list_egress_destinations_api_organizations__org_slug__egress_destinations__get"];
+        put?: never;
+        /**
+         * Create Egress Destination
+         * @description Create an egress destination. Claims give a CIDR destination
+         *     after the egress sync makes its policy, and a host name destination
+         *     at once.
+         *
+         *     Raises:
+         *         409: ``egress_destination_exists``.
+         *         422: A CIDR, host name, or port is not valid, both or neither
+         *             of ``cidrs`` and ``hostnames``, a host name destination
+         *             with a port other than 443/TCP, or a CIDR gets more than 24
+         *             port pairs.
+         */
+        post: operations["create_egress_destination_api_organizations__org_slug__egress_destinations__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/egress-destinations/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Egress Destination
+         * @description Return an egress destination and the agents that have it.
+         *
+         *     Raises:
+         *         404: No such live destination.
+         */
+        get: operations["get_egress_destination_api_organizations__org_slug__egress_destinations__slug__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Egress Destination
+         * @description Delete an egress destination. New chains stop getting it at
+         *     once. Running chains keep it until they end; to stop them, delete
+         *     their runner pods.
+         *
+         *     Raises:
+         *         404: No such live destination.
+         *         409: ``egress_destination_in_use``: agents have it.
+         */
+        delete: operations["delete_egress_destination_api_organizations__org_slug__egress_destinations__slug__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Egress Destination
+         * @description Change an egress destination.
+         *
+         *     A change to ``cidrs``, ``hostnames``, or ``ports`` starts a new
+         *     generation: new chains do not get a CIDR destination until the
+         *     sync applies it, and get a host name destination at once. Running
+         *     chains keep the generation that they have.
+         *
+         *     Raises:
+         *         404: No such live destination.
+         *         409: ``egress_destination_in_use``: it becomes global and
+         *             agents have it.
+         *         422: A CIDR, host name, or port is not valid, the changed
+         *             destination has both or neither of ``cidrs`` and
+         *             ``hostnames``, a host name destination with a port other
+         *             than 443/TCP, or a CIDR gets more than 24 port pairs.
+         */
+        patch: operations["update_egress_destination_api_organizations__org_slug__egress_destinations__slug__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/egress-destinations/{slug}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Egress Destination Changes
+         * @description The audit trail of an egress destination, the newest first.
+         */
+        get: operations["list_egress_destination_changes_api_organizations__org_slug__egress_destinations__slug__changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/secret-providers/types": {
         parameters: {
             query?: never;
@@ -19332,13 +19318,6 @@ export interface components {
             /** Count */
             count: number;
         };
-        /** EgressAgent */
-        EgressAgent: {
-            /** Organization Slug */
-            organization_slug: string;
-            /** Slug */
-            slug: string;
-        };
         /** EgressApplied */
         EgressApplied: {
             /** Slug */
@@ -19390,16 +19369,10 @@ export interface components {
             ports: components["schemas"]["EgressPort"][];
             /**
              * Global
-             * @description Every chain gets the destination.
+             * @description Every chain of the organization gets the destination.
              * @default false
              */
             global: boolean;
-            /**
-             * Organizations
-             * @description Organization slugs whose agents may get it. Empty means all. Not used when global.
-             * @default []
-             */
-            organizations: string[];
         };
         /** EgressDestinationResponse */
         EgressDestinationResponse: {
@@ -19420,8 +19393,6 @@ export interface components {
             ports: components["schemas"]["EgressPort"][];
             /** Global */
             global: boolean;
-            /** Organizations */
-            organizations: string[];
             /** Generation */
             generation: number;
             /** Applied Generation */
@@ -19432,7 +19403,7 @@ export interface components {
              * Agents
              * @default []
              */
-            agents: components["schemas"]["EgressAgent"][];
+            agents: string[];
             /**
              * Created At
              * Format: date-time
@@ -19462,8 +19433,6 @@ export interface components {
             ports?: components["schemas"]["EgressPort"][] | null;
             /** Global */
             global?: boolean | null;
-            /** Organizations */
-            organizations?: string[] | null;
         };
         /** EgressPort */
         EgressPort: {
@@ -19804,6 +19773,11 @@ export interface components {
         Grant: {
             /** Slug */
             slug: string;
+            /**
+             * Local Slug
+             * @default
+             */
+            local_slug: string;
             /** Generation */
             generation: number;
             /** Cidrs */
@@ -33352,199 +33326,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecretResolutionReleased"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_egress_destinations_api_harness_egress_destinations_get: {
-        parameters: {
-            query?: {
-                /** @description The slug of an organization: only the destinations that its agents may get (not global). */
-                organization?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EgressDestinationResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_egress_destination_api_harness_egress_destinations_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EgressDestinationCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EgressDestinationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_egress_destination_api_harness_egress_destinations__slug__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EgressDestinationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_egress_destination_api_harness_egress_destinations__slug__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    update_egress_destination_api_harness_egress_destinations__slug__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EgressDestinationUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EgressDestinationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_egress_destination_changes_api_harness_egress_destinations__slug__changes_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EgressDestinationChange"][];
                 };
             };
             /** @description Validation Error */
@@ -47874,6 +47655,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SwarmSourceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_egress_destinations_api_organizations__org_slug__egress_destinations__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressDestinationResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_egress_destination_api_organizations__org_slug__egress_destinations__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressDestinationCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressDestinationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_egress_destination_api_organizations__org_slug__egress_destinations__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressDestinationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_egress_destination_api_organizations__org_slug__egress_destinations__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    update_egress_destination_api_organizations__org_slug__egress_destinations__slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressDestinationUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressDestinationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_egress_destination_changes_api_organizations__org_slug__egress_destinations__slug__changes_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressDestinationChange"][];
                 };
             };
             /** @description Validation Error */

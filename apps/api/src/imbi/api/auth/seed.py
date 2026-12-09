@@ -634,6 +634,21 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'write',
         'Change the base agent configuration and the plugin marketplaces',
     ),
+    (
+        'egress_destination:read',
+        'egress_destination',
+        'read',
+        'View the egress destinations (internal hosts) that runner pods '
+        'of the organization may reach',
+    ),
+    # Granted to no non-admin default role: a destination opens the
+    # internal network to the runner pods.
+    (
+        'egress_destination:write',
+        'egress_destination',
+        'write',
+        'Create, change, and delete egress destinations',
+    ),
     # Secrets broker (ADR 0022). Granted to no non-admin default role.
     (
         'secret_provider:read',
@@ -999,6 +1014,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'agent:create',
             'ticket:create',
             'agent:read',
+            'egress_destination:read',
             'ticket:read',
             'agent:write',
             'ticket:manage',
@@ -1093,6 +1109,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
         150,
         [
             'agent:read',
+            'egress_destination:read',
             'ticket:read',
             'blueprint:read',
             'component:read',
@@ -1133,6 +1150,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
         100,
         [
             'agent:read',
+            'egress_destination:read',
             'ticket:read',
             'blueprint:read',
             'component:read',

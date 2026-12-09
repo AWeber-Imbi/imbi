@@ -4200,42 +4200,37 @@ export const listHarnessPools = (orgSlug: string, signal?: AbortSignal) =>
     signal,
   )
 
-// Egress destinations of the harness runners. Without `orgSlug` the caller
-// must be a platform administrator; with it, only the destinations that
-// the agents of that organization may get.
-export const listEgressDestinations = (
-  orgSlug?: string,
-  signal?: AbortSignal,
-) =>
-  apiClient.get<EgressDestination[]>(
-    '/harness/egress-destinations',
-    orgSlug ? { organization: orgSlug } : undefined,
-    signal,
-  )
+// Egress destinations of the organization: the internal hosts that the
+// runner pods of its agents may reach.
+const egressPath = (orgSlug: string, slug?: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/egress-destinations/${
+    slug ? encodeURIComponent(slug) : ''
+  }`
 
-export const createEgressDestination = (body: EgressDestinationCreate) =>
-  apiClient.post<EgressDestination>('/harness/egress-destinations', body)
+export const listEgressDestinations = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<EgressDestination[]>(egressPath(orgSlug), undefined, signal)
+
+export const createEgressDestination = (
+  orgSlug: string,
+  body: EgressDestinationCreate,
+) => apiClient.post<EgressDestination>(egressPath(orgSlug), body)
 
 export const updateEgressDestination = (
+  orgSlug: string,
   slug: string,
   body: EgressDestinationUpdate,
-) =>
-  apiClient.patch<EgressDestination>(
-    `/harness/egress-destinations/${encodeURIComponent(slug)}`,
-    body,
-  )
+) => apiClient.patch<EgressDestination>(egressPath(orgSlug, slug), body)
 
-export const deleteEgressDestination = (slug: string) =>
-  apiClient.delete<void>(
-    `/harness/egress-destinations/${encodeURIComponent(slug)}`,
-  )
+export const deleteEgressDestination = (orgSlug: string, slug: string) =>
+  apiClient.delete<void>(egressPath(orgSlug, slug))
 
 export const listEgressDestinationChanges = (
+  orgSlug: string,
   slug: string,
   signal?: AbortSignal,
 ) =>
   apiClient.get<EgressDestinationChange[]>(
-    `/harness/egress-destinations/${encodeURIComponent(slug)}/changes`,
+    `${egressPath(orgSlug, slug)}/changes`,
     undefined,
     signal,
   )

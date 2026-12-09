@@ -15,8 +15,11 @@ import { Badge } from '@/components/ui/badge'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useAuth } from '@/hooks/useAuth'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
 import type { EgressDestination, EgressDestinationCreate } from '@/types'
@@ -27,15 +30,21 @@ import { EgressDestinationForm } from './egress-destinations/EgressDestinationFo
 import { formatPorts } from './egress-destinations/ports'
 
 /**
- * The egress destinations of the harness runners (platform
- * administrators). A destination is pending until the egress sync
- * makes the network policy of its current generation.
+ * The egress destinations of the selected organization. A destination
+ * is pending until the egress sync makes the network policy of its
+ * current generation. Only platform administrators see the time of the
+ * last sync.
  */
 export function EgressDestinationManagement() {
+  const { selectedOrganization } = useOrganization()
+  const orgSlug = selectedOrganization?.slug ?? ''
+  const canWrite = useHasPermission('egress_destination:write', orgSlug)
+  const isAdmin = useAuth().user?.is_admin === true
   const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav()
   const [search, setSearch] = useState('')
   const [hidden, setHidden] = useHiddenColumns('settings-egress')
   const sync = useQuery({
+    enabled: isAdmin,
     queryFn: ({ signal }) => getEgressSyncStatus(signal),
     queryKey: queryKeys.egressSyncStatus(),
   })
@@ -52,18 +61,21 @@ export function EgressDestinationManagement() {
     EgressDestinationCreate,
     string
   >({
-    createFn: (body) => createEgressDestination(body),
+    createFn: (body) => createEgressDestination(orgSlug, body),
     deleteErrorLabel: 'egress destination',
-    deleteFn: (slug) => deleteEgressDestination(slug),
+    deleteFn: (slug) => deleteEgressDestination(orgSlug, slug),
     extraInvalidateKeys: [
       queryKeys.egressDestinationChangesAll(),
       queryKeys.egressDestinationsAll(),
     ],
-    listFn: (signal) => listEgressDestinations(undefined, signal),
+    listFn: orgSlug
+      ? (signal) => listEgressDestinations(orgSlug, signal)
+      : null,
     onMutationSuccess: goToList,
-    queryKey: queryKeys.egressDestinations(''),
+    queryKey: queryKeys.egressDestinations(orgSlug),
     // The API compares the values: an unchanged field changes nothing.
-    updateFn: ({ slug, ...body }) => updateEgressDestination(slug, body),
+    updateFn: ({ slug, ...body }) =>
+      updateEgressDestination(orgSlug, slug, body),
   })
 
   const query = search.toLowerCase()
@@ -94,6 +106,7 @@ export function EgressDestinationManagement() {
         isLoading={mutation.isPending}
         onCancel={goToList}
         onSave={(body) => mutation.mutate(body)}
+        orgSlug={orgSlug}
       />
     )
   }
@@ -110,30 +123,31 @@ export function EgressDestinationManagement() {
         />
       }
       headerExtras={
-        <span className="text-tertiary text-xs whitespace-nowrap">
-          Last sync:{' '}
-          {sync.data?.synced_at
-            ? formatRelativeDate(sync.data.synced_at)
-            : sync.isLoading
-              ? '…'
-              : 'never'}
-        </span>
+        isAdmin && (
+          <span className="text-tertiary text-xs whitespace-nowrap">
+            Last sync:{' '}
+            {sync.data?.synced_at
+              ? formatRelativeDate(sync.data.synced_at)
+              : sync.isLoading
+                ? '…'
+                : 'never'}
+          </span>
+        )
       }
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search destinations..."
     >
-      <PageCreateButton label="New destination" onClick={goToCreate} />
+      {canWrite && (
+        <PageCreateButton label="New destination" onClick={goToCreate} />
+      )}
       <AdminTable
         canDelete={(d) =>
-          d.agents.length
-            ? {
-                allowed: false,
-                reason: `Used by ${d.agents
-                  .map((a) => `${a.organization_slug}/${a.slug}`)
-                  .join(', ')}`,
-              }
-            : { allowed: true }
+          !canWrite
+            ? { allowed: false, reason: 'Needs egress_destination:write' }
+            : d.agents.length
+              ? { allowed: false, reason: `Used by ${d.agents.join(', ')}` }
+              : { allowed: true }
         }
         columns={
           [
@@ -165,26 +179,8 @@ export function EgressDestinationManagement() {
               ),
             },
             {
-              ...sortHeader(
-                sort,
-                'scope',
-                'Scope',
-                facet('scope', 'Scope', (v) =>
-                  v === GLOBAL
-                    ? 'Global'
-                    : v === ALL_ORGS
-                      ? 'All organizations'
-                      : v,
-                ),
-              ),
-              render: (d) =>
-                d.global ? (
-                  <Badge variant="info">global</Badge>
-                ) : (
-                  <span className="text-secondary text-xs">
-                    {d.organizations.join(', ') || 'all organizations'}
-                  </span>
-                ),
+              ...sortHeader(sort, 'scope', 'Scope'),
+              render: (d) => d.global && <Badge variant="info">global</Badge>,
             },
             {
               ...sortHeader(
@@ -235,9 +231,7 @@ export function EgressDestinationManagement() {
   )
 }
 
-const GLOBAL = '__global'
-const ALL_ORGS = '__all'
-const EGRESS_FACETS = ['generation', 'scope'] as const
+const EGRESS_FACETS = ['generation'] as const
 // The columns the user can hide; Destination always shows.
 const EGRESS_COLUMNS: [string, string][] = [
   ['cidrs', 'CIDRs / host names'],
@@ -252,15 +246,9 @@ const EGRESS_SORT = {
   generation: (d: EgressDestination) => d.generation,
   name: (d: EgressDestination) => d.name,
   ports: (d: EgressDestination) => formatPorts(d.ports),
-  scope: (d: EgressDestination) =>
-    d.global ? '' : d.organizations.join(', ') || ALL_ORGS,
+  scope: (d: EgressDestination) => (d.global ? 0 : 1),
 }
 
-function egressFacetValues(
-  d: EgressDestination,
-  key: (typeof EGRESS_FACETS)[number],
-): string[] {
-  if (key === 'generation') return [d.pending ? 'pending' : 'applied']
-  if (d.global) return [GLOBAL]
-  return d.organizations.length ? d.organizations : [ALL_ORGS]
+function egressFacetValues(d: EgressDestination): string[] {
+  return [d.pending ? 'pending' : 'applied']
 }

@@ -57,6 +57,7 @@ from .documents import (
     documents_router,
     documents_user_router,
 )
+from .egress_destinations import egress_destinations_router
 from .environments import environments_router
 from .events import events_project_router
 from .integration_workflow_steps import integration_workflow_steps_router
@@ -412,6 +413,10 @@ org_router.include_router(
 org_router.include_router(
     swarm_sources_router,
     prefix='/swarm-sources',
+)
+org_router.include_router(
+    egress_destinations_router,
+    prefix='/egress-destinations',
 )
 org_router.include_router(
     secret_providers_router,

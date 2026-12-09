@@ -54,6 +54,7 @@ MaintenanceSlug = typing.Literal[
     'scheduler-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
+    'egress-destination-org-copy',
     'deployment-array-drop',
 ]
 
@@ -649,6 +650,42 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_component_governance_org_copy,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='egress-destination-org-copy',
+            label='Copy Egress Destinations to Each Organization',
+            description=(
+                'Give each egress destination that has no organization '
+                '(one made before destinations were per organization) to '
+                'the organizations that may use it. A destination for one '
+                'organization goes to it. A global destination, or one '
+                'for all or several organizations, is copied to each of '
+                'them; the agents keep the slug that they name. The first '
+                'organization by ID that has no conflict keeps the '
+                'original row and its network policies; a CIDR copy in '
+                'another organization waits for the egress sync to make '
+                'its policy. Each organization sees only the changes of '
+                'a destination from the copy on. Until it runs, no claim '
+                'gives a destination from before the upgrade. One that is '
+                'for no existing organization stays and is logged. An '
+                'organization that already has a live destination with '
+                'the slug does not get it: the result lists the conflict '
+                'as slug/organization ID, and the organization keeps its '
+                'own destination. When the destination went to other '
+                'organizations, a later run does not list or copy it '
+                'again: keep the conflicts of the run, and change the '
+                'destination of the organization by hand if it needs '
+                'more. When every organization conflicted, the '
+                'destination keeps no organization: a later run lists '
+                'the conflict again, and copies the destination to each '
+                'organization whose conflicting one was deleted. Run it '
+                'one time right after the upgrade, before people create '
+                'destinations. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_egress_destination_org_copy,
             items_are_projects=False,
         ),
         OperationDefinition(

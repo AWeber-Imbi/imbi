@@ -18,11 +18,12 @@
   (``/harness/executor/...``). The organization, agent, project, task,
   and runner come from the token, the chain, and the task, never from
   the request body.
-- **Egress** (``/harness/egress-destinations``, ``/harness/egress-sync``):
-  the internal hosts that runner pods may reach. Platform
-  administrators manage them; the egress sync reads them and reports
-  the generations whose ClusterNetworkPolicy exists. A claim gives the
-  pod of a chain the global destinations and those of its root agent.
+- **Egress** (``/harness/egress-sync``): the egress sync reads the
+  egress destinations of every organization and reports the
+  generations whose ClusterNetworkPolicy exists. Each organization
+  manages its destinations (:mod:`imbi.api.endpoints.egress_destinations`).
+  A claim gives the pod of a chain the global destinations of its
+  organization and those of its root agent.
 """
 
 import asyncio
@@ -550,7 +551,7 @@ RETURN o.id AS id, o.slug AS slug
 """
 
 
-def _settings(raw: typing.Any) -> models.AgentSettings:
+def agent_settings(raw: typing.Any) -> models.AgentSettings:
     if isinstance(raw, str):
         return models.AgentSettings.model_validate_json(raw)
     return models.AgentSettings.model_validate(raw or {})
@@ -574,7 +575,7 @@ async def _agent_nodes(db: graph.Graph) -> dict[str, _AgentNode]:
         str(graph.parse_agtype(r['id'])): _AgentNode(
             slug=graph.parse_agtype(r['slug']),
             enabled=graph.parse_agtype(r['enabled']) is not False,
-            settings=_settings(graph.parse_agtype(r['settings'])),
+            settings=agent_settings(graph.parse_agtype(r['settings'])),
             subagents=agents_api.stored_subagents(
                 graph.parse_agtype(r['subagents'])
             ),
@@ -925,7 +926,7 @@ async def _identity(
             raise LookupError(
                 f'Agent platform configuration version {version} is missing'
             )
-    settings = _settings(bundle.snapshot.get('settings'))
+    settings = agent_settings(bundle.snapshot.get('settings'))
     prompt, prompt_error = await _rendered_prompt(db, task, bundle, org_slug)
     try:
         source, model, upstream = await _task_model(db, task, prompt)
@@ -1258,7 +1259,7 @@ async def _root_pins(
     )
     slugs = _tree_union(
         agent_id,
-        _settings(snapshot.get('settings')).egress_destinations,
+        agent_settings(snapshot.get('settings')).egress_destinations,
         agents_api.stored_subagents(snapshot.get('subagents')),
         nodes,
         lambda s: s.egress_destinations,
@@ -1274,10 +1275,11 @@ async def _root_egress(
     nodes: dict[str, _AgentNode],
 ) -> list[harness_egress.Grant]:
     """The egress allowlist of a chain that a runner pinned: the global
-    destinations and those of the root task's pinned agent version.
+    destinations of the task's organization and those of the root
+    task's pinned agent version.
 
     A destination whose current generation has no policy yet, or that
-    is not for the organization, is left out (fail closed), with an
+    the organization does not have, is left out (fail closed), with an
     ``egress.destination_pending`` event on the task. The chain keeps
     the list for the claims of its child tasks, and freezes the subagent
     tree for ``create_child_task``.
@@ -1289,7 +1291,7 @@ async def _root_egress(
         db, root['agent_id'], root['agent_version'], nodes
     )
     grants, pending = harness_egress.grants(
-        await store.egress_destinations(), slugs, task['organization_id']
+        await store.egress_destinations(task['organization_id']), slugs
     )
     await store.set_chain_egress(
         chain, grants, [s.model_dump(mode='json') for s in tree]
@@ -2391,7 +2393,10 @@ async def _check_chain_fits(
             f'The runner of the chain does not have the labels '
             f'{", ".join(missing)} that agent {agent_slug!r} needs',
         )
-    held = {g['slug'] for g in await runners.chain_egress(chain_id) or []}
+    held = {
+        harness_egress.Grant.model_validate(g).local_slug
+        for g in await runners.chain_egress(chain_id) or []
+    }
     missing = sorted(set(settings.egress_destinations) - held)
     if missing:
         raise _conflict(
@@ -2546,7 +2551,7 @@ async def create_harness_child_task(
         raise _conflict(
             'agent_disabled', f'Agent {data.agent_slug!r} is disabled'
         )
-    settings = _settings(agent.get('settings'))
+    settings = agent_settings(agent.get('settings'))
     await _check_chain_fits(runners, chain_id, settings, data.agent_slug)
     budget = tasks_api.task_budget(settings, data.budget)
     agent_id = str(agent['id'])
@@ -2832,125 +2837,7 @@ async def release_harness_secret_resolution(
     )
 
 
-# --- Egress destinations (harness egress PRD) -------------------------
-
-_EGRESS_AGENTS_QUERY: typing.LiteralString = """
-MATCH (a:Agent)-[:BELONGS_TO]->(o:Organization)
-RETURN a.slug AS slug, o.slug AS organization, a.settings AS settings
-"""
-
-
-class _DestinationFields(pydantic.BaseModel):
-    @pydantic.field_validator('cidrs', check_fields=False)
-    @classmethod
-    def _check_cidrs(cls, value: list[str] | None) -> list[str] | None:
-        return harness_egress.check_cidrs(value) if value else value
-
-    @pydantic.field_validator('hostnames', check_fields=False)
-    @classmethod
-    def _check_hostnames(cls, value: list[str] | None) -> list[str] | None:
-        return harness_egress.check_hostnames(value) if value else value
-
-    @pydantic.field_validator('ports', check_fields=False)
-    @classmethod
-    def _check_ports(
-        cls, value: list[harness_egress.EgressPort] | None
-    ) -> list[harness_egress.EgressPort] | None:
-        return None if value is None else harness_egress.check_ports(value)
-
-
-class EgressDestinationCreate(_DestinationFields):
-    slug: models.EgressDestinationSlug
-    name: str = pydantic.Field(min_length=1, max_length=200)
-    description: str | None = None
-    cidrs: list[str] = pydantic.Field(
-        default=[],
-        description=(
-            f'1 to {harness_egress.MAX_CIDRS} IPv4 CIDRs inside the '
-            'internal ranges. Not with hostnames.'
-        ),
-    )
-    hostnames: list[str] = pydantic.Field(
-        default=[],
-        description=(
-            f'1 to {harness_egress.MAX_HOSTNAMES} DNS names (at least one '
-            'dot, no IP literal, no wildcard) that the egress proxy '
-            'accepts. Stored as IDNA A-labels, lower case, without a '
-            'trailing dot. Not with cidrs; ports must be 443/TCP.'
-        ),
-    )
-    ports: list[harness_egress.EgressPort] = pydantic.Field(min_length=1)
-    global_: bool = pydantic.Field(
-        default=False,
-        alias='global',
-        description='Every chain gets the destination.',
-    )
-    organizations: list[str] = pydantic.Field(
-        default=[],
-        description=(
-            'Organization slugs whose agents may get it. Empty means all. '
-            'Not used when global.'
-        ),
-    )
-
-    @pydantic.model_validator(mode='after')
-    def _check_kind(self) -> typing.Self:
-        harness_egress.check_kind(self.cidrs, self.hostnames, self.ports)
-        return self
-
-
-class EgressDestinationUpdate(_DestinationFields):
-    """A change. The changed destination must still have CIDRs or host
-    names, not both; send ``[]`` for the other one to change kind."""
-
-    name: str | None = pydantic.Field(
-        default=None, min_length=1, max_length=200
-    )
-    description: str | None = None
-    cidrs: list[str] | None = None
-    hostnames: list[str] | None = None
-    ports: list[harness_egress.EgressPort] | None = None
-    global_: bool | None = pydantic.Field(default=None, alias='global')
-    organizations: list[str] | None = None
-
-
-class EgressAgent(pydantic.BaseModel):
-    organization_slug: str
-    slug: str
-
-
-class EgressDestinationResponse(pydantic.BaseModel):
-    model_config = pydantic.ConfigDict(populate_by_name=True)
-
-    slug: str
-    name: str
-    description: str | None = None
-    cidrs: list[str]
-    #: Empty for a CIDR destination.
-    hostnames: list[str] = []
-    ports: list[harness_egress.EgressPort]
-    global_: bool = pydantic.Field(alias='global')
-    organizations: list[str]
-    #: Goes up on each change to ``cidrs``, ``hostnames``, or ``ports``.
-    generation: int
-    #: The generation whose policy the sync made. Claims give the
-    #: destination only when it equals ``generation``. A host name
-    #: destination needs no policy, so it always equals ``generation``.
-    applied_generation: int | None = None
-    pending: bool
-    #: The agents that have the destination. Shown only to platform
-    #: administrators.
-    agents: list[EgressAgent] = []
-    created_at: datetime.datetime
-    updated_at: datetime.datetime
-
-
-class EgressDestinationChange(pydantic.BaseModel):
-    action: str
-    actor: str
-    before: dict[str, typing.Any] | None = None
-    after: dict[str, typing.Any] | None = None
-    created_at: datetime.datetime
+# --- Egress sync (harness egress PRD) --------------------------------
 
 
 class EgressSyncStatus(pydantic.BaseModel):
@@ -2979,74 +2866,6 @@ class EgressApplied(pydantic.BaseModel):
 class EgressSyncReport(pydantic.BaseModel):
     #: Each live destination whose current generation has a policy.
     applied: list[EgressApplied] = pydantic.Field(default=[], max_length=1000)
-
-
-async def _agents_by_destination(
-    db: graph.Graph,
-) -> dict[str, list[EgressAgent]]:
-    """The agents that have each destination, by slug."""
-    found: dict[str, list[EgressAgent]] = {}
-    for record in await db.execute(
-        _EGRESS_AGENTS_QUERY, {}, ['slug', 'organization', 'settings']
-    ):
-        settings = _settings(graph.parse_agtype(record['settings']))
-        for slug in settings.egress_destinations:
-            found.setdefault(slug, []).append(
-                EgressAgent(
-                    organization_slug=str(
-                        graph.parse_agtype(record['organization'])
-                    ),
-                    slug=str(graph.parse_agtype(record['slug'])),
-                )
-            )
-    return found
-
-
-def _response(
-    row: dict[str, typing.Any],
-    org_slugs: dict[str, str],
-    agents: list[EgressAgent],
-) -> EgressDestinationResponse:
-    return EgressDestinationResponse.model_validate(
-        {
-            **row,
-            'global': row['is_global'],
-            'organizations': sorted(
-                org_slugs.get(str(org_id), str(org_id))
-                for org_id in row['organization_ids']
-            ),
-            'pending': row['applied_generation'] != row['generation'],
-            'agents': agents,
-        }
-    )
-
-
-async def _responses(
-    db: graph.Graph,
-    rows: list[dict[str, typing.Any]],
-    *,
-    with_agents: bool,
-) -> list[EgressDestinationResponse]:
-    org_slugs = await organization_slugs(
-        db, sorted({o for row in rows for o in row['organization_ids']})
-    )
-    agents = await _agents_by_destination(db) if with_agents else {}
-    return [
-        _response(row, org_slugs, agents.get(row['slug'], [])) for row in rows
-    ]
-
-
-def _not_found(slug: str) -> fastapi.HTTPException:
-    return fastapi.HTTPException(
-        status_code=404, detail=f'Egress destination {slug!r} not found'
-    )
-
-
-def _port_limit(err: harness.EgressPortLimit) -> fastapi.HTTPException:
-    return _unprocessable(
-        f'More than {harness_egress.MAX_PORTS_PER_CIDR} port/protocol '
-        f'pairs on CIDR {err} across all egress destinations'
-    )
 
 
 async def _require_pool_account(
@@ -3083,244 +2902,6 @@ _PoolAccount = typing.Annotated[
 ]
 
 
-@harness_router.get(
-    '/egress-destinations', response_model=list[EgressDestinationResponse]
-)
-async def list_egress_destinations(
-    db: graph.Pool,
-    store: harness.Store,
-    auth: typing.Annotated[
-        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
-    ],
-    organization: typing.Annotated[
-        str | None,
-        fastapi.Query(
-            description=(
-                'The slug of an organization: only the destinations that '
-                'its agents may get (not global).'
-            )
-        ),
-    ] = None,
-) -> list[EgressDestinationResponse]:
-    """List the live egress destinations.
-
-    A platform administrator sees every destination and the agents
-    that have it. Every other caller needs ``agent:read`` and
-    ``organization``, must be a member of it, and sees only the
-    destinations that its agents may get.
-
-    Raises:
-        403: No ``agent:read``, or not a member.
-        422: ``organization`` is missing.
-
-    """
-    if not auth.is_admin and organization is None:
-        raise _unprocessable('organization is required')
-    rows = await store.egress_destinations()
-    if organization is not None:
-        if auth.is_admin:
-            org_ids = await _org_ids(db, [organization])
-            org_id = org_ids[0]
-        else:
-            # check_member narrows auth.permissions to the organization.
-            org_id = await organizations.check_member(organization, db, auth)
-            if 'agent:read' not in auth.permissions:
-                raise fastapi.HTTPException(
-                    status_code=403,
-                    detail='Permission denied: agent:read required',
-                )
-        rows = [
-            row
-            for row in rows
-            if not row['is_global']
-            and (
-                not row['organization_ids']
-                or org_id in row['organization_ids']
-            )
-        ]
-    return await _responses(db, rows, with_agents=auth.is_admin)
-
-
-@harness_router.post(
-    '/egress-destinations',
-    status_code=201,
-    response_model=EgressDestinationResponse,
-)
-async def create_egress_destination(
-    data: EgressDestinationCreate,
-    db: graph.Pool,
-    store: harness.Store,
-    auth: _Admin,
-) -> EgressDestinationResponse:
-    """Create an egress destination. Claims give a CIDR destination
-    after the egress sync makes its policy, and a host name destination
-    at once.
-
-    Raises:
-        403: Not a platform administrator.
-        409: ``egress_destination_exists``.
-        422: A CIDR, host name, or port is not valid, both or neither
-            of ``cidrs`` and ``hostnames``, a host name destination
-            with a port other than 443/TCP, a CIDR gets more than 24
-            port pairs, or an unknown organization.
-
-    """
-    values = {
-        'slug': data.slug,
-        'name': data.name,
-        'description': data.description,
-        'cidrs': data.cidrs,
-        'hostnames': data.hostnames,
-        'ports': [p.model_dump() for p in data.ports],
-        'is_global': data.global_,
-        'organization_ids': (
-            [] if data.global_ else await _org_ids(db, data.organizations)
-        ),
-    }
-    try:
-        row = await store.create_egress_destination(
-            values, auth.principal_name
-        )
-    except harness.EgressDestinationExists as err:
-        raise _conflict(
-            'egress_destination_exists',
-            f'Egress destination {data.slug!r} exists',
-        ) from err
-    except harness.EgressPortLimit as err:
-        raise _port_limit(err) from err
-    return (await _responses(db, [row], with_agents=True))[0]
-
-
-@harness_router.get(
-    '/egress-destinations/{slug}', response_model=EgressDestinationResponse
-)
-async def get_egress_destination(
-    slug: str, db: graph.Pool, store: harness.Store, _auth: _Admin
-) -> EgressDestinationResponse:
-    """Return an egress destination and the agents that have it.
-
-    Raises:
-        403: Not a platform administrator.
-        404: No such live destination.
-
-    """
-    row = await store.egress_destination(slug)
-    if row is None:
-        raise _not_found(slug)
-    return (await _responses(db, [row], with_agents=True))[0]
-
-
-@harness_router.patch(
-    '/egress-destinations/{slug}', response_model=EgressDestinationResponse
-)
-async def update_egress_destination(
-    slug: str,
-    data: EgressDestinationUpdate,
-    db: graph.Pool,
-    store: harness.Store,
-    auth: _Admin,
-) -> EgressDestinationResponse:
-    """Change an egress destination.
-
-    A change to ``cidrs``, ``hostnames``, or ``ports`` starts a new
-    generation: new chains do not get a CIDR destination until the
-    sync applies it, and get a host name destination at once. Running
-    chains keep the generation that they have.
-
-    Raises:
-        403: Not a platform administrator.
-        404: No such live destination.
-        422: A CIDR, host name, or port is not valid, the changed
-            destination has both or neither of ``cidrs`` and
-            ``hostnames``, a host name destination with a port other
-            than 443/TCP, a CIDR gets more than 24 port pairs, or an
-            unknown organization.
-
-    """
-    changes: dict[str, typing.Any] = {}
-    fields = data.model_fields_set
-    if data.name is not None:
-        changes['name'] = data.name
-    if 'description' in fields:
-        changes['description'] = data.description
-    if data.cidrs is not None:
-        changes['cidrs'] = data.cidrs
-    if data.hostnames is not None:
-        changes['hostnames'] = data.hostnames
-    if data.ports is not None:
-        changes['ports'] = [p.model_dump() for p in data.ports]
-    if data.global_ is not None:
-        changes['is_global'] = data.global_
-    if data.organizations is not None:
-        changes['organization_ids'] = await _org_ids(db, data.organizations)
-    if changes.get('is_global'):
-        changes['organization_ids'] = []
-        agents = (await _agents_by_destination(db)).get(slug)
-        if agents:
-            # An agent may not name a global destination; the agent
-            # editor could not save it again.
-            raise _conflict(
-                'egress_destination_in_use',
-                f'Egress destination {slug!r} is used by agents: '
-                + ', '.join(f'{a.organization_slug}/{a.slug}' for a in agents),
-            )
-    try:
-        row = await store.update_egress_destination(
-            slug, changes, auth.principal_name
-        )
-    except harness.EgressPortLimit as err:
-        raise _port_limit(err) from err
-    except ValueError as err:
-        raise _unprocessable(str(err)) from err
-    if row is None:
-        raise _not_found(slug)
-    return (await _responses(db, [row], with_agents=True))[0]
-
-
-@harness_router.delete('/egress-destinations/{slug}', status_code=204)
-async def delete_egress_destination(
-    slug: str, db: graph.Pool, store: harness.Store, auth: _Admin
-) -> None:
-    """Delete an egress destination. New chains stop getting it at
-    once. Running chains keep it until they end; to stop them, delete
-    their runner pods.
-
-    Raises:
-        403: Not a platform administrator.
-        404: No such live destination.
-        409: ``egress_destination_in_use``: agents have it.
-
-    """
-    agents = (await _agents_by_destination(db)).get(slug)
-    if agents:
-        raise _conflict(
-            'egress_destination_in_use',
-            f'Egress destination {slug!r} is used by agents: '
-            + ', '.join(f'{a.organization_slug}/{a.slug}' for a in agents),
-        )
-    if not await store.delete_egress_destination(slug, auth.principal_name):
-        raise _not_found(slug)
-
-
-@harness_router.get(
-    '/egress-destinations/{slug}/changes',
-    response_model=list[EgressDestinationChange],
-)
-async def list_egress_destination_changes(
-    slug: str,
-    store: harness.Store,
-    _auth: _Admin,
-    limit: typing.Annotated[int, fastapi.Query(ge=1, le=500)] = 100,
-) -> list[dict[str, typing.Any]]:
-    """The audit trail of an egress destination, the newest first.
-
-    Raises:
-        403: Not a platform administrator.
-
-    """
-    return await store.egress_changes(slug, limit)
-
-
 @harness_router.get('/egress-sync/status', response_model=EgressSyncStatus)
 async def egress_sync_status(
     store: harness.Store, _auth: _Admin
@@ -3354,7 +2935,7 @@ async def read_egress_sync_state(
             EgressSyncDestination.model_validate(
                 {**row, 'deleted': row['deleted_at'] is not None}
             )
-            for row in await store.egress_destinations(deleted=True)
+            for row in await store.all_egress_destinations()
             if not row['hostnames']
         ]
     )

@@ -1,8 +1,9 @@
 """Tests for the egress destinations, the egress sync routes, and the
 egress allowlist of a claim (harness egress PRD).
 
-The destinations are platform-wide, so each test uses slugs with the
-suffix of its organization and deletes them at the end.
+Each test uses slugs with the suffix of its organization and deletes
+them at the end: the ``slug`` of a destination is unique in the
+install.
 """
 
 import json
@@ -247,12 +248,12 @@ class GrantTests(unittest.TestCase):
     @staticmethod
     def row(slug: str, **values: typing.Any) -> dict[str, typing.Any]:
         return {
-            'slug': slug,
+            'slug': f'{slug}-key',
+            'local_slug': slug,
             'cidrs': ['10.0.0.0/24'],
             'hostnames': [],
             'ports': [{'port': 443, 'protocol': 'TCP'}],
             'is_global': False,
-            'organization_ids': [],
             'generation': 1,
             'applied_generation': 1,
             **values,
@@ -263,25 +264,23 @@ class GrantTests(unittest.TestCase):
             self.row('g', is_global=True),
             self.row('a'),
             self.row('pending', generation=2, applied_generation=1),
-            self.row('other-org', organization_ids=['x']),
             self.row('not-mine'),
         ]
-        grants, pending = egress.grants(
-            rows, ['a', 'pending', 'other-org', 'gone'], 'org'
+        grants, pending = egress.grants(rows, ['a', 'pending', 'gone'])
+        # The pod label is the install-wide slug; agents name the
+        # slug of the organization.
+        self.assertEqual(
+            [(g.slug, g.local_slug) for g in grants],
+            [('a-key', 'a'), ('g-key', 'g')],
         )
-        self.assertEqual([g.slug for g in grants], ['a', 'g'])
         self.assertEqual(
             {p.slug: p.reason for p in pending},
-            {
-                'gone': 'unknown',
-                'other-org': 'organization_not_allowed',
-                'pending': 'not_applied',
-            },
+            {'gone': 'unknown', 'pending': 'not_applied'},
         )
 
     def test_hostnames(self) -> None:
         rows = [self.row('h', cidrs=[], hostnames=['a.example.com'])]
-        grants, _pending = egress.grants(rows, ['h'], 'org')
+        grants, _pending = egress.grants(rows, ['h'])
         self.assertEqual(grants[0].hostnames, ['a.example.com'])
         self.assertEqual(grants[0].cidrs, [])
 
@@ -293,15 +292,17 @@ class EgressTestCase(test_harness.RunnerTestCase):
         self.addAsyncCleanup(self._cleanup_egress)
 
     async def _cleanup_egress(self) -> None:
+        # A copy has a slug with a random suffix; its local_slug has the
+        # suffix of the test.
         async with self.pool.connection() as conn:
-            for table in (
-                'egress_destinations',
-                'egress_destination_changes',
-            ):
-                await conn.execute(
-                    f'DELETE FROM harness.{table} WHERE slug LIKE %s',
-                    (f'%{self.suffix}',),
-                )
+            await conn.execute(
+                'WITH gone AS (DELETE FROM harness.egress_destinations'
+                ' WHERE slug LIKE %(s)s OR local_slug LIKE %(s)s'
+                ' RETURNING slug)'
+                ' DELETE FROM harness.egress_destination_changes'
+                ' WHERE slug LIKE %(s)s OR slug IN (SELECT slug FROM gone)',
+                {'s': f'%{self.suffix}'},
+            )
 
     def slug(self, name: str) -> str:
         return f'{name}-{self.suffix}'
@@ -311,14 +312,14 @@ class EgressTestCase(test_harness.RunnerTestCase):
     ) -> dict[str, typing.Any]:
         row = await self.harness.create_egress_destination(
             {
-                'slug': self.slug(name),
+                'organization_id': self.org,
+                'local_slug': self.slug(name),
                 'name': name,
                 'description': None,
                 'cidrs': ['10.9.0.0/24'],
                 'hostnames': [],
                 'ports': [{'port': 443, 'protocol': 'TCP'}],
                 'is_global': False,
-                'organization_ids': [],
                 **values,
             },
             'test',
@@ -348,6 +349,15 @@ class EgressTestCase(test_harness.RunnerTestCase):
 
 
 class DestinationApiTests(EgressTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.base = f'/organizations/{self.org}/egress-destinations/'
+        self.act_as_user()
+        self.permissions |= {
+            'egress_destination:read',
+            'egress_destination:write',
+        }
+
     def body(self, name: str, **values: typing.Any) -> dict[str, typing.Any]:
         return {
             'slug': self.slug(name),
@@ -357,24 +367,25 @@ class DestinationApiTests(EgressTestCase):
             **values,
         }
 
-    async def test_platform_admin_manages_destinations(self) -> None:
-        self.act_as_user()
-        response = await self.client.post(
-            '/harness/egress-destinations', json=self.body('db')
-        )
+    async def test_permissions(self) -> None:
+        self.permissions -= {'egress_destination:write'}
+        response = await self.client.post(self.base, json=self.body('db'))
         self.assertEqual(response.status_code, 403, response.text)
-        self.user.is_admin = True
-        response = await self.client.post(
-            '/harness/egress-destinations',
-            json=self.body('db', organizations=[self.org]),
-        )
+        response = await self.client.get(self.base)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.permissions -= {'egress_destination:read'}
+        response = await self.client.get(self.base)
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_manage_destinations(self) -> None:
+        response = await self.client.post(self.base, json=self.body('db'))
         self.assertEqual(response.status_code, 201, response.text)
         created = response.json()
+        self.assertEqual(created['slug'], self.slug('db'))
         self.assertEqual(created['generation'], 1)
         self.assertIsNone(created['applied_generation'])
         self.assertTrue(created['pending'])
         self.assertFalse(created['global'])
-        self.assertEqual(created['organizations'], [self.org])
         self.assertEqual(
             created['ports'],
             [
@@ -382,18 +393,15 @@ class DestinationApiTests(EgressTestCase):
                 {'port': 443, 'protocol': 'TCP'},
             ],
         )
-        response = await self.client.post(
-            '/harness/egress-destinations', json=self.body('db')
-        )
+        response = await self.client.post(self.base, json=self.body('db'))
         self.assertEqual(response.status_code, 409, response.text)
         for cidrs in (['8.8.8.0/24'], ['169.254.169.254/32'], ['x']):
             with self.subTest(cidrs=cidrs):
                 response = await self.client.post(
-                    '/harness/egress-destinations',
-                    json=self.body('bad', cidrs=cidrs),
+                    self.base, json=self.body('bad', cidrs=cidrs)
                 )
                 self.assertEqual(response.status_code, 422, response.text)
-        path = f'/harness/egress-destinations/{self.slug("db")}'
+        path = self.base + self.slug('db')
         # A name change keeps the generation; a CIDR change does not.
         response = await self.client.patch(path, json={'name': 'Database'})
         self.assertEqual(response.json()['generation'], 1, response.text)
@@ -418,14 +426,40 @@ class DestinationApiTests(EgressTestCase):
             response.json()['detail']['error'], 'egress_destination_in_use'
         )
         response = await self.client.get(path)
-        self.assertEqual(
-            response.json()['agents'],
-            [{'organization_slug': self.org, 'slug': 'db-user'}],
+        self.assertEqual(response.json()['agents'], ['db-user'])
+
+    async def test_organizations_do_not_share_destinations(self) -> None:
+        mine = await self.destination('db')
+        theirs = await self.harness.create_egress_destination(
+            {
+                'organization_id': self.other_org,
+                'local_slug': self.slug('db'),
+                'name': 'Their database',
+                'description': None,
+                'cidrs': ['10.7.0.0/24'],
+                'hostnames': [],
+                'ports': [{'port': 5432, 'protocol': 'TCP'}],
+                'is_global': False,
+            },
+            'test',
         )
+        # Same slug in the organization; another pod label and policy.
+        self.assertEqual(theirs['local_slug'], mine['local_slug'])
+        self.assertNotEqual(theirs['slug'], mine['slug'])
+        response = await self.client.get(self.base)
+        self.assertEqual(response.status_code, 200, response.text)
+        found = [d for d in response.json() if d['slug'] == self.slug('db')]
+        self.assertEqual([d['cidrs'] for d in found], [['10.9.0.0/24']])
+        path = self.base + self.slug('db')
+        response = await self.client.delete(path)
+        self.assertEqual(response.status_code, 204, response.text)
+        still = await self.harness.egress_destination(
+            self.other_org, self.slug('db')
+        )
+        assert still is not None
+        self.assertEqual(still['cidrs'], ['10.7.0.0/24'])
 
     async def test_hostname_destinations(self) -> None:
-        self.act_as_user()
-        self.user.is_admin = True
         https = [{'port': 443}]
         names = ['Git.Example.COM.', 'bücher.example.com']
         for body in (
@@ -439,15 +473,11 @@ class DestinationApiTests(EgressTestCase):
             self.body('bad', cidrs=[], hostnames=['localhost'], ports=https),
         ):
             with self.subTest(body=body):
-                response = await self.client.post(
-                    '/harness/egress-destinations', json=body
-                )
+                response = await self.client.post(self.base, json=body)
                 self.assertEqual(response.status_code, 422, response.text)
         body = self.body('git', hostnames=names, ports=https)
         del body['cidrs']
-        response = await self.client.post(
-            '/harness/egress-destinations', json=body
-        )
+        response = await self.client.post(self.base, json=body)
         self.assertEqual(response.status_code, 201, response.text)
         created = response.json()
         self.assertEqual(
@@ -458,7 +488,7 @@ class DestinationApiTests(EgressTestCase):
         self.assertEqual(created['ports'], [{'port': 443, 'protocol': 'TCP'}])
         self.assertEqual(created['applied_generation'], 1)
         self.assertFalse(created['pending'])
-        path = f'/harness/egress-destinations/{self.slug("git")}'
+        path = self.base + self.slug('git')
         # A host name change starts a generation that is applied at once.
         response = await self.client.patch(
             path, json={'hostnames': ['git.example.com']}
@@ -494,7 +524,9 @@ class DestinationApiTests(EgressTestCase):
 
     async def test_hostname_destination_created_again(self) -> None:
         row = await self.destination('cache')
-        await self.harness.delete_egress_destination(row['slug'], 'test')
+        await self.harness.delete_egress_destination(
+            self.org, row['local_slug'], 'test'
+        )
         row = await self.proxied('cache', ['cache.example.com'])
         self.assertEqual(row['generation'], 2)
         self.assertEqual(row['applied_generation'], 2)
@@ -503,58 +535,163 @@ class DestinationApiTests(EgressTestCase):
         self,
     ) -> None:
         row = await self.destination('cache')
-        self.act_as_user()
-        self.user.is_admin = True
-        path = f'/harness/egress-destinations/{row["slug"]}'
+        path = self.base + row['local_slug']
         response = await self.client.delete(path)
         self.assertEqual(response.status_code, 204, response.text)
         self.assertEqual((await self.client.get(path)).status_code, 404)
-        response = await self.client.post(
-            '/harness/egress-destinations', json=self.body('cache')
-        )
+        response = await self.client.post(self.base, json=self.body('cache'))
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['generation'], 2)
         self.assertTrue(response.json()['pending'])
 
     async def test_port_pair_limit(self) -> None:
-        self.act_as_user()
-        self.user.is_admin = True
         ports = [{'port': p} for p in range(1, 21)]
         response = await self.client.post(
-            '/harness/egress-destinations',
+            self.base,
             json=self.body('a', cidrs=['10.250.0.0/24'], ports=ports),
         )
         self.assertEqual(response.status_code, 201, response.text)
         more = [{'port': p} for p in range(21, 26)]
         response = await self.client.post(
-            '/harness/egress-destinations',
+            self.base,
             json=self.body('b', cidrs=['10.250.0.0/24'], ports=more),
         )
         self.assertEqual(response.status_code, 422, response.text)
 
-    async def test_members_list_what_their_agents_may_get(self) -> None:
-        await self.destination('mine', organization_ids=[self.org])
-        await self.destination('all')
-        await self.destination('theirs', organization_ids=[self.other_org])
-        await self.destination('everyone', is_global=True)
-        self.act_as_user()
-        response = await self.client.get(
-            '/harness/egress-destinations', params={'organization': self.org}
+
+class OrgCopyTests(EgressTestCase):
+    """``egress-destination-org-copy`` on rows from before destinations
+    had an organization."""
+
+    async def legacy(self, name: str, **values: typing.Any) -> str:
+        slug = self.slug(name)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO harness.egress_destinations (slug, name, cidrs,'
+                ' ports, is_global, organization_ids, applied_generation)'
+                " VALUES (%s, %s, '{10.6.0.0/24}',"
+                ' \'[{"port": 443, "protocol": "TCP"}]\', %s, %s, 1)',
+                (
+                    slug,
+                    name,
+                    values.get('is_global', False),
+                    values.get('organization_ids', []),
+                ),
+            )
+        return slug
+
+    async def test_copy(self) -> None:
+        orgs = [self.org, self.other_org]
+        mine = await self.legacy('mine', organization_ids=[self.org])
+        shared = await self.legacy('shared', organization_ids=orgs)
+        everyone = await self.legacy('everyone', is_global=True)
+        nobody = await self.legacy('nobody', organization_ids=['gone-org'])
+        async with self.pool.connection() as conn:
+            for slug in (mine, shared):
+                await conn.execute(
+                    'INSERT INTO harness.egress_destination_changes'
+                    ' (id, slug, action, actor, after) VALUES (%s, %s,'
+                    " 'created', 'someone-else', '{}')",
+                    (uuid.uuid4(), slug),
+                )
+        (
+            changed,
+            unplaced,
+            _,
+        ) = await self.harness.copy_egress_destinations_to_organizations(
+            orgs, 'test'
         )
-        self.assertEqual(response.status_code, 403, response.text)
-        self.permissions.add('agent:read')
-        response = await self.client.get('/harness/egress-destinations')
-        self.assertEqual(response.status_code, 422, response.text)
-        response = await self.client.get(
-            '/harness/egress-destinations', params={'organization': self.org}
+        self.assertGreaterEqual(changed, 5)
+        self.assertIn(nobody, unplaced)
+        first, second = sorted(orgs)
+        for slug, wanted in (
+            (mine, {self.org}),
+            (shared, set(orgs)),
+            (everyone, set(orgs)),
+        ):
+            rows = {
+                org: await self.harness.egress_destination(org, slug)
+                for org in orgs
+            }
+            with self.subTest(slug=slug):
+                self.assertEqual(
+                    {org for org, row in rows.items() if row}, wanted
+                )
+                # The first organization keeps the row and its policies.
+                row = rows[first] or rows[self.org]
+                assert row is not None
+                self.assertEqual(row['slug'], slug)
+                self.assertEqual(row['applied_generation'], 1)
+        # A moved row hides the changes from before the move: they can
+        # name other organizations.
+        owner = first if first in orgs else self.org
+        self.assertEqual(await self.harness.egress_changes(owner, shared), [])
+        self.assertEqual(await self.harness.egress_changes(self.org, mine), [])
+        copy = await self.harness.egress_destination(second, everyone)
+        assert copy is not None
+        self.assertNotEqual(copy['slug'], everyone)
+        self.assertTrue(copy['is_global'])
+        self.assertEqual(copy['cidrs'], ['10.6.0.0/24'])
+        # A CIDR copy waits for the sync to make its policy.
+        self.assertIsNone(copy['applied_generation'])
+        # A second run changes nothing.
+        (
+            changed,
+            unplaced,
+            _,
+        ) = await self.harness.copy_egress_destinations_to_organizations(
+            orgs, 'test'
         )
-        self.assertEqual(response.status_code, 200, response.text)
-        slugs = {d['slug'] for d in response.json()}
-        self.assertIn(self.slug('mine'), slugs)
-        self.assertIn(self.slug('all'), slugs)
-        self.assertNotIn(self.slug('theirs'), slugs)
-        self.assertNotIn(self.slug('everyone'), slugs)
-        self.assertTrue(all(d['agents'] == [] for d in response.json()))
+        self.assertNotIn(mine, unplaced)
+        self.assertIsNone(
+            await self.harness.egress_destination(self.other_org, mine)
+        )
+
+    async def test_live_conflict_is_skipped(self) -> None:
+        orgs = [self.org, self.other_org]
+        shared = await self.legacy('db', organization_ids=orgs)
+        other = await self.legacy('cache', organization_ids=[self.org])
+        # Made in the organization after the upgrade, before the copy.
+        await self.destination('db')
+        (
+            _,
+            _,
+            conflicts,
+        ) = await self.harness.copy_egress_destinations_to_organizations(
+            orgs, 'test'
+        )
+        self.assertEqual(conflicts, [f'{shared}/{self.org}'])
+        mine = await self.harness.egress_destination(self.org, shared)
+        assert mine is not None
+        self.assertEqual(mine['cidrs'], ['10.9.0.0/24'])  # not replaced
+        theirs = await self.harness.egress_destination(self.other_org, shared)
+        assert theirs is not None
+        self.assertEqual(theirs['slug'], shared)  # keeps the original row
+        self.assertIsNotNone(
+            await self.harness.egress_destination(self.org, other)
+        )
+
+    async def test_deleted_row_does_not_block(self) -> None:
+        legacy = await self.legacy('db', organization_ids=[self.org])
+        made = await self.destination('db-new')
+        async with self.pool.connection() as conn:
+            # A deleted destination of the organization with the slug.
+            await conn.execute(
+                'UPDATE harness.egress_destinations SET local_slug = %s,'
+                ' deleted_at = NOW() WHERE slug = %s',
+                (legacy, made['slug']),
+            )
+        (
+            _,
+            unplaced,
+            conflicts,
+        ) = await self.harness.copy_egress_destinations_to_organizations(
+            [self.org], 'test'
+        )
+        self.assertEqual((unplaced, conflicts), ([], []))
+        row = await self.harness.egress_destination(self.org, legacy)
+        assert row is not None
+        self.assertEqual(row['slug'], legacy)
 
 
 class SyncApiTests(EgressTestCase):
@@ -573,7 +710,7 @@ class SyncApiTests(EgressTestCase):
         self.assertEqual(found[row['slug']]['generation'], 1)
         self.assertFalse(found[row['slug']]['deleted'])
         await self.harness.update_egress_destination(
-            row['slug'], {'cidrs': ['10.9.1.0/24']}, 'test'
+            self.org, row['local_slug'], {'cidrs': ['10.9.1.0/24']}, 'test'
         )
         # A stale report changes nothing.
         response = await self.as_pool(
@@ -582,7 +719,9 @@ class SyncApiTests(EgressTestCase):
             json={'applied': [{'slug': row['slug'], 'generation': 1}]},
         )
         self.assertEqual(response.status_code, 204, response.text)
-        current = await self.harness.egress_destination(row['slug'])
+        current = await self.harness.egress_destination(
+            self.org, row['local_slug']
+        )
         assert current is not None
         self.assertIsNone(current['applied_generation'])
         response = await self.as_pool(
@@ -590,7 +729,9 @@ class SyncApiTests(EgressTestCase):
             '/harness/egress-sync',
             json={'applied': [{'slug': row['slug'], 'generation': 2}]},
         )
-        current = await self.harness.egress_destination(row['slug'])
+        current = await self.harness.egress_destination(
+            self.org, row['local_slug']
+        )
         assert current is not None
         self.assertEqual(current['applied_generation'], 2)
         self.act_as_user()
@@ -609,7 +750,8 @@ class SyncApiTests(EgressTestCase):
         # A destination that changes to host names leaves the list, so
         # the sync deletes its old policies.
         await self.harness.update_egress_destination(
-            moved['slug'],
+            self.org,
+            moved['local_slug'],
             {'cidrs': [], 'hostnames': ['b.example.com']},
             'test',
         )
@@ -626,6 +768,19 @@ class ClaimEgressTests(EgressTestCase):
         everyone = await self.destination('everyone', is_global=True)
         waiting = await self.destination('waiting', applied=False)
         await self.destination('not-mine')
+        theirs = await self.harness.create_egress_destination(
+            {
+                'organization_id': self.other_org,
+                'local_slug': self.slug('theirs'),
+                'name': 'theirs',
+                'description': None,
+                'cidrs': [],
+                'hostnames': ['theirs.example.com'],
+                'ports': [{'port': 443, 'protocol': 'TCP'}],
+                'is_global': True,
+            },
+            'test',
+        )
         await self.make_version(
             {
                 'settings': {
@@ -641,10 +796,13 @@ class ClaimEgressTests(EgressTestCase):
         self.assertIn(everyone['slug'], granted)
         self.assertNotIn(waiting['slug'], granted)
         self.assertNotIn(self.slug('not-mine'), granted)
+        # The global destination of another organization is not given.
+        self.assertNotIn(theirs['slug'], granted)
         self.assertEqual(
             granted[mine['slug']],
             {
                 'slug': mine['slug'],
+                'local_slug': mine['local_slug'],
                 'generation': 1,
                 'cidrs': ['10.9.0.0/24'],
                 'ports': [{'port': 443, 'protocol': 'TCP'}],
@@ -950,13 +1108,27 @@ class AgentEgressTests(EgressTestCase):
         )
 
     async def test_new_destinations_are_checked(self) -> None:
-        mine = await self.destination('mine', organization_ids=[self.org])
-        theirs = await self.destination(
-            'theirs', organization_ids=[self.other_org]
+        mine = await self.destination('mine')
+        theirs = await self.harness.create_egress_destination(
+            {
+                'organization_id': self.other_org,
+                'local_slug': self.slug('theirs'),
+                'name': 'theirs',
+                'description': None,
+                'cidrs': ['10.9.0.0/24'],
+                'hostnames': [],
+                'ports': [{'port': 443, 'protocol': 'TCP'}],
+                'is_global': False,
+            },
+            'test',
         )
         everyone = await self.destination('everyone', is_global=True)
         await self.check([mine['slug']])
-        for slug in (theirs['slug'], everyone['slug'], self.slug('gone')):
+        for slug in (
+            theirs['local_slug'],
+            everyone['slug'],
+            self.slug('gone'),
+        ):
             with (
                 self.subTest(slug=slug),
                 self.assertRaises(fastapi.HTTPException) as caught,
@@ -964,4 +1136,6 @@ class AgentEgressTests(EgressTestCase):
                 await self.check([slug])
             self.assertEqual(caught.exception.status_code, 422)
         # A destination that the agent has already is not checked again.
-        await self.check([theirs['slug']], current=[theirs['slug']])
+        await self.check(
+            [theirs['local_slug']], current=[theirs['local_slug']]
+        )

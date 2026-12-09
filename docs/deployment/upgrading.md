@@ -75,6 +75,71 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. Egress destinations are per organization (#1436). After you deploy
+   imbi-api:
+    1. Run `imbi-api setup-permissions`. It adds `egress_destination:read`
+       (given to the Developer, Default, and Read Only roles, so the agent
+       editor can list destinations) and `egress_destination:write` (only
+       Administrator). Give `egress_destination:write` to the roles of the
+       people who manage destinations.
+    2. Run the maintenance operation **Copy Egress Destinations to Each
+       Organization** (`egress-destination-org-copy`) right away. Until it
+       runs, no claim gives a destination that was made before the
+       upgrade, and the agent editor shows none (runner pods get no
+       internal egress: fail closed). A destination for one organization
+       goes to that organization. A global destination, or one for all
+       or for several organizations, is copied to each of them, with the
+       same slug, so the agents keep working. The first organization by
+       ID that has no conflict (step 3) keeps the original row and its
+       network policies. A CIDR copy in each other organization gets a
+       new policy: it is pending until the next round of `egress-sync`.
+       A host name copy works at once. For each destination that it
+       moves, the change history in the organization starts at the move:
+       the older changes stay in the database but are not shown. A
+       destination for no existing organization stays and is logged.
+    3. Read the result of the operation. If someone made a destination
+       in an organization after the deploy and before the copy, with the
+       slug of an old destination, that organization does not get the
+       old one. The result lists each such conflict as
+       `<slug>/<organization id>`, and imbi-api logs a warning for each.
+       The other destinations are copied. The organization keeps its
+       own destination with that slug, and its agents use it. There are
+       two cases:
+        - The old destination went to other organizations, and only some
+          conflicted. A later run does not show these conflicts again and
+          does not copy them, also after you delete the conflicting
+          destination. Keep the list. Compare the two destinations in
+          **Settings > Organization > Egress destinations**. If the
+          organization needs what the old destination had, change its
+          destination by hand (its slug cannot change).
+        - Every organization of the old destination conflicted. The old
+          destination keeps no organization, and no claim gives it. A
+          later run shows the conflicts again. Delete the conflicting
+          destination in each organization, then run the copy again: it
+          copies the old destination. If you delete it in only some of
+          them, the first case applies to the others.
+
+       A delete fails with `409 egress_destination_in_use` when agents
+       name the destination. The error lists them. Then:
+        1. Write down the agents that the error lists.
+        2. Remove the destination from each of them in the agent editor.
+           Until you add it again, their chains do not get it.
+        3. Delete the destination, and run the copy.
+        4. Add the destination to the agents again. If the old
+           destination is global, do not: every chain of the organization
+           gets it, and the agent editor refuses a global destination.
+
+       When no agent names the destination, the delete works at once.
+       Run the copy right after the deploy, before people create
+       destinations, to prevent conflicts.
+1. Behavior change: the routes moved from `/harness/egress-destinations`
+   to `/organizations/{org_slug}/egress-destinations/`. The `organizations`
+   field is gone, and `agents` is now a list of agent slugs of the
+   organization. `/harness/egress-sync` and `/harness/egress-sync/status`
+   do not change.
+
 ## 2.78.0
 
 1. GitHub plugin, GitHub App installs: Home's To do list can request

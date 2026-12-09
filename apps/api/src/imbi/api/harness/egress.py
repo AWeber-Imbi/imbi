@@ -4,9 +4,10 @@ A ClusterNetworkPolicy in the runner namespace denies the internal
 ranges to runner pods. A destination is a set of CIDRs and ports that
 the egress sync (``imbi-harness egress-sync``) accepts with one policy
 for each generation, or a set of host names on port 443 that the
-egress proxy accepts (egress proxy plan 5.1). The claim gives a chain
-the global destinations and the destinations of its root agent, but
-only the generations that have a policy, so a new or narrowed
+egress proxy accepts (egress proxy plan 5.1). A destination belongs to
+one organization. The claim gives a chain the global destinations of
+its organization and the destinations of its root agent, but only the
+generations that have a policy, so a new or narrowed
 destination never gives more access than the policy (fail closed). A
 host name destination needs no policy: the claim puts its host names
 into the proxy token, so each generation is applied at once.
@@ -169,12 +170,22 @@ def port_pairs_over_limit(
 class Grant(pydantic.BaseModel):
     """A destination generation that a chain's pod gets."""
 
+    #: Unique in the install: the pod label and the policies have it.
     slug: models.EgressDestinationSlug
+    #: The slug in the organization, which agents name. A grant made
+    #: before destinations had an organization has none: it gets
+    #: ``slug``.
+    local_slug: str = ''
     generation: int
     cidrs: list[str]
     ports: list[EgressPort]
     #: Empty for a CIDR destination. The proxy token holds them.
     hostnames: list[str] = []
+
+    @pydantic.model_validator(mode='after')
+    def _default_local_slug(self) -> typing.Self:
+        self.local_slug = self.local_slug or self.slug
+        return self
 
 
 def proxy_cidrs(egress: list[Grant]) -> list[dict[str, typing.Any]]:
@@ -199,11 +210,12 @@ def proxy_cidrs(egress: list[Grant]) -> list[dict[str, typing.Any]]:
 class Pending(pydantic.BaseModel):
     """A destination that a claim left out, and why."""
 
+    #: The slug in the organization.
     slug: str
     #: ``not_applied``: the policy of the current generation does not
-    #: exist yet. ``organization_not_allowed``: the destination is not
-    #: for the organization of the task. ``unknown``: no such live
-    #: destination.
+    #: exist yet. ``unknown``: the organization has no such live
+    #: destination. ``organization_not_allowed`` is only in events made
+    #: before destinations had an organization.
     reason: typing.Literal[
         'not_applied', 'organization_not_allowed', 'unknown'
     ]
@@ -212,30 +224,22 @@ class Pending(pydantic.BaseModel):
 
 
 def grants(
-    rows: list[dict[str, typing.Any]],
-    slugs: list[str],
-    organization_id: str,
+    rows: list[dict[str, typing.Any]], slugs: list[str]
 ) -> tuple[list[Grant], list[Pending]]:
     """Split the destinations of a claim into grants and left-out ones.
 
-    ``rows`` are the live destinations; ``slugs`` are the agent's. The
-    claim gets every global destination and each of ``slugs``, when
-    its current generation is applied and it is for the organization.
+    ``rows`` are the live destinations of the task's organization;
+    ``slugs`` are the agent's. The claim gets every global destination
+    and each of ``slugs``, when its current generation is applied.
     """
-    by_slug = {row['slug']: row for row in rows}
-    wanted = {row['slug'] for row in rows if row['is_global']} | set(slugs)
+    by_slug = {row['local_slug']: row for row in rows}
+    wanted = {row['local_slug'] for row in rows if row['is_global']}
     granted: list[Grant] = []
     pending: list[Pending] = []
-    for slug in sorted(wanted):
+    for slug in sorted(wanted | set(slugs)):
         row = by_slug.get(slug)
         if row is None:
             pending.append(Pending(slug=slug, reason='unknown'))
-            continue
-        orgs: list[str] = row['organization_ids']
-        if not row['is_global'] and orgs and organization_id not in orgs:
-            pending.append(
-                Pending(slug=slug, reason='organization_not_allowed')
-            )
             continue
         if row['applied_generation'] != row['generation']:
             pending.append(
@@ -249,7 +253,8 @@ def grants(
             continue
         granted.append(
             Grant(
-                slug=slug,
+                slug=row['slug'],
+                local_slug=slug,
                 generation=row['generation'],
                 cidrs=row['cidrs'],
                 ports=row['ports'],

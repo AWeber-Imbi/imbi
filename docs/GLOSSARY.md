@@ -377,7 +377,7 @@ A platform-managed group of runners that serves one or more organizations.
 _Avoid_: runner pool
 
 **Egress Destination**:
-An internal host or address range, with ports, that runners may connect to when egress is locked down. Some apply to every runner, and others are added per agent.
+An internal host or address range, with ports, that runners may connect to when egress is locked down. Each belongs to one organization. Some apply to every chain of the organization, and others are added per agent.
 
 ## Workflows
 

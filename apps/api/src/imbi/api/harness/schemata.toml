@@ -241,11 +241,21 @@ unique = true
 # ClusterNetworkPolicy for each generation of a CIDR destination and
 # sets `applied_generation` when it exists. A host name destination
 # needs no policy: each write sets `applied_generation = generation`.
-# A claim gives a destination only when the two are equal. `organization_ids`
-# limits the agents that may get it; empty means all. An `is_global`
-# destination goes to every chain. A deleted row stays with
-# `deleted_at`, so a new destination with the same slug continues the
-# generations and never reuses the label of an old pod.
+# A claim gives a destination only when the two are equal. A
+# destination belongs to one organization (`organization_id`), and its
+# agents name it by `local_slug`, which is unique in the organization.
+# `slug` is unique in the install: the egress sync names the pod label
+# and the policies with it. It is `local_slug`, or `local_slug` with a
+# suffix when another organization has that slug. An `is_global`
+# destination goes to every chain of the organization. A row made
+# before destinations had an organization has no `organization_id`
+# until the `egress-destination-org-copy` maintenance operation sets
+# it; until then, no claim gives it. `organization_ids` is not read
+# any more. `history_since` is set when the migration gives a row to
+# an organization: the organization sees only the changes from then
+# on, because older changes can name other organizations. A deleted row stays with `deleted_at`, so a new destination
+# with the same slug in the organization continues the generations
+# and never reuses the label of an old pod.
 [[tables]]
 name = "egress_destinations"
 
@@ -258,6 +268,9 @@ hostnames = "TEXT[] NOT NULL DEFAULT '{}'"
 ports = "JSONB NOT NULL"
 is_global = "BOOLEAN NOT NULL DEFAULT FALSE"
 organization_ids = "TEXT[] NOT NULL DEFAULT '{}'"
+organization_id = "TEXT"
+local_slug = "TEXT"
+history_since = "TIMESTAMP WITH TIME ZONE"
 generation = "INTEGER NOT NULL DEFAULT 1"
 applied_generation = "INTEGER"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
@@ -267,8 +280,14 @@ deleted_at = "TIMESTAMP WITH TIME ZONE"
 [tables.primary_key]
 columns = ["slug"]
 
+[[tables.indexes]]
+name = "egress_destinations_organization_slug_key"
+columns = ["organization_id", "local_slug"]
+unique = true
+
 # The audit trail of the egress destinations: one row per change, with
-# the row before and after.
+# the row before and after. `slug` is the `slug` of the destination,
+# not its `local_slug`.
 [[tables]]
 name = "egress_destination_changes"
 

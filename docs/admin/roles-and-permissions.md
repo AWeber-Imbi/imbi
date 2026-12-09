@@ -321,6 +321,8 @@ it.
 | `swarm_source:write` | Add, sync, and remove swarm sources, and change the swarm settings of the organization | yes |  |  |  |  |  |  |  |  |
 | `harness_pool:read` | View the runner pools and runners that serve the organization | yes |  |  |  |  |  |  |  |  |
 | `agent_platform_config:write` | Change the base agent configuration and the plugin marketplaces | yes |  |  |  |  |  |  |  |  |
+| `egress_destination:read` | View the egress destinations (internal hosts) that runner pods of the organization may reach | yes | yes | yes | yes |  |  |  |  |  |
+| `egress_destination:write` | Create, change, and delete egress destinations | yes |  |  |  |  |  |  |  |  |
 | `secret_provider:read` | View secret providers | yes | yes |  |  |  |  |  |  |  |
 | `secret_provider:write` | Create, change, delete, and test secret providers | yes |  |  |  |  |  |  |  |  |
 | `secret_binding:read` | View secret bindings | yes | yes |  |  |  |  |  |  |  |
