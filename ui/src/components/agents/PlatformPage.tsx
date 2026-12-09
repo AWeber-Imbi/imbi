@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Trash2 } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
@@ -13,8 +13,10 @@ import {
   setAgentMarketplaceBinding,
   syncAgentMarketplace,
 } from '@/api/endpoints'
+import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { BindingReferenceSelect } from '@/components/admin/secrets/BindingReferenceSelect'
 import { ServicePromptTab } from '@/components/admin/ServicePromptTab'
+import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,8 +31,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Sk } from '@/components/ui/skeleton'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
+import {
+  headerWithFilter,
+  useTableFacets,
+} from '@/components/ui/table-controls'
 import { Textarea } from '@/components/ui/textarea'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -58,6 +67,45 @@ const MODES: AgentPlatformConfig['permission_mode'][] = [
   'acceptEdits',
   'bypassPermissions',
 ]
+
+const MARKETPLACE_SORT = {
+  marketplace: (m: AgentMarketplace) => m.slug,
+  plugins: (m: AgentMarketplace) => m.plugins?.length ?? 0,
+  synced: (m: AgentMarketplace) =>
+    m.synced_at ? Date.parse(m.synced_at) : null,
+}
+
+type MarketplaceSortKey = keyof typeof MARKETPLACE_SORT
+
+const MARKETPLACE_COLUMNS: [string, string][] = [
+  ['binding', 'GitHub App binding'],
+  ['plugins', 'Plugins'],
+  ['head', 'Head'],
+  ['synced', 'Synced'],
+]
+
+/** The base configuration card while it loads. */
+function ConfigSkeleton() {
+  return (
+    <Card aria-busy className="flex flex-col gap-5 p-5">
+      <div className="flex flex-col gap-1.5">
+        <Sk h={15} w={150} />
+        <Sk h={11} w={260} />
+      </div>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div className="flex flex-col gap-1.5" key={i}>
+          <Sk h={12} w={120} />
+          <Sk h={36} r={6} w="100%" />
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+function syncState(m: AgentMarketplace): string {
+  if (m.sync_error) return 'Sync failed'
+  return m.synced_at ? 'Synced' : 'Never synced'
+}
 
 const onError = (err: unknown) => toast.error(extractApiErrorDetail(err))
 
@@ -98,7 +146,7 @@ export function PlatformPage() {
     )
   }
   return (
-    <div className="flex flex-col gap-6 p-8">
+    <div className="flex flex-col gap-6">
       {!canWrite && (
         <Alert>
           You can read this page. Changes need the agent_platform_config:write
@@ -113,9 +161,11 @@ export function PlatformPage() {
       )}
       <MarketplacesCard
         canWrite={canWrite}
+        loading={marketplaces.isLoading}
         marketplaces={marketplaces.data ?? []}
         orgSlug={orgSlug}
       />
+      {config.isLoading && <ConfigSkeleton />}
       {config.data && (
         <ConfigCard
           canWrite={canWrite}
@@ -168,10 +218,12 @@ export function PlatformPage() {
 
 function MarketplacesCard({
   canWrite,
+  loading,
   marketplaces,
   orgSlug,
 }: {
   canWrite: boolean
+  loading: boolean
   marketplaces: AgentMarketplace[]
   orgSlug: string
 }) {
@@ -215,6 +267,27 @@ function MarketplacesCard({
     onError,
     onSuccess: () => void refresh(),
   })
+  const [hidden, setHidden] = useHiddenColumns('marketplaces')
+  const { facet, matches } = useTableFacets(
+    ['sync'] as const,
+    (m: AgentMarketplace) => [syncState(m)],
+    marketplaces,
+  )
+  const sort = useSort(marketplaces.filter(matches), MARKETPLACE_SORT)
+  const header = (
+    key: MarketplaceSortKey,
+    label: string,
+    control?: ReactNode,
+  ) => ({
+    ariaSort: sort.ariaSort(key),
+    header: headerWithFilter(
+      <SortButton column={key} sort={sort}>
+        {label}
+      </SortButton>,
+      control,
+    ),
+    key,
+  })
 
   return (
     <Card className="overflow-hidden p-0">
@@ -227,52 +300,18 @@ function MarketplacesCard({
           an agent needs a marketplace_fetch grant on the binding.
         </p>
       </div>
-      {marketplaces.length === 0 ? (
-        <p className="text-tertiary px-5 py-4 text-sm">No marketplaces.</p>
-      ) : (
-        <ul className="divide-tertiary divide-y">
-          {marketplaces.map((m) => (
-            <li className="flex items-center gap-3 px-5 py-2.5" key={m.slug}>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{m.slug}</span>
-                  {m.name && (
-                    <span className="text-tertiary font-mono text-xs">
-                      {m.name}
-                    </span>
-                  )}
-                  {m.sync_error && (
-                    <Badge title={m.sync_error} variant="danger">
-                      sync failed
-                    </Badge>
-                  )}
-                </div>
-                <div className="text-secondary truncate font-mono text-xs">
-                  {m.url}
-                </div>
-              </div>
-              <div className="w-56">
-                <BindingReferenceSelect
-                  disabled={!canWrite || bind.isPending}
-                  emptyLabel="Agent's GitHub App"
-                  filter={isGitHubAppBinding}
-                  label={`GitHub App binding of ${m.slug}`}
-                  onChange={(binding) => bind.mutate({ binding, slug: m.slug })}
-                  orgSlug={orgSlug}
-                  value={m.github_app_binding ?? null}
-                />
-              </div>
-              <span className="text-secondary text-xs whitespace-nowrap">
-                {m.plugins?.length ?? 0} plugins
-              </span>
-              <span className="text-tertiary font-mono text-xs">
-                {m.head_sha?.slice(0, 7) ?? '—'}
-              </span>
-              <span className="text-tertiary text-xs whitespace-nowrap">
-                {m.synced_at ? formatRelativeDate(m.synced_at) : 'never'}
-              </span>
-              {canWrite && (
-                <>
+      <div className="flex justify-end px-5 pt-3">
+        <ColumnPicker
+          columns={MARKETPLACE_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+        />
+      </div>
+      <div className="p-5 pt-3">
+        <AdminTable
+          actions={
+            canWrite
+              ? (m) => (
                   <Button
                     aria-label={`Sync ${m.slug}`}
                     disabled={sync.isPending}
@@ -282,20 +321,98 @@ function MarketplacesCard({
                   >
                     <RefreshCw className="size-3.5" />
                   </Button>
-                  <Button
-                    aria-label={`Delete ${m.slug}`}
-                    onClick={() => remove.mutate(m.slug)}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                )
+              : undefined
+          }
+          columns={(
+            [
+              {
+                ...header('marketplace', 'Marketplace'),
+                render: (m) => (
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium">{m.slug}</span>
+                      {m.name && (
+                        <span className="text-tertiary font-mono text-xs">
+                          {m.name}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-secondary truncate font-mono text-xs">
+                      {m.url}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                header: 'GitHub App binding',
+                interactive: true,
+                key: 'binding',
+                render: (m) => (
+                  <div className="w-56">
+                    <BindingReferenceSelect
+                      disabled={!canWrite || bind.isPending}
+                      emptyLabel="Agent's GitHub App"
+                      filter={isGitHubAppBinding}
+                      label={`GitHub App binding of ${m.slug}`}
+                      onChange={(binding) =>
+                        bind.mutate({ binding, slug: m.slug })
+                      }
+                      orgSlug={orgSlug}
+                      value={m.github_app_binding ?? null}
+                    />
+                  </div>
+                ),
+              },
+              {
+                ...header('plugins', 'Plugins'),
+                cellAlign: 'right',
+                headerAlign: 'right',
+                render: (m) => (
+                  <span className="text-secondary text-xs">
+                    {m.plugins?.length ?? 0}
+                  </span>
+                ),
+              },
+              {
+                header: 'Head',
+                key: 'head',
+                render: (m) => (
+                  <span className="text-tertiary font-mono text-xs">
+                    {m.head_sha?.slice(0, 7) ?? '—'}
+                  </span>
+                ),
+              },
+              {
+                ...header(
+                  'synced',
+                  'Synced',
+                  facet('sync', 'Sync', (v) => v),
+                ),
+                // Above the row, so the sync error tooltip gets hover.
+                interactive: true,
+                render: (m) =>
+                  m.sync_error ? (
+                    <IconTooltip label={m.sync_error}>
+                      <Badge variant="danger">sync failed</Badge>
+                    </IconTooltip>
+                  ) : (
+                    <span className="text-tertiary text-xs whitespace-nowrap">
+                      {m.synced_at ? formatRelativeDate(m.synced_at) : 'never'}
+                    </span>
+                  ),
+              },
+            ] satisfies AdminTableColumn<AgentMarketplace>[]
+          ).filter((c) => !hidden.includes(c.key))}
+          emptyMessage="No marketplaces."
+          getDeleteLabel={(m) => m.slug}
+          getRowKey={(m) => m.slug}
+          isDeleting={remove.isPending}
+          loading={loading}
+          onDelete={canWrite ? (m) => remove.mutate(m.slug) : undefined}
+          rows={sort.sorted}
+        />
+      </div>
       {canWrite && (
         <form
           className="border-tertiary flex items-end gap-3 border-t px-5 py-3"
@@ -620,7 +737,6 @@ function ConfigCard({
                   <label
                     className="flex items-center gap-2 font-mono text-xs"
                     key={p.name}
-                    title={p.description ?? undefined}
                   >
                     <Checkbox
                       checked={defaults.some(
@@ -633,7 +749,13 @@ function ConfigCard({
                         toggleDefault(m.slug, p.name, on === true)
                       }
                     />
-                    {p.name}
+                    {p.description ? (
+                      <IconTooltip label={p.description}>
+                        <span>{p.name}</span>
+                      </IconTooltip>
+                    ) : (
+                      p.name
+                    )}
                   </label>
                 ))}
               </div>
