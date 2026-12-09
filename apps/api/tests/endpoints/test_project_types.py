@@ -20,7 +20,7 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
 
         # The delete of attached documents has its own graph test. The
         # mock runs only the delete of the project type on the mock graph.
-        async def delete_attached(db, _target, params, query, columns):
+        async def delete_attached(db, _target, params, query, columns, _key):
             return await db.execute(query, params, columns)
 
         patcher = mock.patch(

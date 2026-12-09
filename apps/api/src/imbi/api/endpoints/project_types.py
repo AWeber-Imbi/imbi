@@ -464,6 +464,7 @@ async def delete_project_type(
     RETURN pt
     """,
         ['pt'],
+        documents.attachment_lock_key('project_type', org_slug, slug),
     )
 
     if not records:

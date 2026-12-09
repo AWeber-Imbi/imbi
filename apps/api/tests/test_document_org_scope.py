@@ -136,6 +136,7 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
                 'MATCH (p:Project {{id: {project_id}}}) '
                 'DETACH DELETE p RETURN 1 AS ok',
                 ['ok'],
+                'test-lock',
             )
         self.assertEqual(len(records), 1)
         remaining = await self.graph.execute(
@@ -168,6 +169,7 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
                 'MATCH (p:Project {{id: {project_id}}}) '
                 'RETURN no_such_function(p) AS ok',
                 ['ok'],
+                'test-lock',
             )
         remaining = await self.graph.execute(
             'MATCH (n) WHERE n.id IN {ids} RETURN n.id AS id',
@@ -186,6 +188,7 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
             'MATCH (p:Project {{id: {project_id}}}) '
             'WHERE false RETURN 1 AS ok',
             ['ok'],
+            'test-lock',
         )
         self.assertEqual(records, [])
         remaining = await self.graph.execute(

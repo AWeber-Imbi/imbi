@@ -1,11 +1,13 @@
 """Agent documents on the real graph: hidden from the org index by
 default, listed by agent, and deleted with the agent."""
 
+import asyncio
 import json
 import unittest
 import uuid
 from unittest import mock
 
+import fastapi
 import starlette.requests
 
 from imbi.api.endpoints import agents, documents
@@ -121,6 +123,7 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
                 {'id': self.p['agent']},
                 agents._DELETE_AGENT_QUERY,  # pyright: ignore[reportPrivateUsage]
                 ['deleted'],
+                'test-lock',
                 before=(agents._DELETE_VERSIONS_QUERY,),  # pyright: ignore[reportPrivateUsage]
             )
         self.assertTrue(records)
@@ -134,3 +137,38 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
             {self.p['org'], self.p['user'], self.p['d_user']},
         )
         drop.assert_awaited_once_with(self.graph, mock.ANY, self.p['d_agent'])
+
+    async def test_create_waits_for_a_delete_of_the_agent(self) -> None:
+        held, release = asyncio.Event(), asyncio.Event()
+
+        async def delete_agent(execute: graph.CypherExecute) -> None:
+            held.set()
+            await release.wait()
+            await execute(
+                'MATCH (a:Agent {{id: {id}}}) DETACH DELETE a RETURN 1 AS ok',
+                {'id': self.p['agent']},
+                ['ok'],
+            )
+
+        key = documents.attachment_lock_key(
+            'agent', self.p['org'], self.p['agent']
+        )
+        deleting = asyncio.create_task(self.graph.locked(key, delete_agent))
+        await held.wait()
+        creating = asyncio.create_task(
+            documents.create_agent_document(
+                self.p['org'],
+                self.p['agent'],
+                documents.DocumentCreate(title='t', content='c'),
+                self.graph,  # pyright: ignore[reportArgumentType]
+                mock.Mock(principal_name=self.p['user']),
+                fastapi.BackgroundTasks(),
+            )
+        )
+        await asyncio.sleep(0.5)
+        self.assertFalse(creating.done())
+        release.set()
+        await deleting
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await creating
+        self.assertEqual(ctx.exception.status_code, 404)

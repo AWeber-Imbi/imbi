@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.tests import support
 from imbi.api import models
+from imbi.api.endpoints import documents
 from imbi.common import graph
 from imbi.common import models as common_models
 
@@ -129,7 +130,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_success_no_tags(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         with mock.patch(
@@ -159,7 +159,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
                 {'slug': 'runbook', 'id': 'runbook'},
                 {'slug': 'alert', 'id': 'alert'},
             ],
-            [{'id': 'document-1', 'version': 2}],
             [{'attached': 2}],
             [
                 self._project_row(
@@ -188,7 +187,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 201)
         tags = {t['slug']: t['color'] for t in response.json()['tags']}
         self.assertEqual(tags, {'runbook': '#3B82F6', 'alert': None})
-        attach_call = self.mock_db.execute.await_args_list[2]
+        attach_call = self.mock_db.execute.await_args_list[1]
         self.assertEqual(
             attach_call.args[1]['tag_slugs'], ['runbook', 'alert']
         )
@@ -212,7 +211,9 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertIn('ghost', response.json()['detail'])
 
     def test_create_project_not_found(self) -> None:
-        self.mock_db.execute.return_value = []
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing('create')
+        )
         with mock.patch(
             'imbi.common.graph.parse_agtype', side_effect=lambda x: x
         ):
@@ -245,7 +246,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_user_document(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [
                 self._row(
                     u={
@@ -269,11 +269,13 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(body['attached_to']['kind'], 'user')
         self.assertEqual(body['attached_to']['id'], 'gavinr@example.com')
         self.assertEqual(body['attached_to']['name'], 'Gavin M. Roy')
-        create_call = self.mock_db.execute.await_args_list[0]
-        self.assertEqual(create_call.args[1]['email'], 'gavinr@example.com')
+        (create_call,) = self.mock_db._execute_batch.await_args.args[0]
+        self.assertEqual(create_call.params['email'], 'gavinr@example.com')
 
     def test_create_user_document_user_not_found(self) -> None:
-        self.mock_db.execute.return_value = []
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing('create')
+        )
         with mock.patch(
             'imbi.common.graph.parse_agtype', side_effect=lambda x: x
         ):
@@ -286,7 +288,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_project_type_document(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [
                 self._row(
                     pt={'slug': 'http-api', 'name': 'HTTP API'},
@@ -306,12 +307,28 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(body['attached_to']['kind'], 'project_type')
         self.assertEqual(body['attached_to']['id'], 'http-api')
         self.assertEqual(body['attached_to']['name'], 'HTTP API')
-        create_call = self.mock_db.execute.await_args_list[0]
-        self.assertEqual(create_call.args[1]['type_slug'], 'http-api')
+        (create_call,) = self.mock_db._execute_batch.await_args.args[0]
+        self.assertEqual(create_call.params['type_slug'], 'http-api')
+
+    def test_create_takes_the_attachment_lock_shared(self) -> None:
+        self.mock_db.execute.side_effect = [[self._project_row()]]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.post(
+                '/organizations/engineering/projects/proj-abc/documents/',
+                json={'title': 't', 'content': 'x'},
+            )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            self.mock_db._execute_batch.await_args.kwargs['shared_lock'],
+            documents.attachment_lock_key(
+                'project', 'engineering', 'proj-abc'
+            ),
+        )
 
     def test_create_agent_document(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [self._row(ag={'slug': 'triage', 'name': 'Triage'})],
         ]
         with mock.patch(
@@ -332,9 +349,9 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
                 'project_types': [],
             },
         )
-        create_call = self.mock_db.execute.await_args_list[0]
-        self.assertIn('target:Agent', create_call.args[0])
-        self.assertEqual(create_call.args[1]['agent_slug'], 'triage')
+        (create_call,) = self.mock_db._execute_batch.await_args.args[0]
+        self.assertIn('target:Agent', create_call.cypher)
+        self.assertEqual(create_call.params['agent_slug'], 'triage')
 
     # -- List ----------------------------------------------------------
 
@@ -644,7 +661,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_defaults_is_pinned_false(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         with mock.patch(
@@ -659,8 +675,8 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
             )
         self.assertEqual(response.status_code, 201)
         self.assertFalse(response.json()['is_pinned'])
-        create_call = self.mock_db.execute.await_args_list[0]
-        self.assertFalse(create_call.args[1]['is_pinned'])
+        (create_call,) = self.mock_db._execute_batch.await_args.args[0]
+        self.assertFalse(create_call.params['is_pinned'])
 
     def test_patch_title(self) -> None:
         self.mock_db.execute.side_effect = [
@@ -795,7 +811,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_records_version_snapshot(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         with mock.patch(
@@ -981,7 +996,6 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
     def test_create_embeds_document(self) -> None:
         """Creation is raw Cypher, so it must embed the document itself."""
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         persisted = self._persisted_document(
@@ -1002,9 +1016,9 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 201)
         # The task re-reads the node instead of embedding the queued
         # payload, so assert it looked up the id the CREATE wrote.
-        create_call = self.mock_db.execute.await_args_list[0]
+        (create_call,) = self.mock_db._execute_batch.await_args.args[0]
         self.mock_db.match.assert_awaited_once_with(
-            common_models.Document, {'id': create_call.args[1]['id']}
+            common_models.Document, {'id': create_call.params['id']}
         )
         self.assertIs(persisted, self._embedded_document())
 

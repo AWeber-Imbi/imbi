@@ -36,6 +36,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.common import graph, models
 from imbi.common import patch as json_patch
+from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
 
@@ -269,6 +270,22 @@ _DOCUMENT_CREATE_FRAGMENT: typing.LiteralString = """
 _RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
 
 
+def attachment_lock_key(
+    kind: typing.Literal['project', 'project_type', 'agent'],
+    org_slug: str,
+    target: str,
+) -> str:
+    """The advisory lock key of the vertex that documents attach to:
+    the project id, the project-type slug, or the agent slug.
+
+    :func:`delete_attached` holds it exclusively and a document create
+    holds it shared, so a create cannot commit a document between the
+    sweep of the attached documents and the delete of the vertex. User
+    documents need no key: no user delete sweeps them.
+    """
+    return f'document-attachment:{kind}:{org_slug}:{target}'
+
+
 async def _create_document_impl(
     db: graph.Pool,
     auth: permissions.AuthContext,
@@ -278,14 +295,20 @@ async def _create_document_impl(
     anchor_match: typing.LiteralString,
     anchor_params: dict[str, typing.Any],
     not_found_detail: str,
+    lock_key: str | None = None,
 ) -> dict[str, typing.Any]:
-    """Create a document attached to ``target``, in the org ``o``."""
+    """Create a document attached to ``target``, in the org ``o``.
+
+    With ``lock_key`` (see :func:`attachment_lock_key`), the create
+    waits for a delete of the target that is in progress, and then
+    finds no target.
+    """
     tag_slugs = list(dict.fromkeys(data.tags))
     await org_tags.require_ids(db, org_slug, tag_slugs)
 
     now = datetime.datetime.now(datetime.UTC)
     document_id = nanoid.generate()
-    records = await db.execute(
+    create = graph_cypher.Statement(
         anchor_match + _DOCUMENT_CREATE_FRAGMENT + _RETURN_ID,
         {
             **anchor_params,
@@ -297,10 +320,16 @@ async def _create_document_impl(
             'created_at': now.isoformat(),
             'is_pinned': False,
         },
-        columns=['id'],
+        expect_rows=True,
     )
-    if not records:
-        raise fastapi.HTTPException(status_code=404, detail=not_found_detail)
+    try:
+        await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+            [create], shared_lock=lock_key
+        )
+    except graph.StatementMatchedNothing:
+        raise fastapi.HTTPException(
+            status_code=404, detail=not_found_detail
+        ) from None
 
     if tag_slugs:
         await org_tags.execute(
@@ -374,6 +403,7 @@ async def create_document(
         anchor,
         {'project_id': project_id},
         f'Project {project_id!r} not found',
+        attachment_lock_key('project', org_slug, project_id),
     )
 
 
@@ -405,6 +435,7 @@ async def create_project_type_document(
         anchor,
         {'type_slug': type_slug},
         f'Project type {type_slug!r} not found',
+        attachment_lock_key('project_type', org_slug, type_slug),
     )
 
 
@@ -467,6 +498,7 @@ async def create_agent_document(
         anchor,
         {'agent_slug': agent_slug},
         f'Agent {agent_slug!r} not found',
+        attachment_lock_key('agent', org_slug, agent_slug),
     )
 
 
@@ -1167,6 +1199,7 @@ async def delete_attached(
     params: dict[str, typing.Any],
     delete_query: typing.LiteralString,
     columns: list[str],
+    lock_key: str,
     before: tuple[typing.LiteralString, ...] = (),
 ) -> list[dict[str, typing.Any]]:
     """Delete the documents attached to the vertex that
@@ -1175,7 +1208,9 @@ async def delete_attached(
     ``delete_query`` to delete the vertex.
     All the deletes run in one transaction: if one fails, or if
     ``delete_query`` returns no rows, no delete occurs. A document
-    without its attachment is in no list.
+    without its attachment is in no list. The transaction holds
+    ``lock_key`` (see :func:`attachment_lock_key`) exclusively, so a
+    document create for the same vertex waits for it.
 
     Returns the rows of ``delete_query``."""
 
@@ -1197,9 +1232,7 @@ async def delete_attached(
         return comments, documents, records
 
     try:
-        comments, documents, records = await db.locked(
-            f'delete-attached:{sorted(params.items())}', work
-        )
+        comments, documents, records = await db.locked(lock_key, work)
     except _NothingDeleted:
         return []
     await asyncio.gather(
