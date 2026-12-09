@@ -54,6 +54,11 @@ const TicketsPage = lazy(() =>
 const LogsPage = lazy(() =>
   import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
 )
+const PullRequestsPage = lazy(() =>
+  import('./pages/PullRequestsPage').then((m) => ({
+    default: m.PullRequestsPage,
+  })),
+)
 const PromptsPage = lazy(() =>
   import('./pages/PromptsPage').then((m) => ({ default: m.PromptsPage })),
 )
@@ -141,6 +146,10 @@ function App() {
                     <Route element={<LogsPage />} path="/logs" />
                     <Route element={<PackagesPage />} path="/packages/:tab?" />
                     <Route element={<PromptsPage />} path="/prompts" />
+                    <Route
+                      element={<PullRequestsPage />}
+                      path="/pull-requests"
+                    />
                     <Route
                       element={<ReportsPage />}
                       path="/reports/:reportId?"

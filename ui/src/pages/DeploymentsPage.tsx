@@ -5,15 +5,14 @@ import { useQuery } from '@tanstack/react-query'
 import { getPullRequestCounts } from '@/api/pullRequestCounts'
 import { DeliveryPipeline } from '@/components/deployments/DeliveryPipeline'
 import { MergedNotDeployedReport } from '@/components/reports/MergedNotDeployedReport'
-import { OpenPullRequestsReport } from '@/components/reports/OpenPullRequestsReport'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 
-const TAB_IDS = ['pipeline', 'waiting-to-ship', 'pull-requests'] as const
+const TAB_IDS = ['pipeline', 'waiting-to-ship'] as const
 
 /**
- * Work › Deployments: the pipeline of every project that ships, the
- * merges waiting on a deploy, and the open pull requests.
+ * Work › Deployments: the pipeline of every project that ships and the
+ * merges waiting on a deploy.
  */
 export function DeploymentsPage() {
   const { tab = 'pipeline' } = useParams<{ tab?: string }>()
@@ -27,19 +26,15 @@ export function DeploymentsPage() {
   if (!(TAB_IDS as readonly string[]).includes(tab)) {
     return <Navigate replace to={{ pathname: '/deployments', search }} />
   }
-  const sum = (key: 'open' | 'unshipped') =>
-    counts ? ` ${counts.projects.reduce((n, p) => n + p[key], 0)}` : ''
+  const unshipped = counts
+    ? ` ${counts.projects.reduce((n, p) => n + p.unshipped, 0)}`
+    : ''
   const tabs = [
     { id: 'pipeline', label: 'Pipeline', path: '/deployments' },
     {
       id: 'waiting-to-ship',
-      label: `Waiting to ship${sum('unshipped')}`,
+      label: `Waiting to ship${unshipped}`,
       path: '/deployments/waiting-to-ship',
-    },
-    {
-      id: 'pull-requests',
-      label: `Pull requests${sum('open')}`,
-      path: '/deployments/pull-requests',
     },
   ]
   return (
@@ -49,7 +44,6 @@ export function DeploymentsPage() {
         <DeliveryPipeline counts={counts} orgSlug={orgSlug} />
       )}
       {tab === 'waiting-to-ship' && <MergedNotDeployedReport />}
-      {tab === 'pull-requests' && <OpenPullRequestsReport />}
     </ZonePage>
   )
 }

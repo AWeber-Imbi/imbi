@@ -66,8 +66,8 @@ export const MOVE_GROUPS: MoveGroup[] = [
       },
       {
         from: 'Reports › Open Pull Requests',
-        path: '/deployments/pull-requests',
-        to: 'Work › Deployments › Pull requests',
+        path: '/pull-requests',
+        to: 'Work › Pull requests',
       },
     ],
     title: 'Moved to Work',

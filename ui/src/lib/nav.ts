@@ -5,6 +5,7 @@ import {
   CalendarClock,
   FileText,
   FolderKanban,
+  GitPullRequest,
   House,
   Inbox,
   type LucideIcon,
@@ -164,6 +165,14 @@ export const PAGES: NavPage[] = [
     zone: 'work',
   },
   {
+    icon: GitPullRequest,
+    id: 'pull-requests',
+    label: 'Pull requests',
+    note: 'Open pull requests across every project',
+    path: '/pull-requests',
+    zone: 'work',
+  },
+  {
     gate: { anyPermission: ['logs:read'], logSources: true },
     icon: ScrollText,
     id: 'logs',
@@ -312,7 +321,8 @@ export const REDIRECTS: [string, string][] = [
   // The Settings Overview is the System Health report now.
   ['/settings/organization/overview', '/reports/system-health'],
   ['/admin/overview', '/reports/system-health'],
-  ['/reports/open-pull-requests', '/deployments/pull-requests'],
+  ['/reports/open-pull-requests', '/pull-requests'],
+  ['/deployments/pull-requests', '/pull-requests'],
   // The Admin area, the Agents setup pages and the user settings tabs
   // are one Settings area now.
   ...SETTINGS_PAGES.filter((p) => p.scope !== 'personal').map(

@@ -51,6 +51,12 @@ describe('nav registry', () => {
     expect(pageForPath('/projectsx')).toBeUndefined()
     expect(pageForPath('/settings/account')).toBeUndefined()
   })
+
+  it('lists Pull requests in Work right after Deployments', () => {
+    const work = PAGES.filter((p) => p.zone === 'work').map((p) => p.id)
+    expect(work.indexOf('pull-requests')).toBe(work.indexOf('deployments') + 1)
+    expect(pageForPath('/pull-requests')?.path).toBe('/pull-requests')
+  })
 })
 
 describe('REDIRECTS', () => {
@@ -84,7 +90,8 @@ describe('REDIRECTS', () => {
     ['/admin/prompts', '/prompts'],
     ['/admin/scheduled-jobs', '/schedules'],
     ['/reports/merged-not-deployed', '/deployments/waiting-to-ship'],
-    ['/reports/open-pull-requests', '/deployments/pull-requests'],
+    ['/reports/open-pull-requests', '/pull-requests'],
+    ['/deployments/pull-requests', '/pull-requests'],
     ['/admin/teams', '/settings/organization/teams'],
     ['/admin/users', '/settings/platform/users'],
     ['/admin/agent-runners', '/settings/organization/runners'],
