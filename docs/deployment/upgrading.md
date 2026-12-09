@@ -183,6 +183,9 @@ These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    For such a link, edit it in the **Integrations** card of the project
    and set the identifier to the project ID
    (`PUT /organizations/{org_slug}/projects/{project_id}/services/{integration_slug}`).
+   In the same edit, change the label value in **API URL**
+   (`canonical_url`) and **Dashboard URL** (`dashboard_url`) to the
+   project ID, or they still find only the rules with the old value.
 
    If imbi-gateway runs as its own release (`service.mode: gateway`):
     1. Deploy only imbi-api. Keep imbi-gateway on the current release.
