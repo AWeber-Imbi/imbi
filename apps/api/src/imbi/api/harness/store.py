@@ -1009,6 +1009,7 @@ class HarnessStore:
             'SELECT c.* FROM harness.egress_destination_changes AS c'
             ' JOIN harness.egress_destinations AS d ON d.slug = c.slug'
             ' WHERE d.organization_id = %s AND d.local_slug = %s'
+            " AND c.created_at >= COALESCE(d.history_since, '-infinity')"
             ' ORDER BY c.created_at DESC, c.id LIMIT %s',
             (organization_id, local_slug, limit),
         )
@@ -1055,11 +1056,14 @@ class HarnessStore:
                 if not targets:
                     unplaced.append(row['slug'])
                     continue
+                # The changes of a shared row name other organizations.
+                shared = row['is_global'] or len(row['organization_ids']) != 1
                 await conn.execute(
                     'UPDATE harness.egress_destinations'
                     ' SET organization_id = %s, local_slug = slug,'
+                    ' history_since = CASE WHEN %s THEN NOW() END,'
                     ' updated_at = NOW() WHERE slug = %s',
-                    (targets[0], row['slug']),
+                    (targets[0], shared, row['slug']),
                 )
                 for organization_id in targets[1:]:
                     copy = await _insert_egress(
@@ -1434,11 +1438,13 @@ async def _egress_change(
 
 
 def _jsonable(row: Row) -> Row:
+    # organization_ids of a migrated row names other organizations.
     return {
         key: value.isoformat()
         if isinstance(value, datetime.datetime)
         else value
         for key, value in row.items()
+        if key != 'organization_ids'
     }
 
 

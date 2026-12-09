@@ -586,6 +586,14 @@ class OrgCopyTests(EgressTestCase):
         shared = await self.legacy('shared', organization_ids=orgs)
         everyone = await self.legacy('everyone', is_global=True)
         nobody = await self.legacy('nobody', organization_ids=['gone-org'])
+        async with self.pool.connection() as conn:
+            for slug in (mine, shared):
+                await conn.execute(
+                    'INSERT INTO harness.egress_destination_changes'
+                    ' (id, slug, action, actor, after) VALUES (%s, %s,'
+                    " 'created', 'someone-else', '{}')",
+                    (uuid.uuid4(), slug),
+                )
         (
             changed,
             unplaced,
@@ -613,6 +621,17 @@ class OrgCopyTests(EgressTestCase):
                 assert row is not None
                 self.assertEqual(row['slug'], slug)
                 self.assertEqual(row['applied_generation'], 1)
+        # A shared row hides the changes from before it moved to the
+        # organization; a row of one organization keeps them.
+        owner = first if first in orgs else self.org
+        self.assertEqual(await self.harness.egress_changes(owner, shared), [])
+        self.assertEqual(
+            [
+                c['actor']
+                for c in await self.harness.egress_changes(self.org, mine)
+            ],
+            ['someone-else'],
+        )
         copy = await self.harness.egress_destination(second, everyone)
         assert copy is not None
         self.assertNotEqual(copy['slug'], everyone)
