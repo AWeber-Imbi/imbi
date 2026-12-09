@@ -51,8 +51,10 @@ export function TeamPage() {
   }>()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canManage = useHasPermission('team:update', orgSlug)
-  const { agents, error, isLoading, prCounts, stats, teams } =
-    useTeamStats(orgSlug)
+  const { agents, error, isLoading, prCounts, stats, teams } = useTeamStats(
+    orgSlug,
+    slug,
+  )
   const projectsQuery = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),

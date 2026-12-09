@@ -68,9 +68,11 @@ export function useTeamScoreRollup(orgSlug: string, enabled = true) {
 /**
  * The teams of the organization and their stats. Each source loads on
  * its own; a column whose source is missing or forbidden stays null or 0.
+ * With ``only``, ticket counts load for that team alone (a team page);
+ * the other teams' ticket columns stay null.
  */
 // fallow-ignore-next-line complexity
-export function useTeamStats(orgSlug: string) {
+export function useTeamStats(orgSlug: string, only?: string) {
   const enabled = !!orgSlug
   const canTickets = useHasPermission('ticket:read', orgSlug)
   const teamsQuery = useTeams(orgSlug)
@@ -93,8 +95,9 @@ export function useTeamStats(orgSlug: string) {
   const teams = teamsQuery.data ?? []
   // ponytail: one counts call per team; add a team group-by to the
   // counts endpoint if organizations grow past a few dozen teams.
+  const counted = only ? teams.filter((t) => t.slug === only) : teams
   const tickets = useQueries({
-    queries: teams.map((t) => ({
+    queries: counted.map((t) => ({
       enabled: enabled && canTickets,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         countTickets(orgSlug, { team: [t.slug] }, signal),
@@ -106,8 +109,11 @@ export function useTeamStats(orgSlug: string) {
   const trends = trendsByTeam(history.data?.teams ?? [])
   const prs = new Map((prCounts.data?.teams ?? []).map((c) => [c.team_slug, c]))
   const stats = new Map<string, TeamStats>()
-  teams.forEach((t, i) => {
-    const counts = tickets[i]?.data
+  const countsBySlug = new Map(
+    counted.map((t, i) => [t.slug, tickets[i]?.data]),
+  )
+  teams.forEach((t) => {
+    const counts = countsBySlug.get(t.slug)
     stats.set(t.slug, {
       agents: (agents.data ?? []).filter((a) => a.team?.slug === t.slug).length,
       members: t.relationships?.members?.count ?? 0,
