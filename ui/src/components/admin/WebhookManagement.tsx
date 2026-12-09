@@ -10,11 +10,8 @@ import {
 } from '@/api/endpoints'
 import { SettingsCreateButton } from '@/components/settings/SettingsCreateButton'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -104,16 +101,8 @@ export function WebhookManagement() {
         .includes(query),
   )
   const sort = useSort(filteredWebhooks, SORT)
-  const header = (key: SortKey, label: string, filter?: ReactNode) => ({
-    ariaSort: sort.ariaSort(key),
-    header: headerWithFilter(
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>,
-      filter,
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   const selectedWebhook = useMemo(
     () => webhooks.find((w) => w.slug === selectedSlug) || null,

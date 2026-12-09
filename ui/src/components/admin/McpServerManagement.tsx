@@ -17,12 +17,9 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
@@ -125,16 +122,8 @@ export function McpServerManagement() {
       matchesQuery(srv, searchQuery),
   )
   const sort = useSort(filtered, SORT)
-  const header = (key: SortKey, label: string, control?: ReactNode) => ({
-    ariaSort: sort.ariaSort(key),
-    header: headerWithFilter(
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>,
-      control,
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string, control?: ReactNode) =>
+    sortHeader(sort, key, label, control)
 
   const handleSave = (payload: McpServerSaveData) => {
     if (payload.mode === 'create') {

@@ -26,11 +26,8 @@ import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
-import { SortButton, useSort } from '@/components/ui/sortable'
-import {
-  headerWithFilter,
-  useTableFacets,
-} from '@/components/ui/table-controls'
+import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -322,16 +319,8 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
       `${s.name} ${s.slug} ${s.repository_url}`.toLowerCase().includes(q),
   )
   const sort = useSort(shown, SOURCE_SORT)
-  const header = (key: SourceSortKey, label: string, control?: ReactNode) => ({
-    ariaSort: sort.ariaSort(key),
-    header: headerWithFilter(
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>,
-      control,
-    ),
-    key,
-  })
+  const header = (key: SourceSortKey, label: string, control?: ReactNode) =>
+    sortHeader(sort, key, label, control)
 
   return (
     <div className="flex flex-col gap-4">

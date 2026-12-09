@@ -22,7 +22,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { SortButton, useSort } from '@/components/ui/sortable'
+import { sortHeader, useSort } from '@/components/ui/sortable'
 import {
   headerWithFilter,
   useTableFacets,
@@ -221,16 +221,8 @@ function PromptList({
     dir: 'asc',
     key: 'prompt',
   })
-  const header = (key: SortKey, label: string, filter?: ReactNode) => ({
-    ariaSort: sort.ariaSort(key),
-    header: headerWithFilter(
-      <SortButton column={key} sort={sort}>
-        {label}
-      </SortButton>,
-      filter,
-    ),
-    key,
-  })
+  const header = (key: SortKey, label: string, filter?: ReactNode) =>
+    sortHeader(sort, key, label, filter)
 
   const create = useMutation({
     mutationFn: (body: PromptCreate) => createPrompt(body, orgSlug),
