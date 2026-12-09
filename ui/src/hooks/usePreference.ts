@@ -107,11 +107,11 @@ export function usePreference<T>(
       })
       storage.setItem(cacheKey(namespace), JSON.stringify(next))
       edits.set(namespace, (edits.get(namespace) ?? 0) + 1)
-      if (storage.getItem(pendingKey(namespace)) === null)
-        storage.setItem(
-          pendingKey(namespace),
-          JSON.stringify(confirmed.get(namespace)?.value ?? null),
-        )
+      // Before the first read there is no base: a reload then reads the
+      // server value, and does not write over changes from elsewhere.
+      const base = confirmed.get(namespace)
+      if (base && storage.getItem(pendingKey(namespace)) === null)
+        storage.setItem(pendingKey(namespace), JSON.stringify(base.value))
       const run: Promise<void> = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
         .then(() => save(namespace, (raw) => apply(parse(raw))))
@@ -179,8 +179,8 @@ async function load(namespace: PreferenceNamespace): Promise<Stored> {
   const local = cached(namespace)
   const pending = storage.getItem(pendingKey(namespace))
   let body: Stored | undefined
-  if (local && pending !== null) {
-    const base = parseJson(pending)
+  const base = pending === null ? null : parseJson(pending)
+  if (local && base !== null) {
     try {
       // Only the change made here: the server's value may have other
       // changes since `base`, for example from another browser.
@@ -188,9 +188,7 @@ async function load(namespace: PreferenceNamespace): Promise<Stored> {
       const run = (queues.get(namespace) ?? Promise.resolve())
         .catch(() => undefined)
         .then(() =>
-          save(namespace, (server) =>
-            base === null ? local.value : rebase(base, local.value, server),
-          ),
+          save(namespace, (server) => rebase(base, local.value, server)),
         )
       queues.set(namespace, run)
       body = await run

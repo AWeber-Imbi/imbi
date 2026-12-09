@@ -88,6 +88,28 @@ describe('usePreference', () => {
     vi.mocked(localStorage.getItem).mockImplementation(() => null)
   })
 
+  it('reads the server when a pending change has no base', async () => {
+    const saved: unknown[] = []
+    server.put = async (value) => {
+      saved.push(value)
+      return { value, version: 1 }
+    }
+    vi.mocked(localStorage.getItem).mockImplementation((key) =>
+      key === 'preferences.ui'
+        ? JSON.stringify({ rail: true })
+        : key === 'preferences.ui.pending'
+          ? 'null'
+          : null,
+    )
+    client.clear()
+    const { result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.value).toEqual({ rail: false }))
+    expect(saved).toEqual([])
+    vi.mocked(localStorage.getItem).mockImplementation(() => null)
+  })
+
   it('saves a change made during recovery after the recovery save', async () => {
     const saved: unknown[] = []
     let finishRecovery = () => undefined as void
