@@ -448,14 +448,15 @@ function PromptView({
                       </span>
                     ) : (
                       canPromote && (
-                        <button
+                        <Button
                           aria-label={`Remove label ${label.name}`}
-                          className="text-tertiary hover:text-primary ml-auto"
+                          className="text-tertiary hover:text-primary ml-auto size-auto p-0 hover:bg-transparent"
                           onClick={() => removeLabel.mutate(label.name)}
-                          type="button"
+                          size="icon"
+                          variant="ghost"
                         >
                           <X className="size-3.5" />
-                        </button>
+                        </Button>
                       )
                     )}
                   </div>
@@ -568,10 +569,10 @@ function VersionList({
           | PromptEvalSummary
           | undefined
         return (
-          <button
+          <Button
             aria-current={active ? 'true' : undefined}
             className={cn(
-              'block w-full border-b border-l-2 border-tertiary px-3 py-2.5 text-left last:border-b-0',
+              'block h-auto w-full rounded-none border-b border-l-2 border-tertiary px-3 py-2.5 text-left font-normal whitespace-normal last:border-b-0',
               active
                 ? 'border-l-amber-border bg-amber-bg'
                 : 'border-l-transparent hover:bg-secondary',
@@ -579,7 +580,7 @@ function VersionList({
             key={v.n}
             onClick={() => onSelect(v.n)}
             style={{ borderBottomWidth: '0.5px' }}
-            type="button"
+            variant="ghost"
           >
             <div className="flex items-center gap-2">
               <span className="text-primary font-mono text-sm font-medium">
@@ -612,7 +613,7 @@ function VersionList({
                 </span>
               ))}
             </div>
-          </button>
+          </Button>
         )
       })}
     </div>
