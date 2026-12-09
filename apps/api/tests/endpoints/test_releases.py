@@ -691,6 +691,20 @@ class CreateReleaseTestCase(_ReleasesTestBase):
         self.assertEqual(response.status_code, 422)
         self.mock_db.execute.assert_not_awaited()
 
+    def test_create_with_a_whitespace_tag_is_422(self) -> None:
+        """A tag of only whitespace is refused, with or without a commit.
+
+        It reached the tag claim, which raises on a blank tag: a 500.
+        """
+        for body in (
+            {'tag': '   ', 'title': 'x'},
+            {'tag': '\t', 'committish': DEFAULT_COMMITTISH, 'title': 'x'},
+        ):
+            with self.subTest(body=body):
+                response = self.client.post(self._url('/'), json=body)
+                self.assertEqual(response.status_code, 422, response.text)
+        self.mock_db.execute.assert_not_awaited()
+
     def test_create_normalizes_an_empty_tag_to_none(self) -> None:
         """An empty tag must not reach the graph.
 

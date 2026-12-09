@@ -112,10 +112,14 @@ class ReleaseCreate(pydantic.BaseModel):
         An empty ``tag`` is normalized to ``None`` first, so it cannot
         reach the graph: the untagged-release lookup treats ``''`` and
         NULL alike, and a node stored with ``''`` would be matched as
-        untagged but could not then be named.
+        untagged but could not then be named.  A tag of only whitespace
+        is refused: it is no tag either, and normalizing it to ``None``
+        would silently create an untagged release.
         """
         if self.tag == '':
             self.tag = None
+        elif self.tag is not None and not self.tag.strip():
+            raise ValueError('tag must not be only whitespace')
         if not self.committish and not self.tag:
             raise ValueError('one of committish or tag is required')
         return self
