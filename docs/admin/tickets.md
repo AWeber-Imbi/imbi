@@ -940,6 +940,16 @@ DELETE /organizations/{org}/tickets/{id}/links?url=https://...
 A new link writes `link.added`, and a removal writes `link.removed`. A
 repeat of a URL that the ticket has returns `200` and changes nothing.
 
+A ticket also lists the links of its descendants: a child ticket works
+for its parent, so a pull request that an agent opens on a child is the
+parent's too. Each URL is listed once, from the closest ticket that has
+it. A descendant's link has `via`, the short id of the descendant, and
+the ticket page shows it as "via T-n". Only the ticket's own links can be
+removed; remove a descendant's link on the descendant. The pull requests
+of `Get ticket` and of the To do list, and the ticket keys of the
+`Deployment recorded` and `Release recorded` triggers, follow the same
+rule.
+
 ## Budgets
 
 The budget of a ticket is a hard limit in USD.

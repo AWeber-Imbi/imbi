@@ -517,22 +517,31 @@ class FactsTestCase(_WorkflowTestCase):
             **changes,
         }
 
-    async def _ticket(self, short_id: str, pr_url: str) -> None:
+    async def _ticket(
+        self,
+        short_id: str,
+        pr_url: str | None,
+        parent: uuid.UUID | None = None,
+    ) -> uuid.UUID:
         ticket_id = uuid.uuid4()
         async with self.pool.connection() as conn:
             await conn.execute(
                 'INSERT INTO tickets.tickets (id, organization_id, short_id,'
                 ' title, description, origin_kind, origin_id, origin, owner,'
-                ' assignee_kind, assignee, status)'
+                ' assignee_kind, assignee, status, parent_id)'
                 " VALUES (%s, %s, %s, 't', 'd', 'human', 'x', %s,"
-                " 'owner@example.com', 'person', 'owner@example.com', 'open')",
+                " 'owner@example.com', 'person', 'owner@example.com', 'open',"
+                ' %s)',
                 (
                     ticket_id,
                     self.org,
                     short_id,
                     pg_json.Jsonb({'kind': 'human'}),
+                    parent,
                 ),
             )
+            if pr_url is None:
+                return ticket_id
             await conn.execute(
                 'INSERT INTO tickets.ticket_links (organization_id,'
                 ' ticket_id, url, kind, added_by_kind, added_by)'
@@ -540,6 +549,30 @@ class FactsTestCase(_WorkflowTestCase):
                 " 'owner@example.com')",
                 (self.org, ticket_id, pr_url),
             )
+        return ticket_id
+
+    async def test_ancestors_of_a_linked_ticket(self) -> None:
+        url = 'https://github.com/example/web/pull/44'
+        self.pr_rows = [
+            {
+                'pr_number': 44,
+                'title': 'Fix the login',
+                'url': url,
+                'author': 'octocat',
+                'head_ref': 'fix-login',
+                'merged_by': 'hubot',
+            }
+        ]
+        root = await self._ticket('T-50', None)
+        parent = await self._ticket('T-51', None, root)
+        await self._ticket('T-52', url, parent)
+        await self._ticket('T-53', None, root)  # a sibling: not shipped
+        payload = await self.facts.payload(self._row())
+        self.assertEqual(
+            payload['pull_requests'][0]['ticket_keys'],
+            ['T-50', 'T-51', 'T-52'],
+        )
+        self.assertEqual(payload['ticket_keys'], ['T-50', 'T-51', 'T-52'])
 
     async def test_payload(self) -> None:
         url = 'https://github.com/example/web/pull/42'

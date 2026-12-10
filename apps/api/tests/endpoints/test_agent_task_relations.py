@@ -598,6 +598,53 @@ class ParentTests(RelationTestCase):
         self.assertEqual(response.status_code, 204, response.text)
 
 
+class DescendantLinkTests(RelationTestCase):
+    """A ticket lists the links of its descendants (``via``)."""
+
+    async def move(self, short_id: str, parent: str | None) -> None:
+        response = await self.client.put(
+            self.url(f'{short_id}/parent'), json={'parent': parent}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def add_link(self, short_id: str, url: str) -> None:
+        response = await self.client.post(
+            self.url(f'{short_id}/links'),
+            json={'url': url, 'kind': 'pull_request'},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+
+    async def links(self, short_id: str) -> list[tuple[str, str | None]]:
+        response = await self.client.get(self.url(f'{short_id}/links'))
+        self.assertEqual(response.status_code, 200, response.text)
+        return [(link['url'], link['via']) for link in response.json()]
+
+    async def test_lists_descendant_links_once(self) -> None:
+        pr1 = 'https://github.com/acme/app/pull/1'
+        pr2 = 'https://github.com/acme/app/pull/2'
+        await self.move('T-2', 'T-1')
+        await self.move('T-3', 'T-2')
+        await self.add_link('T-3', pr1)
+        await self.add_link('T-3', pr2)
+        await self.add_link('T-2', pr2 + '/')  # the same pull request
+        self.assertEqual(
+            await self.links('T-1'), [(pr1, 'T-3'), (pr2 + '/', 'T-2')]
+        )
+        self.assertEqual(
+            await self.links('T-2'), [(pr1, 'T-3'), (pr2 + '/', None)]
+        )
+        self.assertEqual(await self.links('T-3'), [(pr1, None), (pr2, None)])
+        # A descendant's link is removed on the descendant only.
+        response = await self.client.delete(
+            self.url('T-1/links'), params={'url': pr1}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(len(await self.links('T-1')), 2)
+        # A ticket moved out takes its links with it.
+        await self.move('T-3', None)
+        self.assertEqual(await self.links('T-1'), [(pr2 + '/', 'T-2')])
+
+
 class GatingTests(RelationTestCase):
     """Gating dependencies (ADR 0028)."""
 

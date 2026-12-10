@@ -177,7 +177,9 @@ class PullRequests:
         self, organization_id: str, urls: list[str]
     ) -> dict[str, set[str]]:
         """Return the short ids of the tickets that link each pull
-        request, by normalized URL."""
+        request, and of their ancestors, by normalized URL. A child
+        ticket opens a pull request for its parent, so the parent
+        shipped it too."""
         if not urls:
             return {}
         async with (
@@ -185,12 +187,22 @@ class PullRequests:
             conn.cursor(row_factory=pg_rows.dict_row) as cursor,
         ):
             await cursor.execute(
-                'SELECT l.url, t.short_id FROM tickets.ticket_links AS l'
-                ' JOIN tickets.tickets AS t'
-                '   ON t.organization_id = l.organization_id'
-                '  AND t.id = l.ticket_id'
+                'WITH RECURSIVE up (url, organization_id, id) AS ('
+                ' SELECT l.url, l.organization_id, l.ticket_id'
+                ' FROM tickets.ticket_links AS l'
                 " WHERE l.organization_id = %s AND l.kind = 'pull_request'"
-                " AND rtrim(lower(l.url), '/') = ANY(%s)",
+                " AND rtrim(lower(l.url), '/') = ANY(%s)"
+                ' UNION SELECT up.url, p.organization_id, p.id'
+                ' FROM up JOIN tickets.tickets AS c'
+                '   ON c.organization_id = up.organization_id'
+                '  AND c.id = up.id'
+                ' JOIN tickets.tickets AS p'
+                '   ON p.organization_id = c.organization_id'
+                '  AND p.id = c.parent_id)'
+                ' SELECT up.url, t.short_id FROM up'
+                ' JOIN tickets.tickets AS t'
+                '   ON t.organization_id = up.organization_id'
+                '  AND t.id = up.id',
                 (organization_id, [_link_url(url) for url in urls]),
             )
             found: dict[str, set[str]] = {}

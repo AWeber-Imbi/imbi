@@ -539,6 +539,26 @@ describe('Links', () => {
     )
   })
 
+  it("marks a child ticket's link and does not remove it here", async () => {
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
+      {
+        added_at: '2026-10-08T12:00:00Z',
+        added_by: 'agt-1',
+        added_by_kind: 'agent',
+        kind: 'pull_request',
+        title: 'Fix the build',
+        url: 'https://github.com/acme/app/pull/7',
+        via: 'T-9',
+      },
+    ])
+    render(<TicketLinksTab orgSlug="acme" task={task()} />)
+    await screen.findByRole('link', { name: 'Fix the build' })
+    expect(screen.getByRole('link', { name: 'T-9' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Remove link Fix the build' }),
+    ).toBeNull()
+  })
+
   it('cannot change links without ticket:manage', async () => {
     auth.permissions = ['agent:read']
     render(<TicketLinksTab orgSlug="acme" task={task()} />)
