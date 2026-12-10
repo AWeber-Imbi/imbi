@@ -70,8 +70,12 @@ COPY --from=crane /usr/local/bin/crane /usr/local/bin/crane
 COPY --chmod=0755 apps/harness/agent-cli /usr/local/bin/agent-cli
 COPY --chmod=0755 apps/harness/git-credential-fd /usr/local/libexec/git-credential-fd
 COPY --chmod=0755 apps/harness/git-credential-env /usr/local/libexec/git-credential-env
+# agent must not read the CLI binary: then execve makes the CLI not
+# dumpable, so the model's Bash (also agent) cannot open the CLI's stdio
+# pipes through /proc/<pid>/fd, read its memory, or ptrace it (#1460).
 RUN mkdir -p /usr/local/libexec /work /run/creds /run/executor /run/plugins \
  && ln -s "$(/app/bin/python -c 'import claude_agent_sdk, pathlib; print(pathlib.Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude")')" /usr/local/libexec/claude \
+ && chmod 0711 "$(readlink -f /usr/local/libexec/claude)" \
  && chown agent:agent /work \
  && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
