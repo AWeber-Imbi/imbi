@@ -36,7 +36,7 @@ const COLOR_VISION_KEY = 'imbi-color-vision'
 export function AppShell({ fallback }: { fallback: ReactNode }) {
   const { selectedOrganization } = useOrganization()
   const { pathname, search } = useLocation()
-  const { prefs } = useUiPreferences()
+  const { isLoaded, prefs } = useUiPreferences()
   const wide = useSyncExternalStore(subscribeWide, isWide)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const menuRef = useRef<HTMLButtonElement>(null)
@@ -76,8 +76,10 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
 
   // Color vision (Settings › Appearance): index.css swaps the success
   // colors for the info colors. The copy in this browser lets the script
-  // in index.html set it before the first paint.
+  // in index.html set it before the first paint. Until the server value
+  // is read, the attribute from index.html stays.
   useLayoutEffect(() => {
+    if (!isLoaded) return
     const root = document.documentElement
     root.toggleAttribute(
       'data-red-green-safe',
@@ -85,7 +87,7 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
     )
     storage.setItem(COLOR_VISION_KEY, prefs.color_vision)
     return () => root.removeAttribute('data-red-green-safe')
-  }, [prefs.color_vision])
+  }, [isLoaded, prefs.color_vision])
 
   // "Back to Imbi" in Settings returns to the last page outside it.
   useEffect(() => {

@@ -19,7 +19,7 @@ export interface UiPreferences {
 type GroupList = 'closed_groups' | 'settings_open_groups'
 
 export function useUiPreferences() {
-  const { update, value } = usePreference('ui', parse)
+  const { isLoaded, update, value } = usePreference('ui', parse)
   // A failed save shows the stored value again, so errors are dropped.
   const save = useCallback(
     (apply: (p: UiPreferences) => UiPreferences) =>
@@ -27,6 +27,8 @@ export function useUiPreferences() {
     [update],
   )
   return {
+    /** The server value has been read (until then `prefs` is the cache or the defaults). */
+    isLoaded,
     prefs: value,
     /** Change some fields. */
     set: useCallback(
