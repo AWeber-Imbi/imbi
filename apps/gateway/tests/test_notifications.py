@@ -2013,6 +2013,37 @@ class ProcessNotificationTests(helpers.TestCase):
         ctx = typing.cast('plugin_base.PluginContext', ACTION_CALLS[0]['ctx'])
         self.assertEqual('alice@example.com', ctx.actor_user_id)
 
+    async def test_attributed_to_filter_matches_known_reviewer(self) -> None:
+        # GitHub sends author_association NONE for a private org member
+        # on review events. The documented sender check (#1465) is
+        # attributed_to, so a rule on it must run for a linked user and
+        # skip a sender that Imbi does not know.
+        await self._add_rule(filter_expression="attributed_to != ''")
+        await self._enable_identity()
+        await self._set_implemented_by(user_subject_selector='/sender/id')
+        body = {
+            'repo': {'id': self.ext_id},
+            'sender': {'id': 12345},
+            'review': {'author_association': 'NONE'},
+        }
+        for user_id, status, calls in (
+            ('alice@example.com', 202, 1),
+            (None, 204, 0),
+        ):
+            ACTION_CALLS.clear()
+            with (
+                self.subTest(user_id=user_id),
+                self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN),
+                unittest.mock.patch.object(
+                    actions.ImbiClient,
+                    'find_user_by_identity',
+                    new=unittest.mock.AsyncMock(return_value=user_id),
+                ),
+            ):
+                response = await self._post(self.webhook_id, body)
+                self.assertEqual(status, response.status_code)
+                self.assertEqual(calls, len(ACTION_CALLS))
+
     async def test_identity_edge_pin_overrides_integration(self) -> None:
         # An explicit identity slug on the IMPLEMENTED_BY edge is trusted
         # as-is, overriding the delivery Integration's own identity.
