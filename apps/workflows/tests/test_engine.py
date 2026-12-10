@@ -1113,6 +1113,14 @@ class SecurityTestCase(EngineTestCase):
         self.assertEqual(self.api.paths, [])
         self.assertEqual(self.api.dispatches, 0)
 
+    def test_id_allows_the_nanoid_alphabet(self) -> None:
+        for good in ('_aBcD3fGh1jKlMnOpQrStU', '-aBcD3fGh1jKlMnOpQrStU', 'a'):
+            with self.subTest(good=good):
+                executors._check('project_id', good, executors._ID)
+        for bad in ('', '../x', 'a/b', 'a.b', 'a?b', '%2e', 'a' * 129):
+            with self.subTest(bad=bad), self.assertRaises(executors.StepError):
+                executors._check('project_id', bad, executors._ID)
+
     def test_path_quotes_every_segment(self) -> None:
         self.assertEqual(
             executors._path('organizations', 'a/../b', 'x?y#z'),
