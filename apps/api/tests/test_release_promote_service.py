@@ -445,9 +445,24 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
         # A resync may have recorded the remote deployer on the adopted
         # node: the upsert gets no deployer, so it cannot overwrite one.
         db = mock.AsyncMock()
+        db.execute.return_value = [{'id': 'dep-1'}]
         with _Harness('success', rollout=('success',)) as harness:
             await service.run_watch(db, _job(), sleep=harness.sleep)
         self.assertIsNone(harness.append.await_args.kwargs['performed_by'])
+
+    async def test_close_out_creating_the_node_names_the_requester(
+        self,
+    ) -> None:
+        # No node yet: the upsert creates it, and its announcement must
+        # carry the requester.
+        db = mock.AsyncMock()
+        db.execute.return_value = []
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual(
+            'daves@aweber.com',
+            harness.append.await_args.kwargs['performed_by'],
+        )
 
     async def test_close_out_names_the_requester_when_unknown(self) -> None:
         # The fill-only write names the requester where none is set.
