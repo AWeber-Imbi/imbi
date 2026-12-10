@@ -76,6 +76,29 @@ describe('usePreference', () => {
     client.clear()
   })
 
+  it('stays loaded after a failed refetch', async () => {
+    // The value read before stays, so callers keep using it.
+    client.clear()
+    const { apiClient, ApiError } = await import('@/api/client')
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      value: { rail: true },
+      version: 1,
+    })
+    const { rerender, result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    vi.mocked(apiClient.get).mockRejectedValueOnce(
+      new ApiError(500, 'Server Error'),
+    )
+    await act(() => client.refetchQueries({ queryKey: ['preferences', 'ui'] }))
+    expect(client.getQueryState(['preferences', 'ui'])?.status).toBe('error')
+    rerender()
+    expect(result.current.isLoaded).toBe(true)
+    expect(result.current.value).toEqual({ rail: true })
+    client.clear()
+  })
+
   it('keeps a change in this browser before the save finishes', async () => {
     // The save does not finish: a reload now must still show the change.
     let finish = () => undefined as void
