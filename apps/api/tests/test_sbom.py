@@ -1,3 +1,4 @@
+import asyncio
 import json
 import pathlib
 import typing
@@ -427,6 +428,31 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row.component_id for row in self._facts()], ['c-2'])
         self.assertEqual(self._batch().component_count, 1)
         self.assertEqual(self._batch().parsed_count, 2)
+
+    async def test_concurrent_ingests_share_one_upsert_limit(self) -> None:
+        """N parallel PUTs must not run N times the limit in AGE."""
+        in_flight = peak = 0
+
+        async def execute(query: str, *args: typing.Any) -> list:
+            nonlocal in_flight, peak
+            if query == sbom._CLEAR_RELEASE_COMPONENTS:
+                return []
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0)
+            in_flight -= 1
+            return [{'component_id': '"c"', 'component_release_id': '"cr"'}]
+
+        self.db.execute.side_effect = execute
+        components = [
+            self._component(purl_name=f'pkg:pypi/pkg-{n}', name=f'pkg-{n}')
+            for n in range(sbom._UPSERT_CONCURRENCY)
+        ]
+        await asyncio.gather(
+            sbom.replace_release_components(self.db, 'p-1', 'r-1', components),
+            sbom.replace_release_components(self.db, 'p-2', 'r-2', components),
+        )
+        self.assertEqual(peak, sbom._UPSERT_CONCURRENCY)
 
     async def test_complete_ingest_has_matching_counts(self) -> None:
         await sbom.replace_release_components(

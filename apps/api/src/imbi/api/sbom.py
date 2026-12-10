@@ -39,6 +39,7 @@ import datetime
 import json
 import logging
 import typing
+import weakref
 
 import cyclonedx.exception.model
 import cyclonedx.model
@@ -85,17 +86,28 @@ _GROUP_PROPERTY_NAMES: typing.Final[tuple[str, ...]] = ('cdx:pyproject:group',)
 #: CycloneDX 1.7 ``scope`` values we round-trip on the ingest path.
 _COMPONENT_SCOPES: typing.Final = ('required', 'optional', 'excluded')
 
-#: Maximum number of components we upsert in parallel during a single
-#: SBoM PUT. A typical Python project ships 30-80 components, while a
-#: typical npm tree is 500-1500 — serial upserts at AGE round-trip
-#: latency are slow enough that the gateway times out before the API
-#: finishes. Bound the gather so we don't swamp the connection pool;
-#: each task holds one connection for the lifetime of its
-#: UPSERT_COMPONENT_AND_LINK + identifier upserts. 16 is conservative
-#: against the default psycopg pool size and leaves headroom for
-#: other in-flight requests. Tune via the settings module if pool-
-#: saturation warnings start appearing under realistic SBoM sizes.
-_UPSERT_CONCURRENCY: typing.Final = 16
+#: Maximum number of component buckets upserted in parallel across
+#: *all* SBoM PUTs in one API process. A typical npm tree is 500-1500
+#: components, so serial upserts are too slow; but a per-request
+#: limit multiplies with concurrent PUTs (28 PUTs in an hour drove
+#: the Postgres primary to ~3.6 of 4 CPUs). 8 keeps SBoM ingest
+#: below the default graph pool size (10), so normal API traffic
+#: always has free connections. The cost lands on SBoM PUT latency:
+#: concurrent PUTs queue behind each other.
+_UPSERT_CONCURRENCY: typing.Final = 8
+
+#: One shared semaphore per event loop. A semaphore binds to the loop
+#: that first waits on it, and tests run one loop per test case.
+_upsert_semaphores: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
+
+
+def _upsert_semaphore() -> asyncio.Semaphore:
+    """Return the process-wide upsert semaphore for the running loop."""
+    return _upsert_semaphores.setdefault(
+        asyncio.get_running_loop(), asyncio.Semaphore(_UPSERT_CONCURRENCY)
+    )
 
 
 class SBomError(Exception):
@@ -463,7 +475,8 @@ async def replace_release_components(
 
     Concurrency strategy: components are bucketed by ``purl_name``;
     each bucket runs sequentially, and buckets parallelize via
-    ``asyncio.gather`` bounded by :data:`_UPSERT_CONCURRENCY`.
+    ``asyncio.gather`` bounded by :data:`_UPSERT_CONCURRENCY`, which
+    all concurrent SBoM PUTs in the process share.
     Serializing within a bucket is load-bearing — two parallel
     MERGEs against the same ``Component`` vertex (e.g.
     ``react-is@17`` and ``react-is@18``, which share
@@ -520,7 +533,7 @@ async def replace_release_components(
     buckets: dict[str, list[NormalizedComponent]] = {}
     for component in components:
         buckets.setdefault(component.purl_name, []).append(component)
-    semaphore = asyncio.Semaphore(_UPSERT_CONCURRENCY)
+    semaphore = _upsert_semaphore()
     bucket_items = list(buckets.values())
     results = await asyncio.gather(
         *(
