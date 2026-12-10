@@ -289,11 +289,16 @@ class GetTicketTestCase(TicketStepTestCase):
         child = await self.ticket(parent=parent['short_id'])
         grandchild = await self.ticket(parent=child['short_id'])
         url = 'https://github.com/example/app/pull/7'
+        actor = tickets.Actor('human', self.email, 'web')
+        # A reference to the same URL on the parent does not hide it.
+        await self.tasks.add_link(
+            self.org, parent['short_id'], tickets.Link(url + '/'), actor
+        )
         await self.tasks.add_link(
             self.org,
             grandchild['short_id'],
             tickets.Link(url, kind='pull_request'),
-            tickets.Actor('human', self.email, 'web'),
+            actor,
         )
         self.rows = [_pr(7, merged=True, state='closed', merged_at=MERGED_AT)]
         await self.step({'ticket': parent['short_id']})

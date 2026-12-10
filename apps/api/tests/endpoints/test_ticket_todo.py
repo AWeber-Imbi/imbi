@@ -83,9 +83,9 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
             row['short_id']: row['pr_urls']
             for row in await self.store.todo(self.org, self.email)
         }
-        # The child's pull requests, each once, from the closest ticket
-        # that has it.
-        self.assertEqual(rows['T-1'], [PR_URL, other + '/'])
+        # The child's pull requests too, each exact URL once: the pull
+        # request lookup matches exact URLs.
+        self.assertEqual(rows['T-1'], [PR_URL, other, other + '/'])
         self.assertEqual(rows['T-2'], [PR_URL, other])
 
     async def test_each_stage(self) -> None:

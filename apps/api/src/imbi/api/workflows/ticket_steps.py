@@ -186,9 +186,8 @@ async def pull_requests(
     # Only the links that fit in the response, so the query reads
     # the stored row of each one.
     linked: dict[str, str] = {}
-    for link in await tasks.links(org_id, task['id']):
-        if link['kind'] == 'pull_request':
-            linked.setdefault(_link_url(str(link['url'])), str(link['url']))
+    for link in await tasks.links(org_id, task['id'], 'pull_request'):
+        linked.setdefault(_link_url(str(link['url'])), str(link['url']))
     links = list(linked.values())[:MAX_PULL_REQUESTS]
     project_ids = [
         str(graph.parse_agtype(row['id']))
