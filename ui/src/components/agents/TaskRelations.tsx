@@ -629,7 +629,9 @@ export function RelatedTasksTab({
 
 /**
  * The links of a ticket: pull requests that an agent opened, and
- * reference URLs that people add.
+ * reference URLs that people add. The links of its descendants are
+ * listed too, marked with the descendant; only the ticket's own links
+ * can be removed here.
  */
 export function TicketLinksTab({
   orgSlug,
@@ -658,7 +660,7 @@ export function TicketLinksTab({
   return (
     <div>
       <PanelHeader action={null}>
-        Pull requests and reference URLs for this ticket
+        Pull requests and reference URLs for this ticket and its child tickets
       </PanelHeader>
       {editable && (
         <form
@@ -734,11 +736,23 @@ export function TicketLinksTab({
                 </span>
               )}
               <span className="text-tertiary shrink-0 text-xs">
+                {l.via && (
+                  <>
+                    via{' '}
+                    <Link
+                      className="font-mono hover:underline"
+                      to={ticketsPath(orgSlug, l.via)}
+                    >
+                      {l.via}
+                    </Link>{' '}
+                    ·{' '}
+                  </>
+                )}
                 {l.added_by_kind === 'agent' ? 'Agent' : l.added_by} ·{' '}
                 <RelativeTime value={l.added_at} />
               </span>
               <ExternalLink className="text-tertiary size-3.5 shrink-0" />
-              {editable && (
+              {editable && !l.via && (
                 <button
                   aria-label={`Remove link ${l.title ?? l.url}`}
                   className="text-tertiary hover:text-danger flex size-8 shrink-0 items-center justify-center rounded-md transition-colors"

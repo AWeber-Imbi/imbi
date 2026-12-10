@@ -57,6 +57,37 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
             short_id,
         )
 
+    async def test_pull_requests_of_descendants(self) -> None:
+        await self.create_task()  # T-1: the parent
+        await self.create_task()  # T-2: its child
+        await self.sql(
+            'UPDATE tickets.tickets SET parent_id = (SELECT id FROM'
+            " tickets.tickets WHERE organization_id = %s AND short_id = 'T-1')"
+            " WHERE organization_id = %s AND short_id = 'T-2'",
+            self.org,
+            self.org,
+        )
+        other = PR_URL.replace('/7', '/8')
+        for short_id, url in (
+            ('T-2', PR_URL),
+            ('T-2', other),
+            ('T-1', other + '/'),
+        ):
+            await self.store.add_link(
+                self.org,
+                short_id,
+                tickets.Link(url=url, kind='pull_request'),
+                self.agent,
+            )
+        rows = {
+            row['short_id']: row['pr_urls']
+            for row in await self.store.todo(self.org, self.email)
+        }
+        # The child's pull requests, each once, from the closest ticket
+        # that has it.
+        self.assertEqual(rows['T-1'], [PR_URL, other + '/'])
+        self.assertEqual(rows['T-2'], [PR_URL, other])
+
     async def test_each_stage(self) -> None:
         await self.create_task()  # T-1: answer
         await self.store.open_request(

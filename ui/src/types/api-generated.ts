@@ -28810,6 +28810,8 @@ export interface components {
              * Format: date-time
              */
             added_at: string;
+            /** Via */
+            via?: string | null;
         };
         /**
          * TicketLinkSet

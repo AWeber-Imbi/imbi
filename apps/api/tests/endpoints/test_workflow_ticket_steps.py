@@ -284,6 +284,28 @@ class GetTicketTestCase(TicketStepTestCase):
         await self.step({'ticket': task['short_id']})
         self.assertEqual((await self.post()).json()['project_types'], [])
 
+    async def test_pull_requests_of_descendants(self) -> None:
+        parent = await self.ticket()
+        child = await self.ticket(parent=parent['short_id'])
+        grandchild = await self.ticket(parent=child['short_id'])
+        url = 'https://github.com/example/app/pull/7'
+        await self.tasks.add_link(
+            self.org,
+            grandchild['short_id'],
+            tickets.Link(url, kind='pull_request'),
+            tickets.Actor('human', self.email, 'web'),
+        )
+        self.rows = [_pr(7, merged=True, state='closed', merged_at=MERGED_AT)]
+        await self.step({'ticket': parent['short_id']})
+        response = await self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            [(p['url'], p['state']) for p in response.json()['pull_requests']],
+            [(url, 'merged')],
+        )
+        _, params = self.query.call_args.args
+        self.assertEqual(params['urls'], [url])
+
     async def test_pull_requests_from_links_and_keys(self) -> None:
         task = await self.ticket()
         short_id = task['short_id']

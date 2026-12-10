@@ -594,8 +594,8 @@ Each pull request has `url`, `number`, `title`, `branch` (the head
 branch), `author` and `merged_by` (GitHub logins), and `ticket_keys`.
 The `ticket_keys` of a pull request are each `T-<n>` in its title or
 its branch (any case, written upper case), and the tickets that link
-the pull request. Imbi does not read the description of the pull
-request.
+the pull request, with their ancestors. Imbi does not read the
+description of the pull request.
 
 Imbi does not store the parents of a commit, so the pull requests are the
 ones that pr-sync recorded as merged after the commit time of
@@ -1234,7 +1234,8 @@ changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
 `custom_fields`, and `project_types`.
 
-`pull_requests` lists the pull request links of the ticket, then the
+`pull_requests` lists the pull request links of the ticket and of its
+descendants, then the
 pull requests of the organization's projects whose title or head branch
 has the short id of the ticket, such as `T-12: fix the login` or
 `feature/T-12-login`. Imbi matches the key in

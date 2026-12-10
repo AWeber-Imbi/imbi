@@ -483,6 +483,10 @@ class TicketLink(pydantic.BaseModel):
     added_by_kind: str
     added_by: str
     added_at: datetime.datetime
+    #: The short id of the descendant that the link comes from, or
+    #: ``None`` for the ticket's own link. Only an own link can be
+    #: removed.
+    via: str | None = None
 
 
 class TaskProject(pydantic.BaseModel):

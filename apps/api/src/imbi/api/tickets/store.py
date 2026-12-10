@@ -379,9 +379,20 @@ _TODO: typing.LiteralString = (
     ' WHERE d.organization_id = t.organization_id'
     " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
     ' AS dependents,'
-    ' ARRAY(SELECT l.url FROM tickets.ticket_links AS l'
-    ' WHERE l.organization_id = t.organization_id AND l.ticket_id = t.id'
-    " AND l.kind = 'pull_request' ORDER BY l.added_at, l.url)"
+    # The pull requests of the ticket and of its descendants, as
+    # ``links`` reads them.
+    ' ARRAY(WITH RECURSIVE down (organization_id, id, depth) AS ('
+    ' SELECT t.organization_id, t.id, 0'
+    ' UNION SELECT c.organization_id, c.id, down.depth + 1'
+    ' FROM tickets.tickets AS c JOIN down'
+    ' ON c.organization_id = down.organization_id'
+    ' AND c.parent_id = down.id)'
+    " SELECT p.url FROM (SELECT DISTINCT ON (rtrim(lower(l.url), '/'))"
+    ' l.url, l.added_at FROM tickets.ticket_links AS l'
+    ' JOIN down ON l.organization_id = down.organization_id'
+    " AND l.ticket_id = down.id WHERE l.kind = 'pull_request'"
+    " ORDER BY rtrim(lower(l.url), '/'), down.depth, l.added_at) AS p"
+    ' ORDER BY p.added_at, p.url)'
     ' AS pr_urls,'
     " ARRAY(SELECT json_build_object('id', tp.project_id,"
     " 'slug', tp.project_slug) FROM tickets.ticket_projects AS tp"
@@ -653,6 +664,30 @@ _UP: typing.LiteralString = (
     ' SELECT id, parent_id FROM tickets.tickets WHERE id = %s'
     ' UNION SELECT t.id, t.parent_id FROM tickets.tickets AS t'
     ' JOIN up ON t.id = up.parent_id)'
+)
+
+#: The links, in the organization ``%s``, of the ticket ``%s`` and of
+#: its descendants, one row per URL from the closest ticket that has it,
+#: oldest first. ``via`` is the short id of the descendant, or ``NULL``
+#: for the ticket's own link. A descendant works for the ticket, so the
+#: pull requests that it opens are the ticket's too.
+_LINKS: typing.LiteralString = (
+    'WITH RECURSIVE down (organization_id, id, depth) AS ('
+    ' SELECT organization_id, id, 0 FROM tickets.tickets'
+    ' WHERE organization_id = %s AND id = %s'
+    ' UNION SELECT t.organization_id, t.id, down.depth + 1'
+    ' FROM tickets.tickets AS t JOIN down'
+    ' ON t.organization_id = down.organization_id'
+    ' AND t.parent_id = down.id),'
+    " closest AS (SELECT DISTINCT ON (rtrim(lower(l.url), '/'))"
+    ' l.*, CASE WHEN down.depth = 0 THEN NULL ELSE t.short_id END AS via'
+    ' FROM tickets.ticket_links AS l'
+    ' JOIN down ON l.organization_id = down.organization_id'
+    ' AND l.ticket_id = down.id'
+    ' JOIN tickets.tickets AS t ON t.organization_id = l.organization_id'
+    ' AND t.id = l.ticket_id'
+    " ORDER BY rtrim(lower(l.url), '/'), down.depth, l.added_at)"
+    ' SELECT * FROM closest ORDER BY added_at, url'
 )
 
 #: A row when the ticket ``%s`` is the ticket ``%s`` or one of its
@@ -3334,17 +3369,15 @@ class TicketStore:
     async def links(
         self, organization_id: str, task_id: uuid.UUID
     ) -> list[Row]:
-        """Return the links of a ticket, oldest first."""
+        """Return the links of a ticket and of its descendants, oldest
+        first. A URL is listed once, from the closest ticket that has
+        it. ``via`` is the short id of the descendant that a link comes
+        from, or ``None`` for the ticket's own link."""
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,
         ):
-            await cursor.execute(
-                'SELECT * FROM tickets.ticket_links'
-                ' WHERE organization_id = %s AND ticket_id = %s'
-                ' ORDER BY added_at, url',
-                (organization_id, task_id),
-            )
+            await cursor.execute(_LINKS, (organization_id, task_id))
             return await cursor.fetchall()
 
     async def add_link(
