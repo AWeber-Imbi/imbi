@@ -59,6 +59,23 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 describe('usePreference', () => {
+  it('is not loaded after a failed read', async () => {
+    // Only the defaults are left: a caller must not save them.
+    client.clear()
+    const { apiClient, ApiError } = await import('@/api/client')
+    vi.mocked(apiClient.get).mockRejectedValueOnce(
+      new ApiError(500, 'Server Error'),
+    )
+    const { result } = renderHook(() => usePreference('ui', parse), {
+      wrapper,
+    })
+    await waitFor(() =>
+      expect(client.getQueryState(['preferences', 'ui'])?.status).toBe('error'),
+    )
+    expect(result.current.isLoaded).toBe(false)
+    client.clear()
+  })
+
   it('keeps a change in this browser before the save finishes', async () => {
     // The save does not finish: a reload now must still show the change.
     let finish = () => undefined as void
