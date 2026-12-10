@@ -1549,7 +1549,10 @@ function WaitingAge({ since }: { since: null | string | undefined }) {
   if (!since) return null
   return (
     <IconTooltip label={`Waiting since ${absTime(since)}`}>
-      <span className="ml-1 opacity-75">{relTime(since)}</span>
+      {/* pointer-events-auto keeps the tooltip inside a card without a link. */}
+      <span className="pointer-events-auto ml-1 opacity-75">
+        {relTime(since)}
+      </span>
     </IconTooltip>
   )
 }
