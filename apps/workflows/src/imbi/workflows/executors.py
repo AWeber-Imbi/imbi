@@ -1801,7 +1801,7 @@ def _refused(error: str) -> Outcome:
 
 def _check(name: str, value: str | None, pattern: re.Pattern[str]) -> None:
     """Refuse a value that is not safe in a URL or a ref. Not retried."""
-    if value is not None and not pattern.match(value):
+    if value is not None and not pattern.fullmatch(value):
         raise StepError(f'invalid_{name}', retry=False)
 
 

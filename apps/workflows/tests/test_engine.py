@@ -1117,7 +1117,17 @@ class SecurityTestCase(EngineTestCase):
         for good in ('_aBcD3fGh1jKlMnOpQrStU', '-aBcD3fGh1jKlMnOpQrStU', 'a'):
             with self.subTest(good=good):
                 executors._check('project_id', good, executors._ID)
-        for bad in ('', '../x', 'a/b', 'a.b', 'a?b', '%2e', 'a' * 129):
+        for bad in (
+            '',
+            '../x',
+            'a/b',
+            'a.b',
+            'a?b',
+            '%2e',
+            'a' * 129,
+            'abc\n',
+            '_abc\n',
+        ):
             with self.subTest(bad=bad), self.assertRaises(executors.StepError):
                 executors._check('project_id', bad, executors._ID)
 
