@@ -135,3 +135,10 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'api'
         )
         self.assertIsNone(await self._find(''))
+
+    async def test_does_not_adopt_a_direct_deploy(self) -> None:
+        # A direct deploy Imbi recorded keeps its own deployer.
+        await self._deployment(
+            'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'api'
+        )
+        self.assertIsNone(await self._find(REQUESTED.isoformat()))

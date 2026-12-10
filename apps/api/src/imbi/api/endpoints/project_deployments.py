@@ -5717,14 +5717,16 @@ async def _in_flight_deployment(
     Without *requested_at*, scoped to deployments a promote created
     (``origin``): an in-flight direct deploy of the same release is
     somebody else's rollout, and adopting it would skip the promote's
-    own dispatch and audit row.  With it, any origin counts: a gateway
-    webhook can create the node before the watcher records the run, and
-    the node then carries the webhook's origin (#1390).  A direct deploy
-    of the same release into the same environment after *requested_at*
-    is adopted instead, which dispatches nothing.
+    own dispatch and audit row.  With it, a ``gateway`` origin counts
+    too: the webhook can create the node before the watcher records the
+    run (#1390).  A direct deploy Imbi recorded (``api``) is never
+    adopted, so the watcher's close-out does not overwrite its
+    ``performed_by``.  One made outside Imbi reaches the graph only by
+    webhook, with no ``performed_by``, and can still be adopted.
     """
     scope: typing.LiteralString = (
         'd.created_at >= {requested_at}'
+        " AND d.origin IN ['promote', 'promote-watcher', 'gateway']"
         if requested_at
         else "d.status IN ['pending', 'in_progress'] AND d.origin = 'promote'"
     )
