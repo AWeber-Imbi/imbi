@@ -99,6 +99,13 @@ class TransitionTests(unittest.TestCase):
         )
         self.assertEqual('c-9', runs.start(task, FIRED_AT).consent_id)
 
+    def test_finish_clamps_the_duration_to_uint32(self) -> None:
+        run = runs.start(helpers.build_task(), FIRED_AT)
+        done = runs.finish(
+            run, 'failed', finished_at=FIRED_AT + datetime.timedelta(days=60)
+        )
+        self.assertEqual(runs.MAX_DURATION_MS, done.duration_ms)
+
     def test_finish_skips_the_lost_version(self) -> None:
         run = runs.start(helpers.build_task(), FIRED_AT)
         done = runs.finish(

@@ -37,6 +37,9 @@ TOPIC = 'scheduler'
 #: Response bodies are evidence, not archives.
 RESPONSE_EXCERPT_LIMIT = 8192
 
+#: The largest value the UInt32 ``duration_ms`` column holds.
+MAX_DURATION_MS = 2**32 - 1
+
 
 def excerpt(text: str | None) -> str:
     """Return a scrubbed, length-capped excerpt of a response body."""
@@ -164,8 +167,10 @@ def finish(
         update={
             'state': state,
             'finished_at': finished,
-            'duration_ms': max(
-                0, int((finished - started).total_seconds() * 1000)
+            # Clamped to the UInt32 column: a `lost` run can be ~50 days old.
+            'duration_ms': min(
+                max(0, int((finished - started).total_seconds() * 1000)),
+                MAX_DURATION_MS,
             ),
             'http_status': result.http_status,
             'response_excerpt': excerpt(result.response),
