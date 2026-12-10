@@ -74,19 +74,16 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
     }
   }, [side, rail])
 
-  // Color vision (Settings › Appearance): index.css swaps the success
-  // colors for the info colors. The copy in this browser lets the script
+  // Color vision (Settings › Appearance): index.css restyles the status
+  // colors per value. The copy in this browser lets the script
   // in index.html set it before the first paint. Until the server value
   // is read, the attribute from index.html stays.
   useLayoutEffect(() => {
     if (!isLoaded) return
     const root = document.documentElement
-    root.toggleAttribute(
-      'data-red-green-safe',
-      prefs.color_vision === 'red_green',
-    )
+    root.setAttribute('data-color-vision', prefs.color_vision)
     storage.setItem(COLOR_VISION_KEY, prefs.color_vision)
-    return () => root.removeAttribute('data-red-green-safe')
+    return () => root.removeAttribute('data-color-vision')
   }, [isLoaded, prefs.color_vision])
 
   // "Back to Imbi" in Settings returns to the last page outside it.

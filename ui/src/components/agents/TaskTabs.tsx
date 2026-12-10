@@ -41,7 +41,7 @@ import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { apiErrorDetail } from '@/lib/apiError'
-import { deriveChipColors } from '@/lib/chip-colors'
+import { type ChipColors, deriveChipColors } from '@/lib/chip-colors'
 import type { Ticket, TicketEvent, TicketResolve } from '@/types'
 
 import { useAgentList } from './agentQueries'
@@ -53,14 +53,38 @@ import { RESOLVED, useActorName } from './taskText'
 const HONEY = '#C9A227'
 const STONE = '#7A7873'
 
+// deriveChipColors on a status token, so the Color vision setting
+// applies (index.css): the same mixes, done by the browser.
+const STATUS_TOKEN = {
+  danger: 'var(--ds-text-danger)',
+  success: 'var(--ds-text-success)',
+}
+
+function statusAccent(
+  tone: keyof typeof STATUS_TOKEN,
+  isDarkMode: boolean,
+): ChipColors {
+  const token = STATUS_TOKEN[tone]
+  return {
+    bg: `color-mix(in srgb, ${token} 20%, transparent)`,
+    border: `color-mix(in srgb, ${token} 40%, transparent)`,
+    fg: isDarkMode
+      ? `color-mix(in srgb, ${token} 70%, white)`
+      : `color-mix(in srgb, ${token} 65%, black)`,
+  }
+}
+
 const OUTCOME: Partial<
-  Record<TaskRequestView['status'], { icon: LucideIcon; swatch: string }>
+  Record<
+    TaskRequestView['status'],
+    { icon: LucideIcon; tone?: 'danger' | 'success' }
+  >
 > = {
-  answered: { icon: Check, swatch: '#6B9A3F' },
-  approved: { icon: Check, swatch: '#6B9A3F' },
-  expired: { icon: Clock, swatch: STONE },
-  rejected: { icon: X, swatch: '#C86B5E' },
-  withdrawn: { icon: Undo2, swatch: STONE },
+  answered: { icon: Check, tone: 'success' },
+  approved: { icon: Check, tone: 'success' },
+  expired: { icon: Clock },
+  rejected: { icon: X, tone: 'danger' },
+  withdrawn: { icon: Undo2 },
 }
 
 /** The badge of the check verdicts the design knows; others show as is. */
@@ -312,12 +336,16 @@ export function RequestCard({
 
   if (r.status !== 'open' || taken) {
     const outcome = (taken?.status ?? r.status) as TaskRequestView['status']
-    const Outcome = OUTCOME[outcome] ?? { icon: Check, swatch: STONE }
+    const Outcome = OUTCOME[outcome] ?? { icon: Check }
     const by = taken?.by ?? r.resolved_by
     const answer = taken ? null : r.answer
     return (
       <StageCardShell
-        accent={deriveChipColors(Outcome.swatch, isDarkMode)}
+        accent={
+          Outcome.tone
+            ? statusAccent(Outcome.tone, isDarkMode)
+            : deriveChipColors(STONE, isDarkMode)
+        }
         icon={Outcome.icon}
         subtitle={
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">

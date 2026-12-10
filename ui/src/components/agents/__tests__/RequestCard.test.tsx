@@ -57,6 +57,15 @@ describe('RequestCard outcome', () => {
     expect(container.querySelector(`svg.${icon}`)).not.toBeNull()
   })
 
+  it.each([
+    ['answered', 'var(--ds-text-success)'],
+    ['rejected', 'var(--ds-text-danger)'],
+  ] as const)('colors a %s request with %s', (status, tone) => {
+    // The tokens follow the Color vision setting; hex values do not.
+    const { container } = renderCard(status)
+    expect(container.innerHTML).toContain(tone)
+  })
+
   it('does not mark a withdrawn request as answered', () => {
     const { container } = renderCard('withdrawn')
     expect(screen.getByText('Withdrawn')).toBeInTheDocument()

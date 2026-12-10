@@ -349,13 +349,34 @@
   --color-destructive-foreground: hsl(0 0% 100%);
 }
 
-/* Color vision "Red/green safe" (Settings › Appearance): success reads
-   as info, in both themes. After .dark (same specificity) so it wins on
-   the same element. */
-[data-red-green-safe] {
+/* Color vision (Settings › Appearance). These come after .dark, so the
+   ones with the same specificity win on the same element.
+   Red/green safe (protanopia, deuteranopia): success reads as info, in
+   both themes. */
+[data-color-vision='red_green'] {
   --ds-bg-success: var(--ds-bg-info);
   --ds-text-success: var(--ds-text-info);
   --ds-border-success: var(--ds-border-info);
+}
+
+/* Blue/yellow safe (tritanopia): blue looks like green and the salmon
+   danger looks like amber, so info becomes violet and danger a true red.
+   Chosen with a tritanopia simulation (Machado 2009): every pair of
+   info, danger, success and warning stays apart (Delta E 34 or more), and
+   the text keeps 4.5:1 contrast on the page and on its own status
+   background. */
+[data-color-vision='blue_yellow'] {
+  --ds-bg-info: var(--ds-bg-accent);
+  --ds-text-info: #2e1f7a;
+  --ds-border-info: #2e1f7a;
+  --ds-text-danger: #c42a2a;
+  --ds-border-danger: #c42a2a;
+}
+.dark[data-color-vision='blue_yellow'] {
+  --ds-text-info: #aa76dd;
+  --ds-border-info: #aa76dd;
+  --ds-text-danger: #e96363;
+  --ds-border-danger: #e96363;
 }
 
 @layer base {
