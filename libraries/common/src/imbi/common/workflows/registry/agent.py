@@ -366,7 +366,8 @@ class Params(pydantic.BaseModel):
         pattern=slack.TICKET,
         description='The ticket that the task works for: a short id, for '
         'example T-12, or a reference such as ``{{ trigger.task_id }}``. '
-        'The task is made as a child of it, and stays a task of the run.',
+        'The task is made as a child of it, and stays a task of the run. '
+        'A reference that renders to nothing means no parent.',
     )
     #: The same limits as the budget of an ADR 0020 task.
     budget: decimal.Decimal | None = pydantic.Field(
@@ -390,6 +391,11 @@ class Params(pydantic.BaseModel):
         description='The structured output that the agent must return. '
         'Later steps use each field as {{ <key>.result.<field> }}.',
     )
+
+    @pydantic.field_validator('parent_ticket', mode='before')
+    @classmethod
+    def _empty_is_no_parent(cls, value: typing.Any) -> typing.Any:
+        return None if value == '' else value
 
     @pydantic.field_validator('output_fields')
     @classmethod

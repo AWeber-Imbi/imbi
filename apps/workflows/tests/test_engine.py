@@ -3775,6 +3775,23 @@ class AgentStepTestCase(EngineTestCase):
             return httpx.Response(e.status_code, json={'detail': e.detail})
         return httpx.Response(200, json=body)
 
+    async def test_parent_ticket_that_renders_to_nothing_is_no_parent(
+        self,
+    ) -> None:
+        workflow_id = await self._agent_workflow(
+            params={
+                'agent_id': self.agent_id,
+                'instruction': 'Go.',
+                'parent_ticket': '{{ trigger.task_id }}',
+            }
+        )
+        for payload in ({'task_id': ''}, {}):
+            with self.subTest(payload=payload):
+                task = await self._task(
+                    await self._start(workflow_id, payload)
+                )
+                self.assertIsNone(task['parent_id'])
+
     async def test_schedule_creates_a_root_for_an_agent_step(self) -> None:
         self.api.create_ticket = self._create_ticket_route
         workflow_id = await self._workflow(
