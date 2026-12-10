@@ -217,7 +217,13 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
 
     async def test_update_refuses_empty_text(self) -> None:
         task = await self.make()
-        for body in ({'title': ''}, {'title': None}, {'description': None}):
+        for body in (
+            {'title': ''},
+            {'title': '   '},
+            {'title': None},
+            {'description': '\n '},
+            {'description': None},
+        ):
             with self.subTest(body=body):
                 response = await self.client.patch(
                     self.url(task['short_id']), json=body

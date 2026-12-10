@@ -340,10 +340,12 @@ class TicketUpdate(pydantic.BaseModel):
     @pydantic.field_validator('title', 'description')
     @classmethod
     def _not_null(cls, value: str | None) -> str | None:
-        """A sent title or description cannot be ``null``; one that is
-        not sent stays."""
+        """A sent title or description cannot be ``null`` or blank; one
+        that is not sent stays. The text keeps its whitespace."""
         if value is None:
             raise ValueError('must be a string')
+        if not value.strip():
+            raise ValueError('must not be blank')
         return value
 
 
