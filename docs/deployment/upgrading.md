@@ -75,6 +75,41 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.80.0
+
+No step is required. Read the behavior changes before you deploy.
+
+1. Behavior change: the scheduler run-history API (`GET /runs`,
+   `GET /runs/{id}`) now returns `fired_at`, `started_at` and
+   `finished_at` with a UTC offset (#1380). A client that added its own
+   offset must stop.
+1. Scheduler: after the deploy, the scheduler marks runs that no replica
+   holds as `failed` with `error_type` `lost` (#1380). A run must be
+   without a lease in two sweeps, 5 minutes apart, so runs stranded in
+   the last 7 days change about 10 minutes after the deploy. Runs
+   stranded before that stay `running` until the 90-day TTL. A real
+   terminal row now has `_row_version` 3, and a `lost` row has 2. A query
+   on `imbi.scheduler_runs` that expects version 2 for a terminal row
+   must change.
+1. Behavior change: a deployment that the gateway records through
+   `POST /releases/{id}/environments/{env}` now has `origin` `gateway`,
+   not `api` (#1390). A report or rule that reads `origin = 'api'` to
+   find gateway writes must change.
+1. Behavior change: deleting an agent now also deletes its documents,
+   their comment threads and their comments (#1469).
+1. Behavior change: the **Deployment recorded** and **Release recorded**
+   triggers now include the ancestors of each linking ticket in
+   `ticket_keys` (#1488). A workflow on these triggers now also acts on
+   the parent tickets.
+1. Optional: the score-recompute consumer has a new name for each process
+   (#1389). The old consumer `worker-0` stays in the `score-recompute`
+   group, and `XAUTOCLAIM` takes its idle entries. To remove it, run
+   `XGROUP DELCONSUMER <stream> <group> worker-0` after its pending list
+   is empty.
+1. Optional: swarm commits now set the committer. If a swarm workflow
+   runs `git config user.name` and `git config user.email` in a first
+   shell action as a workaround, you can remove that action.
+
 ## 2.79.0
 
 1. Egress destinations are per organization (#1436). After you deploy
