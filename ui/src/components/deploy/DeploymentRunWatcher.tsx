@@ -153,7 +153,7 @@ export function DeploymentRunWatcher(props: DeploymentRunWatcherProps): null {
       settledRef.current = true
       toast.success(`Deployed to ${envName}`, {
         action,
-        icon: <CheckCircle2 className="size-4 text-emerald-500" />,
+        icon: <CheckCircle2 className="text-success size-4" />,
         id: terminalToastId,
       })
       onTerminal(runId)

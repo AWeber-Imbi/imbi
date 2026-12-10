@@ -195,7 +195,7 @@ export function ReleaseBuildWatcher(props: ReleaseBuildWatcherProps): null {
       settledRef.current = true
       notify.success(envName ? `Released ${tag}${target}` : `Released ${tag}`, {
         action,
-        icon: <CheckCircle2 className="size-4 text-emerald-500" />,
+        icon: <CheckCircle2 className="text-success size-4" />,
         id: toastId,
       })
       onTerminal()

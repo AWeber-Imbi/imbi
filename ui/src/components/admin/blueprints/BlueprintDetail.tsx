@@ -240,7 +240,7 @@ export function BlueprintDetail({
           <div className="flex items-center gap-2">
             <Button onClick={handleCopy} variant="outline">
               {copied ? (
-                <Check className="mr-2 size-4 text-green-500" />
+                <Check className="text-success mr-2 size-4" />
               ) : (
                 <Copy className="mr-2 size-4" />
               )}
@@ -270,7 +270,7 @@ export function BlueprintDetail({
             <div className="flex items-center gap-1.5">
               {blueprint.enabled ? (
                 <>
-                  <CheckCircle className="size-4 text-green-500" />
+                  <CheckCircle className="text-success size-4" />
                   <span className="text-primary text-sm">Yes</span>
                 </>
               ) : (

@@ -7,6 +7,9 @@ const CSS_PROP_DEF_RE = /^\s*(--[\w-]+)\s*:/
 const VAR_REF_RE = /var\(\s*(--[\w-]+)/g
 const SHORTHAND_REF_RE = /(?<=[\w-])\(\s*(--[\w-]+)\s*\)/g
 
+/** Raw Tailwind greens, which the red/green safe setting does not remap. */
+export const RAW_GREEN_RE = /\b(?:green|emerald)-\d{2,3}\b/
+
 const DEFAULT_CSS_FILE = 'src/index.css'
 const DEFAULT_IGNORE_PREFIXES = ['--radix-', '--assistant-', '--tw-']
 
@@ -167,9 +170,36 @@ const noUnknownCssVar = defineRule({
   },
 })
 
+const noRawGreen = defineRule({
+  create(context: Context): Visitor {
+    return {
+      Literal(node: ESTree.StringLiteral) {
+        if (typeof node.value === 'string' && RAW_GREEN_RE.test(node.value)) {
+          context.report({ messageId: 'rawGreen', node })
+        }
+      },
+      TemplateElement(node: ESTree.TemplateElement) {
+        if (RAW_GREEN_RE.test(node.value.raw)) {
+          context.report({ messageId: 'rawGreen', node })
+        }
+      },
+    }
+  },
+  meta: {
+    docs: { description: 'Disallow raw Tailwind green status colors' },
+    messages: {
+      rawGreen:
+        'Use text-success, bg-success or border-success so the red/green safe setting applies.',
+    },
+    schema: [],
+    type: 'problem',
+  },
+})
+
 export default definePlugin({
   meta: { name: 'css-vars' },
   rules: {
+    'no-raw-green': noRawGreen,
     'no-unknown-css-var': noUnknownCssVar,
   },
 })

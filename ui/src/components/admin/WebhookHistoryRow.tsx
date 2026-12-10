@@ -83,7 +83,7 @@ export function WebhookHistoryRow({
         </span>
       </button>
       {open ? (
-        <div className="space-y-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+        <div className="bg-secondary space-y-3 border-t border-slate-200 px-4 py-3 text-sm">
           <div className="flex items-center justify-between">
             <div className="text-secondary text-xs">
               project:{' '}
@@ -128,7 +128,7 @@ export function WebhookHistoryRow({
                     key={`${h.handler}-${i}`}
                   >
                     {h.status === 'succeeded' ? (
-                      <CheckCircle2 className="size-3 text-emerald-600" />
+                      <CheckCircle2 className="text-success size-3" />
                     ) : (
                       <XCircle className="size-3 text-rose-600" />
                     )}
