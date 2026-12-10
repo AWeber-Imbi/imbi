@@ -8,7 +8,7 @@ export const COLOR_TEXT: Record<string, string> = {
   amber: 'text-amber-600',
   blue: 'text-blue-600',
   gray: 'text-gray-500',
-  green: 'text-green-600',
+  green: 'text-success',
   grey: 'text-gray-500',
   red: 'text-red-600',
   yellow: 'text-yellow-600',

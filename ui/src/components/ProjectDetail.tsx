@@ -1270,7 +1270,7 @@ export function ProjectDetail({
                   variant="ghost"
                 >
                   {copiedProjectId ? (
-                    <Check className="size-4 text-green-500" />
+                    <Check className="text-success size-4" />
                   ) : (
                     <Copy className="text-secondary size-4" />
                   )}

@@ -54,9 +54,7 @@
   --color-status-implementing-bg: #eeedfe;
   --color-status-implementing-dot: #7f77dd;
   --color-status-implementing-text: #3c3489;
-  --color-status-review-bg: #eaf3de;
-  --color-status-review-dot: #639922;
-  --color-status-review-text: #27500a;
+  --color-status-review-dot: var(--ds-border-success);
   --color-status-feedback-bg: #faeeda;
   --color-status-feedback-dot: #ef9f27;
   --color-status-feedback-text: #7c5900;
@@ -78,7 +76,6 @@
   --color-entity-config: #7a7873; /* DocumentTemplate, Environment, Team, ThirdPartyService */
   --color-entity-domain: #c86b5e; /* Organization, Release, Tag */
   --color-entity-project: #5a89c9;
-  --color-confidence-strong: #6b9a3f;
 
   /* --- Per-utility design system colors (separate bg/text/border) --- */
   --background-color-primary: var(--ds-bg-primary);

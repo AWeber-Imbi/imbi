@@ -259,6 +259,17 @@
     "tailwindcss/no-deprecated-classes": "error",
     "tailwindcss/no-duplicate-classes": "error",
     "tailwindcss/no-hardcoded-colors": "warn",
+    "tailwindcss/no-restricted-classes": [
+      "error",
+      {
+        "patterns": [
+          {
+            "message": "use text-success, bg-success or border-success so the red/green safe setting applies",
+            "pattern": "(^|[-:])(green|emerald)-\\d+"
+          }
+        ]
+      }
+    ],
     "tailwindcss/no-unnecessary-arbitrary-value": "warn",
     "tailwindcss/no-unnecessary-whitespace": "error",
     "tailwindcss/no-unknown-classes": "error",

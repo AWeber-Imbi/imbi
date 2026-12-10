@@ -815,7 +815,7 @@ export function UserForm({
                           <li
                             className={cn(
                               'flex items-center gap-1',
-                              req.test && 'text-green-600 dark:text-green-400',
+                              req.test && 'text-success',
                             )}
                             key={req.label}
                           >

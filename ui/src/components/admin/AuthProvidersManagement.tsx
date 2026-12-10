@@ -188,7 +188,7 @@ export function AuthProvidersManagement() {
             skeleton={<Sk circle h={20} w={20} />}
           >
             {localAuthQuery.data?.enabled ? (
-              <CheckCircle className="text-status-review-dot size-5 shrink-0" />
+              <CheckCircle className="text-success size-5 shrink-0" />
             ) : (
               <AlertCircle className="text-tertiary size-5 shrink-0" />
             )}

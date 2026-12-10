@@ -261,7 +261,7 @@ export function ScoringPolicyManagement() {
                     variant="ghost"
                   >
                     {copiedSlug === p.slug ? (
-                      <Check className="size-4 text-green-500" />
+                      <Check className="text-success size-4" />
                     ) : (
                       <Copy className="text-secondary size-4" />
                     )}

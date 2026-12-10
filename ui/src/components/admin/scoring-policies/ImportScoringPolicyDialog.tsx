@@ -298,8 +298,8 @@ export function ImportScoringPolicyDialog({
                 Detected format: {detectedFormat.toUpperCase()}
               </span>
               {parsedPreview && (
-                <span className="ml-2 inline-flex items-center gap-1 text-xs text-green-600">
-                  <span className="inline-block size-1.5 rounded-full bg-green-500" />
+                <span className="text-success ml-2 inline-flex items-center gap-1 text-xs">
+                  <span className="inline-block size-1.5 rounded-full bg-current" />
                   Valid
                 </span>
               )}
