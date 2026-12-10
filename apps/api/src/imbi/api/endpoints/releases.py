@@ -1775,6 +1775,9 @@ async def record_deployment(
         note=data.note,
         external_run_id=data.external_run_id,
         external_run_url=data.external_run_url,
+        # Same origin as the unattached endpoint: a promote must
+        # recognize a node this webhook created first as its own (#1390).
+        source='gateway',
         announce=auth.principal_name != principals.DEPLOYMENT_SYNC,
     )
     if result == 'no_release':
