@@ -246,6 +246,8 @@ MAX_LABEL_LENGTH = 50
 
 #: The event name of a ticket column whose name is not the event name.
 _EVENT_NAMES = {'team_id': 'team'}
+#: The text fields of a ticket that its agent reads when it claims it.
+_TEXT_FIELDS = ('title', 'description')
 
 #: The statuses that a person sets on a person ticket, and the statuses
 #: that each one can come from (ADR 0028). ``held`` changes only by its
@@ -773,6 +775,11 @@ class AttemptStale(ValueError):
 
 class RolesChanged(ValueError):
     """The roles of the task are not the roles that the caller read."""
+
+
+class TaskClaimed(ValueError):
+    """The agent of an agent ticket claimed it: its runner has the text
+    that it read, so the text does not change."""
 
 
 class TaskChanged(ValueError):
@@ -2815,6 +2822,7 @@ class TicketStore:
         *,
         roles_read: Row | None = None,
         check: abc.Callable[[Row], bool] | None = None,
+        unclaimed: bool = False,
     ) -> Row:
         """Change fields of the task; see :meth:`set_fields_changed`.
         Return the new row."""
@@ -2825,6 +2833,7 @@ class TicketStore:
             actor,
             roles_read=roles_read,
             check=check,
+            unclaimed=unclaimed,
         )
         return row
 
@@ -2837,16 +2846,21 @@ class TicketStore:
         *,
         roles_read: Row | None = None,
         check: abc.Callable[[Row], bool] | None = None,
+        unclaimed: bool = False,
     ) -> tuple[Row, bool]:
-        """Change ``type``, ``due_date``, ``labels``, ``roles``,
-        ``team_id``, or ``custom_fields`` of the task, and return the
+        """Change ``title``, ``description``, ``type``, ``due_date``,
+        ``labels``, ``roles``, ``team_id``, or ``custom_fields`` of the
+        task, and return the
         new row and whether the write changed it (the locked row had a
         value that differs). Each value that
         differs writes ``<field>.changed`` with ``from`` and ``to``
         (``team.changed`` with team ids for ``team_id``).
         Labels and role names must be normalized. ``custom_fields``
         merges into the stored values: a key that is not sent stays,
-        and a ``None`` value removes its key.
+        and a ``None`` value removes its key. With ``unclaimed``, a
+        change of the title or the description needs an agent ticket
+        that is not claimed: its status is ``held`` or ``queued``, and
+        no runner claimed it in its current attempt.
 
         Raises:
             TaskNotFound: No such task.
@@ -2854,6 +2868,8 @@ class TicketStore:
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
             TaskChanged: ``check`` returns false for the locked row.
+            TaskClaimed: ``unclaimed`` is set and the agent claimed the
+                task.
 
         """
         async with self._write(organization_id, short_id) as write:
@@ -2863,6 +2879,16 @@ class TicketStore:
                 raise RolesChanged(short_id)
             if check is not None and not check(write.task):
                 raise TaskChanged(short_id)
+            if (
+                unclaimed
+                and any(
+                    not same_value(write.task[field], changes[field])
+                    for field in _TEXT_FIELDS
+                    if field in changes
+                )
+                and await _claimed(write.conn, write.task)
+            ):
+                raise TaskClaimed(short_id)
             changed: Row = {}
             before = write.task
             for field, value in changes.items():
@@ -5864,6 +5890,22 @@ async def _write_fields_outbox(
         ),
     )
     return True
+
+
+async def _claimed(conn: Conn, task: Row) -> bool:
+    """Whether the agent of an agent ticket claimed it. A claim locks
+    the ticket row, so under that lock this does not change."""
+    if task['assignee_kind'] != 'agent':
+        return False
+    if task['status'] not in ('held', 'queued'):
+        return True
+    cursor = await conn.execute(
+        'SELECT 1 FROM harness.claims k JOIN harness.chains c'
+        ' ON c.root_ticket_id = k.chain_id AND c.attempt = k.attempt'
+        ' WHERE k.ticket_id = %s',
+        (task['id'],),
+    )
+    return await cursor.fetchone() is not None
 
 
 async def _update_task(

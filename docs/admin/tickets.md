@@ -728,6 +728,24 @@ You need `ticket:manage`. The controls do not show on a closed ticket.
   `POST /organizations/{org}/tickets/{short_id}/priority` with
   `{"priority": "high"}`. The change writes a `priority.changed` event.
 
+### Edit the title and the description
+
+The owner and the assignee can edit them. Anyone else needs
+`ticket:manage`. A closed ticket does not change.
+
+- Click the pencil next to the title, change it, and click **Save**.
+- On the **Overview** tab, click the pencil on the **Description** card,
+  change the text, and click **Save**.
+
+The API is `PATCH /organizations/{org}/tickets/{short_id}` with `title`,
+`description`, or both. Each change writes a `title.changed` or
+`description.changed` event with the old and the new text.
+
+You can edit an agent ticket only before its agent claims it: while it is
+`held` or `queued` and no runner has taken it. The agent works from the text that it read, so a later
+edit returns `409` with `ticket_claimed`. Reply on the ticket to change
+what the agent does.
+
 ### Reopen a closed ticket
 
 The owner, the assignee, and people with `ticket:manage` can reopen a
