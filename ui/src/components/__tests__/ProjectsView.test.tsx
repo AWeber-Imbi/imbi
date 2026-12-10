@@ -399,6 +399,10 @@ describe('ProjectsView waiting age', () => {
     expect(
       document.querySelector('a[href*="/deployments"]'),
     ).not.toBeInTheDocument()
+    // Clicks on a card without a link reach the row link under it.
+    expect(
+      screen.getByRole('group', { name: /Cut a release/ }),
+    ).toHaveClass('pointer-events-none')
   })
 
   it('shows no age when the server has no date', async () => {

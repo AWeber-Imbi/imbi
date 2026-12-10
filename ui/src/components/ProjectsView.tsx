@@ -1347,7 +1347,16 @@ function LinkOrDiv({
   style?: React.CSSProperties
   to: string | undefined
 }) {
-  return to ? <Link to={to} {...props} /> : <div role="group" {...props} />
+  // A card without a link lets clicks through to the row link under it.
+  return to ? (
+    <Link to={to} {...props} />
+  ) : (
+    <div
+      role="group"
+      {...props}
+      className={`${props.className} pointer-events-none`}
+    />
+  )
 }
 
 // fallow-ignore-next-line complexity
