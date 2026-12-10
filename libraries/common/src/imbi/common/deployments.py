@@ -1341,6 +1341,8 @@ MATCH (:Project {{id: {project_id}}})
       -[:HAS_DEPLOYMENT]->(d:Deployment)
       -[:TARGETS]->(:Environment {{slug: {env_slug}}})
 WHERE d.status IN {in_flight}
+      AND ({created_after} = '' OR d.created_at >= {created_after})
+      AND ({created_before} = '' OR d.created_at < {created_before})
 SET d.status = {status},
     d.note = {note},
     d.updated_at = {timestamp},
@@ -1360,12 +1362,19 @@ async def close_in_flight(
     note: str | None = None,
     source: str = 'api',
     timestamp: datetime.datetime | None = None,
+    created_after: str = '',
+    created_before: str = '',
 ) -> list[str]:
     """Drive every unfinished deployment of a release terminal.
 
     For the writer that knows the outcome but not which run produced
     it -- a promote whose watch was abandoned, a rollout that timed
     out.  Returns the ids it closed.
+
+    *created_after* and *created_before* (ISO-8601 UTC, empty for no
+    bound) limit the close to deployments created in that window, so
+    an abandoned promote does not close a newer promote's deployment
+    (#1401).
     """
     ts = (timestamp or datetime.datetime.now(datetime.UTC)).astimezone(
         datetime.UTC
@@ -1381,6 +1390,8 @@ async def close_in_flight(
             'note': note,
             'source': source,
             'timestamp': ts.isoformat(),
+            'created_after': created_after,
+            'created_before': created_before,
         },
         ['id'],
     )

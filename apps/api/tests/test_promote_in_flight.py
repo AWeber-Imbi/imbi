@@ -73,7 +73,10 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def _deployment(
-        self, status: deployments.DeploymentStatus, at: datetime.datetime
+        self,
+        status: deployments.DeploymentStatus,
+        at: datetime.datetime,
+        source: str = 'promote',
     ) -> None:
         await deployments.upsert_deployment(
             self.graph,
@@ -84,7 +87,7 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             status=status,
             external_run_id='run-1',
             timestamp=at,
-            source='promote',
+            source=source,
         )
 
     async def _find(self, requested_at: str) -> object:
@@ -114,5 +117,21 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_job_without_requested_at_ignores_terminal(self) -> None:
         await self._deployment(
             'success', REQUESTED + datetime.timedelta(minutes=5)
+        )
+        self.assertIsNone(await self._find(''))
+
+    async def test_finds_its_deployment_a_webhook_created(self) -> None:
+        # #1390: the gateway webhook created the node before the
+        # watcher recorded the run, so it carries the webhook's origin.
+        await self._deployment(
+            'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'gateway'
+        )
+        self.assertIsNotNone(await self._find(REQUESTED.isoformat()))
+
+    async def test_a_job_without_requested_at_ignores_direct_deploys(
+        self,
+    ) -> None:
+        await self._deployment(
+            'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'api'
         )
         self.assertIsNone(await self._find(''))

@@ -5714,14 +5714,19 @@ async def _in_flight_deployment(
     are ignored -- a redeploy of the same release into the same
     environment is a real request, not a duplicate.
 
-    Scoped to deployments a promote created (``origin``): an in-flight
-    direct deploy of the same release is somebody else's rollout, and
-    adopting it would skip the promote's own dispatch and audit row.
+    Without *requested_at*, scoped to deployments a promote created
+    (``origin``): an in-flight direct deploy of the same release is
+    somebody else's rollout, and adopting it would skip the promote's
+    own dispatch and audit row.  With it, any origin counts: a gateway
+    webhook can create the node before the watcher records the run, and
+    the node then carries the webhook's origin (#1390).  A direct deploy
+    of the same release into the same environment after *requested_at*
+    is adopted instead, which dispatches nothing.
     """
     scope: typing.LiteralString = (
         'd.created_at >= {requested_at}'
         if requested_at
-        else "d.status IN ['pending', 'in_progress']"
+        else "d.status IN ['pending', 'in_progress'] AND d.origin = 'promote'"
     )
     query: typing.LiteralString = (
         """
@@ -5733,7 +5738,6 @@ async def _in_flight_deployment(
         + scope
         + """
           AND d.external_run_id IS NOT NULL
-          AND d.origin = 'promote'
     RETURN d.external_run_id AS run_id,
            d.external_run_url AS run_url,
            d.status AS status

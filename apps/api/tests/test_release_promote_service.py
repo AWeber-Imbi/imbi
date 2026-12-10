@@ -555,12 +555,17 @@ class MarkAbandonedTests(unittest.IsolatedAsyncioTestCase):
             ) as close,
             mock.patch.object(queue, 'set_status', mock.AsyncMock()),
         ):
-            await queue._mark_abandoned(db, _job())
+            await queue._mark_abandoned(
+                db, _job(requested_at='2026-12-04T12:00:00+00:00')
+            )
         kwargs = close.await_args.kwargs
         self.assertEqual('rel1', kwargs['release_id'])
         self.assertEqual('staging', kwargs['env_slug'])
         self.assertEqual('failed', kwargs['status'])
         self.assertEqual('promote-queue', kwargs['source'])
+        # #1401: bounded to this attempt.
+        self.assertEqual('2026-12-04T12:00:00+00:00', kwargs['created_after'])
+        self.assertGreater(kwargs['created_before'], kwargs['created_after'])
 
     async def test_a_close_failure_still_reports_the_status(self) -> None:
         from imbi.api.release_promote import queue
