@@ -276,7 +276,9 @@ def attachment_lock_key(
     target: str,
 ) -> str:
     """The advisory lock key of the vertex that documents attach to:
-    the project id, the project-type slug, or the agent slug.
+    the project id, the project-type slug, or the agent id. An agent
+    keys on its id, because its delete matches the agent by id and a
+    rename changes the slug.
 
     :func:`delete_attached` holds it exclusively and a document create
     holds it shared, so a create cannot commit a document between the
@@ -485,8 +487,21 @@ async def create_agent_document(
     background_tasks: fastapi.BackgroundTasks,
 ) -> dict[str, typing.Any]:
     """Create a document attached to an agent."""
+    not_found = f'Agent {agent_slug!r} not found'
+    records = await db.execute(
+        """
+        MATCH (a:Agent {{slug: {agent_slug}}})
+              -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+        RETURN a.id AS id
+        """,
+        {'agent_slug': agent_slug, 'org_slug': org_slug},
+        ['id'],
+    )
+    if not records:
+        raise fastapi.HTTPException(status_code=404, detail=not_found)
+    agent_id = str(graph.parse_agtype(records[0]['id']))
     anchor: typing.LiteralString = """
-    MATCH (target:Agent {{slug: {agent_slug}}})
+    MATCH (target:Agent {{id: {agent_id}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
@@ -496,9 +511,9 @@ async def create_agent_document(
         org_slug,
         data,
         anchor,
-        {'agent_slug': agent_slug},
-        f'Agent {agent_slug!r} not found',
-        attachment_lock_key('agent', org_slug, agent_slug),
+        {'agent_id': agent_id},
+        not_found,
+        attachment_lock_key('agent', org_slug, agent_id),
     )
 
 

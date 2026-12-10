@@ -141,7 +141,7 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
         )
         drop.assert_awaited_once_with(self.graph, mock.ANY, self.p['d_agent'])
 
-    async def test_create_waits_for_a_delete_of_the_agent(self) -> None:
+    async def test_create_waits_for_a_delete_of_a_renamed_agent(self) -> None:
         held, release = asyncio.Event(), asyncio.Event()
         holder: list[psycopg.AsyncConnection[typing.Any]] = []
 
@@ -165,10 +165,17 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
             self.graph.locked_with_connection(key, delete_agent)
         )
         await held.wait()
+        # A rename during the delete: the create looks the agent up by
+        # its new slug, and the lock key (the id) is still the same.
+        await self.graph.execute(
+            'MATCH (a:Agent {{id: {id}}}) SET a.slug = {slug} RETURN 1 AS ok',
+            {'id': self.p['agent'], 'slug': f'{self.p["agent"]}-renamed'},
+            ['ok'],
+        )
         creating = asyncio.create_task(
             documents.create_agent_document(
                 self.p['org'],
-                self.p['agent'],
+                f'{self.p["agent"]}-renamed',
                 documents.DocumentCreate(title='t', content='c'),
                 self.graph,  # pyright: ignore[reportArgumentType]
                 mock.Mock(principal_name=self.p['user']),

@@ -328,7 +328,9 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         )
 
     def test_create_agent_document(self) -> None:
+        # Calls: agent id lookup, fetch_document
         self.mock_db.execute.side_effect = [
+            [{'id': 'agent-1'}],
             [self._row(ag={'slug': 'triage', 'name': 'Triage'})],
         ]
         with mock.patch(
@@ -351,7 +353,21 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         )
         (create_call,) = self.mock_db._execute_batch.await_args.args[0]
         self.assertIn('target:Agent', create_call.cypher)
-        self.assertEqual(create_call.params['agent_slug'], 'triage')
+        self.assertEqual(create_call.params['agent_id'], 'agent-1')
+        # The key is the id, so a rename does not split the lock.
+        self.assertEqual(
+            self.mock_db._execute_batch.await_args.kwargs['shared_lock'],
+            documents.attachment_lock_key('agent', 'engineering', 'agent-1'),
+        )
+
+    def test_create_agent_document_agent_not_found(self) -> None:
+        self.mock_db.execute.return_value = []
+        response = self.client.post(
+            '/organizations/engineering/agents/ghost/documents/',
+            json={'title': 't', 'content': 'x'},
+        )
+        self.assertEqual(response.status_code, 404)
+        self.mock_db._execute_batch.assert_not_awaited()
 
     # -- List ----------------------------------------------------------
 
