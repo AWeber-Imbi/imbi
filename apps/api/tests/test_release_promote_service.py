@@ -441,6 +441,25 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
         # The deployment_recorded workflow trigger sees the close-out.
         self.assertTrue(kwargs['announce'])
 
+    async def test_close_out_keeps_a_recorded_deployer(self) -> None:
+        # A resync recorded the remote deployer on the adopted node.
+        db = mock.AsyncMock()
+        db.execute.return_value = [{'performed_by': '"remote-user"'}]
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertIsNone(harness.append.await_args.kwargs['performed_by'])
+
+    async def test_close_out_names_the_requester_when_unknown(self) -> None:
+        # The promote's own webhook-first node has no deployer.
+        db = mock.AsyncMock()
+        db.execute.return_value = [{'performed_by': None}]
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual(
+            'daves@aweber.com',
+            harness.append.await_args.kwargs['performed_by'],
+        )
+
     async def test_failed_rollout_is_recorded(self) -> None:
         db = mock.AsyncMock()
         with _Harness('success', rollout=('failure',)) as harness:
