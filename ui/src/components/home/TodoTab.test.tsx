@@ -329,6 +329,58 @@ describe('TodoTab', () => {
     expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-12')
   })
 
+  it('links each ticket title to its ticket', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    const next = await screen.findByRole('region', { name: 'Do next' })
+    expect(
+      within(next).getByRole('link', { name: 'Review the result' }),
+    ).toHaveAttribute('href', expect.stringContaining('T-10'))
+    expect(
+      await screen.findByRole('link', { name: 'With Pat' }),
+    ).toHaveAttribute('href', expect.stringContaining('T-20'))
+  })
+
+  it('says a started person ticket is in progress', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await waitFor(() =>
+      expect(endpoints.setTicketStatus).toHaveBeenCalledWith('acme', 'T-12', {
+        status: 'in_progress',
+      }),
+    )
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('T-12 is in progress'),
+    )
+  })
+
+  it('says a started agent ticket is queued, with Undo', async () => {
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      tickets: [
+        todo({ assignee: 'triage', assignee_kind: 'agent', short_id: 'T-40' }),
+      ],
+    })
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    expect(endpoints.rankTicket).toHaveBeenCalledWith('acme', 'T-40', null)
+    const [message, options] = vi.mocked(toast).mock.calls[0] as unknown as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ]
+    expect(message).toBe('T-40 is queued for an agent')
+    options.action.onClick()
+    expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-40')
+  })
+
+  it('explains the Go / no-go actions on hover', async () => {
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.focus(await screen.findByRole('button', { name: 'Park' }))
+    expect((await screen.findAllByText(/Set it aside/)).length).toBeGreaterThan(
+      0,
+    )
+  })
+
   it('edits the progress note of a ticket assigned to me', async () => {
     render(<TodoTab orgSlug="acme" />)
     expect(await screen.findByText('reading logs')).toBeInTheDocument()

@@ -14,6 +14,7 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Textarea } from '@/components/ui/textarea'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useAuth } from '@/hooks/useAuth'
 import type { Ticket, TicketHandOff } from '@/types'
 
@@ -36,6 +37,7 @@ export function HandOffControl({
   label,
   orgSlug,
   task,
+  tooltip = 'Hand off',
 }: {
   /** A text button with this label; default: an icon button. */
   label?: string
@@ -44,6 +46,8 @@ export function HandOffControl({
     Ticket,
     'assignee' | 'assignee_kind' | 'owner' | 'short_id' | 'status'
   >
+  /** What the button does, shown on hover. */
+  tooltip?: string
 }) {
   const allowed = useCanChangeTicket(orgSlug, task)
   const { user } = useAuth()
@@ -107,16 +111,17 @@ export function HandOffControl({
       }}
       open={open}
     >
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={label ? undefined : 'Hand off ticket'}
-          size="sm"
-          title="Hand off"
-          variant="outline"
-        >
-          {label ?? <ArrowRightLeft className="size-4" />}
-        </Button>
-      </PopoverTrigger>
+      <IconTooltip label={tooltip}>
+        <PopoverTrigger asChild>
+          <Button
+            aria-label={label ? undefined : 'Hand off ticket'}
+            size="sm"
+            variant="outline"
+          >
+            {label ?? <ArrowRightLeft className="size-4" />}
+          </Button>
+        </PopoverTrigger>
+      </IconTooltip>
       <PopoverContent align="end" className="flex w-80 flex-col gap-3">
         <form
           className="flex flex-col gap-2"
