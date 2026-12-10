@@ -220,6 +220,7 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
         for body in (
             {'title': ''},
             {'title': '   '},
+            {'title': 'a\x00b'},
             {'title': None},
             {'description': '\n '},
             {'description': None},

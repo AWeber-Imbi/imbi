@@ -346,6 +346,8 @@ class TicketUpdate(pydantic.BaseModel):
             raise ValueError('must be a string')
         if not value.strip():
             raise ValueError('must not be blank')
+        if '\x00' in value:
+            raise ValueError('must not contain NUL characters')
         return value
 
 
