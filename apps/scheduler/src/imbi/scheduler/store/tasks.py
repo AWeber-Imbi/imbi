@@ -739,6 +739,16 @@ class Tasks:
             )
             return cursor.rowcount > 0
 
+    async def live_run_ids(self) -> set[str]:
+        """Return the run ID of each lease that has not expired."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                sql.SQL(
+                    'SELECT run_id FROM {leases} WHERE expires_at > now()'
+                ).format(leases=self._leases)
+            )
+            return {str(row[0]) for row in await cursor.fetchall()}
+
     async def release_lease(self, run_id: uuid.UUID) -> None:
         """Free the slot that the lease of `run_id` reserved."""
         async with self._pool.connection() as conn:

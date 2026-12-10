@@ -810,6 +810,105 @@ class SleepTests(EngineTestCase):
         self.assertGreaterEqual(len(calls), 2)
 
 
+class SweepTests(EngineTestCase):
+    """#1380: a `running` row that no replica holds is failed as lost."""
+
+    async def _running(self, *, leased: bool) -> runs.Run:
+        task = await self.tasks.create(helpers.build_task())
+        # Now, not a fixed date: the table TTL drops rows 90 days old.
+        run = runs.start(task, datetime.datetime.now(datetime.UTC))
+        if leased:
+            await self.tasks.acquire_lease(
+                task.id,
+                run_id=uuid.UUID(run.run_id),
+                limit=1,
+                ttl=datetime.timedelta(minutes=1),
+            )
+        await runs.record(run)
+        return run
+
+    async def _swept(self, run: runs.Run) -> bool:
+        """Sweep, and return whether `run` was failed as lost."""
+        return run.run_id in {
+            lost.run_id for lost in await self.engine.sweep()
+        }
+
+    def _age_suspects(self) -> None:
+        """Move each suspect's first sighting back by `SWEEP_INTERVAL`."""
+        self.engine._suspects = {
+            run_id: seen - engine.SWEEP_INTERVAL
+            for run_id, seen in self.engine._suspects.items()
+        }
+
+    async def _stored(self, run: runs.Run) -> runs.Run:
+        found = await runs.get(run.run_id)
+        assert found is not None
+        return found
+
+    async def test_a_run_with_no_lease_fails_after_the_interval(
+        self,
+    ) -> None:
+        run = await self._running(leased=False)
+        self.assertFalse(await self._swept(run))
+        self.assertFalse(await self._swept(run))
+        self.assertEqual('running', (await self._stored(run)).state)
+        self._age_suspects()
+        self.assertTrue(await self._swept(run))
+        found = await self._stored(run)
+        self.assertEqual(
+            ('failed', 'lost', 2),
+            (found.state, found.error_type, found.row_version),
+        )
+
+    async def test_a_terminal_row_wins_over_a_later_lost_row(self) -> None:
+        # The sink can insert the real row first and the `lost` row after;
+        # ReplacingMergeTree keeps the last of two equal versions.
+        run = await self._running(leased=False)
+        await self.engine.sweep()
+        self._age_suspects()
+        with unittest.mock.patch.object(engine.iggy, 'publish'):
+            lost = await self.engine.sweep()
+        self.assertIn(run.run_id, {r.run_id for r in lost})
+        await runs.record(runs.finish(run, 'succeeded'))
+        for row in lost:
+            await runs.record(row)
+        self.assertEqual('succeeded', (await self._stored(run)).state)
+
+    async def test_a_run_with_a_live_lease_stays_running(self) -> None:
+        run = await self._running(leased=True)
+        await self.engine.sweep()
+        self._age_suspects()
+        self.assertFalse(await self._swept(run))
+        self.assertEqual('running', (await self._stored(run)).state)
+
+    async def test_a_finished_run_is_not_swept(self) -> None:
+        run = await self._running(leased=False)
+        await self.engine.sweep()
+        await runs.record(runs.finish(run, 'succeeded'))
+        self._age_suspects()
+        self.assertFalse(await self._swept(run))
+        self.assertEqual('succeeded', (await self._stored(run)).state)
+
+    async def test_a_suspect_stays_eligible_past_the_window(self) -> None:
+        run = await self._running(leased=False)
+        old = run.model_copy(
+            update={
+                'run_id': str(uuid.uuid4()),
+                'fired_at': run.fired_at - datetime.timedelta(days=8),
+            }
+        )
+        await runs.record(old)
+        self.assertNotIn(old.run_id, {r.run_id for r in await runs.running()})
+        self.assertIn(
+            old.run_id,
+            {r.run_id for r in await runs.running([old.run_id])},
+        )
+
+    async def test_sleep_wakes_for_the_next_sweep(self) -> None:
+        self.engine._next_sweep = 0.0
+        await asyncio.wait_for(self.engine._sleep(asyncio.Event()), 1)
+
+
 class WiringTests(EngineTestCase):
     """The hook is what turns the process into a scheduler."""
 

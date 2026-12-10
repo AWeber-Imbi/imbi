@@ -282,7 +282,7 @@ enqueue rather than block. Long-running work belongs to the service that owns it
 | `running` | In flight |
 | `succeeded` | 2xx, or a gateway `202` |
 | `no_effect` | Gateway `204` — accepted, then dropped |
-| `failed` | Non-2xx, or the template would not render |
+| `failed` | Non-2xx, the template would not render, or the run was lost: no replica held it for two sweeps five minutes apart (`error_type` `lost`; the target may have acted) |
 | `timed_out` | Exceeded `timeout` |
 | `skipped` | No principal could be resolved, the misfire grace elapsed, the instance limit was full, or the task was deleted as it fired |
 | `cancelled` | Cancelled through the API |
