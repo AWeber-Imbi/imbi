@@ -309,6 +309,12 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(body['attached_to']['kind'], 'project_type')
         self.assertEqual(body['attached_to']['id'], 'http-api')
         self.assertEqual(body['attached_to']['name'], 'HTTP API')
+        lookup = self.mock_db.execute.await_args_list[0]
+        self.assertIn('n:ProjectType', lookup.args[0])
+        self.assertIn('Organization {{slug: {org_slug}}}', lookup.args[0])
+        self.assertEqual(
+            lookup.args[1], {'slug': 'http-api', 'org_slug': 'engineering'}
+        )
         (create_call,) = self.mock_db._execute_batch.await_args.args[0]
         self.assertEqual(create_call.params['type_id'], 'pt-1')
         self.assertEqual(
@@ -354,6 +360,12 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
                 'team': None,
                 'project_types': [],
             },
+        )
+        lookup = self.mock_db.execute.await_args_list[0]
+        self.assertIn('n:Agent', lookup.args[0])
+        self.assertIn('Organization {{slug: {org_slug}}}', lookup.args[0])
+        self.assertEqual(
+            lookup.args[1], {'slug': 'triage', 'org_slug': 'engineering'}
         )
         (create_call,) = self.mock_db._execute_batch.await_args.args[0]
         self.assertIn('target:Agent', create_call.cypher)
