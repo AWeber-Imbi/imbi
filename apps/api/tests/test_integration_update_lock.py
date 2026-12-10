@@ -25,7 +25,9 @@ class IntegrationUpdateLockTestCase(unittest.IsolatedAsyncioTestCase):
         await graph.initialize()
         self.graph = graph.Graph()
         await self.graph.open()
-        self.addAsyncCleanup(self._cleanup)
+        # Cleanups run last-in first-out: delete, then close.
+        self.addAsyncCleanup(self.graph.close)
+        self.addAsyncCleanup(self._delete_fixtures)
         await self.graph.execute(
             """
             CREATE (o:Organization {{id: {org}, slug: {org}, name: {org}}})
@@ -44,13 +46,12 @@ class IntegrationUpdateLockTestCase(unittest.IsolatedAsyncioTestCase):
             ['ok'],
         )
 
-    async def _cleanup(self) -> None:
+    async def _delete_fixtures(self) -> None:
         await self.graph.execute(
             'MATCH (n) WHERE n.slug IN {ids} DETACH DELETE n RETURN 1 AS ok',
             {'ids': [self.org, self.slug]},
             ['ok'],
         )
-        await self.graph.close()
 
     async def test_patch_waits_for_a_concurrent_disable(self) -> None:
         held, release = asyncio.Event(), asyncio.Event()
@@ -80,23 +81,43 @@ class IntegrationUpdateLockTestCase(unittest.IsolatedAsyncioTestCase):
                 integrations.integration_lock(self.org, self.slug), disable
             )
         )
-        await held.wait()
-        patching = asyncio.create_task(
-            integrations.update_integration(
-                self.org,
-                self.slug,
-                models.IntegrationUpdate(
-                    capabilities={
-                        'issues': models.CapabilityToggleUpdate(
-                            options={'label': 'bug'}
-                        )
-                    }
-                ),
-                self.graph,  # pyright: ignore[reportArgumentType]
-                mock.Mock(),
+        tasks: list[asyncio.Task[typing.Any]] = [disabling]
+        try:
+            waiter = asyncio.ensure_future(held.wait())
+            try:
+                async with asyncio.timeout(10):
+                    await asyncio.wait(
+                        {waiter, disabling},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+            finally:
+                waiter.cancel()
+            if not held.is_set():
+                disabling.result()  # Raises the error of the holder.
+                self.fail('The lock holder ended before it took the lock')
+            patching = asyncio.create_task(
+                integrations.update_integration(
+                    self.org,
+                    self.slug,
+                    models.IntegrationUpdate(
+                        capabilities={
+                            'issues': models.CapabilityToggleUpdate(
+                                options={'label': 'bug'}
+                            )
+                        }
+                    ),
+                    self.graph,  # pyright: ignore[reportArgumentType]
+                    mock.Mock(),
+                )
             )
-        )
-        await support.until_blocked_by(self.graph.pool, holder[0])
+            tasks.append(patching)
+            await support.until_blocked_by(self.graph.pool, holder[0])
+        except BaseException:
+            # Stop both tasks so that no lock is held during teardown.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         release.set()
         await disabling
         await patching

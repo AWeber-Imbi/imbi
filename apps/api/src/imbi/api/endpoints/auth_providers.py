@@ -212,8 +212,6 @@ async def update_login_provider(
             graph.parse_agtype(records[0]['integration'])
         )
         props = merged_update_props(data, existing)
-        if not props:
-            return records
         query = (
             'MATCH (i:Integration {{slug: {slug}}})'
             ' OPTIONAL MATCH (i)-[:BELONGS_TO]->(o:Organization)'
@@ -224,7 +222,11 @@ async def update_login_provider(
         )
         return await execute(query, {'slug': slug, **props}, ['integration'])
 
-    updated = await db.locked(integration_lock(None, slug), work)
+    # A request with no writable field only reads, so it takes no lock.
+    if merged_update_props(data, {}):
+        updated = await db.locked(integration_lock(None, slug), work)
+    else:
+        updated = await db.execute(_GET_QUERY, {'slug': slug}, ['integration'])
     if not updated:
         raise fastapi.HTTPException(
             status_code=404,

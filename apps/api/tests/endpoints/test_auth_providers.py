@@ -186,6 +186,13 @@ class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_update_login_provider_no_op_takes_no_lock(self) -> None:
+        self.mock_db.execute.return_value = [{'integration': _node()}]
+        response = self.client.patch('/login-providers/google', json={})
+        self.assertEqual(response.status_code, 200)
+        self.mock_db.locked.assert_not_called()
+        self.assertEqual(self.mock_db.execute.call_count, 1)
+
     def test_update_login_provider_not_found(self) -> None:
         self.mock_db.execute.return_value = []
         response = self.client.patch(
