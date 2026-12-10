@@ -2015,8 +2015,8 @@ async def send_step_email(
             status_code=409,
             detail=f'Step {node_id!r} is not a running email step',
         )
-    params = email_step.Params.model_validate(step['input'])
     try:
+        params = email_step.Params.model_validate(step['input'])
         # The rendered content: no template is left in ``action_url``.
         content = common_email.EmailContent.model_validate(
             params.model_dump(exclude={'to'})
@@ -2670,15 +2670,16 @@ async def send_failure_notice(
             status_code=409, detail='No failure notice for this run'
         )
 
+    # Before ``runs.once``: a content error must not store the key.
+    notice = _failure_notice(workflow['name'], slug, run)
+
     async def call() -> dict[str, typing.Any]:
         to = await _recipients(
             db,
             org_id,
             [email_step.Recipient(kind='team', id=workflow['owner_team_id'])],
         )
-        return await _send(
-            mailer, org_id, to, _failure_notice(workflow['name'], slug, run)
-        )
+        return await _send(mailer, org_id, to, notice)
 
     return await runs.once(
         auth.principal_name, 'failure-notice', idempotency_key, call
@@ -2721,7 +2722,8 @@ def _failure_notice(
         status='failure',
         body='Imbi stopped this run. Open the run to see the full log.',
         fields=[
-            common_email.EmailField(key=key, value=str(value))
+            # A step title has no length limit; a field value has.
+            common_email.EmailField(key=key, value=str(value)[:2000])
             for key, value in rows
             if value
         ],

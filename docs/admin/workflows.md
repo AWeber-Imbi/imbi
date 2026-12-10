@@ -1012,7 +1012,7 @@ Sends an email to users and teams of the organization.
 | `body` | Optional. Plain text. A blank line starts a new paragraph. Templates are allowed |
 | `fields` | Optional. A list of `{key, value}` rows, shown as a table in the order given. Templates are allowed in each value |
 | `callout` | Optional. Text in a box below the table, for example an error code. `callout_label` is its heading |
-| `action_label`, `action_url` | Optional. A button and its link. Set both or neither. The URL must start with `http://` or `https://`, or be a template. If the rendered URL is not an http or https URL, the step fails with `invalid_email` |
+| `action_label`, `action_url` | Optional. A button and its link. Set both or neither. The URL must start with `http://` or `https://`, or be a template. If the rendered URL is not an http or https URL, the step fails with `invalid_params` and sends nothing. To remove the button, clear both fields |
 | `reason` | Optional. Why the recipient got the email. It shows below the message |
 
 Each optional part shows only when it is set. Imbi escapes all values: the

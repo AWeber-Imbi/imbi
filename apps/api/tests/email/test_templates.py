@@ -194,6 +194,7 @@ class TemplateManagerTestCase(unittest.TestCase):
 
     def test_render_content_minimal(self) -> None:
         """Subject only: no pill, table, callout, or button."""
+        self.manager._ui_url = ''  # no logo or footer links
         message = self.manager.render_email(
             'content',
             {
@@ -262,3 +263,13 @@ class TemplateManagerTestCase(unittest.TestCase):
             action_label='Go',
             action_url='{{ run.url }}',
         )
+
+    def test_content_cleared_action_is_unset(self) -> None:
+        params = email_step.Params(
+            to=[{'kind': 'user', 'id': 'u'}],
+            subject='s' * 300,
+            action_label='',
+            action_url='',
+        )
+        self.assertIsNone(params.action_label)
+        self.assertIsNone(params.action_url)

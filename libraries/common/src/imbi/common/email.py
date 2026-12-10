@@ -22,7 +22,7 @@ class EmailField(pydantic.BaseModel):
 class EmailContent(pydantic.BaseModel):
     """The parts of an email. Only ``subject`` is required."""
 
-    subject: str = pydantic.Field(min_length=1, max_length=255)
+    subject: str = pydantic.Field(min_length=1)
     title: str | None = pydantic.Field(
         default=None, description='The heading. Default: the subject.'
     )
@@ -57,6 +57,12 @@ class EmailContent(pydantic.BaseModel):
         default=None,
         description='Why the person got the email, below the card.',
     )
+
+    @pydantic.field_validator('action_label', 'action_url', mode='before')
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        """The editor saves a cleared field as ``''``."""
+        return value or None
 
     @pydantic.model_validator(mode='after')
     def _action_is_whole(self) -> typing.Self:
