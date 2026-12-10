@@ -22,6 +22,7 @@ from collections import abc
 import psycopg
 from psycopg import sql
 
+from imbi.common import iggy
 from imbi.common import settings as common_settings
 from imbi.scheduler import executor as executor_module
 from imbi.scheduler import models, runs, settings
@@ -43,6 +44,11 @@ LEASE_TTL = datetime.timedelta(seconds=60)
 #: How long `listening()` waits for its `LISTEN`s to be live before it gives
 #: up waiting. Bounded so a replica still starts while Postgres is down.
 LISTEN_READY_TIMEOUT = 5.0
+
+#: How often `Engine.sweep` runs. A run is failed as lost only when two
+#: sweeps in a row find it, so the terminal row of a run that just ended has
+#: this long to reach ClickHouse before the sweep can write over it.
+SWEEP_INTERVAL = 300.0
 
 
 class Engine:
@@ -74,6 +80,8 @@ class Engine:
         # Runs whose lease this replica could not keep. Another firing can
         # take the slot once the lease expires, so `_renew` stops the run.
         self._lost: set[str] = set()
+        # Runs that the last sweep found `running` with no live lease.
+        self._suspects: set[str] = set()
 
     async def tick(
         self, now: datetime.datetime | None = None
@@ -540,11 +548,59 @@ class Engine:
                     streak,
                 )
 
+    async def sweep(self) -> list[runs.Run]:
+        """Fail each `running` run that no replica runs (#1380).
+
+        Its replica died, or `_record` could not publish the terminal row.
+        The runs are read before the leases: a run that starts between the
+        two reads has its lease by then, so it is not a suspect. A run is
+        failed only when the previous sweep found it too, because the
+        terminal row of a run that just ended can still be on its way to
+        ClickHouse. Each replica writes the same row, so many can sweep.
+        """
+        running = await runs.running()
+        live = await self._tasks.live_run_ids()
+        suspects = [run for run in running if run.run_id not in live]
+        lost = [
+            runs.finish(
+                run,
+                'failed',
+                runs.Outcome(
+                    error_type='lost',
+                    error_message='no scheduler replica holds this run; the '
+                    'target may have already acted on it',
+                ),
+            )
+            for run in suspects
+            if run.run_id in self._suspects
+        ]
+        self._suspects = {run.run_id for run in suspects}
+        for run in lost:
+            LOGGER.warning(
+                'Failing lost run %s of %s', run.run_id, run.task_slug
+            )
+        if lost:
+            await iggy.publish(runs.STREAM, runs.TOPIC, [*lost])
+        return lost
+
     async def run_forever(self, stop: asyncio.Event) -> None:
-        """Tick until `stop` is set."""
+        """Tick until `stop` is set, and sweep every `SWEEP_INTERVAL`."""
         LOGGER.info('Scheduler engine started')
         ticks: set[asyncio.Task[list[runs.Run]]] = set()
+
+        def spawn(
+            step: 'abc.Callable[[], abc.Awaitable[list[runs.Run]]]',
+            label: str,
+        ) -> None:
+            task = asyncio.create_task(self._guarded(step, label))
+            ticks.add(task)
+            task.add_done_callback(ticks.discard)
+
+        next_sweep = time.monotonic()
         while not stop.is_set():
+            if time.monotonic() >= next_sweep:
+                next_sweep = time.monotonic() + SWEEP_INTERVAL
+                spawn(self.sweep, 'Sweep')
             # Cleared before the tick, not before the sleep: a notification
             # that lands *during* a tick must survive into the next sleep, or
             # a task mutation would wait out a full poll interval.
@@ -555,21 +611,22 @@ class Engine:
             # minutes. Overlapping ticks are safe: claiming advances
             # `next_run_at` inside its own transaction, and the instance limit
             # is a lease in Postgres rather than a property of one tick.
-            tick = asyncio.create_task(self._guarded_tick())
-            ticks.add(tick)
-            tick.add_done_callback(ticks.discard)
+            spawn(self.tick, 'Tick')
             await self._sleep(stop)
         if ticks:
             LOGGER.info('Waiting on %d tick(s) in flight', len(ticks))
             await asyncio.gather(*ticks, return_exceptions=True)
         LOGGER.info('Scheduler engine stopped')
 
-    async def _guarded_tick(self) -> list[runs.Run]:
-        """Tick, keeping a failure from taking the loop down with it."""
+    @staticmethod
+    async def _guarded(
+        step: 'abc.Callable[[], abc.Awaitable[list[runs.Run]]]', label: str
+    ) -> list[runs.Run]:
+        """Run `step`, keeping a failure from taking the loop down."""
         try:
-            return await self.tick()
+            return await step()
         except Exception:
-            LOGGER.exception('Tick failed; continuing')
+            LOGGER.exception('%s failed; continuing', label)
             return []
 
     async def _sleep(self, stop: asyncio.Event) -> None:

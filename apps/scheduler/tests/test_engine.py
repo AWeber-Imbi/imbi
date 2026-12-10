@@ -810,6 +810,61 @@ class SleepTests(EngineTestCase):
         self.assertGreaterEqual(len(calls), 2)
 
 
+class SweepTests(EngineTestCase):
+    """#1380: a `running` row that no replica holds is failed as lost."""
+
+    async def _running(self, *, leased: bool) -> runs.Run:
+        task = await self.tasks.create(helpers.build_task())
+        # Now, not a fixed date: the table TTL drops rows 90 days old.
+        run = runs.start(task, datetime.datetime.now(datetime.UTC))
+        if leased:
+            await self.tasks.acquire_lease(
+                task.id,
+                run_id=uuid.UUID(run.run_id),
+                limit=1,
+                ttl=datetime.timedelta(minutes=1),
+            )
+        await runs.record(run)
+        return run
+
+    async def _swept(self, run: runs.Run) -> bool:
+        """Sweep, and return whether `run` was failed as lost."""
+        return run.run_id in {
+            lost.run_id for lost in await self.engine.sweep()
+        }
+
+    async def _stored(self, run: runs.Run) -> runs.Run:
+        found = await runs.get(run.run_id)
+        assert found is not None
+        return found
+
+    async def test_a_run_with_no_lease_fails_on_the_second_sweep(
+        self,
+    ) -> None:
+        run = await self._running(leased=False)
+        self.assertFalse(await self._swept(run))
+        self.assertEqual('running', (await self._stored(run)).state)
+        self.assertTrue(await self._swept(run))
+        found = await self._stored(run)
+        self.assertEqual(
+            ('failed', 'lost', 2),
+            (found.state, found.error_type, found.row_version),
+        )
+
+    async def test_a_run_with_a_live_lease_stays_running(self) -> None:
+        run = await self._running(leased=True)
+        await self.engine.sweep()
+        self.assertFalse(await self._swept(run))
+        self.assertEqual('running', (await self._stored(run)).state)
+
+    async def test_a_finished_run_is_not_swept(self) -> None:
+        run = await self._running(leased=False)
+        await self.engine.sweep()
+        await runs.record(runs.finish(run, 'succeeded'))
+        self.assertFalse(await self._swept(run))
+        self.assertEqual('succeeded', (await self._stored(run)).state)
+
+
 class WiringTests(EngineTestCase):
     """The hook is what turns the process into a scheduler."""
 

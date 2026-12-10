@@ -78,6 +78,12 @@ class Run(pydantic.BaseModel):
     trace_id: str = ''
     row_version: int = pydantic.Field(default=1, alias='_row_version')
 
+    @pydantic.field_validator('fired_at', 'started_at', 'finished_at')
+    @classmethod
+    def _utc(cls, value: datetime.datetime | None) -> datetime.datetime | None:
+        """ClickHouse returns UTC as naive datetimes; tag them as UTC."""
+        return clickhouse.as_utc(value) if value is not None else None
+
     @property
     def is_terminal(self) -> bool:
         """Return whether this run has reached a terminal state."""
@@ -222,6 +228,21 @@ async def get(run_id: str) -> Run | None:
         {'run_id': run_id},
     )
     return _as_run(found[0]) if found else None
+
+
+async def running() -> list[Run]:
+    """Return every run fired in the last week whose latest row is `running`.
+
+    The window lets ClickHouse prune old partitions. All rows of a run share
+    ``fired_at``, so they share a partition and FINAL need not merge across.
+    """
+    found = await clickhouse.query(
+        # S608: TABLE is a module constant.
+        f"SELECT * FROM {TABLE} FINAL WHERE state = 'running'"  # noqa: S608
+        ' AND fired_at > now() - INTERVAL 7 DAY'
+        ' SETTINGS do_not_merge_across_partitions_select_final = 1'
+    )
+    return [_as_run(row) for row in found]
 
 
 async def for_task(
