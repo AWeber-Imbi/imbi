@@ -1,4 +1,6 @@
 import asyncio
+import os
+import socket
 import typing
 from unittest import mock
 
@@ -551,6 +553,11 @@ class SwarmRunTests(FlowTestCase):
             await ticket_requests.consume(self.slack, self.runtime)
         self.assertEqual(['C2'], [p['channel'] for p in self.slack.posts])
         client.xack.assert_awaited_once()
+        # Each process reads as its own consumer.
+        self.assertEqual(
+            f'{socket.gethostname()}-{os.getpid()}',
+            client.xreadgroup.await_args.args[1],
+        )
 
 
 class CloseTests(FlowTestCase):
