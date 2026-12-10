@@ -198,8 +198,11 @@ async def _mark_abandoned(db: graph.Graph, job: WatchJob) -> None:
     webhook lands afterwards.
 
     A newer promote of the tag that owns the status (#1393) keeps its
-    status and its deployment: this writes nothing then.
+    status and its deployment: this writes nothing then.  One that
+    claims the tag after the ``failed`` write creates its deployment
+    after *abandoned_at*, so the close leaves it alone (#1401).
     """
+    abandoned_at = service.now_iso()
     if not await set_status(
         db,
         job.project_id,
@@ -228,6 +231,8 @@ async def _mark_abandoned(db: graph.Graph, job: WatchJob) -> None:
             status='failed',
             note='promote watch abandoned',
             source='promote-queue',
+            created_after=job.requested_at,
+            created_before=abandoned_at,
         )
     except Exception:
         LOGGER.exception(

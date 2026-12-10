@@ -5714,14 +5714,21 @@ async def _in_flight_deployment(
     are ignored -- a redeploy of the same release into the same
     environment is a real request, not a duplicate.
 
-    Scoped to deployments a promote created (``origin``): an in-flight
-    direct deploy of the same release is somebody else's rollout, and
-    adopting it would skip the promote's own dispatch and audit row.
+    Without *requested_at*, scoped to deployments a promote created
+    (``origin``): an in-flight direct deploy of the same release is
+    somebody else's rollout, and adopting it would skip the promote's
+    own dispatch and audit row.  With it, a ``gateway`` origin counts
+    too: the webhook can create the node before the watcher records the
+    run (#1390).  A direct deploy Imbi recorded (``api``) is never
+    adopted, so the watcher's close-out does not overwrite its
+    ``performed_by``.  One made outside Imbi reaches the graph only by
+    webhook, with no ``performed_by``, and can still be adopted.
     """
     scope: typing.LiteralString = (
         'd.created_at >= {requested_at}'
+        " AND d.origin IN ['promote', 'promote-watcher', 'gateway']"
         if requested_at
-        else "d.status IN ['pending', 'in_progress']"
+        else "d.status IN ['pending', 'in_progress'] AND d.origin = 'promote'"
     )
     query: typing.LiteralString = (
         """
@@ -5733,7 +5740,6 @@ async def _in_flight_deployment(
         + scope
         + """
           AND d.external_run_id IS NOT NULL
-          AND d.origin = 'promote'
     RETURN d.external_run_id AS run_id,
            d.external_run_url AS run_url,
            d.status AS status

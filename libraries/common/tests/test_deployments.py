@@ -956,6 +956,44 @@ class LifecycleTests(DeploymentNodeTestCase):
             [entry['status'] for entry in node['history']],
         )
 
+    async def test_close_in_flight_skips_deployments_outside_window(
+        self,
+    ) -> None:
+        # #1401: a newer promote's deployment, created after the
+        # abandon, stays in flight.
+        await self.upsert(external_run_id='old', timestamp=NOW)
+        later = NOW + datetime.timedelta(minutes=5)
+        await self.upsert(external_run_id='new', timestamp=later)
+        closed = await deployments.close_in_flight(
+            self.graph,
+            project_id=PROJECT_ID,
+            release_id=RELEASE_ID,
+            env_slug=ENV,
+            status='failed',
+            created_after=(NOW - datetime.timedelta(minutes=1)).isoformat(),
+            created_before=(NOW + datetime.timedelta(minutes=1)).isoformat(),
+        )
+        self.assertEqual(1, len(closed))
+        statuses = {
+            node['external_run_id']: node['status']
+            for node in await self.nodes()
+        }
+        self.assertEqual({'old': 'failed', 'new': 'in_progress'}, statuses)
+
+    async def test_close_in_flight_normalizes_bounds(self) -> None:
+        # ``Z`` sorts after ``+`` and ``.``: unnormalized, a node half a
+        # second after the bound passed ``created_at < bound``.
+        await self.upsert(timestamp=NOW + datetime.timedelta(seconds=0.5))
+        closed = await deployments.close_in_flight(
+            self.graph,
+            project_id=PROJECT_ID,
+            release_id=RELEASE_ID,
+            env_slug=ENV,
+            status='failed',
+            created_before=NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),
+        )
+        self.assertEqual([], closed)
+
     async def test_close_in_flight_leaves_terminal_alone(self) -> None:
         await self.upsert(status='success')
         closed = await deployments.close_in_flight(

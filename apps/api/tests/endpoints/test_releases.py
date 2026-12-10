@@ -1283,6 +1283,26 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         self.assertEqual(body['deployments'][0]['status'], 'pending')
         self.assertEqual(body['current_status'], 'pending')
 
+    def test_record_deployment_records_gateway_origin(self) -> None:
+        # #1390: a promote adopts only promote or gateway origins, and
+        # the webhook can create the node before the promote does.
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],
+            [{'env': self._env(), 'nodes': []}],
+            _upsert_row(),
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.post(
+                self._url(f'/{RELEASE_ID}/environments/production'),
+                json={'status': 'in_progress', 'external_run_id': '42'},
+            )
+        self.assertEqual(response.status_code, 200)
+        params = self.mock_db.execute.call_args_list[2].args[1]
+        self.assertEqual('gateway', params['source'])
+
     def test_record_deployment_appends(self) -> None:
         existing = [
             {

@@ -9,6 +9,7 @@ import unittest
 import dotenv
 
 from imbi.api.endpoints import project_deployments
+from imbi.api.release_promote import service
 from imbi.common import deployments, graph
 
 dotenv.load_dotenv()
@@ -73,7 +74,10 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def _deployment(
-        self, status: deployments.DeploymentStatus, at: datetime.datetime
+        self,
+        status: deployments.DeploymentStatus,
+        at: datetime.datetime,
+        source: str = 'promote',
     ) -> None:
         await deployments.upsert_deployment(
             self.graph,
@@ -84,7 +88,7 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             status=status,
             external_run_id='run-1',
             timestamp=at,
-            source='promote',
+            source=source,
         )
 
     async def _find(self, requested_at: str) -> object:
@@ -116,3 +120,64 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             'success', REQUESTED + datetime.timedelta(minutes=5)
         )
         self.assertIsNone(await self._find(''))
+
+    async def test_finds_its_deployment_a_webhook_created(self) -> None:
+        # #1390: the gateway webhook created the node before the
+        # watcher recorded the run, so it carries the webhook's origin.
+        await self._deployment(
+            'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'gateway'
+        )
+        self.assertIsNotNone(await self._find(REQUESTED.isoformat()))
+
+    async def test_a_job_without_requested_at_ignores_direct_deploys(
+        self,
+    ) -> None:
+        await self._deployment(
+            'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'api'
+        )
+        self.assertIsNone(await self._find(''))
+
+    async def test_does_not_adopt_a_direct_deploy(self) -> None:
+        # A direct deploy Imbi recorded keeps its own deployer.
+        await self._deployment(
+            'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'api'
+        )
+        self.assertIsNone(await self._find(REQUESTED.isoformat()))
+
+    async def _fill(self) -> object:
+        await self.graph.execute(
+            service._FILL_PERFORMED_BY_QUERY,  # pyright: ignore[reportPrivateUsage]
+            {
+                'project_id': PROJECT_ID,
+                'run_id': 'run-1',
+                'requester': 'requester@example.com',
+            },
+            ['id'],
+        )
+        rows = await self.graph.execute(
+            """
+            MATCH (:Project {{id: {project_id}}})<-[:BELONGS_TO]-(d:Deployment)
+            RETURN d.performed_by AS performed_by
+            """,
+            {'project_id': PROJECT_ID},
+            ['performed_by'],
+        )
+        return graph.parse_agtype(rows[0]['performed_by'])
+
+    async def test_close_out_fill_keeps_a_recorded_deployer(self) -> None:
+        await deployments.upsert_deployment(
+            self.graph,
+            org_slug=ORG,
+            project_id=PROJECT_ID,
+            env_slug=ENV,
+            release_id=RELEASE_ID,
+            status='success',
+            external_run_id='run-1',
+            performed_by='remote-user',
+            source='gateway',
+        )
+        self.assertEqual('remote-user', await self._fill())
+
+    async def test_close_out_fill_names_the_requester(self) -> None:
+        await self._deployment('success', REQUESTED, 'gateway')
+        self.assertEqual('requester@example.com', await self._fill())

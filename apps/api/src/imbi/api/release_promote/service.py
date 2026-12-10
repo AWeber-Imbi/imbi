@@ -812,6 +812,43 @@ async def _close_deployment(
         await _complete_opslog(job, run_id=run_id, status=status)
 
 
+_FILL_PERFORMED_BY_QUERY: typing.Final[typing.LiteralString] = """
+MATCH (:Project {{id: {project_id}}})<-[:BELONGS_TO]-(d:Deployment
+      {{external_run_id: {run_id}}})
+SET d.performed_by = COALESCE(d.performed_by, {requester})
+RETURN d.id AS id
+"""
+
+
+async def _fill_performed_by(
+    db: graph.Graph, job: WatchJob, run_id: str
+) -> bool:
+    """Name the requester on the run's node unless it has a deployer.
+
+    An adopted run can carry a deployer a resync recorded from the
+    remote: one atomic write keeps it.  Returns ``True`` when no node
+    exists yet, so the upsert that creates it can name the requester.
+    """
+    if not run_id or not job.requested_by:
+        return False
+    try:
+        rows = await db.execute(
+            _FILL_PERFORMED_BY_QUERY,
+            {
+                'project_id': job.project_id,
+                'run_id': run_id,
+                'requester': job.requested_by,
+            },
+            ['id'],
+        )
+    except Exception:
+        LOGGER.exception(
+            'release-promote could not record the deployer of run %s', run_id
+        )
+        return False
+    return not rows
+
+
 async def _write_close_out(
     db: graph.Graph,
     job: WatchJob,
@@ -823,6 +860,9 @@ async def _write_close_out(
     """Append the close-out event, retrying AGE write conflicts."""
     from imbi.api.endpoints.releases import append_deployment_event
 
+    # Before the upsert too: its announcement reads the node's deployer
+    # for the deployment_recorded trigger before this function returns.
+    no_node = await _fill_performed_by(db, job, run_id)
     result: object = None
     for attempt in range(_STATUS_WRITE_RETRIES):
         try:
@@ -835,7 +875,12 @@ async def _write_close_out(
                 status=status,
                 note=note,
                 external_run_id=run_id or None,
-                performed_by=job.requested_by or None,
+                # With a run id the requester is filled in around this
+                # write, only where no deployer is recorded; a node that
+                # does not exist yet has none to overwrite.
+                performed_by=job.requested_by or None
+                if no_node or not run_id
+                else None,
                 source='promote-watcher',
                 announce=True,
             )
@@ -859,6 +904,8 @@ async def _write_close_out(
             job.release_id,
             result,
         )
+        return
+    await _fill_performed_by(db, job, run_id)
 
 
 async def _complete_opslog(

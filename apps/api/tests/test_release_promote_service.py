@@ -441,6 +441,60 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
         # The deployment_recorded workflow trigger sees the close-out.
         self.assertTrue(kwargs['announce'])
 
+    async def test_close_out_keeps_a_recorded_deployer(self) -> None:
+        # A resync may have recorded the remote deployer on the adopted
+        # node: the upsert gets no deployer, so it cannot overwrite one.
+        db = mock.AsyncMock()
+        db.execute.return_value = [{'id': 'dep-1'}]
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertIsNone(harness.append.await_args.kwargs['performed_by'])
+
+    async def test_close_out_creating_the_node_names_the_requester(
+        self,
+    ) -> None:
+        # No node yet: the upsert creates it, and its announcement must
+        # carry the requester.
+        db = mock.AsyncMock()
+        db.execute.return_value = []
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual(
+            'daves@aweber.com',
+            harness.append.await_args.kwargs['performed_by'],
+        )
+
+    async def test_close_out_names_the_requester_when_unknown(self) -> None:
+        # The fill-only write names the requester where none is set.
+        db = mock.AsyncMock()
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        query, params, _columns = db.execute.await_args.args
+        self.assertIn('COALESCE(d.performed_by, {requester})', query)
+        self.assertEqual(
+            {
+                'project_id': 'p1',
+                'run_id': '99',
+                'requester': 'daves@aweber.com',
+            },
+            params,
+        )
+
+    async def test_close_out_fills_the_deployer_before_the_upsert(
+        self,
+    ) -> None:
+        # The upsert's announcement reads the node's deployer for the
+        # deployment_recorded trigger, so the fill must come first.
+        db = mock.AsyncMock()
+        calls: list[str] = []
+        db.execute.side_effect = lambda *_a, **_k: calls.append('fill')
+        with _Harness('success', rollout=('success',)) as harness:
+            harness.append.side_effect = lambda *_a, **_k: (
+                calls.append('append') or (mock.Mock(), 'updated')
+            )
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual(['fill', 'append', 'fill'], calls)
+
     async def test_failed_rollout_is_recorded(self) -> None:
         db = mock.AsyncMock()
         with _Harness('success', rollout=('failure',)) as harness:
@@ -555,12 +609,17 @@ class MarkAbandonedTests(unittest.IsolatedAsyncioTestCase):
             ) as close,
             mock.patch.object(queue, 'set_status', mock.AsyncMock()),
         ):
-            await queue._mark_abandoned(db, _job())
+            await queue._mark_abandoned(
+                db, _job(requested_at='2026-12-04T12:00:00+00:00')
+            )
         kwargs = close.await_args.kwargs
         self.assertEqual('rel1', kwargs['release_id'])
         self.assertEqual('staging', kwargs['env_slug'])
         self.assertEqual('failed', kwargs['status'])
         self.assertEqual('promote-queue', kwargs['source'])
+        # #1401: bounded to this attempt.
+        self.assertEqual('2026-12-04T12:00:00+00:00', kwargs['created_after'])
+        self.assertGreater(kwargs['created_before'], kwargs['created_after'])
 
     async def test_a_close_failure_still_reports_the_status(self) -> None:
         from imbi.api.release_promote import queue
