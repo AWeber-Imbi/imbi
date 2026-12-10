@@ -175,7 +175,7 @@ class UserPreferencesTestCase(support.SharedAppAsyncTestCase):
         response = await self.client.put(
             url,
             json={
-                'value': {'nav': 'side', 'color_vision': 'red_green'},
+                'value': {'nav': 'side', 'color_vision': 'blue_yellow'},
                 'version': 0,
             },
         )
@@ -185,7 +185,7 @@ class UserPreferencesTestCase(support.SharedAppAsyncTestCase):
             {
                 'nav': 'side',
                 'rail': False,
-                'color_vision': 'red_green',
+                'color_vision': 'blue_yellow',
                 'closed_groups': [],
                 'settings_open_groups': [],
             },

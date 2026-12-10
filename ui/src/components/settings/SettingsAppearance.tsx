@@ -103,7 +103,7 @@ export function SettingsAppearance() {
         </div>
         <SettingRow
           className="pt-4 pb-5"
-          description="Red/green safe shows blue in place of green in status colors, so success and failure do not depend on red and green. Your browser cannot detect color vision, so set it here."
+          description="Red/green safe (protanopia, deuteranopia) or Blue/yellow safe (tritanopia) changes the status colors. Your browser cannot detect color vision, so set it here."
           label="Color vision"
         >
           <SegmentedControl
@@ -116,6 +116,9 @@ export function SettingsAppearance() {
             <SegmentedControlItem value="default">Default</SegmentedControlItem>
             <SegmentedControlItem value="red_green">
               Red/green safe
+            </SegmentedControlItem>
+            <SegmentedControlItem value="blue_yellow">
+              Blue/yellow safe
             </SegmentedControlItem>
           </SegmentedControl>
         </SettingRow>

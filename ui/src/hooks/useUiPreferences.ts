@@ -6,8 +6,9 @@ import { usePreference } from './usePreference'
 export interface UiPreferences {
   /** The sidebar zone groups that the user closed. */
   closed_groups: string[]
-  /** The status palette: `red_green` shows blue in place of green. */
-  color_vision: 'default' | 'red_green'
+  /** The status palette: `red_green` shows blue in place of green;
+   *  `blue_yellow` shows violet in place of blue and a stronger red. */
+  color_vision: 'blue_yellow' | 'default' | 'red_green'
   /** The main navigation: the top bar or the sidebar. */
   nav: 'side' | 'top'
   /** The sidebar shows icons only. */
@@ -54,7 +55,10 @@ function parse(raw: unknown): UiPreferences {
     (raw ?? {}) as Partial<UiPreferences>
   return {
     closed_groups: strings(closed_groups),
-    color_vision: color_vision === 'red_green' ? 'red_green' : 'default',
+    color_vision:
+      color_vision === 'red_green' || color_vision === 'blue_yellow'
+        ? color_vision
+        : 'default',
     nav: nav === 'side' ? 'side' : 'top',
     rail: rail === true,
     settings_open_groups: strings(settings_open_groups),

@@ -53,8 +53,9 @@
             document.documentElement.classList.add('dark')
           }
           // Color vision: a copy of the user preference (AppShell writes it).
-          if (window.localStorage.getItem('imbi-color-vision') === 'red_green') {
-            document.documentElement.setAttribute('data-red-green-safe', '')
+          var vision = window.localStorage.getItem('imbi-color-vision')
+          if (vision) {
+            document.documentElement.setAttribute('data-color-vision', vision)
           }
         } catch (e) {}
       })()

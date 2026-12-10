@@ -94,8 +94,11 @@ class UiPreferences(pydantic.BaseModel):
     #: The sidebar shows icons only.
     rail: bool = False
     #: The status palette for the user's color vision. ``red_green``
-    #: shows blue in place of green.
-    color_vision: typing.Literal['default', 'red_green'] = 'default'
+    #: shows blue in place of green; ``blue_yellow`` shows violet in
+    #: place of blue and a stronger red.
+    color_vision: typing.Literal['default', 'red_green', 'blue_yellow'] = (
+        'default'
+    )
     #: The sidebar zone groups that the user closed.
     closed_groups: list[str] = pydantic.Field(
         default_factory=list, max_length=50
