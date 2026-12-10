@@ -1859,9 +1859,11 @@ const ProjectListRow = React.memo(function ProjectListRow({
 }: ProjectListRowProps) {
   return (
     <div className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors">
+      {/* z-1 keeps the row link above positioned cells, such as the
+          deployments scroller; the z-10 controls stay above the link. */}
       <Link
         aria-label={`View ${project.name}`}
-        className="focus-visible:ring-ring absolute inset-0 focus-visible:ring-2 focus-visible:outline-none"
+        className="focus-visible:ring-ring absolute inset-0 z-1 focus-visible:ring-2 focus-visible:outline-none"
         to={projectPath(project)}
       />
       <div className="w-65 shrink-0 px-6 py-4">
