@@ -879,9 +879,8 @@ class EngineEmailTestCase(WorkflowRunTestCase):
         self.user_auth = overrides[permissions.get_current_user]
         overrides[permissions.get_current_user] = lambda: engine
         overrides[organizations.member_org_id] = lambda: self.org
-        overrides[workflow_runs._email_client] = lambda: mock.Mock(
-            send_email=send_email
-        )
+        mailer = (mock.Mock(send_email=send_email), email.TemplateManager())
+        overrides[workflow_runs._email_client] = lambda: mailer
         patcher = mock.patch.object(email, '_save_audit', mock.AsyncMock())
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -898,7 +897,7 @@ class EngineEmailTestCase(WorkflowRunTestCase):
             )
         self.assertEqual(
             [(m.to_email, m.subject, m.text_body) for m in self.sent],
-            [(self.email, 'Shipped 1', 'Deployment r1')],
+            [(self.email, 'Shipped 1', 'Shipped 1\n\nDeployment r1\n')],
         )
 
         response = await self.client.post(
@@ -1013,15 +1012,20 @@ class EngineEmailTestCase(WorkflowRunTestCase):
         slug = self.url.rsplit('/', 1)[1]
         self.assertEqual(
             self.sent[0].text_body,
-            'Workflow Deploy guard failed.\n\n'
+            'Workflow Deploy guard failed\n'
+            'Status: Failure\n\n'
+            'Imbi stopped this run. Open the run to see the full log.\n\n'
             f'Run: {self.run_id}\n'
             'Failed step: Review (agent, attempt 2)\n'
             f'Agent task: {task_id}\n'
-            'Outcome: failed\n'
+            'Outcome: failed\n\n'
             'Error: agent_failed\n\n'
-            'View the run: https://imbi.example.com/agents/workflows/'
-            f'{slug}/runs/{self.run_id}\n',
+            'View run: https://imbi.example.com/agents/workflows/'
+            f'{slug}/runs/{self.run_id}\n\n'
+            '--\n'
+            'You got this email because your team owns this workflow.\n',
         )
+        self.assertNotIn('secret task content', self.sent[0].html_body)
 
 
 class EngineSlackTestCase(WorkflowRunTestCase):

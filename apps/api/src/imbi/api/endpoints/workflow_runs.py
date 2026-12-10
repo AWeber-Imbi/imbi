@@ -57,6 +57,7 @@ from imbi.api import settings as api_settings
 from imbi.api import tickets as ticket_store
 from imbi.api.auth import organizations, permissions
 from imbi.api.email import client as email_client
+from imbi.api.email import templates as email_templates
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.plugins.resolution import ResolvedCapability
@@ -71,6 +72,7 @@ from imbi.api.workflows import (
     ticket_trigger,
 )
 from imbi.api.workflows import tickets as workflow_tickets
+from imbi.common import email as common_email
 from imbi.common import graph, lifespan, slack_threads, valkey
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.plugins.base import DeploymentRun
@@ -570,23 +572,22 @@ async def _recipients(
     return found
 
 
-def _email_client(
-    context: lifespan.InjectLifespan,
-) -> email_client.EmailClient:
+Mailer = tuple[email_client.EmailClient, email_templates.TemplateManager]
+
+
+def _email_client(context: lifespan.InjectLifespan) -> Mailer:
     # Imported here: imbi.api.email imports the lifespans, which import
     # the endpoints, so a module-level import is circular.
     from imbi.api import lifespans
 
-    client, _ = context.get_state(lifespans.email_hook)
-    return client
+    return context.get_state(lifespans.email_hook)
 
 
 async def _send(
-    client: email_client.EmailClient,
+    mailer: Mailer,
     org_id: str,
     to: list[str],
-    subject: str,
-    body: str,
+    content: common_email.EmailContent,
 ) -> dict[str, typing.Any]:
     """Send to every address, and report which sends failed.
 
@@ -596,12 +597,12 @@ async def _send(
     sent: list[str] = []
     failed: list[str] = []
     for address in to:
-        audit = await email.send_workflow_email(
-            client,
+        audit = await email.send_content_email(
+            *mailer,
             to_email=address,
-            subject=subject,
-            body=body,
+            content=content,
             organization_id=org_id,
+            template_name='workflow',
         )
         (failed if audit.status == 'failed' else sent).append(address)
     return {'recipients': sent, 'failed': failed}
@@ -1223,9 +1224,7 @@ RecoverAuth = typing.Annotated[
 EngineAuth = typing.Annotated[
     permissions.AuthContext, fastapi.Depends(_require_engine)
 ]
-EmailClient = typing.Annotated[
-    email_client.EmailClient, fastapi.Depends(_email_client)
-]
+InjectMailer = typing.Annotated[Mailer, fastapi.Depends(_email_client)]
 SlackToken = typing.Annotated[str, fastapi.Depends(_slack_token)]
 
 
@@ -1994,7 +1993,7 @@ async def send_step_email(
     db: graph.Pool,
     store: workflows.Store,
     runs: workflows.Runs,
-    client: EmailClient,
+    mailer: InjectMailer,
     auth: EngineAuth,
     idempotency_key: IdempotencyKey,
 ) -> dict[str, typing.Any]:
@@ -2016,7 +2015,17 @@ async def send_step_email(
             status_code=409,
             detail=f'Step {node_id!r} is not a running email step',
         )
-    params = email_step.Params.model_validate(step['input'])
+    try:
+        params = email_step.Params.model_validate(step['input'])
+        # The rendered content: no template is left in ``action_url``.
+        content = common_email.EmailContent.model_validate(
+            params.model_dump(exclude={'to'})
+        )
+    except pydantic.ValidationError as err:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={'error': 'invalid_email', 'message': str(err)},
+        ) from err
 
     async def call() -> dict[str, typing.Any]:
         to = await _recipients(db, org_id, params.to)
@@ -2024,7 +2033,7 @@ async def send_step_email(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'no_recipients'}
             )
-        return await _send(client, org_id, to, params.subject, params.body)
+        return await _send(mailer, org_id, to, content)
 
     return await runs.once(
         auth.principal_name, 'step-email', idempotency_key, call
@@ -2639,7 +2648,7 @@ async def send_failure_notice(
     db: graph.Pool,
     store: workflows.Store,
     runs: workflows.Runs,
-    client: EmailClient,
+    mailer: InjectMailer,
     auth: EngineAuth,
     idempotency_key: IdempotencyKey,
 ) -> dict[str, typing.Any]:
@@ -2661,53 +2670,68 @@ async def send_failure_notice(
             status_code=409, detail='No failure notice for this run'
         )
 
+    # Before ``runs.once``: a content error must not store the key.
+    notice = _failure_notice(workflow['name'], slug, run)
+
     async def call() -> dict[str, typing.Any]:
         to = await _recipients(
             db,
             org_id,
             [email_step.Recipient(kind='team', id=workflow['owner_team_id'])],
         )
-        return await _send(
-            client,
-            org_id,
-            to,
-            f'Workflow {workflow["name"]} failed',
-            _failure_notice_body(workflow['name'], slug, run),
-        )
+        return await _send(mailer, org_id, to, notice)
 
     return await runs.once(
         auth.principal_name, 'failure-notice', idempotency_key, call
     )
 
 
-def _failure_notice_body(
+def _failure_notice(
     name: str, slug: str, run: dict[str, typing.Any]
-) -> str:
-    """Return the text of a failure notice.
+) -> common_email.EmailContent:
+    """Return the content of a failure notice.
 
     The recipients may not hold ``ticket:read``, so the failed step is
     shown as :func:`_failure` shows it without task content. The run
     page shows the rest to those who can read it.
     """
-    lines = [f'Workflow {name} failed.', '', f'Run: {run["id"]}']
     # ``failed_step`` is ``{}`` when no step failed.
     failure = _failure(run.get('failed_step') or None, task_content=False)
+    rows = [('Run', run['id'])]
     if failure:
-        lines.append(
-            f'Failed step: {failure["title"]} ({failure["node_type"]},'
-            f' attempt {failure["attempt"]})'
-        )
-        if failure['task_id']:
-            lines.append(f'Agent task: {failure["task_id"]}')
-        if failure['outcome']:
-            lines.append(f'Outcome: {failure["outcome"]}')
+        rows += [
+            (
+                'Failed step',
+                f'{failure["title"]} ({failure["node_type"]},'
+                f' attempt {failure["attempt"]})',
+            ),
+            ('Agent task', failure['task_id']),
+            ('Outcome', failure['outcome']),
+        ]
     code = (failure or {}).get('error') or _error_code(run['error'])
-    lines.append(f'Error: {code or "see the run for details"}')
     ui_url = api_settings.get_server_config().ui_url
+    action: dict[str, str] = {}
     if ui_url:
-        link = f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
-        lines += ['', f'View the run: {link}']
-    return '\n'.join(lines) + '\n'
+        action = {
+            'action_label': 'View run',
+            'action_url': f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}',
+        }
+    return common_email.EmailContent(
+        subject=f'Workflow {name} failed',
+        label='Workflow alert',
+        status='failure',
+        body='Imbi stopped this run. Open the run to see the full log.',
+        fields=[
+            # A step title has no length limit; a field value has.
+            common_email.EmailField(key=key, value=str(value)[:2000])
+            for key, value in rows
+            if value
+        ],
+        callout=code or 'See the run for details.',
+        callout_label='Error',
+        reason='You got this email because your team owns this workflow.',
+        **action,
+    )
 
 
 @workflow_runs_router.post(

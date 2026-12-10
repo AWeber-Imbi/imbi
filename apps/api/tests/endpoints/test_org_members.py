@@ -286,7 +286,7 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         with (
             mock.patch.object(mailer, 'send_password_reset', sent['reset']),
             mock.patch.object(mailer, 'send_welcome_email', sent['welcome']),
-            mock.patch.object(mailer, 'send_workflow_email', sent['notice']),
+            mock.patch.object(mailer, 'send_content_email', sent['notice']),
             mock.patch.object(
                 local_auth,
                 'get_config',
@@ -342,7 +342,7 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(kwargs['to_email'], self.stranger)
         self.assertEqual(kwargs['organization_id'], self.a)
         self.assertEqual(kwargs['template_name'], 'member_added')
-        self.assertIn(self.a, kwargs['subject'])
+        self.assertIn(self.a, kwargs['content'].subject)
 
     async def test_invite_existing_user_with_no_password(self) -> None:
         """An account with no password and no SSO identity (its setup

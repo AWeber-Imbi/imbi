@@ -1,0 +1,53 @@
+{# subject: {{ subject }} #}
+{% extends "base.html" %}
+{% from "_macros.html" import heading, button %}
+{# The light colours of each status. Dark ones are in base.html. #}
+{% set tones = {
+    'failure': {'pill': '#fcebeb', 'dot': '#e24b4a', 'border': '#e9c4bf', 'label': '#8f3b30'},
+    'success': {'pill': '#eaf3de', 'dot': '#6b9a3f', 'border': '#c9dcb0', 'label': '#3b6d11'},
+    'warning': {'pill': '#faeeda', 'dot': '#d4900a', 'border': '#ecd3a5', 'label': '#854f0b'},
+    'info': {'pill': '#e6f1fb', 'dot': '#378add', 'border': '#bcd6ef', 'label': '#185fa5'},
+} %}
+{% set tone = tones.get(status) %}
+{% set muted = fields or callout %}
+
+{% block title %}{{ title or subject }}{% endblock %}
+{% block kicker %}{{ label or '' }}{% endblock %}
+
+{% block body %}
+{% if tone %}
+<span class="pill-{{ status }}" style="display: inline-block; background-color: {{ tone.pill }}; color: #1a1a18; font-size: 13.5px; font-weight: 500; line-height: 1.5; padding: 2px 10px; border-radius: 999px; margin-bottom: 14px;"><span style="display: inline-block; width: 8px; height: 8px; border-radius: 999px; background-color: {{ tone.dot }}; margin-right: 6px; vertical-align: 1px;"></span>{{ status | capitalize }}</span>
+{% endif %}
+{{ heading(title or subject) }}
+{% if body %}
+{% for paragraph in body.strip().split('\n\n') %}
+<p class="{{ 'muted' if muted else 'fg' }}" style="margin: 0 0 14px; color: {{ '#5f5e5a' if muted else '#1a1a18' }}; white-space: pre-wrap;">{{ paragraph.strip() }}</p>
+{% endfor %}
+{% endif %}
+{% if fields %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top: 10px; font-size: 14px; line-height: 1.5;">
+    {% for field in fields %}
+    <tr>
+        <td class="muted rule" valign="top" style="width: 140px; padding: 11px 16px 11px 0; border-top: 1px solid #e8e7e3;{% if loop.last %} border-bottom: 1px solid #e8e7e3;{% endif %} color: #5f5e5a;">{{ field.key }}</td>
+        <td class="fg rule" valign="top" style="padding: 11px 0; border-top: 1px solid #e8e7e3;{% if loop.last %} border-bottom: 1px solid #e8e7e3;{% endif %} color: #1a1a18; font-weight: 500; word-break: break-word;">{{ field.value }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{% endif %}
+{% if callout %}
+{% set box = tone or {'pill': '#f5f4f0', 'border': '#e8e7e3', 'label': '#5f5e5a'} %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top: 20px;">
+    <tr>
+        <td class="callout-{{ status or 'none' }}" style="background-color: {{ box.pill }}; border: 1px solid {{ box.border }}; border-radius: 8px; padding: 12px 16px;">
+            {% if callout_label %}<div class="callout-label-{{ status or 'none' }}" style="font-size: 13px; font-weight: 500; letter-spacing: 0.5px; text-transform: uppercase; color: {{ box.label }}; margin-bottom: 4px;">{{ callout_label }}</div>{% endif %}
+            <div class="fg" style="font-family: 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 13.5px; line-height: 1.5; color: #1a1a18; white-space: pre-wrap; word-break: break-word;">{{ callout }}</div>
+        </td>
+    </tr>
+</table>
+{% endif %}
+{% if action_url %}
+{{ button(action_url, action_label) }}
+{% endif %}
+{% endblock %}
+
+{% block reason %}{{ reason or 'This email was sent by Imbi.' }}{% endblock %}

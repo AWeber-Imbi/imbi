@@ -8,6 +8,8 @@ import typing
 
 import jinja2
 
+from imbi.api import settings
+
 from . import models
 
 LOGGER = logging.getLogger(__name__)
@@ -35,6 +37,8 @@ class TemplateManager:
 
         # Add custom filters
         self._env.filters['strip_html'] = self._html_to_text
+        # The layout links the logo and the footer to the UI, if set.
+        self._ui_url = settings.get_server_config().ui_url
 
     def render_email(
         self,
@@ -63,7 +67,7 @@ class TemplateManager:
 
         # Render HTML body
         html_template = self._env.get_template(f'{template_name}.html')
-        html_body = html_template.render(**context)
+        html_body = html_template.render({'ui_url': self._ui_url, **context})
 
         # Render plain text body
         try:

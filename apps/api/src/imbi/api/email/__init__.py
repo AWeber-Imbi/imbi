@@ -10,12 +10,11 @@ The module uses SMTP for email delivery with retry logic. All emails are
 rendered using Jinja2 templates with both HTML and plain text versions.
 """
 
-import html
 import logging
 from urllib import parse
 
 from imbi.api.auth import password
-from imbi.common import graph, iggy
+from imbi.common import email, graph, iggy
 
 from .client import EmailClient
 from .dependencies import InjectEmailClient, InjectTemplateManager
@@ -30,9 +29,9 @@ __all__ = [
     'InjectEmailClient',
     'InjectTemplateManager',
     'TemplateManager',
+    'send_content_email',
     'send_password_reset',
     'send_welcome_email',
-    'send_workflow_email',
 ]
 
 
@@ -160,30 +159,25 @@ async def send_password_reset(
     return token_model, audit
 
 
-async def send_workflow_email(
+async def send_content_email(
     email_client: EmailClient,
+    template_manager: TemplateManager,
     *,
     to_email: str,
-    subject: str,
-    body: str,
+    content: email.EmailContent,
     organization_id: str,
-    template_name: str = 'workflow',
+    template_name: str,
 ) -> models.EmailAudit:
-    """Send the plain-text message of a workflow email step (ADR 0021).
+    """Send an email that Imbi renders from structured content.
 
-    The caller resolves the recipients: Imbi users and teams of the
-    workflow's organization only. Other plain-text notices use it with
-    their own ``template_name``, which the audit record keeps.
+    The caller resolves the recipients. ``template_name`` names the kind
+    of email in the audit record (``workflow``, ``member_added``).
     """
-    audit = await email_client.send_email(
-        models.EmailMessage(
-            to_email=to_email,
-            subject=subject,
-            text_body=body,
-            html_body='<pre>' + html.escape(body) + '</pre>',
-            template_name=template_name,
-        )
+    message = template_manager.render_email(
+        'content', {**content.model_dump(), 'to_email': to_email}
     )
+    message.template_name = template_name
+    audit = await email_client.send_email(message)
     audit.organization_id = organization_id
     await _save_audit(audit)
     return audit

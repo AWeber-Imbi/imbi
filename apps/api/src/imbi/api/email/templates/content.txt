@@ -1,0 +1,27 @@
+{{ title or subject }}
+{% if status %}
+Status: {{ status | capitalize }}
+{% endif %}
+{% if body %}
+
+{{ body.strip() }}
+{% endif %}
+{% if fields %}
+
+{% for field in fields %}
+{{ field.key }}: {{ field.value }}
+{% endfor %}
+{% endif %}
+{% if callout %}
+
+{% if callout_label %}{{ callout_label }}: {% endif %}{{ callout }}
+{% endif %}
+{% if action_url %}
+
+{{ action_label }}: {{ action_url }}
+{% endif %}
+{% if reason %}
+
+--
+{{ reason }}
+{% endif %}
