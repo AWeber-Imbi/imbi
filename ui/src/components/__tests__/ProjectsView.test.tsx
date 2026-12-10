@@ -1,4 +1,4 @@
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
@@ -380,6 +380,26 @@ describe('ProjectsView waiting age', () => {
     // waiting line names Staging's version.
     expect(screen.getByText('Behind')).toBeInTheDocument()
     expect(screen.getByText('↑ v1 waiting')).toBeInTheDocument()
+  })
+
+  it('opens the project from a card without a link', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { ...waiting('p27', 'Mike', daysAgo(1)), has_deployment_plugin: false },
+    ])
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<ProjectsView />} path="/" />
+            <Route element={<p>project page</p>} path="*" />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await userEvent.click(
+      await screen.findByRole('group', { name: /Cut a release/ }),
+    )
+    expect(await screen.findByText('project page')).toBeInTheDocument()
   })
 
   it('links nothing without a deployment plugin', async () => {

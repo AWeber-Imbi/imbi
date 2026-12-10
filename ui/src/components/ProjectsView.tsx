@@ -1857,8 +1857,21 @@ const ProjectListRow = React.memo(function ProjectListRow({
   hidden,
   project,
 }: ProjectListRowProps) {
+  const navigate = useNavigate()
   return (
-    <div className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors">
+    // Positioned cells (the deployments scroller, cards without a link)
+    // cover the row link, so a click there that is not on a link or a
+    // button opens the project here. The row link stays for the keyboard.
+    <div
+      className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors"
+      onClick={(e) => {
+        // contains() skips clicks that bubble up from a portal (popovers).
+        const target = e.target as Element
+        if (e.currentTarget.contains(target) && !target.closest('a, button')) {
+          void navigate(projectPath(project))
+        }
+      }}
+    >
       <Link
         aria-label={`View ${project.name}`}
         className="focus-visible:ring-ring absolute inset-0 focus-visible:ring-2 focus-visible:outline-none"
