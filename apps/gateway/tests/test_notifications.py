@@ -2026,23 +2026,23 @@ class ProcessNotificationTests(helpers.TestCase):
             'sender': {'id': 12345},
             'review': {'author_association': 'NONE'},
         }
-        for user_id, status, calls in (
-            ('alice@example.com', 202, 1),
-            (None, 204, 0),
-        ):
-            ACTION_CALLS.clear()
-            with (
-                self.subTest(user_id=user_id),
-                self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN),
-                unittest.mock.patch.object(
-                    actions.ImbiClient,
-                    'find_user_by_identity',
-                    new=unittest.mock.AsyncMock(return_value=user_id),
-                ),
+        with self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN):
+            for user_id, status, calls in (
+                ('alice@example.com', 202, 1),
+                (None, 204, 0),
             ):
-                response = await self._post(self.webhook_id, body)
-                self.assertEqual(status, response.status_code)
-                self.assertEqual(calls, len(ACTION_CALLS))
+                ACTION_CALLS.clear()
+                with (
+                    self.subTest(user_id=user_id),
+                    unittest.mock.patch.object(
+                        actions.ImbiClient,
+                        'find_user_by_identity',
+                        new=unittest.mock.AsyncMock(return_value=user_id),
+                    ),
+                ):
+                    response = await self._post(self.webhook_id, body)
+                    self.assertEqual(status, response.status_code)
+                    self.assertEqual(calls, len(ACTION_CALLS))
 
     async def test_identity_edge_pin_overrides_integration(self) -> None:
         # An explicit identity slug on the IMPLEMENTED_BY edge is trusted

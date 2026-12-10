@@ -59,11 +59,11 @@ lower-case form (`metadata.headers["x-github-event"]`).
 ### Check who sent the event with `attributed_to`
 
 Do not use GitHub's `author_association` to find out if an org member sent
-the event. GitHub does not see private org membership when it fills in this
-field. On `pull_request_review` and `pull_request_review_comment` deliveries,
-a private org member shows as `COLLABORATOR`, `CONTRIBUTOR` or `NONE`, never
-as `MEMBER`. The same person's `issue_comment` deliveries do show `MEMBER`.
-Org membership is private by default, so a rule such as
+the event. GitHub does not see org membership that is private (the default)
+when it fills in this field. On `pull_request_review` and
+`pull_request_review_comment` deliveries, a private org member shows as
+`COLLABORATOR`, `CONTRIBUTOR` or `NONE`, never as `MEMBER`. The same person's
+`issue_comment` deliveries do show `MEMBER`. So a rule such as
 `payload.review.author_association in ["OWNER", "MEMBER"]` skips most
 reviewers. The gateway records the skipped delivery, but no handler runs,
 and nothing tells the reviewer.
