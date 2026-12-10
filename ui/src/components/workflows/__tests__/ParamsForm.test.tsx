@@ -512,3 +512,40 @@ describe('ParamsForm HTTP request', () => {
     })
   })
 })
+
+describe('ParamsForm select', () => {
+  const status: ParamField = {
+    kind: 'select',
+    label: 'Status',
+    name: 'status',
+    options: [
+      { label: 'Success', value: 'success' },
+      { label: 'Failure', value: 'failure' },
+    ],
+    required: false,
+  }
+
+  function openStatus() {
+    fireEvent.click(screen.getByRole('combobox', { name: /^Status/ }))
+  }
+
+  it('clears an optional value with None', () => {
+    const { onChange } = renderForm([status], { status: 'success' })
+    openStatus()
+    fireEvent.click(screen.getByRole('option', { name: 'None' }))
+    expect(onChange).toHaveBeenCalledWith({ status: undefined })
+    expect(screen.getByText('Choose…')).toBeVisible()
+  })
+
+  it('offers no None for a required value', () => {
+    renderForm([{ ...status, required: true }], {})
+    openStatus()
+    expect(screen.queryByRole('option', { name: 'None' })).toBeNull()
+  })
+
+  it('offers no None for a value with a default', () => {
+    renderForm([{ ...status, default: 'success' }], {})
+    openStatus()
+    expect(screen.queryByRole('option', { name: 'None' })).toBeNull()
+  })
+})
