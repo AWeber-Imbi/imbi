@@ -980,6 +980,20 @@ class LifecycleTests(DeploymentNodeTestCase):
         }
         self.assertEqual({'old': 'failed', 'new': 'in_progress'}, statuses)
 
+    async def test_close_in_flight_normalizes_bounds(self) -> None:
+        # ``Z`` sorts after ``+`` and ``.``: unnormalized, a node half a
+        # second after the bound passed ``created_at < bound``.
+        await self.upsert(timestamp=NOW + datetime.timedelta(seconds=0.5))
+        closed = await deployments.close_in_flight(
+            self.graph,
+            project_id=PROJECT_ID,
+            release_id=RELEASE_ID,
+            env_slug=ENV,
+            status='failed',
+            created_before=NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),
+        )
+        self.assertEqual([], closed)
+
     async def test_close_in_flight_leaves_terminal_alone(self) -> None:
         await self.upsert(status='success')
         closed = await deployments.close_in_flight(

@@ -1352,6 +1352,13 @@ RETURN d.id AS id
 """
 
 
+def _stored_iso(value: str) -> str:
+    """*value* in the UTC ISO-8601 form ``created_at`` is stored in."""
+    if not value:
+        return ''
+    return as_utc(datetime.datetime.fromisoformat(value)).isoformat()
+
+
 async def close_in_flight(
     db: graph.Graph,
     *,
@@ -1390,8 +1397,10 @@ async def close_in_flight(
             'note': note,
             'source': source,
             'timestamp': ts.isoformat(),
-            'created_after': created_after,
-            'created_before': created_before,
+            # The stored form: ``Z`` or another offset would compare
+            # wrong as a string.
+            'created_after': _stored_iso(created_after),
+            'created_before': _stored_iso(created_before),
         },
         ['id'],
     )

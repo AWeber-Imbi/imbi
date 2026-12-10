@@ -9,6 +9,7 @@ import unittest
 import dotenv
 
 from imbi.api.endpoints import project_deployments
+from imbi.api.release_promote import service
 from imbi.common import deployments, graph
 
 dotenv.load_dotenv()
@@ -142,3 +143,41 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
             'in_progress', REQUESTED + datetime.timedelta(minutes=5), 'api'
         )
         self.assertIsNone(await self._find(REQUESTED.isoformat()))
+
+    async def _fill(self) -> object:
+        await self.graph.execute(
+            service._FILL_PERFORMED_BY_QUERY,  # pyright: ignore[reportPrivateUsage]
+            {
+                'project_id': PROJECT_ID,
+                'run_id': 'run-1',
+                'requester': 'requester@example.com',
+            },
+            ['id'],
+        )
+        rows = await self.graph.execute(
+            """
+            MATCH (:Project {{id: {project_id}}})<-[:BELONGS_TO]-(d:Deployment)
+            RETURN d.performed_by AS performed_by
+            """,
+            {'project_id': PROJECT_ID},
+            ['performed_by'],
+        )
+        return graph.parse_agtype(rows[0]['performed_by'])
+
+    async def test_close_out_fill_keeps_a_recorded_deployer(self) -> None:
+        await deployments.upsert_deployment(
+            self.graph,
+            org_slug=ORG,
+            project_id=PROJECT_ID,
+            env_slug=ENV,
+            release_id=RELEASE_ID,
+            status='success',
+            external_run_id='run-1',
+            performed_by='remote-user',
+            source='gateway',
+        )
+        self.assertEqual('remote-user', await self._fill())
+
+    async def test_close_out_fill_names_the_requester(self) -> None:
+        await self._deployment('success', REQUESTED, 'gateway')
+        self.assertEqual('requester@example.com', await self._fill())
