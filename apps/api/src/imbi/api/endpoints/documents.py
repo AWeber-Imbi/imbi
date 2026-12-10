@@ -304,7 +304,9 @@ def attachment_lock_key(
 
     ``target`` is the vertex id. A slug is not a key: a rename of the
     vertex or of its organization would change the key while a delete
-    holds it.
+    holds it. An id is not unique (a create can set it), so the create
+    and the delete still match the slugs as well; after a rename they
+    match nothing.
 
     :func:`delete_attached` holds it exclusively and a document create
     holds it shared, so a create cannot commit a document between the
@@ -455,7 +457,7 @@ async def create_project_type_document(
     if type_id is None:
         raise fastapi.HTTPException(status_code=404, detail=not_found)
     anchor: typing.LiteralString = """
-    MATCH (target:ProjectType {{id: {type_id}}})
+    MATCH (target:ProjectType {{id: {type_id}, slug: {type_slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
@@ -465,7 +467,7 @@ async def create_project_type_document(
         org_slug,
         data,
         anchor,
-        {'type_id': type_id},
+        {'type_id': type_id, 'type_slug': type_slug},
         not_found,
         attachment_lock_key('project_type', type_id),
     )
@@ -522,7 +524,7 @@ async def create_agent_document(
     if agent_id is None:
         raise fastapi.HTTPException(status_code=404, detail=not_found)
     anchor: typing.LiteralString = """
-    MATCH (target:Agent {{id: {agent_id}}})
+    MATCH (target:Agent {{id: {agent_id}, slug: {agent_slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
@@ -532,7 +534,7 @@ async def create_agent_document(
         org_slug,
         data,
         anchor,
-        {'agent_id': agent_id},
+        {'agent_id': agent_id, 'agent_slug': agent_slug},
         not_found,
         attachment_lock_key('agent', agent_id),
     )

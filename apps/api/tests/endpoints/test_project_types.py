@@ -444,7 +444,10 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
         _db, _target, params, _query, _columns, key = (
             self.delete_attached.await_args.args
         )
-        self.assertEqual(params, {'id': 'pt-1'})
+        self.assertEqual(
+            params,
+            {'id': 'pt-1', 'slug': 'api-service', 'org_slug': 'engineering'},
+        )
         self.assertEqual(
             key, documents.attachment_lock_key('project_type', 'pt-1')
         )

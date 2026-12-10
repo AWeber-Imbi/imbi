@@ -454,10 +454,14 @@ async def delete_project_type(
     records = (
         await documents.delete_attached(
             db,
-            'MATCH (target:ProjectType {{id: {id}}})',
-            {'id': type_id},
             """
-    MATCH (pt:ProjectType {{id: {id}}})
+    MATCH (target:ProjectType {{id: {id}, slug: {slug}}})
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    """,
+            {'id': type_id, 'slug': slug, 'org_slug': org_slug},
+            """
+    MATCH (pt:ProjectType {{id: {id}, slug: {slug}}})
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
     DETACH DELETE pt
     RETURN pt
     """,
