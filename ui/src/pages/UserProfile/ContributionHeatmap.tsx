@@ -13,6 +13,8 @@ const CELL_SIZE = 11
 const CELL_GAP = 2
 const WEEKS = 53
 
+// A contribution scale, not a status color.
+/* oxlint-disable css-vars/no-raw-green */
 const BUCKET_COLORS = [
   'fill-neutral-200 dark:fill-neutral-800',
   'fill-green-200 dark:fill-green-900',
@@ -20,6 +22,7 @@ const BUCKET_COLORS = [
   'fill-green-600 dark:fill-green-500',
   'fill-green-800 dark:fill-green-300',
 ]
+/* oxlint-enable css-vars/no-raw-green */
 
 export function ContributionHeatmap({ data, isLoading }: HeatmapProps) {
   const cells = useMemo(() => {

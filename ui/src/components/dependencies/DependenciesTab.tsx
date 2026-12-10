@@ -63,7 +63,9 @@ const COLUMNS: AdminTableColumn<ReleaseDependencyComponent>[] = [
           ? 'border-amber-300 bg-amber-50 text-amber-900'
           : row.scope === 'excluded'
             ? 'border-slate-300 bg-slate-50 text-slate-700'
-            : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+            : // The "required" scope is a category, not a status color.
+              // oxlint-disable-next-line css-vars/no-raw-green
+              'border-emerald-300 bg-emerald-50 text-emerald-900'
       if (!row.scope && row.groups.length === 0) {
         return <span className="text-muted-foreground text-xs">—</span>
       }

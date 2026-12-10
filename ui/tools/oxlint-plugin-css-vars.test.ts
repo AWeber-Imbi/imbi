@@ -6,6 +6,7 @@ import {
   findSuggestion,
   levenshtein,
   parseCssCustomProperties,
+  RAW_GREEN_RE,
 } from './oxlint-plugin-css-vars'
 
 describe('parseCssCustomProperties', () => {
@@ -137,5 +138,17 @@ describe('findSuggestion', () => {
     expect(findSuggestion('--text-color-tertary', candidates)).toBe(
       '--text-color-tertiary',
     )
+  })
+})
+
+describe('RAW_GREEN_RE', () => {
+  it('matches raw Tailwind greens', () => {
+    expect(RAW_GREEN_RE.test('size-4 text-green-500')).toBe(true)
+    expect(RAW_GREEN_RE.test('dark:fill-green-900')).toBe(true)
+    expect(RAW_GREEN_RE.test('bg-emerald-50')).toBe(true)
+  })
+
+  it('ignores the success tokens', () => {
+    expect(RAW_GREEN_RE.test('text-success bg-success')).toBe(false)
   })
 })
