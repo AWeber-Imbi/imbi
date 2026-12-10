@@ -22,6 +22,7 @@ from imbi.api.domain import models
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.endpoints.integrations import (
     build_response,
+    integration_lock,
     merged_update_props,
     require_login_capable,
 )
@@ -198,28 +199,32 @@ async def update_login_provider(
 
     """
     _ = auth
-    records = await db.execute(_GET_QUERY, {'slug': slug}, ['integration'])
-    if not records:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Login provider with slug {slug!r} not found',
-        )
-    existing = hydrate_integration(
-        graph.parse_agtype(records[0]['integration'])
-    )
-    props = merged_update_props(data, existing)
-    if not props:
-        return build_response(graph.parse_agtype(records[0]['integration']))
 
-    query = (
-        'MATCH (i:Integration {{slug: {slug}}})'
-        ' OPTIONAL MATCH (i)-[:BELONGS_TO]->(o:Organization)'
-        ' WITH i, o'
-        ' WHERE o IS NULL'
-        f' {set_clause("i", props)}'
-        ' RETURN i{{.*}} AS integration'
-    )
-    updated = await db.execute(query, {'slug': slug, **props}, ['integration'])
+    async def work(
+        execute: graph.CypherExecute,
+    ) -> list[dict[str, typing.Any]]:
+        # Read and write under one lock so that a concurrent PATCH
+        # cannot be lost.
+        records = await execute(_GET_QUERY, {'slug': slug}, ['integration'])
+        if not records:
+            return []
+        existing = hydrate_integration(
+            graph.parse_agtype(records[0]['integration'])
+        )
+        props = merged_update_props(data, existing)
+        if not props:
+            return records
+        query = (
+            'MATCH (i:Integration {{slug: {slug}}})'
+            ' OPTIONAL MATCH (i)-[:BELONGS_TO]->(o:Organization)'
+            ' WITH i, o'
+            ' WHERE o IS NULL'
+            f' {set_clause("i", props)}'
+            ' RETURN i{{.*}} AS integration'
+        )
+        return await execute(query, {'slug': slug, **props}, ['integration'])
+
+    updated = await db.locked(integration_lock(None, slug), work)
     if not updated:
         raise fastapi.HTTPException(
             status_code=404,
