@@ -314,6 +314,13 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
         )
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error'], 'ticket_claimed')
+        # Unchanged text does not stop the other fields.
+        response = await self.client.patch(
+            self.url(task['short_id']),
+            json={'description': 'Narrower.', 'type': 'feature'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['type'], 'feature')
         async with self.pool.connection() as conn:
             await conn.execute(
                 "UPDATE tickets.tickets SET status = 'running' WHERE id = %s",

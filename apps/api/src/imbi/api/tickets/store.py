@@ -246,6 +246,8 @@ MAX_LABEL_LENGTH = 50
 
 #: The event name of a ticket column whose name is not the event name.
 _EVENT_NAMES = {'team_id': 'team'}
+#: The text fields of a ticket that its agent reads when it claims it.
+_TEXT_FIELDS = ('title', 'description')
 
 #: The statuses that a person sets on a person ticket, and the statuses
 #: that each one can come from (ADR 0028). ``held`` changes only by its
@@ -2855,9 +2857,10 @@ class TicketStore:
         (``team.changed`` with team ids for ``team_id``).
         Labels and role names must be normalized. ``custom_fields``
         merges into the stored values: a key that is not sent stays,
-        and a ``None`` value removes its key. With ``unclaimed``, an
-        agent ticket must not be claimed: its status is ``held`` or
-        ``queued``, and no runner claimed it in its current attempt.
+        and a ``None`` value removes its key. With ``unclaimed``, a
+        change of the title or the description needs an agent ticket
+        that is not claimed: its status is ``held`` or ``queued``, and
+        no runner claimed it in its current attempt.
 
         Raises:
             TaskNotFound: No such task.
@@ -2876,7 +2879,15 @@ class TicketStore:
                 raise RolesChanged(short_id)
             if check is not None and not check(write.task):
                 raise TaskChanged(short_id)
-            if unclaimed and await _claimed(write.conn, write.task):
+            if (
+                unclaimed
+                and any(
+                    not same_value(write.task[field], changes[field])
+                    for field in _TEXT_FIELDS
+                    if field in changes
+                )
+                and await _claimed(write.conn, write.task)
+            ):
                 raise TaskClaimed(short_id)
             changed: Row = {}
             before = write.task
