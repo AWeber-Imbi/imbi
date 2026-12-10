@@ -39,7 +39,6 @@ import datetime
 import json
 import logging
 import typing
-import weakref
 
 import cyclonedx.exception.model
 import cyclonedx.model
@@ -51,7 +50,7 @@ from cyclonedx.model import license as cdx_license
 from packageurl import PackageURL
 
 from imbi.api import component_facts
-from imbi.common import graph, iggy, models
+from imbi.common import graph, iggy, models, settings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -86,28 +85,17 @@ _GROUP_PROPERTY_NAMES: typing.Final[tuple[str, ...]] = ('cdx:pyproject:group',)
 #: CycloneDX 1.7 ``scope`` values we round-trip on the ingest path.
 _COMPONENT_SCOPES: typing.Final = ('required', 'optional', 'excluded')
 
-#: Maximum number of component buckets upserted in parallel across
-#: *all* SBoM PUTs in one API process. A typical npm tree is 500-1500
+#: Maximum number of component buckets upserted in parallel, per API
+#: process, across *all* SBoM PUTs. A typical npm tree is 500-1500
 #: components, so serial upserts are too slow; but a per-request
 #: limit multiplies with concurrent PUTs (28 PUTs in an hour drove
-#: the Postgres primary to ~3.6 of 4 CPUs). 8 keeps SBoM ingest
-#: below the default graph pool size (10), so normal API traffic
-#: always has free connections. The cost lands on SBoM PUT latency:
-#: concurrent PUTs queue behind each other.
-_UPSERT_CONCURRENCY: typing.Final = 8
-
-#: One shared semaphore per event loop. A semaphore binds to the loop
-#: that first waits on it, and tests run one loop per test case.
-_upsert_semaphores: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, asyncio.Semaphore
-] = weakref.WeakKeyDictionary()
-
-
-def _upsert_semaphore() -> asyncio.Semaphore:
-    """Return the process-wide upsert semaphore for the running loop."""
-    return _upsert_semaphores.setdefault(
-        asyncio.get_running_loop(), asyncio.Semaphore(_UPSERT_CONCURRENCY)
-    )
+#: the Postgres primary to ~3.6 of 4 CPUs). Half of the graph pool
+#: leaves the other half for normal API traffic. The cost lands on
+#: SBoM PUT latency: concurrent PUTs share these slots.
+_UPSERT_CONCURRENCY: typing.Final = max(
+    1, settings.Postgres().max_pool_size // 2
+)
+_UPSERT_SEMAPHORE = asyncio.Semaphore(_UPSERT_CONCURRENCY)
 
 
 class SBomError(Exception):
@@ -533,7 +521,10 @@ async def replace_release_components(
     buckets: dict[str, list[NormalizedComponent]] = {}
     for component in components:
         buckets.setdefault(component.purl_name, []).append(component)
-    semaphore = _upsert_semaphore()
+    # Each request also caps its own waiters, so the shared FIFO
+    # queue alternates between requests: a small PUT waits about one
+    # round behind a large one, not behind all of its buckets.
+    semaphore = asyncio.Semaphore(_UPSERT_CONCURRENCY)
     bucket_items = list(buckets.values())
     results = await asyncio.gather(
         *(
@@ -661,7 +652,7 @@ async def _upsert_component_bucket(
     the two stores describing the same partial ingest.
     """
     records: list[models.ReleaseComponentRecord] = []
-    async with semaphore:
+    async with semaphore, _UPSERT_SEMAPHORE:
         for component in bucket:
             try:
                 records.append(

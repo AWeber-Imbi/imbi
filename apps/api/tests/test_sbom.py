@@ -318,6 +318,15 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
         patcher = mock.patch('imbi.common.iggy.publish', self.insert)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # A semaphore binds to the first event loop that waits on it,
+        # and every test case runs its own loop.
+        semaphore = mock.patch.object(
+            sbom,
+            '_UPSERT_SEMAPHORE',
+            asyncio.Semaphore(sbom._UPSERT_CONCURRENCY),
+        )
+        semaphore.start()
+        self.addCleanup(semaphore.stop)
 
     @staticmethod
     def _component(**overrides: typing.Any) -> sbom.NormalizedComponent:
