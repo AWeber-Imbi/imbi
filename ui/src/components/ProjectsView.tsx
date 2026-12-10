@@ -1347,16 +1347,7 @@ function LinkOrDiv({
   style?: React.CSSProperties
   to: string | undefined
 }) {
-  // A card without a link lets clicks through to the row link under it.
-  return to ? (
-    <Link to={to} {...props} />
-  ) : (
-    <div
-      role="group"
-      {...props}
-      className={`${props.className} pointer-events-none`}
-    />
-  )
+  return to ? <Link to={to} {...props} /> : <div role="group" {...props} />
 }
 
 // fallow-ignore-next-line complexity
@@ -1549,10 +1540,7 @@ function WaitingAge({ since }: { since: null | string | undefined }) {
   if (!since) return null
   return (
     <IconTooltip label={`Waiting since ${absTime(since)}`}>
-      {/* pointer-events-auto keeps the tooltip inside a card without a link. */}
-      <span className="pointer-events-auto ml-1 opacity-75">
-        {relTime(since)}
-      </span>
+      <span className="ml-1 opacity-75">{relTime(since)}</span>
     </IconTooltip>
   )
 }
@@ -1869,13 +1857,24 @@ const ProjectListRow = React.memo(function ProjectListRow({
   hidden,
   project,
 }: ProjectListRowProps) {
+  const navigate = useNavigate()
   return (
-    <div className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors">
-      {/* z-1 keeps the row link above positioned cells, such as the
-          deployments scroller; the z-10 controls stay above the link. */}
+    // Positioned cells (the deployments scroller, cards without a link)
+    // cover the row link, so a click there that is not on a link or a
+    // button opens the project here. The row link stays for the keyboard.
+    <div
+      className="hover:bg-secondary relative flex cursor-pointer items-center transition-colors"
+      onClick={(e) => {
+        // contains() skips clicks that bubble up from a portal (popovers).
+        const target = e.target as Element
+        if (e.currentTarget.contains(target) && !target.closest('a, button')) {
+          void navigate(projectPath(project))
+        }
+      }}
+    >
       <Link
         aria-label={`View ${project.name}`}
-        className="focus-visible:ring-ring absolute inset-0 z-1 focus-visible:ring-2 focus-visible:outline-none"
+        className="focus-visible:ring-ring absolute inset-0 focus-visible:ring-2 focus-visible:outline-none"
         to={projectPath(project)}
       />
       <div className="w-65 shrink-0 px-6 py-4">
