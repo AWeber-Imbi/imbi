@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import socket
 import time
 from collections import abc
 
@@ -283,9 +281,7 @@ async def consume_deployment_sync(
     # Derive a per-process consumer name so concurrent workers don't
     # share a Pending Entries List and stale-claim each other's
     # in-flight jobs.
-    consumer = (
-        consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
-    )
+    consumer = consumer or streams.consumer_name(CONSUMER_PREFIX)
     await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info(
         'Deployment-sync consumer loop running (consumer=%s)', consumer

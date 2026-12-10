@@ -441,10 +441,11 @@ async def _handle_entries(
 async def consume_recompute(
     client: valkey.Valkey,
     db: graph.Graph,
-    consumer: str = f'{CONSUMER_PREFIX}-0',
+    consumer: str | None = None,
     stop: asyncio.Event | None = None,
 ) -> None:
     """Run the recompute consumer loop until *stop* is set."""
+    consumer = consumer or streams.consumer_name(CONSUMER_PREFIX)
     await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info(
         'Score recompute consumer loop running (consumer=%s)', consumer

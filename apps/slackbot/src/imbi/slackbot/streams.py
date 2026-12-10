@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
 import typing
 from collections import abc
@@ -54,7 +55,9 @@ async def consume(
     ``handle`` until the task is cancelled. ``setup`` creates the
     group. An entry is acked after ``handle``, also when it fails,
     except on :class:`Retry`."""
-    consumer = socket.gethostname()
+    # One name per process: processes that share a name share a
+    # pending entries list and cannot reclaim the entries of a dead peer.
+    consumer = f'{socket.gethostname()}-{os.getpid()}'
     ready = False
     while True:
         try:
