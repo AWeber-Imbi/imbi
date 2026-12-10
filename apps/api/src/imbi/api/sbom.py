@@ -50,7 +50,7 @@ from cyclonedx.model import license as cdx_license
 from packageurl import PackageURL
 
 from imbi.api import component_facts
-from imbi.common import graph, iggy, models
+from imbi.common import graph, iggy, models, settings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -85,17 +85,17 @@ _GROUP_PROPERTY_NAMES: typing.Final[tuple[str, ...]] = ('cdx:pyproject:group',)
 #: CycloneDX 1.7 ``scope`` values we round-trip on the ingest path.
 _COMPONENT_SCOPES: typing.Final = ('required', 'optional', 'excluded')
 
-#: Maximum number of components we upsert in parallel during a single
-#: SBoM PUT. A typical Python project ships 30-80 components, while a
-#: typical npm tree is 500-1500 — serial upserts at AGE round-trip
-#: latency are slow enough that the gateway times out before the API
-#: finishes. Bound the gather so we don't swamp the connection pool;
-#: each task holds one connection for the lifetime of its
-#: UPSERT_COMPONENT_AND_LINK + identifier upserts. 16 is conservative
-#: against the default psycopg pool size and leaves headroom for
-#: other in-flight requests. Tune via the settings module if pool-
-#: saturation warnings start appearing under realistic SBoM sizes.
-_UPSERT_CONCURRENCY: typing.Final = 16
+#: Maximum number of component buckets upserted in parallel, per API
+#: process, across *all* SBoM PUTs. A typical npm tree is 500-1500
+#: components, so serial upserts are too slow; but a per-request
+#: limit multiplies with concurrent PUTs (28 PUTs in an hour drove
+#: the Postgres primary to ~3.6 of 4 CPUs). Half of the graph pool
+#: leaves the other half for normal API traffic. The cost lands on
+#: SBoM PUT latency: concurrent PUTs share these slots.
+_UPSERT_CONCURRENCY: typing.Final = max(
+    1, settings.Postgres().max_pool_size // 2
+)
+_UPSERT_SEMAPHORE = asyncio.Semaphore(_UPSERT_CONCURRENCY)
 
 
 class SBomError(Exception):
@@ -463,7 +463,8 @@ async def replace_release_components(
 
     Concurrency strategy: components are bucketed by ``purl_name``;
     each bucket runs sequentially, and buckets parallelize via
-    ``asyncio.gather`` bounded by :data:`_UPSERT_CONCURRENCY`.
+    ``asyncio.gather`` bounded by :data:`_UPSERT_CONCURRENCY`, which
+    all concurrent SBoM PUTs in the process share.
     Serializing within a bucket is load-bearing — two parallel
     MERGEs against the same ``Component`` vertex (e.g.
     ``react-is@17`` and ``react-is@18``, which share
@@ -520,6 +521,9 @@ async def replace_release_components(
     buckets: dict[str, list[NormalizedComponent]] = {}
     for component in components:
         buckets.setdefault(component.purl_name, []).append(component)
+    # Each request also caps its own waiters, so the shared FIFO
+    # queue alternates between requests: a small PUT waits about one
+    # round behind a large one, not behind all of its buckets.
     semaphore = asyncio.Semaphore(_UPSERT_CONCURRENCY)
     bucket_items = list(buckets.values())
     results = await asyncio.gather(
@@ -648,7 +652,7 @@ async def _upsert_component_bucket(
     the two stores describing the same partial ingest.
     """
     records: list[models.ReleaseComponentRecord] = []
-    async with semaphore:
+    async with semaphore, _UPSERT_SEMAPHORE:
         for component in bucket:
             try:
                 records.append(
