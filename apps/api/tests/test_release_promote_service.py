@@ -465,6 +465,21 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
             params,
         )
 
+    async def test_close_out_fills_the_deployer_before_the_upsert(
+        self,
+    ) -> None:
+        # The upsert's announcement reads the node's deployer for the
+        # deployment_recorded trigger, so the fill must come first.
+        db = mock.AsyncMock()
+        calls: list[str] = []
+        db.execute.side_effect = lambda *_a, **_k: calls.append('fill')
+        with _Harness('success', rollout=('success',)) as harness:
+            harness.append.side_effect = lambda *_a, **_k: (
+                calls.append('append') or (mock.Mock(), 'updated')
+            )
+            await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual(['fill', 'append', 'fill'], calls)
+
     async def test_failed_rollout_is_recorded(self) -> None:
         db = mock.AsyncMock()
         with _Harness('success', rollout=('failure',)) as harness:

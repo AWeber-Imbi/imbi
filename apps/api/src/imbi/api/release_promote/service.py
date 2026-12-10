@@ -820,6 +820,32 @@ RETURN d.id AS id
 """
 
 
+async def _fill_performed_by(
+    db: graph.Graph, job: WatchJob, run_id: str
+) -> None:
+    """Name the requester on the run's node unless it has a deployer.
+
+    An adopted run can carry a deployer a resync recorded from the
+    remote: one atomic write keeps it.
+    """
+    if not run_id or not job.requested_by:
+        return
+    try:
+        await db.execute(
+            _FILL_PERFORMED_BY_QUERY,
+            {
+                'project_id': job.project_id,
+                'run_id': run_id,
+                'requester': job.requested_by,
+            },
+            ['id'],
+        )
+    except Exception:
+        LOGGER.exception(
+            'release-promote could not record the deployer of run %s', run_id
+        )
+
+
 async def _write_close_out(
     db: graph.Graph,
     job: WatchJob,
@@ -831,6 +857,9 @@ async def _write_close_out(
     """Append the close-out event, retrying AGE write conflicts."""
     from imbi.api.endpoints.releases import append_deployment_event
 
+    # Before the upsert too: its announcement reads the node's deployer
+    # for the deployment_recorded trigger before this function returns.
+    await _fill_performed_by(db, job, run_id)
     result: object = None
     for attempt in range(_STATUS_WRITE_RETRIES):
         try:
@@ -843,8 +872,8 @@ async def _write_close_out(
                 status=status,
                 note=note,
                 external_run_id=run_id or None,
-                # With a run id the requester is filled in below, only
-                # where no deployer is recorded.
+                # With a run id the requester is filled in around this
+                # write, only where no deployer is recorded.
                 performed_by=None if run_id else job.requested_by or None,
                 source='promote-watcher',
                 announce=True,
@@ -870,25 +899,7 @@ async def _write_close_out(
             result,
         )
         return
-    if run_id and job.requested_by:
-        # An adopted run can carry a deployer a resync recorded from the
-        # remote: one atomic write keeps it, and names the requester
-        # only where the node has none.
-        try:
-            await db.execute(
-                _FILL_PERFORMED_BY_QUERY,
-                {
-                    'project_id': job.project_id,
-                    'run_id': run_id,
-                    'requester': job.requested_by,
-                },
-                ['id'],
-            )
-        except Exception:
-            LOGGER.exception(
-                'release-promote could not record the deployer of run %s',
-                run_id,
-            )
+    await _fill_performed_by(db, job, run_id)
 
 
 async def _complete_opslog(
