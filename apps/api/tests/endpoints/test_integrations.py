@@ -442,6 +442,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         )
         self.mock_db.execute.side_effect = [
             [{'integration': existing}],
+            [{'integration': existing}],  # re-read under the lock
             [{'integration': updated}],
         ]
         response = self.client.patch(
@@ -676,6 +677,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         updated = _node(team={'slug': 'team-b'})
         self.mock_db.execute.side_effect = [
             [{'integration': existing}],
+            [{'integration': existing}],  # re-read under the lock
             [{'integration': updated}],
         ]
         response = self.client.patch(
@@ -691,6 +693,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         updated = _node(name='Renamed', team=None)
         self.mock_db.execute.side_effect = [
             [{'integration': existing}],
+            [{'integration': existing}],  # re-read under the lock
             [{'integration': updated}],
         ]
         response = self.client.patch(
@@ -722,6 +725,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
     def test_update_integration_write_returns_no_rows(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'integration': _node()}],
+            [{'integration': _node()}],  # re-read under the lock
             [],
         ]
         response = self.client.patch(

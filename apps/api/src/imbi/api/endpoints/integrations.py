@@ -521,63 +521,79 @@ async def update_integration(
     )
 
     sent = data.model_fields_set
-    props = merged_update_props(data, existing, identity_ids)
+    if 'team_slug' not in sent and not merged_update_props(
+        data, existing, identity_ids
+    ):
+        return await _response(
+            db, org_slug, graph.parse_agtype(records[0]['integration'])
+        )
 
-    if 'team_slug' in sent:
-        if data.team_slug:
-            query: str = (
-                'MATCH (i:Integration {{slug: {slug}}})'
-                ' -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
-                ' MATCH (t:Team {{slug: {team_slug}}})'
-                '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
-                ' OPTIONAL MATCH (i)-[old_mgr:MANAGED_BY]->()'
-                ' DELETE old_mgr'
-                ' WITH i, t'
-                + (f' {set_clause("i", props)}' if props else '')
-                + ' CREATE (i)-[:MANAGED_BY]->(t)'
-                ' WITH i'
-                ' MATCH (i)-[:BELONGS_TO]->(o:Organization)'
-                ' RETURN i{{.*, organization: o{{.*}},'
-                ' team: t{{.*}}}} AS integration'
-            )
-            params: dict[str, typing.Any] = {
-                'slug': slug,
-                'org_slug': org_slug,
-                'team_slug': data.team_slug,
-                **props,
-            }
+    async def work(
+        execute: graph.CypherExecute,
+    ) -> list[dict[str, typing.Any]]:
+        # Merge into the state read under the lock, not the read above,
+        # so that a concurrent PATCH cannot be lost.
+        current = await execute(
+            _GET_QUERY, {'slug': slug, 'org_slug': org_slug}, ['integration']
+        )
+        if not current:
+            return []
+        props = merged_update_props(
+            data,
+            hydrate_integration(graph.parse_agtype(current[0]['integration'])),
+            identity_ids,
+        )
+        if 'team_slug' in sent:
+            if data.team_slug:
+                query: str = (
+                    'MATCH (i:Integration {{slug: {slug}}})'
+                    ' -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+                    ' MATCH (t:Team {{slug: {team_slug}}})'
+                    '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+                    ' OPTIONAL MATCH (i)-[old_mgr:MANAGED_BY]->()'
+                    ' DELETE old_mgr'
+                    ' WITH i, t'
+                    + (f' {set_clause("i", props)}' if props else '')
+                    + ' CREATE (i)-[:MANAGED_BY]->(t)'
+                    ' WITH i'
+                    ' MATCH (i)-[:BELONGS_TO]->(o:Organization)'
+                    ' RETURN i{{.*, organization: o{{.*}},'
+                    ' team: t{{.*}}}} AS integration'
+                )
+                params: dict[str, typing.Any] = {
+                    'slug': slug,
+                    'org_slug': org_slug,
+                    'team_slug': data.team_slug,
+                    **props,
+                }
+            else:
+                query = (
+                    'MATCH (i:Integration {{slug: {slug}}})'
+                    ' -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})'
+                    ' OPTIONAL MATCH (i)-[old_mgr:MANAGED_BY]->()'
+                    ' DELETE old_mgr'
+                    ' WITH i, o'
+                    + (f' {set_clause("i", props)}' if props else '')
+                    + ' RETURN i{{.*, organization: o{{.*}},'
+                    ' team: null}} AS integration'
+                )
+                params = {'slug': slug, 'org_slug': org_slug, **props}
         else:
             query = (
                 'MATCH (i:Integration {{slug: {slug}}})'
                 ' -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})'
-                ' OPTIONAL MATCH (i)-[old_mgr:MANAGED_BY]->()'
-                ' DELETE old_mgr'
-                ' WITH i, o'
-                + (f' {set_clause("i", props)}' if props else '')
-                + ' RETURN i{{.*, organization: o{{.*}},'
-                ' team: null}} AS integration'
+                ' OPTIONAL MATCH (i)-[:MANAGED_BY]->(t:Team)'
+                f' {set_clause("i", props)}'
+                ' RETURN i{{.*, organization: o{{.*}},'
+                ' team: t{{.*}}}} AS integration'
             )
             params = {'slug': slug, 'org_slug': org_slug, **props}
-    else:
-        if not props:
-            return await _response(
-                db, org_slug, graph.parse_agtype(records[0]['integration'])
-            )
-        set_stmt = set_clause('i', props)
-        query = (
-            'MATCH (i:Integration {{slug: {slug}}})'
-            ' -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})'
-            ' OPTIONAL MATCH (i)-[:MANAGED_BY]->(t:Team)'
-            f' {set_stmt}'
-            ' RETURN i{{.*, organization: o{{.*}},'
-            ' team: t{{.*}}}} AS integration'
-        )
-        params = {'slug': slug, 'org_slug': org_slug, **props}
+        return await execute(query, params, ['integration'])
 
     with conflict_on_unique_violation(
         f'Integration with slug {slug!r} already exists',
     ):
-        updated = await db.execute(query, params, ['integration'])
+        updated = await db.locked(integration_lock(org_slug, slug), work)
 
     if not updated:
         raise fastapi.HTTPException(
@@ -588,6 +604,13 @@ async def update_integration(
     return await _response(
         db, org_slug, graph.parse_agtype(updated[0]['integration'])
     )
+
+
+def integration_lock(org_slug: str | None, slug: str) -> str:
+    """Return the advisory lock key that serializes read-merge-write
+    updates of one Integration. ``org_slug`` is ``None`` for a global
+    login provider."""
+    return f'integration:{org_slug or ""}:{slug}'
 
 
 @integrations_router.delete('/{slug}', status_code=204)
