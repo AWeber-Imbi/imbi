@@ -490,7 +490,10 @@ function FieldControl({
       return (
         <SelectField
           id={id}
-          onChange={onChange}
+          // The "None" option clears an optional field. A field with a
+          // default goes back to its default when cleared, so it has none.
+          onChange={(v) => onChange(v || undefined)}
+          optional={!field.required && field.default === undefined}
           options={field.options}
           value={typeof value === 'string' ? value : ''}
         />
