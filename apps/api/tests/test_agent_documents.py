@@ -3,13 +3,16 @@ default, listed by agent, and deleted with the agent."""
 
 import asyncio
 import json
+import typing
 import unittest
 import uuid
 from unittest import mock
 
 import fastapi
+import psycopg
 import starlette.requests
 
+from apps.api.tests import support
 from imbi.api.endpoints import agents, documents
 from imbi.common import graph
 
@@ -140,8 +143,13 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_create_waits_for_a_delete_of_the_agent(self) -> None:
         held, release = asyncio.Event(), asyncio.Event()
+        holder: list[psycopg.AsyncConnection[typing.Any]] = []
 
-        async def delete_agent(execute: graph.CypherExecute) -> None:
+        async def delete_agent(
+            execute: graph.CypherExecute,
+            conn: psycopg.AsyncConnection[typing.Any],
+        ) -> None:
+            holder.append(conn)
             held.set()
             await release.wait()
             await execute(
@@ -153,7 +161,9 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
         key = documents.attachment_lock_key(
             'agent', self.p['org'], self.p['agent']
         )
-        deleting = asyncio.create_task(self.graph.locked(key, delete_agent))
+        deleting = asyncio.create_task(
+            self.graph.locked_with_connection(key, delete_agent)
+        )
         await held.wait()
         creating = asyncio.create_task(
             documents.create_agent_document(
@@ -165,7 +175,7 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
                 fastapi.BackgroundTasks(),
             )
         )
-        await asyncio.sleep(0.5)
+        await support.until_blocked_by(self.graph.pool, holder[0])
         self.assertFalse(creating.done())
         release.set()
         await deleting
