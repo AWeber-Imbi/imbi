@@ -53,18 +53,25 @@ import { RESOLVED, useActorName } from './taskText'
 const HONEY = '#C9A227'
 const STONE = '#7A7873'
 
-// The status tokens, so the Color vision setting applies (index.css).
-const STATUS_ACCENT: Record<'danger' | 'success', ChipColors> = {
-  danger: {
-    bg: 'var(--ds-bg-danger)',
-    border: 'var(--ds-border-danger)',
-    fg: 'var(--ds-text-danger)',
-  },
-  success: {
-    bg: 'var(--ds-bg-success)',
-    border: 'var(--ds-border-success)',
-    fg: 'var(--ds-text-success)',
-  },
+// deriveChipColors on a status token, so the Color vision setting
+// applies (index.css): the same mixes, done by the browser.
+const STATUS_TOKEN = {
+  danger: 'var(--ds-text-danger)',
+  success: 'var(--ds-text-success)',
+}
+
+function statusAccent(
+  tone: keyof typeof STATUS_TOKEN,
+  isDarkMode: boolean,
+): ChipColors {
+  const token = STATUS_TOKEN[tone]
+  return {
+    bg: `color-mix(in srgb, ${token} 20%, transparent)`,
+    border: `color-mix(in srgb, ${token} 40%, transparent)`,
+    fg: isDarkMode
+      ? `color-mix(in srgb, ${token} 70%, white)`
+      : `color-mix(in srgb, ${token} 65%, black)`,
+  }
 }
 
 const OUTCOME: Partial<
@@ -336,7 +343,7 @@ export function RequestCard({
       <StageCardShell
         accent={
           Outcome.tone
-            ? STATUS_ACCENT[Outcome.tone]
+            ? statusAccent(Outcome.tone, isDarkMode)
             : deriveChipColors(STONE, isDarkMode)
         }
         icon={Outcome.icon}
