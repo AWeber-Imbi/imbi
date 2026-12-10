@@ -311,9 +311,9 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.db = mock.AsyncMock(spec=graph.Graph)
-        self.db.execute.return_value = [
-            {'component_id': '"c-1"', 'component_release_id': '"cr-1"'}
-        ]
+        self.db.execute.side_effect = self._execute
+        #: ``purl_name`` values whose upsert statement raises.
+        self.failing: set[str] = set()
         self.insert = mock.AsyncMock()
         patcher = mock.patch('imbi.common.iggy.publish', self.insert)
         patcher.start()
@@ -327,6 +327,37 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
         )
         semaphore.start()
         self.addCleanup(semaphore.stop)
+
+    async def _execute(
+        self,
+        query: str,
+        params: dict[str, typing.Any] | None = None,
+        columns: list[str] | None = None,
+    ) -> list[dict[str, str]]:
+        """Answer the upsert with one id row per input row."""
+        if query is not sbom._UPSERT_COMPONENTS_AND_LINK:
+            return []
+        assert params is not None
+        rows: list[dict[str, typing.Any]] = params['rows']
+        if any(row['purl_name'] in self.failing for row in rows):
+            raise RuntimeError('AGE said no')
+        return [
+            {
+                'purl_name': json.dumps(row['purl_name']),
+                'version': json.dumps(row['version']),
+                'component_id': '"c-1"',
+                'component_release_id': '"cr-1"',
+            }
+            for row in rows
+        ]
+
+    def _upserts(self) -> list[list[dict[str, typing.Any]]]:
+        """The ``rows`` of each upsert statement, in call order."""
+        return [
+            call.args[1]['rows']
+            for call in self.db.execute.await_args_list
+            if call.args[0] is sbom._UPSERT_COMPONENTS_AND_LINK
+        ]
 
     @staticmethod
     def _component(**overrides: typing.Any) -> sbom.NormalizedComponent:
@@ -420,11 +451,7 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """A short snapshot must be detectable, not silently complete."""
-        self.db.execute.side_effect = [
-            [],  # the clear
-            RuntimeError('AGE said no'),
-            [{'component_id': '"c-2"', 'component_release_id': '"cr-2"'}],
-        ]
+        self.failing.add('pkg:pypi/broken')
         await sbom.replace_release_components(
             self.db,
             'p-1',
@@ -434,7 +461,9 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
                 self._component(purl_name='pkg:pypi/fine', name='fine'),
             ],
         )
-        self.assertEqual([row.component_id for row in self._facts()], ['c-2'])
+        self.assertEqual(
+            [row.purl_name for row in self._facts()], ['pkg:pypi/fine']
+        )
         self.assertEqual(self._batch().component_count, 1)
         self.assertEqual(self._batch().parsed_count, 2)
 
@@ -442,7 +471,9 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
         """N parallel PUTs must not run N times the limit in AGE."""
         in_flight = peak = 0
 
-        async def execute(query: str, *args: typing.Any) -> list:
+        async def execute(
+            query: str, *args: typing.Any
+        ) -> list[dict[str, str]]:
             nonlocal in_flight, peak
             if query == sbom._CLEAR_RELEASE_COMPONENTS:
                 return []
@@ -450,12 +481,13 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
             peak = max(peak, in_flight)
             await asyncio.sleep(0)
             in_flight -= 1
-            return [{'component_id': '"c"', 'component_release_id': '"cr"'}]
+            return await self._execute(query, *args)
 
         self.db.execute.side_effect = execute
+        # Enough components for each PUT to fill every slot alone.
         components = [
             self._component(purl_name=f'pkg:pypi/pkg-{n}', name=f'pkg-{n}')
-            for n in range(sbom._UPSERT_CONCURRENCY)
+            for n in range(sbom._CHUNK_SIZE * sbom._UPSERT_CONCURRENCY)
         ]
         await asyncio.gather(
             sbom.replace_release_components(self.db, 'p-1', 'r-1', components),
@@ -483,7 +515,7 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_components_failing_publishes_an_empty_batch(
         self,
     ) -> None:
-        self.db.execute.side_effect = [[], RuntimeError('AGE said no')]
+        self.failing.add('pkg:pypi/requests')
         await sbom.replace_release_components(
             self.db, 'p-1', 'r-1', [self._component()]
         )
@@ -508,4 +540,292 @@ class DualWriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [call.args[0] for call in self.insert.await_args_list],
             ['release_components', 'release_component_batches'],
+        )
+
+    async def test_failed_chunk_is_retried_then_split(self) -> None:
+        """One bad component must not take its chunk's neighbours down."""
+        self.failing.add('pkg:pypi/broken')
+        await sbom.replace_release_components(
+            self.db,
+            'p-1',
+            'r-1',
+            [
+                self._component(purl_name='pkg:pypi/broken', name='broken'),
+                self._component(purl_name='pkg:pypi/fine', name='fine'),
+            ],
+        )
+        self.assertEqual(
+            [[row['purl_name'] for row in rows] for rows in self._upserts()],
+            [
+                ['pkg:pypi/broken', 'pkg:pypi/fine'],
+                ['pkg:pypi/broken', 'pkg:pypi/fine'],
+                ['pkg:pypi/broken'],
+                ['pkg:pypi/fine'],
+            ],
+        )
+
+    async def test_components_are_upserted_in_chunks(self) -> None:
+        count = sbom._CHUNK_SIZE * 2 + 1
+        components = [
+            self._component(purl_name=f'pkg:pypi/pkg-{n}', name=f'pkg-{n}')
+            for n in range(count)
+        ]
+        await sbom.replace_release_components(
+            self.db, 'p-1', 'r-1', components
+        )
+        self.assertEqual(
+            [len(rows) for rows in self._upserts()],
+            [sbom._CHUNK_SIZE, sbom._CHUNK_SIZE, 1],
+        )
+        self.assertEqual(len(self._facts()), count)
+
+    async def test_missing_release_writes_no_rows(self) -> None:
+        self.db.execute.side_effect = None
+        self.db.execute.return_value = []
+        await sbom.replace_release_components(
+            self.db, 'p-1', 'r-1', [self._component()]
+        )
+        self.assertEqual(self._facts(), [])
+        self.assertEqual(self._batch().component_count, 0)
+
+
+class ChunkTests(unittest.TestCase):
+    """`_chunks` keeps parallel upserts off a shared ``Component``."""
+
+    @staticmethod
+    def _components(
+        versions: dict[str, int],
+    ) -> list[sbom.NormalizedComponent]:
+        return [
+            sbom.NormalizedComponent(
+                purl_name=f'pkg:npm/{name}',
+                name=name,
+                ecosystem='npm',
+                version=f'{n}.0.0',
+            )
+            for name, count in versions.items()
+            for n in range(count)
+        ]
+
+    def test_purl_name_never_spans_two_chunks(self) -> None:
+        components = self._components(
+            {f'pkg-{n}': 1 + n % 4 for n in range(200)}
+        )
+        chunks = sbom._chunks(components)
+        owner: dict[str, int] = {}
+        for index, chunk in enumerate(chunks):
+            for component in chunk:
+                self.assertEqual(
+                    owner.setdefault(component.purl_name, index), index
+                )
+        self.assertEqual(sum(len(chunk) for chunk in chunks), len(components))
+        self.assertTrue(
+            all(len(chunk) <= sbom._CHUNK_SIZE for chunk in chunks)
+        )
+
+    def test_oversized_purl_name_stays_whole(self) -> None:
+        components = self._components(
+            {'a': 1, 'big': sbom._CHUNK_SIZE + 5, 'c': 1}
+        )
+        self.assertEqual(
+            [len(chunk) for chunk in sbom._chunks(components)],
+            [1, sbom._CHUNK_SIZE + 5, 1],
+        )
+
+    def test_chunks_are_sorted_by_purl_name(self) -> None:
+        """Concurrent ingests then lock shared vertices in one order."""
+        components = self._components({'b': 1, 'a': 2, 'c': 1})
+        (chunk,) = sbom._chunks(components)
+        self.assertEqual(
+            [component.purl_name for component in chunk],
+            ['pkg:npm/a', 'pkg:npm/a', 'pkg:npm/b', 'pkg:npm/c'],
+        )
+
+
+_PREFIX = 'pkg:npm/sbom-chunk-test-'
+_RELEASE = 'sbom-chunk-test-release'
+
+
+class GraphUpsertTests(unittest.IsolatedAsyncioTestCase):
+    """The chunked upsert against a real AGE graph."""
+
+    async def asyncSetUp(self) -> None:
+        self.db = graph.Graph()
+        await self.db.open()
+        await self._cleanup()
+        # AGE creates a label's table on first use, and parallel
+        # chunks racing to create one fail with DuplicateTable. A
+        # deployed graph has these labels already; a fresh test
+        # database does not.
+        await self.db.execute(
+            """
+            CREATE (r:Release {{id: {id}}})
+                   -[:USES_COMPONENT_RELEASE]->(cr:ComponentRelease)
+                   <-[:HAS_RELEASE]-(c:Component)
+                   -[:IDENTIFIED_BY]->(ci:ComponentIdentifier)
+            DETACH DELETE cr, c, ci
+            """,
+            {'id': _RELEASE},
+        )
+        self.publish = mock.AsyncMock()
+        patcher = mock.patch('imbi.common.iggy.publish', self.publish)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # A semaphore binds to the first event loop that waits on it.
+        semaphore = mock.patch.object(
+            sbom,
+            '_UPSERT_SEMAPHORE',
+            asyncio.Semaphore(sbom._UPSERT_CONCURRENCY),
+        )
+        semaphore.start()
+        self.addCleanup(semaphore.stop)
+
+    async def asyncTearDown(self) -> None:
+        await self._cleanup()
+        await self.db.close()
+
+    async def _cleanup(self) -> None:
+        for query in (
+            'MATCH (c:Component)-[:HAS_RELEASE]->(cr:ComponentRelease) '
+            'WHERE c.purl_name STARTS WITH {prefix} DETACH DELETE cr',
+            'MATCH (ci:ComponentIdentifier) '
+            'WHERE ci.value STARTS WITH {prefix} DETACH DELETE ci',
+            'MATCH (c:Component) '
+            'WHERE c.purl_name STARTS WITH {prefix} DETACH DELETE c',
+            'MATCH (r:Release) WHERE r.id = {release} DETACH DELETE r',
+        ):
+            await self.db.execute(
+                query, {'prefix': _PREFIX, 'release': _RELEASE}
+            )
+
+    @staticmethod
+    def _components() -> list[sbom.NormalizedComponent]:
+        """Five purl_names, three of them with several versions."""
+        return [
+            sbom.NormalizedComponent(
+                purl_name=f'{_PREFIX}{name}',
+                name=name,
+                ecosystem='npm',
+                version=f'{version}.0.0',
+                description="it's quoted",
+                hashes={'SHA-256': 'abc'},
+                identifiers=[
+                    sbom.ComponentIdentity(
+                        kind='purl', value=f'{_PREFIX}{name}'
+                    ),
+                    sbom.ComponentIdentity(
+                        kind='cpe', value=f'{_PREFIX}{name}-cpe'
+                    ),
+                ],
+                scope='required',
+                groups=['dev'],
+            )
+            for name, versions in (
+                ('a', 3),
+                ('b', 1),
+                ('c', 2),
+                ('d', 1),
+                ('e', 4),
+            )
+            for version in range(versions)
+        ]
+
+    async def _count(self, query: str) -> int:
+        rows = await self.db.execute(
+            query, {'prefix': _PREFIX, 'release': _RELEASE}, ['n']
+        )
+        return int(graph.parse_agtype(rows[0]['n']))
+
+    async def _ingest(self) -> list[typing.Any]:
+        self.publish.reset_mock()
+        # Small chunks put several multi-version purl_names in
+        # parallel chunks, which must not conflict with each other.
+        with mock.patch.object(sbom, '_CHUNK_SIZE', 3):
+            await sbom.replace_release_components(
+                self.db, 'p-1', _RELEASE, self._components()
+            )
+        (facts,) = [
+            call.args[2]
+            for call in self.publish.await_args_list
+            if call.args[0] == 'release_components'
+        ]
+        return facts
+
+    async def test_ingest_builds_the_graph(self) -> None:
+        with self.assertNoLogs('imbi.api.sbom', 'WARNING'):
+            facts = await self._ingest()
+        self.assertEqual(len(facts), 11)
+        self.assertEqual(
+            await self._count(
+                'MATCH (c:Component) WHERE c.purl_name STARTS WITH {prefix} '
+                'RETURN count(c) AS n'
+            ),
+            5,
+        )
+        self.assertEqual(
+            await self._count(
+                'MATCH (r:Release)-[:USES_COMPONENT_RELEASE]->'
+                '(cr:ComponentRelease) WHERE r.id = {release} '
+                'RETURN count(cr) AS n'
+            ),
+            11,
+        )
+        self.assertEqual(
+            await self._count(
+                'MATCH (c:Component)-[:IDENTIFIED_BY]->(ci) '
+                'WHERE c.purl_name STARTS WITH {prefix} '
+                'RETURN count(ci) AS n'
+            ),
+            10,
+        )
+        self.assertEqual(
+            await self._count(
+                'MATCH (ci:ComponentIdentifier) '
+                'WHERE ci.value STARTS WITH {prefix} RETURN count(ci) AS n'
+            ),
+            10,
+        )
+        listed = await self.db.execute(
+            'MATCH (c:Component)-[:HAS_RELEASE]->(cr:ComponentRelease) '
+            'WHERE c.purl_name STARTS WITH {prefix} '
+            'RETURN c.id AS c, cr.id AS cr',
+            {'prefix': _PREFIX},
+            ['c', 'cr'],
+        )
+        self.assertEqual(
+            {(fact.component_id, fact.component_release_id) for fact in facts},
+            {
+                (graph.parse_agtype(row['c']), graph.parse_agtype(row['cr']))
+                for row in listed
+            },
+        )
+
+    async def test_reingest_is_idempotent(self) -> None:
+        with self.assertNoLogs('imbi.api.sbom', 'WARNING'):
+            first = await self._ingest()
+            second = await self._ingest()
+        self.assertEqual(
+            sorted(
+                (fact.component_id, fact.component_release_id)
+                for fact in first
+            ),
+            sorted(
+                (fact.component_id, fact.component_release_id)
+                for fact in second
+            ),
+        )
+        self.assertEqual(
+            await self._count(
+                'MATCH (r:Release)-[e:USES_COMPONENT_RELEASE]->() '
+                'WHERE r.id = {release} RETURN count(e) AS n'
+            ),
+            11,
+        )
+        self.assertEqual(
+            await self._count(
+                'MATCH (c:Component)-[e:IDENTIFIED_BY]->() '
+                'WHERE c.purl_name STARTS WITH {prefix} '
+                'RETURN count(e) AS n'
+            ),
+            10,
         )

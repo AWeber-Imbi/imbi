@@ -36,8 +36,10 @@ The CycloneDX parse path is pure and depends only on stdlib and
 import asyncio
 import collections.abc
 import datetime
+import itertools
 import json
 import logging
+import operator
 import typing
 
 import cyclonedx.exception.model
@@ -373,48 +375,93 @@ def _collect_groups(
 # and ``ComponentRelease`` nodes are intentionally left alone; they
 # may still be referenced by other projects.
 _CLEAR_RELEASE_COMPONENTS: typing.LiteralString = """
-MATCH (:Release {{id: {release_id}}})-[edge:USES_COMPONENT_RELEASE]->()
+MATCH (r:Release)-[edge:USES_COMPONENT_RELEASE]->()
+WHERE r.id = {release_id}
 DELETE edge
 """
 
-# Upsert one Component plus its single ComponentRelease and link
-# that ComponentRelease to the project Release. ``COALESCE`` lets
-# the same plain ``SET`` clause serve both create and update —
-# AGE has no ``ON CREATE SET`` / ``ON MATCH SET`` distinction.
+#: Components per upsert statement. Each statement costs one
+#: round trip and one plan whatever its size, so batching is what
+#: keeps a 2,000-component SBoM from becoming thousands of
+#: statements. Kept modest because a chunk holds its row locks until
+#: it commits.
+_CHUNK_SIZE: typing.Final = 100
+
+# The upserts below find nodes with ``WHERE n.key = row.key`` rather
+# than a ``MERGE (n:Label {key: ...})`` map: AGE compiles the map
+# form to ``properties @> ...``, which cannot use the vlabel btree
+# indexes (it falls back to the label's GIN index or a scan). So a
+# chunk first creates the nodes it lacks, then matches all of them
+# through the btree. ``COALESCE`` lets the plain ``SET`` clauses
+# serve both new and existing nodes -- AGE has no ``ON CREATE SET``.
 #
-# The ``USES_COMPONENT_RELEASE`` edge carries the *usage* facts
-# (``scope`` and ``groups``) — see ``ReleaseComponentEdge`` and
-# ADR 0015. ``groups`` is JSON-encoded because AGE stores list-of-
-# string properties as JSON strings the same way it stores dicts.
-_UPSERT_COMPONENT_AND_LINK: typing.LiteralString = """
-MATCH (r:Release {{id: {release_id}}})
-MERGE (c:Component {{purl_name: {purl_name}}})
-SET c.id = COALESCE(c.id, {component_id}),
-    c.name = {name},
-    c.ecosystem = {ecosystem},
-    c.description = {description},
+# Rows passed to a create statement must be unique on the node's
+# key: every row sees the same "absent" state, so a duplicate would
+# be created twice and fail on the unique index.
+_CREATE_MISSING_COMPONENTS: typing.LiteralString = """
+UNWIND {rows} AS row
+OPTIONAL MATCH (c:Component) WHERE c.purl_name = row.purl_name
+WITH row, c WHERE c IS NULL
+CREATE (:Component {{purl_name: row.purl_name,
+                     id: row.component_id,
+                     name: row.name,
+                     ecosystem: row.ecosystem,
+                     created_at: {now},
+                     updated_at: {now}}})
+"""
+
+# Upsert each row's Component and ComponentRelease and link the
+# ComponentRelease to the project Release. The
+# ``USES_COMPONENT_RELEASE`` edge carries the *usage* facts
+# (``scope`` and ``groups``) -- see ``ReleaseComponentEdge`` and ADR
+# 0015. ``groups`` is JSON-encoded because AGE stores list-of-string
+# properties as JSON strings the same way it stores dicts.
+_UPSERT_COMPONENTS_AND_LINK: typing.LiteralString = """
+MATCH (r:Release) WHERE r.id = {release_id}
+UNWIND {rows} AS row
+MATCH (c:Component) WHERE c.purl_name = row.purl_name
+SET c.id = COALESCE(c.id, row.component_id),
+    c.name = row.name,
+    c.ecosystem = row.ecosystem,
+    c.description = row.description,
     c.created_at = COALESCE(c.created_at, {now}),
     c.updated_at = {now}
-MERGE (c)-[:HAS_RELEASE]->(cr:ComponentRelease {{version: {version}}})
-SET cr.id = COALESCE(cr.id, {component_release_id}),
-    cr.license = {license},
-    cr.supplier = {supplier},
-    cr.hashes = {hashes},
+MERGE (c)-[:HAS_RELEASE]->(cr:ComponentRelease {{version: row.version}})
+SET cr.id = COALESCE(cr.id, row.component_release_id),
+    cr.license = row.license,
+    cr.supplier = row.supplier,
+    cr.hashes = row.hashes,
     cr.created_at = COALESCE(cr.created_at, {now}),
     cr.updated_at = {now}
 MERGE (r)-[e:USES_COMPONENT_RELEASE]->(cr)
-SET e.scope = {scope},
-    e.groups = {groups}
-RETURN c.id AS component_id, cr.id AS component_release_id
+SET e.scope = row.scope,
+    e.groups = row.groups
+RETURN row.purl_name AS purl_name,
+       row.version AS version,
+       c.id AS component_id,
+       cr.id AS component_release_id
 """
 
-# Attach one identifier to a Component, MERGEing on the globally
-# unique ``(kind, value)`` pair so the same purl shared by two
-# components is impossible by construction.
-_UPSERT_COMPONENT_IDENTIFIER: typing.LiteralString = """
-MATCH (c:Component {{id: {component_id}}})
-MERGE (ci:ComponentIdentifier {{kind: {kind}, value: {value}}})
-SET ci.id = COALESCE(ci.id, {identifier_id}),
+# Identifiers are globally unique on ``(kind, value)``, so the same
+# purl shared by two components is impossible by construction.
+_CREATE_MISSING_IDENTIFIERS: typing.LiteralString = """
+UNWIND {rows} AS row
+OPTIONAL MATCH (ci:ComponentIdentifier)
+WHERE ci.kind = row.kind AND ci.value = row.value
+WITH row, ci WHERE ci IS NULL
+CREATE (:ComponentIdentifier {{kind: row.kind,
+                               value: row.value,
+                               id: row.identifier_id,
+                               created_at: {now},
+                               updated_at: {now}}})
+"""
+
+_LINK_COMPONENT_IDENTIFIERS: typing.LiteralString = """
+UNWIND {rows} AS row
+MATCH (c:Component) WHERE c.purl_name = row.purl_name
+MATCH (ci:ComponentIdentifier)
+WHERE ci.kind = row.kind AND ci.value = row.value
+SET ci.id = COALESCE(ci.id, row.identifier_id),
     ci.created_at = COALESCE(ci.created_at, {now}),
     ci.updated_at = {now}
 MERGE (c)-[:IDENTIFIED_BY]->(ci)
@@ -461,25 +508,25 @@ async def replace_release_components(
     updated if present) so unrelated projects keep their
     references intact.
 
-    Concurrency strategy: components are bucketed by ``purl_name``;
-    each bucket runs sequentially, and buckets parallelize via
-    ``asyncio.gather`` bounded by :data:`_UPSERT_CONCURRENCY`, which
-    all concurrent SBoM PUTs in the process share.
-    Serializing within a bucket is load-bearing — two parallel
-    MERGEs against the same ``Component`` vertex (e.g.
+    Chunking: components are upserted ``_CHUNK_SIZE`` at a time, a
+    few statements per chunk rather than per component, and chunks
+    run in parallel bounded by :data:`_UPSERT_CONCURRENCY`, which
+    all concurrent SBoM PUTs in the process share. Every
+    version of one ``purl_name`` goes in the same chunk. Two
+    parallel statements writing the same ``Component`` vertex (e.g.
     ``react-is@17`` and ``react-is@18``, which share
     ``pkg:npm/react-is``) trigger AGE's "Entity failed to be
-    updated: 3" vertex-version conflict. Different purl_names
-    target different vertices, so cross-bucket parallelism is
-    safe. Each task holds one pool connection at a time for the
-    duration of its current ``db.execute``.
+    updated: 3" conflict; one statement updating it twice does not.
+    So parallel chunks never share a ``purl_name``. Each chunk
+    holds one pool connection at a time for the duration of its
+    current ``db.execute``.
 
-    Graph failures are *non-fatal*: a per-component exception is
-    caught, logged as a warning, and the other components continue
-    (within the same bucket and across buckets). Partial graph
-    state is more useful than no graph state for deps-listing
-    purposes, and the producer side typically re-PUTs on the
-    next build anyway.
+    Graph failures are *non-fatal*: a failed chunk is logged and
+    retried one component at a time, and a component that still
+    fails is logged and skipped while the others continue. Partial
+    graph state is more useful than no graph state for deps-listing
+    purposes, and the producer side typically re-PUTs on the next
+    build anyway.
 
     The ClickHouse write is different: it raises. Only components
     whose graph upsert succeeded produce a row, so the two stores
@@ -518,40 +565,39 @@ async def replace_release_components(
             project_id, release_id, batch_id, recorded_at, [], 0
         )
         return
-    buckets: dict[str, list[NormalizedComponent]] = {}
-    for component in components:
-        buckets.setdefault(component.purl_name, []).append(component)
     # Each request also caps its own waiters, so the shared FIFO
     # queue alternates between requests: a small PUT waits about one
-    # round behind a large one, not behind all of its buckets.
+    # round behind a large one, not behind all of its chunks.
     semaphore = asyncio.Semaphore(_UPSERT_CONCURRENCY)
-    bucket_items = list(buckets.values())
+    chunks = _chunks(components)
     results = await asyncio.gather(
         *(
-            _upsert_component_bucket(
+            _upsert_chunk_tolerant(
                 db,
                 project_id,
                 release_id,
-                bucket,
+                chunk,
                 now,
                 batch_id,
                 recorded_at,
                 semaphore,
             )
-            for bucket in bucket_items
+            for chunk in chunks
         ),
         return_exceptions=True,
     )
-    # Bucket-level exceptions (something escaped the per-component
-    # try/except — usually a connection-pool or programming error)
-    # land here. Per-component failures were already logged
-    # inside the bucket task.
+    # Chunk-level exceptions (something escaped the per-component
+    # try/except -- usually a connection-pool or programming error)
+    # land here. Per-component failures were already logged inside
+    # the chunk task.
     records: list[models.ReleaseComponentRecord] = []
-    for bucket, result in zip(bucket_items, results, strict=True):
+    for chunk, result in zip(chunks, results, strict=True):
         if isinstance(result, BaseException):
             LOGGER.warning(
-                'Bucket %s failed during SBoM ingest for release %s: %s: %s',
-                bucket[0].purl_name,
+                'Chunk of %d components starting at %s failed during '
+                'SBoM ingest for release %s: %s: %s',
+                len(chunk),
+                chunk[0].purl_name,
                 release_id,
                 type(result).__name__,
                 result,
@@ -627,40 +673,90 @@ async def publish_batch(
     )
 
 
-async def _upsert_component_bucket(
+def _chunks(
+    components: collections.abc.Iterable[NormalizedComponent],
+) -> list[list[NormalizedComponent]]:
+    """Group components into upsert chunks of about ``_CHUNK_SIZE``.
+
+    Every version of a ``purl_name`` lands in the same chunk, so no
+    two chunks write the same ``Component`` vertex. One
+    ``purl_name`` with more versions than ``_CHUNK_SIZE`` makes an
+    oversized chunk rather than being split.
+
+    Each chunk is sorted by ``purl_name``, so concurrent ingests
+    that share components lock them in the same order.
+    """
+    by_purl_name = operator.attrgetter('purl_name')
+    chunks: list[list[NormalizedComponent]] = []
+    chunk: list[NormalizedComponent] = []
+    for _, group in itertools.groupby(
+        sorted(components, key=by_purl_name), key=by_purl_name
+    ):
+        bucket = list(group)
+        if chunk and len(chunk) + len(bucket) > _CHUNK_SIZE:
+            chunks.append(chunk)
+            chunk = []
+        chunk.extend(bucket)
+    if chunk:
+        chunks.append(chunk)
+    return chunks
+
+
+async def _upsert_chunk_tolerant(
     db: graph.Graph,
     project_id: str,
     release_id: str,
-    bucket: collections.abc.Sequence[NormalizedComponent],
+    chunk: collections.abc.Sequence[NormalizedComponent],
     now: str,
     batch_id: str,
     recorded_at: datetime.datetime,
     semaphore: asyncio.Semaphore,
 ) -> list[models.ReleaseComponentRecord]:
-    """Upsert every component in a ``purl_name`` bucket sequentially.
+    """Upsert a chunk, retrying it once, then one component at a time.
 
-    All components in the bucket share a ``purl_name`` — and
-    therefore the same ``Component`` vertex — so they must be
-    serialized to avoid AGE's "Entity failed to be updated: 3"
-    conflict. Per-component failures are logged here, not raised,
-    so one bad version doesn't stop the bucket's remaining
-    versions from landing. The bucket itself raises only on
-    unexpected (non-component) errors.
+    A chunk is several statements, so a failed one may follow ones
+    that landed; every statement is idempotent, so re-running is
+    safe. The usual failure is a concurrent ingest creating the same
+    node first (a unique-index violation), which a single retry
+    clears because the node then exists. A chunk that fails twice
+    is run per component, confining a bad component to itself.
+    Per-component failures are logged here, not raised.
 
     Returns the ClickHouse row for each component that landed. A
     component that failed contributes nothing, which is what keeps
     the two stores describing the same partial ingest.
     """
-    records: list[models.ReleaseComponentRecord] = []
     async with semaphore, _UPSERT_SEMAPHORE:
-        for component in bucket:
+        for attempt in (1, 2):
             try:
-                records.append(
-                    await _upsert_one_component(
+                return await _upsert_chunk(
+                    db,
+                    project_id,
+                    release_id,
+                    chunk,
+                    now,
+                    batch_id,
+                    recorded_at,
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning(
+                    'Chunk of %d components failed for release %s '
+                    '(attempt %d of 2): %s: %s',
+                    len(chunk),
+                    release_id,
+                    attempt,
+                    type(exc).__name__,
+                    exc,
+                )
+        records: list[models.ReleaseComponentRecord] = []
+        for component in chunk:
+            try:
+                records.extend(
+                    await _upsert_chunk(
                         db,
                         project_id,
                         release_id,
-                        component,
+                        [component],
                         now,
                         batch_id,
                         recorded_at,
@@ -675,34 +771,30 @@ async def _upsert_component_bucket(
                     type(exc).__name__,
                     exc,
                 )
-    return records
+        return records
 
 
-async def _upsert_one_component(
+async def _upsert_chunk(
     db: graph.Graph,
     project_id: str,
     release_id: str,
-    component: NormalizedComponent,
+    chunk: collections.abc.Sequence[NormalizedComponent],
     now: str,
     batch_id: str,
     recorded_at: datetime.datetime,
-) -> models.ReleaseComponentRecord:
-    """Upsert one ``Component`` + ``ComponentRelease`` + identifiers.
+) -> list[models.ReleaseComponentRecord]:
+    """Upsert a chunk's Components, ComponentReleases and identifiers.
 
-    Raises on any AGE failure so the bucket loop can log it and
-    move on. Concurrency control is the bucket's responsibility
-    (it owns the semaphore); this helper assumes serial execution
-    against a single purl_name.
+    Raises on any AGE failure, and when the release is missing, so
+    the caller can fall back to one component at a time.
 
-    Returns the ClickHouse row describing this usage. The node ids
+    Returns the ClickHouse row for each component. The node ids
     come back from the upsert rather than from the nanoids passed
     in, because ``COALESCE`` keeps the existing id when the node
     was already there and the generated one is then discarded.
     """
-    rows = await db.execute(
-        _UPSERT_COMPONENT_AND_LINK,
+    rows = [
         {
-            'release_id': release_id,
             'purl_name': component.purl_name,
             'component_id': nanoid.generate(),
             'name': component.name,
@@ -715,46 +807,89 @@ async def _upsert_one_component(
             'hashes': json.dumps(component.hashes),
             'scope': component.scope,
             'groups': json.dumps(component.groups),
-            'now': now,
-        },
-        ['component_id', 'component_release_id'],
+        }
+        for component in chunk
+    ]
+    # Only the fields the create reads: every parameter is inlined
+    # into the Cypher text, so the rest would only add parse work.
+    new_components = {
+        row['purl_name']: {
+            key: row[key]
+            for key in ('purl_name', 'component_id', 'name', 'ecosystem')
+        }
+        for row in rows
+    }
+    await db.execute(
+        _CREATE_MISSING_COMPONENTS,
+        {'rows': list(new_components.values()), 'now': now},
     )
-    if not rows:
-        # The release was deleted (or never existed) — the upsert
-        # MATCHed nothing. Surface this as an exception so the
-        # bucket logs it the same way it logs any other
-        # per-component failure.
+    upserted = await db.execute(
+        _UPSERT_COMPONENTS_AND_LINK,
+        {'release_id': release_id, 'rows': rows, 'now': now},
+        ['purl_name', 'version', 'component_id', 'component_release_id'],
+    )
+    if len(upserted) != len(chunk):
+        # The release was deleted (or never existed) -- the upsert
+        # MATCHed nothing.
         raise RuntimeError(
             f'release {release_id!r} not found during component upsert'
         )
-    component_db_id = graph.parse_agtype(rows[0]['component_id'])
-    component_release_db_id = graph.parse_agtype(
-        rows[0]['component_release_id']
-    )
-    for identifier in component.identifiers:
-        await db.execute(
-            _UPSERT_COMPONENT_IDENTIFIER,
-            {
-                'component_id': component_db_id,
-                'kind': identifier.kind,
-                'value': identifier.value,
-                'identifier_id': nanoid.generate(),
-                'now': now,
-            },
+    ids = {
+        (
+            graph.parse_agtype(row['purl_name']),
+            graph.parse_agtype(row['version']),
+        ): (
+            graph.parse_agtype(row['component_id']),
+            graph.parse_agtype(row['component_release_id']),
         )
-    return models.ReleaseComponentRecord(
-        batch_id=batch_id,
-        release_id=release_id,
-        project_id=project_id,
-        component_id=component_db_id,
-        component_release_id=component_release_db_id,
-        purl_name=component.purl_name,
-        ecosystem=component.ecosystem,
-        version=component.version,
-        scope=component.scope or '',
-        groups=list(component.groups),
-        recorded_at=recorded_at,
-    )
+        for row in upserted
+    }
+    # Versions of one purl_name carry the same version-stripped
+    # identifiers, so collapse them to one row per link.
+    identifiers = {
+        (component.purl_name, identifier.kind, identifier.value): {
+            'purl_name': component.purl_name,
+            'kind': identifier.kind,
+            'value': identifier.value,
+            'identifier_id': nanoid.generate(),
+        }
+        for component in chunk
+        for identifier in component.identifiers
+    }
+    if identifiers:
+        # Two components may share an identifier (e.g. a CPE).
+        new_identifiers = {
+            (row['kind'], row['value']): row for row in identifiers.values()
+        }
+        await db.execute(
+            _CREATE_MISSING_IDENTIFIERS,
+            {'rows': list(new_identifiers.values()), 'now': now},
+        )
+        await db.execute(
+            _LINK_COMPONENT_IDENTIFIERS,
+            {'rows': list(identifiers.values()), 'now': now},
+        )
+    records: list[models.ReleaseComponentRecord] = []
+    for component in chunk:
+        component_id, component_release_id = ids[
+            (component.purl_name, component.version)
+        ]
+        records.append(
+            models.ReleaseComponentRecord(
+                batch_id=batch_id,
+                release_id=release_id,
+                project_id=project_id,
+                component_id=component_id,
+                component_release_id=component_release_id,
+                purl_name=component.purl_name,
+                ecosystem=component.ecosystem,
+                version=component.version,
+                scope=component.scope or '',
+                groups=list(component.groups),
+                recorded_at=recorded_at,
+            )
+        )
+    return records
 
 
 class ListedIdentifier(pydantic.BaseModel):
