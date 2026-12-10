@@ -8,6 +8,7 @@ from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models
+from imbi.api.endpoints import documents
 from imbi.common import graph
 
 
@@ -427,7 +428,8 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
 
     def test_delete_project_type(self) -> None:
         """Test deleting a project type."""
-        self.mock_db.execute.return_value = [{'pt': True}]
+        # id lookup, delete
+        self.mock_db.execute.side_effect = [[{'id': 'pt-1'}], [{'pt': True}]]
 
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -439,6 +441,13 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 204)
         self.delete_attached.assert_awaited_once()
+        _db, _target, params, _query, _columns, key = (
+            self.delete_attached.await_args.args
+        )
+        self.assertEqual(params, {'id': 'pt-1'})
+        self.assertEqual(
+            key, documents.attachment_lock_key('project_type', 'pt-1')
+        )
 
     def test_delete_project_type_not_found(self) -> None:
         """Test deleting nonexistent project type."""

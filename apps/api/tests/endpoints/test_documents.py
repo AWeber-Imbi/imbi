@@ -287,7 +287,9 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_create_project_type_document(self) -> None:
+        # Calls: project type id lookup, fetch_document
         self.mock_db.execute.side_effect = [
+            [{'id': 'pt-1'}],
             [
                 self._row(
                     pt={'slug': 'http-api', 'name': 'HTTP API'},
@@ -308,7 +310,11 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(body['attached_to']['id'], 'http-api')
         self.assertEqual(body['attached_to']['name'], 'HTTP API')
         (create_call,) = self.mock_db._execute_batch.await_args.args[0]
-        self.assertEqual(create_call.params['type_slug'], 'http-api')
+        self.assertEqual(create_call.params['type_id'], 'pt-1')
+        self.assertEqual(
+            self.mock_db._execute_batch.await_args.kwargs['shared_lock'],
+            documents.attachment_lock_key('project_type', 'pt-1'),
+        )
 
     def test_create_takes_the_attachment_lock_shared(self) -> None:
         self.mock_db.execute.side_effect = [[self._project_row()]]

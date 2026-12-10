@@ -270,17 +270,41 @@ _DOCUMENT_CREATE_FRAGMENT: typing.LiteralString = """
 _RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
 
 
+async def vertex_id(
+    db: graph.Pool,
+    label: typing.Literal['Agent', 'ProjectType'],
+    org_slug: str,
+    slug: str,
+) -> str | None:
+    """The id of the org's agent or project type with ``slug``, the
+    target of :func:`attachment_lock_key`."""
+    query: typing.LiteralString = (
+        """
+        MATCH (n:Agent {{slug: {slug}}})
+              -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+        RETURN n.id AS id
+        """
+        if label == 'Agent'
+        else """
+        MATCH (n:ProjectType {{slug: {slug}}})
+              -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+        RETURN n.id AS id
+        """
+    )
+    records = await db.execute(
+        query, {'slug': slug, 'org_slug': org_slug}, ['id']
+    )
+    return str(graph.parse_agtype(records[0]['id'])) if records else None
+
+
 def attachment_lock_key(
     kind: typing.Literal['project', 'project_type', 'agent'], target: str
 ) -> str:
     """The advisory lock key of the vertex that documents attach to.
 
-    ``target`` is the project id, the agent id, or ``org/slug`` of the
-    project type. A project and an agent key on the id alone, because
-    their delete matches the vertex by id and a rename of the vertex or
-    of its organization must not change the key. A project-type delete
-    matches by both slugs in every statement, so after a rename it
-    matches nothing and leaves no document without its attachment.
+    ``target`` is the vertex id. A slug is not a key: a rename of the
+    vertex or of its organization would change the key while a delete
+    holds it.
 
     :func:`delete_attached` holds it exclusively and a document create
     holds it shared, so a create cannot commit a document between the
@@ -426,8 +450,12 @@ async def create_project_type_document(
     background_tasks: fastapi.BackgroundTasks,
 ) -> dict[str, typing.Any]:
     """Create a document attached to a project type."""
+    not_found = f'Project type {type_slug!r} not found'
+    type_id = await vertex_id(db, 'ProjectType', org_slug, type_slug)
+    if type_id is None:
+        raise fastapi.HTTPException(status_code=404, detail=not_found)
     anchor: typing.LiteralString = """
-    MATCH (target:ProjectType {{slug: {type_slug}}})
+    MATCH (target:ProjectType {{id: {type_id}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
@@ -437,9 +465,9 @@ async def create_project_type_document(
         org_slug,
         data,
         anchor,
-        {'type_slug': type_slug},
-        f'Project type {type_slug!r} not found',
-        attachment_lock_key('project_type', f'{org_slug}/{type_slug}'),
+        {'type_id': type_id},
+        not_found,
+        attachment_lock_key('project_type', type_id),
     )
 
 
@@ -490,18 +518,9 @@ async def create_agent_document(
 ) -> dict[str, typing.Any]:
     """Create a document attached to an agent."""
     not_found = f'Agent {agent_slug!r} not found'
-    records = await db.execute(
-        """
-        MATCH (a:Agent {{slug: {agent_slug}}})
-              -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-        RETURN a.id AS id
-        """,
-        {'agent_slug': agent_slug, 'org_slug': org_slug},
-        ['id'],
-    )
-    if not records:
+    agent_id = await vertex_id(db, 'Agent', org_slug, agent_slug)
+    if agent_id is None:
         raise fastapi.HTTPException(status_code=404, detail=not_found)
-    agent_id = str(graph.parse_agtype(records[0]['id']))
     anchor: typing.LiteralString = """
     MATCH (target:Agent {{id: {agent_id}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
