@@ -1,6 +1,6 @@
 [project]
 name = "imbi-swarm"
-version = "2.79.0"
+version = "2.80.0"
 description = "Swarm engine: runs one workflow.toml definition for Imbi projects (ADR 0029)"
 readme = "README.md"
 requires-python = ">=3.14"
