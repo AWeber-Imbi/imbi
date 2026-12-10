@@ -352,9 +352,10 @@
   --color-destructive-foreground: hsl(0 0% 100%);
 }
 
-/* Color blind mode (Settings › Appearance): success reads as info, in
-   both themes. After .dark (same specificity) so it wins on the same element. */
-[data-color-blind] {
+/* Color vision "Red/green safe" (Settings › Appearance): success reads
+   as info, in both themes. After .dark (same specificity) so it wins on
+   the same element. */
+[data-red-green-safe] {
   --ds-bg-success: var(--ds-bg-info);
   --ds-text-success: var(--ds-text-info);
   --ds-border-success: var(--ds-border-info);

@@ -19,7 +19,7 @@ import { ShortcutBar } from '@/components/shortcuts/ShortcutBar'
 import { ShortcutsProvider } from '@/components/shortcuts/ShortcutsContext'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useUiPreferences } from '@/hooks/useUiPreferences'
-import { session } from '@/lib/storage'
+import { session, storage } from '@/lib/storage'
 
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { CustomizeShortcuts } from './shortcuts/CustomizeShortcuts'
@@ -27,6 +27,8 @@ import { FirstLook } from './tour/FirstLook'
 import { Button } from './ui/button'
 
 const WIDE = '(min-width: 768px)'
+// Read by the script in index.html before the first paint.
+const COLOR_VISION_KEY = 'imbi-color-vision'
 
 // The shell of every signed-in page: the top bar or the sidebar (the
 // user's `ui` preference), once, and the page beside it. The nav stays
@@ -72,13 +74,18 @@ export function AppShell({ fallback }: { fallback: ReactNode }) {
     }
   }, [side, rail])
 
-  // Color blind mode (Settings › Appearance): index.css swaps the
-  // success colors for the info colors.
+  // Color vision (Settings › Appearance): index.css swaps the success
+  // colors for the info colors. The copy in this browser lets the script
+  // in index.html set it before the first paint.
   useLayoutEffect(() => {
     const root = document.documentElement
-    root.toggleAttribute('data-color-blind', prefs.color_blind)
-    return () => root.removeAttribute('data-color-blind')
-  }, [prefs.color_blind])
+    root.toggleAttribute(
+      'data-red-green-safe',
+      prefs.color_vision === 'red_green',
+    )
+    storage.setItem(COLOR_VISION_KEY, prefs.color_vision)
+    return () => root.removeAttribute('data-red-green-safe')
+  }, [prefs.color_vision])
 
   // "Back to Imbi" in Settings returns to the last page outside it.
   useEffect(() => {
