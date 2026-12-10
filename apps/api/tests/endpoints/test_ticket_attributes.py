@@ -2,6 +2,7 @@
 
 import typing
 import unittest
+import uuid
 from unittest import mock
 
 import httpx
@@ -252,6 +253,32 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_empty_update_needs_manage(self) -> None:
+        task = await self.make()
+        self.permissions = {'ticket:read'}
+        response = await self.client.patch(self.url(task['short_id']), json={})
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_text_edit_rechecks_the_party_under_the_lock(self) -> None:
+        task = await self.make()
+        self.permissions = {'ticket:read'}
+        stale = await self.store.get(self.org, task['short_id'])
+        # The owner changes after the request read the ticket.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s, assignee = %s'
+                ' WHERE id = %s',
+                ('other@example.com', None, task['id']),
+            )
+        with mock.patch.object(
+            tickets_api, '_get_task', mock.AsyncMock(return_value=stale)
+        ):
+            response = await self.client.patch(
+                self.url(task['short_id']), json={'title': 'Mine'}
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+
     async def test_agent_ticket_text_changes_until_claimed(self) -> None:
         await self.make_agent()
         response = await self.create_task()
@@ -262,6 +289,24 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
             self.url(task['short_id']), json={'description': 'Narrower.'}
         )
         self.assertEqual(response.status_code, 200, response.text)
+        # A runner claim leaves the ticket queued until its session opens.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO harness.chains (root_ticket_id, organization_id)'
+                ' VALUES (%s, %s)',
+                (task['id'], self.org),
+            )
+            await conn.execute(
+                'INSERT INTO harness.claims'
+                ' (ticket_id, attempt, chain_id, runner_id)'
+                ' VALUES (%s, 1, %s, %s)',
+                (task['id'], task['id'], uuid.uuid4()),
+            )
+        response = await self.client.patch(
+            self.url(task['short_id']), json={'description': 'Wider.'}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_claimed')
         async with self.pool.connection() as conn:
             await conn.execute(
                 "UPDATE tickets.tickets SET status = 'running' WHERE id = %s",

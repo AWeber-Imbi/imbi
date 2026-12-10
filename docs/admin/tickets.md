@@ -741,8 +741,8 @@ The API is `PATCH /organizations/{org}/tickets/{short_id}` with `title`,
 `description`, or both. Each change writes a `title.changed` or
 `description.changed` event with the old and the new text.
 
-You can edit an agent ticket only before its agent claims it, while it is
-`held` or `queued`. The agent works from the text that it read, so a later
+You can edit an agent ticket only before its agent claims it: while it is
+`held` or `queued` and no runner has taken it. The agent works from the text that it read, so a later
 edit returns `409` with `ticket_claimed`. Reply on the ticket to change
 what the agent does.
 

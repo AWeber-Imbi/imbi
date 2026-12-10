@@ -140,6 +140,11 @@ function TextForm({
   )
   const text = field === 'title' ? draft.trim() : draft
   const label = field === 'title' ? 'Title' : 'Description'
+  // An edit clears the error of the last save.
+  const change = (value: string) => {
+    save.reset()
+    setDraft(value)
+  }
   return (
     <form
       className="flex min-w-0 flex-1 flex-col gap-2"
@@ -154,10 +159,11 @@ function TextForm({
           aria-label={label}
           autoFocus
           className="text-lg font-medium"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') onClose()
           }}
+          readOnly={save.isPending}
           value={draft}
         />
       ) : (
@@ -165,10 +171,11 @@ function TextForm({
           aria-label={label}
           autoFocus
           className="min-h-60 font-mono text-sm"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') onClose()
           }}
+          readOnly={save.isPending}
           value={draft}
         />
       )}

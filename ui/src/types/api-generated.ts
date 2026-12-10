@@ -8059,8 +8059,9 @@ export interface paths {
          *         403: The caller has no ``ticket:manage`` for the change.
          *         404: No such task.
          *         409: The task is closed, its roles changed while this
-         *             request checked them (``roles_changed``), or the agent
-         *             claimed it (``ticket_claimed``).
+         *             request checked them (``roles_changed``), the caller is no
+         *             longer its owner or assignee (``ticket_changed``), or the
+         *             agent claimed it (``ticket_claimed``).
          *         422: A person in ``roles`` is not in the org, ``team`` is not
          *             a team of the org (``team_not_found``), or a custom field
          *             is not valid (``custom_fields_invalid``; only the sent
@@ -29062,12 +29063,12 @@ export interface components {
          */
         TicketUpdate: {
             /** Title */
-            title?: string | null;
+            title?: string;
             /**
              * Description
              * @description What the assignee should do.
              */
-            description?: string | null;
+            description?: string;
             /**
              * Type
              * @default task

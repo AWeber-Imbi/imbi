@@ -36,6 +36,7 @@ import fastapi.routing
 import orjson
 import pydantic
 from fastapi import utils as fastapi_utils
+from pydantic import json_schema
 
 from imbi.api import (
     blueprint_attributes,
@@ -118,6 +119,7 @@ MAX_TEXT_LENGTH = 64 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024
 
 #: A constraint or a digest in a resolution.
+_Text = typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
 _ShortText = typing.Annotated[
     str, pydantic.StringConstraints(min_length=1, max_length=1000)
 ]
@@ -319,9 +321,10 @@ class TicketSlackChannel(pydantic.BaseModel):
 class TicketUpdate(pydantic.BaseModel):
     """The fields to change; a field that is not sent stays."""
 
-    title: str | None = pydantic.Field(default=None, min_length=1)
-    description: str | None = pydantic.Field(
-        default=None, min_length=1, description='What the assignee should do.'
+    #: ``null`` is refused, so the schema leaves it out.
+    title: _Text | json_schema.SkipJsonSchema[None] = None
+    description: _Text | json_schema.SkipJsonSchema[None] = pydantic.Field(
+        default=None, description='What the assignee should do.'
     )
     type: TicketType = 'task'
     #: ``null`` clears the due date.
@@ -3134,13 +3137,19 @@ def _picks_up(
 _TEXT_FIELDS = frozenset({'title', 'description'})
 
 
-def _unclaimed(row: dict[str, typing.Any]) -> bool:
-    """Whether the locked row is a person ticket, or an agent ticket
-    that its agent has not claimed."""
-    return row['assignee_kind'] == 'person' or row['status'] in (
-        'held',
-        'queued',
+def _manages(auth: permissions.AuthContext) -> bool:
+    """Whether the caller has ``ticket:manage``."""
+    return auth.is_admin or common_permissions.holds(
+        'ticket:manage', auth.permissions
     )
+
+
+def _is_party(
+    auth: permissions.AuthContext, task: dict[str, typing.Any]
+) -> bool:
+    """Whether the caller is the owner or the assignee of the ticket."""
+    people = {task['owner'].lower(), (task['assignee'] or '').lower()}
+    return auth.user is not None and auth.user.email.lower() in people
 
 
 def _unassigned(row: dict[str, typing.Any]) -> bool:
@@ -3153,8 +3162,7 @@ async def _require_party_or_manage(
 ) -> None:
     """Pass the owner and the assignee of the ticket; other callers,
     also a caller that is not a person, need ``ticket:manage``."""
-    people = {task['owner'].lower(), (task['assignee'] or '').lower()}
-    if auth.user is None or auth.user.email.lower() not in people:
+    if not _is_party(auth, task):
         await _require_manage(auth)
 
 
@@ -3320,8 +3328,9 @@ async def update_ticket(
         403: The caller has no ``ticket:manage`` for the change.
         404: No such task.
         409: The task is closed, its roles changed while this
-            request checked them (``roles_changed``), or the agent
-            claimed it (``ticket_claimed``).
+            request checked them (``roles_changed``), the caller is no
+            longer its owner or assignee (``ticket_changed``), or the
+            agent claimed it (``ticket_claimed``).
         422: A person in ``roles`` is not in the org, ``team`` is not
             a team of the org (``team_not_found``), or a custom field
             is not valid (``custom_fields_invalid``; only the sent
@@ -3330,7 +3339,7 @@ async def update_ticket(
 
     """
     text = data.model_fields_set & _TEXT_FIELDS
-    if data.model_fields_set - _TEXT_FIELDS:
+    if not text or data.model_fields_set - _TEXT_FIELDS:
         await _require_manage(auth)
     changes = data.model_dump(include=data.model_fields_set)
     if 'team' in changes:
@@ -3345,7 +3354,9 @@ async def update_ticket(
     check: abc.Callable[[dict[str, typing.Any]], bool] | None = None
     if task is not None and text:
         await _require_party_or_manage(auth, task)
-        check = _unclaimed
+        if not _manages(auth):
+            # The caller must still be a party under the row lock.
+            check = functools.partial(_is_party, auth)
     if task is not None and data.custom_fields:
         matches = await custom_fields.matched(
             db,
@@ -3369,6 +3380,7 @@ async def update_ticket(
                 _actor(auth),
                 roles_read=known,
                 check=check,
+                unclaimed=bool(text),
             )
         except tickets.RolesChanged as e:
             raise _conflict(
@@ -3376,6 +3388,12 @@ async def update_ticket(
                 f'The roles of task {short_id!r} changed; try again',
             ) from e
         except tickets.TaskChanged as e:
+            raise _conflict(
+                'ticket_changed',
+                f'The owner or the assignee of task {short_id!r} changed; '
+                'read it again',
+            ) from e
+        except tickets.TaskClaimed as e:
             raise _conflict(
                 'ticket_claimed',
                 f'The agent claimed task {short_id!r}; reply on it to '
