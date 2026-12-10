@@ -90,6 +90,22 @@ class CommandRulesMixin:
             names |= set(fields)
         return names
 
+    def _holds_default(self, name: str) -> bool:
+        """Whether the field ``name`` holds its declared default.
+
+        A stored definition is a full ``model_dump``, so every default
+        comes back as an explicitly set field (``encoding = 'utf-8'``
+        on a ``copy``, for example). A default value says nothing that
+        the author chose, so it must not count as a forbidden field.
+        """
+        model_fields = getattr(self.__class__, 'model_fields', None)
+        if model_fields is None or name not in model_fields:
+            return False
+        info = model_fields[name]
+        if info.is_required():
+            return False
+        return bool(getattr(self, name, None) == info.get_default())
+
     def _validate_forbidden(self, cmd: typing.Any) -> None:
         allowed = self._allowed_for(cmd)
         ignored = set(self.ignored_fields) | {self.command_field}
@@ -100,6 +116,7 @@ class CommandRulesMixin:
                 name in ignored
                 or name not in fields_set
                 or getattr(self, name, None) is None
+                or self._holds_default(name)
             ):
                 continue
             if name not in allowed:
@@ -112,6 +129,7 @@ class CommandRulesMixin:
                 or name in configured_all
                 or name not in fields_set
                 or getattr(self, name, None) is None
+                or self._holds_default(name)
             ):
                 continue
             if name not in allowed:

@@ -106,6 +106,64 @@ class ModelValidatorsTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             WorkflowCondition(file=pathlib.Path('f'))
 
+    def test_file_copy_survives_a_dump_round_trip(self) -> None:
+        # A stored definition is a full model_dump, so the default
+        # encoding comes back as an explicitly set field.
+        configuration = WorkflowConfiguration.model_validate(
+            {
+                'name': 't',
+                'actions': [
+                    {
+                        'name': 'copy-script',
+                        'type': 'file',
+                        'command': 'copy',
+                        'source': 'workflow:///script.sh',
+                        'destination': 'repository:///script.sh',
+                    }
+                ],
+            }
+        )
+        dumped = configuration.model_dump(mode='json')
+        self.assertEqual(dumped['actions'][0]['encoding'], 'utf-8')
+        reloaded = WorkflowConfiguration.model_validate(dumped)
+        self.assertEqual(reloaded.actions[0].command, 'copy')
+
+    def test_file_copy_with_default_encoding_is_allowed(self) -> None:
+        action = WorkflowFileAction(
+            name='f',
+            type='file',
+            command=WorkflowFileActionCommand.copy,
+            source='workflow:///a',
+            destination='repository:///a',
+            encoding='utf-8',
+        )
+        self.assertEqual(action.encoding, 'utf-8')
+
+    def test_file_copy_with_other_encoding_is_refused(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError, "Field 'encoding' is not allowed for command 'copy'"
+        ):
+            WorkflowFileAction(
+                name='f',
+                type='file',
+                command=WorkflowFileActionCommand.copy,
+                source='workflow:///a',
+                destination='repository:///a',
+                encoding='utf-16',
+            )
+
+    def test_docker_pull_survives_a_dump_round_trip(self) -> None:
+        action = WorkflowDockerAction(
+            name='d',
+            type='docker',
+            command=WorkflowDockerActionCommand.pull,
+            image='x',
+        )
+        reloaded = WorkflowDockerAction.model_validate(
+            action.model_dump(mode='json')
+        )
+        self.assertEqual(reloaded.tag, 'latest')
+
 
 if __name__ == '__main__':
     unittest.main()
