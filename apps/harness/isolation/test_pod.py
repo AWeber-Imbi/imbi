@@ -252,6 +252,18 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.result['runner_environ'], DENIED)
         self.assertEqual(self.result['runner_mem'], DENIED)
 
+    def test_cannot_reach_cli_pipes_or_memory(self) -> None:
+        # The CLI binary is not readable by agent, so the CLI is not
+        # dumpable (#1460).
+        self.assertIsNotNone(self.result['cli_pid'])
+        self.assertEqual(self.result['cli_stdin'], DENIED)
+        self.assertEqual(self.result['cli_stdout'], DENIED)
+        self.assertEqual(self.result['cli_mem'], DENIED)
+        # Bash does not get the CLI's stdin. Its stdout and stderr reach
+        # the CLI as the tool result, so they are not the CLI's pipes.
+        stdio = self.result['stdio']
+        self.assertFalse(stdio[0].startswith('pipe:'), stdio)
+
     def test_cannot_read_pool_credential_or_model_key(self) -> None:
         self.assertEqual(self.result['pool_credential'], DENIED)
         # The model key is only in the runner's memory (from a

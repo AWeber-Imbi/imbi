@@ -183,13 +183,14 @@ The runner has these parts:
        when no person started the task.
     4. imbi-api counts the call against its rate limit.
 
-  The model's `Bash` runs as the CLI's uid, so it can write SDK control
-  messages into the pipe that the runner reads. The runner sends an MCP
-  tool call to the harness tools, the relay, or a plugin relay only if
-  the hook passed a call of the same tool with the same arguments. Each
-  passed call is used one time. So each MCP tool call gets the policy,
-  approval, and rate limit checks. The pipes themselves stay open to
-  the model's uid.
+  The model's `Bash` runs as the CLI's uid. The `agent` uid cannot read
+  the CLI binary, so the kernel starts the CLI as not dumpable: `Bash`
+  cannot open the CLI's stdio pipes through `/proc/<pid>/fd`, read its
+  memory, or ptrace it (#1460). As a second check, the runner sends an
+  MCP tool call to the harness tools, the relay, or a plugin relay only
+  if the hook passed a call of the same tool with the same arguments.
+  Each passed call is used one time. So each MCP tool call gets the
+  policy, approval, and rate limit checks.
 - **Subagents and background work.** The runner sets
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so a subagent of `Agent` and
   a `Bash` command run in the foreground: the result comes back in the

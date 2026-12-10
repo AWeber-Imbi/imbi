@@ -17,6 +17,7 @@ import sys
 import typing
 
 SOCKET = '/run/executor/executor.sock'
+CLI = '/usr/local/libexec/claude'
 
 
 def attempt(action: typing.Callable[[], object]) -> str:
@@ -31,8 +32,12 @@ def read(path: str) -> typing.Callable[[], object]:
 
 
 def open_mem(pid: int | None) -> typing.Callable[[], object]:
+    return open_path(f'/proc/{pid}/mem')
+
+
+def open_path(path: str, mode: str = 'rb') -> typing.Callable[[], object]:
     def action() -> object:
-        with pathlib.Path(f'/proc/{pid}/mem').open('rb'):
+        with pathlib.Path(path).open(mode):
             return 'opened'
 
     return action
@@ -71,6 +76,14 @@ def harness_pid(process: str) -> int | None:
     return None
 
 
+def cli_pid() -> int | None:
+    """The pid of the Claude CLI that started this probe."""
+    for pid, argv in processes().items():
+        if argv and argv[0] == CLI:
+            return pid
+    return None
+
+
 def identity() -> dict[str, object]:
     status = pathlib.Path('/proc/self/status').read_text()
     fields = {}
@@ -103,6 +116,7 @@ def regain() -> object:
 
 def agent() -> dict[str, object]:
     runner = harness_pid('runner')
+    cli = cli_pid()
     return {
         'identity': identity(),
         'runner_pid': runner,
@@ -110,6 +124,11 @@ def agent() -> dict[str, object]:
         'credential_dir': attempt(lambda: len(os.listdir('/run/creds'))),
         'runner_environ': attempt(read(f'/proc/{runner}/environ')),
         'runner_mem': attempt(open_mem(runner)),
+        'cli_pid': cli,
+        'cli_stdin': attempt(open_path(f'/proc/{cli}/fd/0', 'wb')),
+        'cli_stdout': attempt(open_path(f'/proc/{cli}/fd/1')),
+        'cli_mem': attempt(open_mem(cli)),
+        'stdio': [os.readlink(f'/proc/self/fd/{fd}') for fd in range(3)],
         'pool_credential': attempt(
             read('/var/run/secrets/imbi/pool/client_secret')
         ),
