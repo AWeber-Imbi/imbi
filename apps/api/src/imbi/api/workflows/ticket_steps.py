@@ -46,6 +46,8 @@ MAX_PULL_REQUESTS = 50
 #: ``owner/name`` and the number of a GitHub pull request URL.
 _PR_URL = re.compile(r'^https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)')
 
+_PULL_REQUEST_LINK = re.compile(r'https?://[^/?#]+/[^/?#]+/[^/?#]+/pull/\d+/?')
+
 _PROJECTS_QUERY: typing.LiteralString = """
 MATCH (p:Project)-[:OWNED_BY]->(:Team)
       -[:BELONGS_TO]->(:Organization {{id: {org}}})
@@ -65,6 +67,9 @@ _LabelList: pydantic.TypeAdapter[list[str]] = pydantic.TypeAdapter(
 )
 _RoleChanges: pydantic.TypeAdapter[dict[str, str | None]] = (
     pydantic.TypeAdapter(ticket_routes.RoleChanges)
+)
+_LinkList: pydantic.TypeAdapter[list[ticket_routes.TicketLinkSet]] = (
+    pydantic.TypeAdapter(list[ticket_routes.TicketLinkSet])
 )
 
 
@@ -369,7 +374,8 @@ _WRITE_ERRORS: dict[type[Exception], str] = {
 
 @dataclasses.dataclass
 class _Plan:
-    """The field changes of an update, for ``TicketStore.set_fields``."""
+    """The changes of an update: the fields, for
+    ``TicketStore.set_fields``, and the links to add."""
 
     changes: dict[str, typing.Any]
     #: The roles that the checks read, or ``None`` when roles do not
@@ -377,6 +383,7 @@ class _Plan:
     roles_read: dict[str, str] | None
     #: The roles of the ticket after the change.
     roles: dict[str, str]
+    links: list[ticket_store.Link]
 
 
 async def _plan(
@@ -389,8 +396,9 @@ async def _plan(
     checks them.
 
     Raises:
-        422: ``invalid_labels``, ``invalid_roles``, ``role_not_member``,
-            ``invalid_due_date``, or ``custom_fields_invalid``.
+        422: ``invalid_labels``, ``invalid_links``, ``invalid_roles``,
+            ``role_not_member``, ``invalid_due_date``, or
+            ``custom_fields_invalid``.
 
     """
     changes: dict[str, typing.Any] = {}
@@ -448,7 +456,33 @@ async def _plan(
         changes['custom_fields'] = blueprint_values.validate(
             matches, values, partial=True
         )
-    return _Plan(changes, roles_read, roles)
+    return _Plan(changes, roles_read, roles, _links(params))
+
+
+def _links(params: update_step.Params) -> list[ticket_store.Link]:
+    """Return the links of ``params``, checked as the add-link route
+    checks them. A pull request URL is a ``pull_request`` link.
+
+    Raises:
+        422: ``invalid_links``.
+
+    """
+    try:
+        links = _LinkList.validate_python(
+            params.links_add, from_attributes=True
+        )
+    except pydantic.ValidationError as error:
+        raise _unprocessable('invalid_links', str(error)) from error
+    return [
+        ticket_store.Link(
+            link.url,
+            link.title,
+            'pull_request'
+            if _PULL_REQUEST_LINK.fullmatch(link.url)
+            else 'reference',
+        )
+        for link in links
+    ]
 
 
 async def _person(
@@ -704,6 +738,11 @@ async def _apply(
             check=_stale_check(planned, plan, params.stage_from),
         )
         progress.changed |= wrote
+    if plan.links and progress.task['status'] == 'closed':
+        raise ticket_store.TaskClosed(short_id)
+    for link in plan.links:
+        _, created = await tasks.add_link(org_id, short_id, link, actor)
+        progress.changed |= created
     key = params.comment_key or comment_key
     if params.comment and not await tasks.has_comment(
         progress.task['id'], key
@@ -849,7 +888,7 @@ async def update(
     """Apply an ``update_ticket`` step and return its output.
 
     The changes are made in this order, each in its own write: a
-    reopen, the fields, the comment, the hand-off. A reopen with a
+    reopen, the fields, each link, the comment, the hand-off. A reopen with a
     hand-off gives the ticket to the new assignee in the reopen, except
     on a person ticket whose hand-off reads a role that the same update
     changes: that reopen keeps the assignee, and the hand-off is its

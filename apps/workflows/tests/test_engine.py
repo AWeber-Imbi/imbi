@@ -1609,6 +1609,35 @@ class CrashTestCase(EngineTestCase):
             seen[0].headers['Idempotency-Key'], f'{run_id}:ticket'
         )
 
+    async def test_update_ticket_links_add_not_a_list_fails(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'ticket',
+                    'update_ticket',
+                    {'ticket': 'T-1', 'links_add': '{{ trigger.links }}'},
+                ),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        run = await self._drive(
+            await self._start(
+                workflow_id, {'links': 'https://x.example/pull/1'}
+            )
+        )
+        self.assertEqual(run['status'], 'failed')
+        self.assertEqual(run['steps']['ticket']['error'], 'invalid_params')
+        self.assertEqual(
+            [
+                path
+                for _, path in self.api.requests
+                if path.endswith('/update-ticket')
+            ],
+            [],
+        )
+
     async def test_slack_posts_once(self) -> None:
         run_id = await self._start(await self._slack_workflow())
         await self._crash_on(run_id, 'tell')
@@ -4696,6 +4725,51 @@ class ScriptStepTestCase(EngineTestCase):
         self.assertEqual(steps['echo']['input']['inputs'], {'n': 2})
         self.assertEqual(steps['echo']['input']['code'], echo)
         self.assertEqual(steps['echo']['output']['result'], {'count': 4})
+
+    async def test_script_links_reach_update_ticket_as_a_list(self) -> None:
+        self.api.ticket_step = lambda _request: httpx.Response(
+            200, json={'task_id': 'T-1'}
+        )
+        urls = [
+            'https://ghe.example.com/org/app/pull/1',
+            'https://docs.example.com/design',
+        ]
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'links',
+                    'script',
+                    {
+                        'inputs': {'urls': '{{ trigger.urls }}'},
+                        'code': '{"links": [{"url": url} for url in urls]}',
+                        'output_fields': [
+                            {
+                                'name': 'links',
+                                'type': 'array',
+                                'items': 'object',
+                                'fields': [{'name': 'url', 'type': 'string'}],
+                            }
+                        ],
+                    },
+                ),
+                _node(
+                    'update',
+                    'update_ticket',
+                    {
+                        'ticket': 'T-1',
+                        'links_add': '{{ links.result.links }}',
+                    },
+                ),
+            ],
+            [_edge('start', 'links'), _edge('links', 'update')],
+        )
+        run = await self._drive(await self._start(workflow_id, {'urls': urls}))
+        self.assertEqual(run['status'], 'succeeded', run['error'])
+        self.assertEqual(
+            run['steps']['update']['input']['links_add'],
+            [{'url': url} for url in urls],
+        )
 
     async def test_script_error_fails_the_run(self) -> None:
         workflow_id = await self._workflow(

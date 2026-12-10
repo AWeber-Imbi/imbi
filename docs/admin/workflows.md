@@ -1271,7 +1271,8 @@ with `ticket:read` see the input and output of the step in run detail.
 ### Update ticket
 
 Changes a ticket: its stage, labels, roles, or due date. It can also
-comment on the ticket, reopen it, and hand it to someone. Each change
+add links to the ticket, comment on it, reopen it, and hand it to
+someone. Each change
 goes through the same ticket writes that people use, with the workflow
 service account as the actor, so the ticket activity shows each one,
 a change of status starts `Ticket state changed` runs, and a change of
@@ -1283,9 +1284,10 @@ give an agent context in `hand_off.note` instead.
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
-| `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
+| `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, links, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
 | `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
+| `links_add` | Links to add, as a list of `{url, title}`, or one reference to such a list. A pull request URL, such as `https://github.com/owner/repo/pull/12`, becomes a pull request link. Any other URL, also a page of a pull request such as `.../pull/12/files`, becomes a reference link. `title` is optional. A URL that the ticket has is skipped, and its title stays. A list of more than 20 links fails the step with `invalid_params`. See below |
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization. `null` clears a role, for example `{"tester": null}`; a role that is not set stays unset |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
 | `comment` | A comment on the ticket |
@@ -1306,8 +1308,32 @@ give an agent context in `hand_off.note` instead.
 | `note` | Why, for the new assignee |
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
-The step makes its changes in this order: the reopen, the fields, the
-comment, then the hand-off. A reopen with a hand-off gives the ticket to
+A template in `links_add` that is more than one reference renders as
+text, not as a list. To link a list of URLs, such as the `pr_urls` of an
+agent step, turn it into a list of `{url}` with a [Script](#script) step
+first. The params of a script step with the key `links`:
+
+```yaml
+inputs:
+  urls: "{{ implement.result.pr_urls }}"
+code: '{"links": [{"url": url} for url in urls]}'
+output_fields:
+  - name: links
+    type: array
+    items: object
+    fields:
+      - {name: url, type: string}
+```
+
+And of the update ticket step after it:
+
+```yaml
+ticket: "{{ ask.result.ticket_key }}"
+links_add: "{{ links.result.links }}"
+```
+
+The step makes its changes in this order: the reopen, the fields, each
+link, the comment, then the hand-off. A reopen with a hand-off gives the ticket to
 the new assignee in the reopen when that person or agent is the target
 before the step changes anything. A person ticket whose `hand_off.roles`
 reads a role that the same step sets in `roles` reopens under its
@@ -1341,7 +1367,7 @@ Errors:
 | `not_closed` | Someone else reopened the ticket while the step ran |
 | `assignee_not_member`, `role_not_member` | A person is not in the organization |
 | `agent_not_found`, `agent_disabled`, `owner_forbidden` | The agent of `hand_off.agent_id` cannot get the ticket |
-| `invalid_labels`, `invalid_roles`, `invalid_due_date`, `custom_fields_invalid` | A value is not valid |
+| `invalid_labels`, `invalid_links`, `invalid_roles`, `invalid_due_date`, `custom_fields_invalid` | A value is not valid |
 | `outcome_unknown` | An earlier call of the step did not finish. See [unknown outcome](#calls-with-an-unknown-outcome) |
 
 A failed step is not retried in the same run, for the reason given for

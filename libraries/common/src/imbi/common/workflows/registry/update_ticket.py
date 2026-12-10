@@ -1,6 +1,6 @@
 """Update ticket: change the stage, other custom fields, labels, roles,
-or due date of a ticket, comment on it, reopen it, or hand it to
-someone.
+or due date of a ticket, add links to it, comment on it, reopen it, or
+hand it to someone.
 
 imbi-api makes each change for the engine
 (``POST .../steps/{node_id}/update-ticket``) through the same ticket
@@ -14,7 +14,7 @@ import typing
 
 import pydantic
 
-from imbi.common.workflows import step_type
+from imbi.common.workflows import graph, step_type
 from imbi.common.workflows.registry import slack
 
 #: The custom field that holds the delivery stage of a ticket.
@@ -24,6 +24,23 @@ STAGE_FIELD = 'stage'
 MAX_TEXT_LENGTH = 64 * 1024
 
 _Name = typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
+
+_Reference = typing.Annotated[
+    str, pydantic.StringConstraints(pattern=graph.WHOLE_REFERENCE.pattern)
+]
+
+
+class Link(pydantic.BaseModel):
+    """A link to add to a ticket."""
+
+    url: str = pydantic.Field(
+        min_length=1,
+        description='An http or https URL. A pull request URL becomes a '
+        'pull request link, any other URL a reference link.',
+    )
+    title: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=200, description='The title.'
+    )
 
 
 class HandOff(pydantic.BaseModel):
@@ -117,6 +134,15 @@ class Params(pydantic.BaseModel):
     labels_remove: list[_Name] = pydantic.Field(
         default=[], max_length=20, description='Labels to remove.'
     )
+    links_add: (
+        typing.Annotated[list[Link], pydantic.Field(max_length=20)]
+        | _Reference
+    ) = pydantic.Field(
+        default=[],
+        description='Links to add, [{url, title}], or one reference to '
+        'such a list, such as {{ links.result.links }}. A URL that the '
+        'ticket has is skipped.',
+    )
     roles: dict[str, str | None] = pydantic.Field(
         default={},
         max_length=10,
@@ -200,8 +226,8 @@ STEP = step_type.StepType(
     category='action',
     label='Update ticket',
     description='Moves a ticket to a stage, changes its custom fields, '
-    'labels, roles, or due date, comments on it, reopens it, or hands it '
-    'off.',
+    'labels, roles, or due date, adds links to it, comments on it, reopens '
+    'it, or hands it off.',
     params=Params,
     output=Output,
     sample_output={

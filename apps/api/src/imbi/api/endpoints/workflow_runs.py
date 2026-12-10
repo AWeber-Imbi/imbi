@@ -2524,7 +2524,7 @@ async def update_step_ticket(
             finish (``outcome_unknown``).
         422: ``ticket_not_found``, ``assignee_not_member``,
             ``agent_not_found``, ``role_not_member``, ``invalid_labels``,
-            ``invalid_roles``, ``invalid_due_date``, or
+            ``invalid_links``, ``invalid_roles``, ``invalid_due_date``, or
             ``custom_fields_invalid``.
 
     """

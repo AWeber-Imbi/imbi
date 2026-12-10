@@ -9625,7 +9625,7 @@ export interface paths {
          *             finish (``outcome_unknown``).
          *         422: ``ticket_not_found``, ``assignee_not_member``,
          *             ``agent_not_found``, ``role_not_member``, ``invalid_labels``,
-         *             ``invalid_roles``, ``invalid_due_date``, or
+         *             ``invalid_links``, ``invalid_roles``, ``invalid_due_date``, or
          *             ``custom_fields_invalid``.
          */
         post: operations["update_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__update_ticket_post"];

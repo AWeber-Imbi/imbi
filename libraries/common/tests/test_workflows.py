@@ -805,6 +805,31 @@ class RegistryTestCase(unittest.TestCase):
             step.model_dump()['roles'], {'tester': None, 'qa': 'a@b.example'}
         )
 
+    def test_update_ticket_links_add(self) -> None:
+        link = {'url': 'https://docs.example.com/design'}
+        for links_add, codes in (
+            ('{{ trigger.links }}', set()),
+            ([{'url': '{{ trigger.url }}', 'title': 'Pull request'}], set()),
+            ([link] * 20, set()),
+            ([link] * 21, {'invalid_param'}),
+            ('{{ trigger.a }}, {{ trigger.b }}', {'invalid_param'}),
+            ('https://docs.example.com/design', {'invalid_param'}),
+            ([{'url': ''}], {'invalid_param'}),
+            ([{**link, 'title': 'x' * 201}], {'invalid_param'}),
+        ):
+            issues = _check(
+                [
+                    _node('start', 'manual'),
+                    _node(
+                        'ticket',
+                        'update_ticket',
+                        {'ticket': 'T-1', 'links_add': links_add},
+                    ),
+                ],
+                [('start', 0, 'ticket')],
+            )
+            self.assertEqual(_codes(issues), codes, links_add)
+
     def test_create_ticket_step(self) -> None:
         step = registry.STEP_TYPES['create_ticket']
         self.assertEqual(

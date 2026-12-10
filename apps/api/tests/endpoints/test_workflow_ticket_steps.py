@@ -923,6 +923,154 @@ class UpdateTicketTestCase(TicketStepTestCase):
             ([], {'added': ['ticket-flow'], 'removed': ['old']}),
         )
 
+    async def link_events(self, short_id: str) -> list[dict[str, typing.Any]]:
+        return [
+            event
+            for event in await self.events(short_id)
+            if event['type'] == 'link.added'
+        ]
+
+    async def close(self, short_id: str) -> None:
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+
+    async def test_links_add_kind_comes_from_the_url(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        pull_request = 'https://ghe.example.com/org/app/pull/378'
+        reference = 'https://docs.example.com/design'
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'links_add': [
+                    {'url': pull_request, 'title': 'Fix the thing'},
+                    {'url': reference},
+                ],
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['changed'])
+        links = await self.tasks.links(self.org, task['id'])
+        self.assertEqual(
+            {
+                (link['url'], link['title'], link['kind'], link['added_by'])
+                for link in links
+            },
+            {
+                (
+                    pull_request,
+                    'Fix the thing',
+                    'pull_request',
+                    'imbi-workflows',
+                ),
+                (reference, None, 'reference', 'imbi-workflows'),
+            },
+        )
+        self.assertEqual(
+            [
+                (event['actor_kind'], event['actor_id'])
+                for event in await self.link_events(short_id)
+            ],
+            [('system', 'imbi-workflows')] * 2,
+        )
+
+    async def test_links_add_page_of_a_pull_request_is_a_reference(
+        self,
+    ) -> None:
+        task = await self.ticket()
+        pages = [
+            'https://ghe.example.com/org/app/pull/378/files',
+            'https://ghe.example.com/org/app/pull/378#discussion_r1',
+        ]
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'links_add': [{'url': url} for url in pages],
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        links = await self.tasks.links(self.org, task['id'])
+        self.assertEqual(
+            {(link['url'], link['kind']) for link in links},
+            {(url, 'reference') for url in pages},
+        )
+
+    async def test_links_add_skips_a_url_the_ticket_has(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        url = 'https://ghe.example.com/org/app/pull/378'
+        await self.tasks.add_link(
+            self.org,
+            short_id,
+            tickets.Link(url, 'First', 'pull_request'),
+            tickets.Actor('human', self.email, 'web'),
+        )
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'links_add': [{'url': url, 'title': 'Second'}],
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['changed'])
+        [link] = await self.tasks.links(self.org, task['id'])
+        self.assertEqual(link['title'], 'First')
+        self.assertEqual(len(await self.link_events(short_id)), 1)
+
+    async def test_links_add_adds_only_the_new_urls(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        existing = 'https://ghe.example.com/org/app/pull/1'
+        new = 'https://ghe.example.com/org/app/pull/2'
+        await self.tasks.add_link(
+            self.org,
+            short_id,
+            tickets.Link(existing, 'First', 'pull_request'),
+            tickets.Actor('human', self.email, 'web'),
+        )
+        before = len(await self.link_events(short_id))
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'links_add': [
+                    {'url': new},
+                    {'url': existing, 'title': 'Second'},
+                ],
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['changed'], True)
+        links = await self.tasks.links(self.org, task['id'])
+        self.assertEqual(
+            {(link['url'], link['title']) for link in links},
+            {(existing, 'First'), (new, None)},
+        )
+        self.assertEqual(len(await self.link_events(short_id)), before + 1)
+
+    async def test_links_add_on_a_closed_ticket_is_refused(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        await self.close(short_id)
+        links = [{'url': 'https://docs.example.com/design'}]
+        for params in (
+            {'links_add': links, 'comment': 'Linked'},
+            {'links_add': links},
+        ):
+            with self.subTest(params=list(params)):
+                response = await self.update({'ticket': short_id, **params})
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(
+                    response.json()['detail']['error'], 'ticket_closed'
+                )
+                self.assertEqual(
+                    await self.tasks.links(self.org, task['id']), []
+                )
+
     async def test_stage_needs_a_blueprint(self) -> None:
         task = await self.ticket()
         response = await self.update(
@@ -1762,7 +1910,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
         await ticket_steps._apply(
             caller,
             ticket_steps.update_step.Params(ticket='T-1'),
-            ticket_steps._Plan({'labels': ['x']}, None, {}),
+            ticket_steps._Plan({'labels': ['x']}, None, {}, []),
             ticket_steps._Target(
                 tickets.HandOff('agent', agent_id='a1'),
                 from_role=False,
@@ -2230,6 +2378,15 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'invalid_due_date'
         )
+
+    async def test_links_add_refuses_a_value_that_is_not_a_url(self) -> None:
+        task = await self.ticket()
+        response = await self.update(
+            {'ticket': task['short_id'], 'links_add': [{'url': 'not a url'}]}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'invalid_links')
+        self.assertEqual(await self.tasks.links(self.org, task['id']), [])
 
     async def test_role_person_not_in_org(self) -> None:
         task = await self.ticket()
