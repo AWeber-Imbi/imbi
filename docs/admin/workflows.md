@@ -1664,7 +1664,7 @@ Gives an agent a task and waits for its outcome. See
 | `instruction` | What the agent must do. Templates are allowed | Required |
 | `task_title` | The title of the agent task, up to 200 characters. Templates are allowed, for example `{{ trigger.ticket_key }}: implement` | `<workflow name>: <step title>` |
 | `project_id` | The project of the task: a literal id, or one plain reference such as `{{ trigger.project }}` or `{{ review.result.project }}`. A reference can render to a project id or slug | None |
-| `parent_ticket` | The ticket that the task works for: a literal short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}`. The task is made under it. See [Parent ticket](#parent-ticket) | None |
+| `parent_ticket` | The ticket that the task works for: a literal short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}`. The task is made under it. An empty value, or a reference that renders to nothing, means no parent. See [Parent ticket](#parent-ticket) | None |
 | `budget` | A limit in USD. It cannot be more than the task budget of the agent | The task budget of the agent |
 | `custom_fields` | The custom fields of the ticket, as field names and values. Templates are allowed. See [Custom fields](tickets.md#custom-fields) | None |
 
@@ -1723,10 +1723,16 @@ controls it.
   asks for it, and the step checks it again when it makes the task, not
   on each later check of the task.
   Otherwise the step fails with `forbidden` (`parent_ticket_forbidden`).
+- When `parent_ticket` is a reference that renders to nothing, the task
+  is made with no parent, as when `parent_ticket` is not set. A workflow
+  with a manual trigger and a
+  [Ticket fields changed](#ticket-fields-changed) trigger can use
+  `{{ trigger.task_id }}`, for example, and work under the ticket only
+  when one started the run.
 - When `parent_ticket` is a reference, the step fails with
-  `parent_ticket_not_rendered` if it renders to nothing or to another
-  reference, and with `invalid_params` if it renders to any other value
-  that is not a short id.
+  `parent_ticket_not_rendered` if it renders to another reference, and
+  with `invalid_params` if it renders to any other value that is not a
+  short id.
 - A closed parent, or a parent that has a cancel, still takes the task.
   The parent is only a relation: the run needs the task to go on, and a
   ticket that a person closes can still start a workflow that works for

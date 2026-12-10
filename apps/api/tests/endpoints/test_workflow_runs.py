@@ -3132,9 +3132,11 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         parent = await self._parent()
         other = await self._parent()
         pinned = self._with_parent('{{ trigger.task_id }}')
-        # The engine did not render it, or it rendered to nothing.
-        for rendered in (pinned, {**pinned, 'parent_ticket': None}):
-            await self._agent_run(pinned, rendered)
+        # The engine did not render it, or it rendered to another value.
+        for rendered in (pinned['parent_ticket'], 'T-'):
+            await self._agent_run(
+                pinned, {**pinned, 'parent_ticket': rendered}
+            )
             response = await self.client.post(self.step_url)
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(
@@ -3159,6 +3161,23 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         task = await self.tasks.get(self.org, response.json()['task_id'])
         assert task is not None
         self.assertEqual(task['parent_id'], other['id'])
+
+    async def test_parent_ticket_that_renders_to_nothing_is_no_parent(
+        self,
+    ) -> None:
+        pinned = self._with_parent('{{ trigger.task_id }}')
+        for rendered in ('', None):
+            with self.subTest(rendered=rendered):
+                await self._agent_run(
+                    pinned, {**pinned, 'parent_ticket': rendered}
+                )
+                response = await self.client.post(self.step_url)
+                self.assertEqual(response.status_code, 200, response.text)
+                task = await self.tasks.get(
+                    self.org, response.json()['task_id']
+                )
+                assert task is not None
+                self.assertIsNone(task['parent_id'])
 
     async def test_parent_ticket_refusals(self) -> None:
         # A ticket of another organization: this one has no tickets.

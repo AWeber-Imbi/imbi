@@ -898,6 +898,7 @@ class RegistryTestCase(unittest.TestCase):
         for parent, codes in (
             ('T-12', set()),
             ('{{ trigger.task_id }}', set()),
+            ('', set()),
             ('12', {'invalid_param'}),
             ('t-12', {'invalid_param'}),
             ('T-{{ trigger.number }}', {'invalid_param'}),

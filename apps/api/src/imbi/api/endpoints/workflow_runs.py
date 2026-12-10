@@ -982,7 +982,7 @@ async def _pinned_agent_ids(
             ``project_not_rendered``: the rendered project is empty, not
             a string, or still a template.
             ``parent_ticket_not_rendered``: the rendered parent ticket
-            is empty or not a short id.
+            is not empty and not a short id.
 
     """
     params = await _pinned_params(store, org_id, slug, run, step)
@@ -1016,11 +1016,12 @@ def _parent_ticket(
     """Return the parent ticket of an agent step, or ``None``.
 
     A literal comes from the pinned version. A reference is the value
-    that the engine rendered into the step input.
+    that the engine rendered into the step input. A reference that
+    rendered to nothing is no parent.
 
     Raises:
         422: ``parent_ticket_not_rendered``: the reference rendered to
-            nothing, or to a value that is not a short id.
+            a value that is not a short id.
 
     """
     value = pinned.get('parent_ticket')
@@ -1028,6 +1029,8 @@ def _parent_ticket(
         return None
     if _is_template(value):
         value = step_input.get('parent_ticket')
+        if value is None or value == '':
+            return None
     if not isinstance(value, str) or not _SHORT_ID.fullmatch(value):
         raise fastapi.HTTPException(
             status_code=422, detail={'error': 'parent_ticket_not_rendered'}
