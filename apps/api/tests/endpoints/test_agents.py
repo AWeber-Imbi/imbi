@@ -18,7 +18,7 @@ from apps.api.tests import support
 from apps.api.tests.endpoints import test_prompts
 from imbi.api import harness, models, secret_broker, workflows
 from imbi.api.auth import permissions
-from imbi.api.endpoints import agents
+from imbi.api.endpoints import agents, documents
 from imbi.api.endpoints import prompts as endpoint_prompts
 from imbi.api.llm import prompted
 from imbi.common import graph
@@ -1079,8 +1079,12 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 204)
         # The deletes run in one transaction.
         self.delete_attached.assert_awaited_once()
-        _db, target, params, query, _columns = (
+        _db, target, params, query, _columns, lock_key = (
             self.delete_attached.await_args.args
+        )
+        self.assertEqual(
+            lock_key,
+            documents.attachment_lock_key('agent', 'agent-1'),
         )
         (versions,) = self.delete_attached.await_args.kwargs['before']
         self.assertIn('target:Agent', target)

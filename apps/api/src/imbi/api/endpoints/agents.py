@@ -2059,6 +2059,7 @@ async def delete_agent(
         params,
         _DELETE_AGENT_QUERY,
         ['deleted'],
+        documents.attachment_lock_key('agent', params['id']),
         before=(_DELETE_VERSIONS_QUERY,),
     )
     # After the graph delete: if this fails, a grant keeps an id that

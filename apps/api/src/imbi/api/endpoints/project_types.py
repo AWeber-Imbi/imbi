@@ -450,20 +450,26 @@ async def delete_project_type(
         404: Project type not found
 
     """
-    records = await documents.delete_attached(
-        db,
-        """
-    MATCH (target:ProjectType {{slug: {slug}}})
+    type_id = await documents.vertex_id(db, 'ProjectType', org_slug, slug)
+    records = (
+        await documents.delete_attached(
+            db,
+            """
+    MATCH (target:ProjectType {{id: {id}, slug: {slug}}})
           -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
     """,
-        {'slug': slug, 'org_slug': org_slug},
-        """
-    MATCH (pt:ProjectType {{slug: {slug}}})
-          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+            {'id': type_id, 'slug': slug, 'org_slug': org_slug},
+            """
+    MATCH (pt:ProjectType {{id: {id}, slug: {slug}}})
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
     DETACH DELETE pt
     RETURN pt
     """,
-        ['pt'],
+            ['pt'],
+            documents.attachment_lock_key('project_type', type_id),
+        )
+        if type_id is not None
+        else []
     )
 
     if not records:

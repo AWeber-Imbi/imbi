@@ -36,6 +36,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.common import graph, models
 from imbi.common import patch as json_patch
+from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
 
@@ -269,6 +270,52 @@ _DOCUMENT_CREATE_FRAGMENT: typing.LiteralString = """
 _RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
 
 
+async def vertex_id(
+    db: graph.Pool,
+    label: typing.Literal['Agent', 'ProjectType'],
+    org_slug: str,
+    slug: str,
+) -> str | None:
+    """The id of the org's agent or project type with ``slug``, the
+    target of :func:`attachment_lock_key`."""
+    query: typing.LiteralString = (
+        """
+        MATCH (n:Agent {{slug: {slug}}})
+              -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+        RETURN n.id AS id
+        """
+        if label == 'Agent'
+        else """
+        MATCH (n:ProjectType {{slug: {slug}}})
+              -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+        RETURN n.id AS id
+        """
+    )
+    records = await db.execute(
+        query, {'slug': slug, 'org_slug': org_slug}, ['id']
+    )
+    return str(graph.parse_agtype(records[0]['id'])) if records else None
+
+
+def attachment_lock_key(
+    kind: typing.Literal['project', 'project_type', 'agent'], target: str
+) -> str:
+    """The advisory lock key of the vertex that documents attach to.
+
+    ``target`` is the vertex id. A slug is not a key: a rename of the
+    vertex or of its organization would change the key while a delete
+    holds it. An id is not unique (a create can set it), so the create
+    and the delete still match the slugs as well; after a rename they
+    match nothing.
+
+    :func:`delete_attached` holds it exclusively and a document create
+    holds it shared, so a create cannot commit a document between the
+    sweep of the attached documents and the delete of the vertex. User
+    documents need no key: no user delete sweeps them.
+    """
+    return f'document-attachment:{kind}:{target}'
+
+
 async def _create_document_impl(
     db: graph.Pool,
     auth: permissions.AuthContext,
@@ -278,14 +325,20 @@ async def _create_document_impl(
     anchor_match: typing.LiteralString,
     anchor_params: dict[str, typing.Any],
     not_found_detail: str,
+    lock_key: str | None = None,
 ) -> dict[str, typing.Any]:
-    """Create a document attached to ``target``, in the org ``o``."""
+    """Create a document attached to ``target``, in the org ``o``.
+
+    With ``lock_key`` (see :func:`attachment_lock_key`), the create
+    waits for a delete of the target that is in progress, and then
+    finds no target.
+    """
     tag_slugs = list(dict.fromkeys(data.tags))
     await org_tags.require_ids(db, org_slug, tag_slugs)
 
     now = datetime.datetime.now(datetime.UTC)
     document_id = nanoid.generate()
-    records = await db.execute(
+    create = graph_cypher.Statement(
         anchor_match + _DOCUMENT_CREATE_FRAGMENT + _RETURN_ID,
         {
             **anchor_params,
@@ -297,10 +350,16 @@ async def _create_document_impl(
             'created_at': now.isoformat(),
             'is_pinned': False,
         },
-        columns=['id'],
+        expect_rows=True,
     )
-    if not records:
-        raise fastapi.HTTPException(status_code=404, detail=not_found_detail)
+    try:
+        await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+            [create], shared_lock=lock_key
+        )
+    except graph.StatementMatchedNothing:
+        raise fastapi.HTTPException(
+            status_code=404, detail=not_found_detail
+        ) from None
 
     if tag_slugs:
         await org_tags.execute(
@@ -374,6 +433,7 @@ async def create_document(
         anchor,
         {'project_id': project_id},
         f'Project {project_id!r} not found',
+        attachment_lock_key('project', project_id),
     )
 
 
@@ -392,8 +452,12 @@ async def create_project_type_document(
     background_tasks: fastapi.BackgroundTasks,
 ) -> dict[str, typing.Any]:
     """Create a document attached to a project type."""
+    not_found = f'Project type {type_slug!r} not found'
+    type_id = await vertex_id(db, 'ProjectType', org_slug, type_slug)
+    if type_id is None:
+        raise fastapi.HTTPException(status_code=404, detail=not_found)
     anchor: typing.LiteralString = """
-    MATCH (target:ProjectType {{slug: {type_slug}}})
+    MATCH (target:ProjectType {{id: {type_id}, slug: {type_slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
@@ -403,8 +467,9 @@ async def create_project_type_document(
         org_slug,
         data,
         anchor,
-        {'type_slug': type_slug},
-        f'Project type {type_slug!r} not found',
+        {'type_id': type_id, 'type_slug': type_slug},
+        not_found,
+        attachment_lock_key('project_type', type_id),
     )
 
 
@@ -454,8 +519,12 @@ async def create_agent_document(
     background_tasks: fastapi.BackgroundTasks,
 ) -> dict[str, typing.Any]:
     """Create a document attached to an agent."""
+    not_found = f'Agent {agent_slug!r} not found'
+    agent_id = await vertex_id(db, 'Agent', org_slug, agent_slug)
+    if agent_id is None:
+        raise fastapi.HTTPException(status_code=404, detail=not_found)
     anchor: typing.LiteralString = """
-    MATCH (target:Agent {{slug: {agent_slug}}})
+    MATCH (target:Agent {{id: {agent_id}, slug: {agent_slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
@@ -465,8 +534,9 @@ async def create_agent_document(
         org_slug,
         data,
         anchor,
-        {'agent_slug': agent_slug},
-        f'Agent {agent_slug!r} not found',
+        {'agent_id': agent_id, 'agent_slug': agent_slug},
+        not_found,
+        attachment_lock_key('agent', agent_id),
     )
 
 
@@ -1167,6 +1237,7 @@ async def delete_attached(
     params: dict[str, typing.Any],
     delete_query: typing.LiteralString,
     columns: list[str],
+    lock_key: str,
     before: tuple[typing.LiteralString, ...] = (),
 ) -> list[dict[str, typing.Any]]:
     """Delete the documents attached to the vertex that
@@ -1175,7 +1246,9 @@ async def delete_attached(
     ``delete_query`` to delete the vertex.
     All the deletes run in one transaction: if one fails, or if
     ``delete_query`` returns no rows, no delete occurs. A document
-    without its attachment is in no list.
+    without its attachment is in no list. The transaction holds
+    ``lock_key`` (see :func:`attachment_lock_key`) exclusively, so a
+    document create for the same vertex waits for it.
 
     Returns the rows of ``delete_query``."""
 
@@ -1197,9 +1270,7 @@ async def delete_attached(
         return comments, documents, records
 
     try:
-        comments, documents, records = await db.locked(
-            f'delete-attached:{sorted(params.items())}', work
-        )
+        comments, documents, records = await db.locked(lock_key, work)
     except _NothingDeleted:
         return []
     await asyncio.gather(
