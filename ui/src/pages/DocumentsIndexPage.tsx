@@ -151,7 +151,7 @@ function DocumentsIndexBody({
           ? createUserDocument(orgSlug, currentUserEmail, draft)
           : createProjectTypeDocument(orgSlug, attachTo.slice(3), draft),
       list: (signal) =>
-        listOrgDocuments(orgSlug, { include_agents: true, limit: 500 }, signal),
+        listOrgDocuments(orgSlug, { include_agents: true }, signal),
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
       queryKey: ['orgDocuments', orgSlug] as const,

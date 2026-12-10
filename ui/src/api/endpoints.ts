@@ -2488,19 +2488,42 @@ export const updateLocalAuthConfig = (
   signal?: AbortSignal,
 ) => apiClient.put<LocalAuthConfig>('/admin/local-auth', data, signal)
 
-export const listProjectDocuments = async (
+/**
+ * Every document of a document list, page by page: the lists are short
+ * enough to load whole, and a deep link or the index must find any of
+ * them. Follows the `Link: rel="next"` cursor.
+ */
+async function listAllDocuments(
+  url: string,
+  params?: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Document[]> {
+  const documents: Document[] = []
+  let cursor: string | undefined
+  do {
+    const { data, headers } =
+      await apiClient.getWithHeaders<DocumentListResponse>(
+        url,
+        { ...params, cursor, limit: 500 },
+        signal,
+      )
+    documents.push(...(data?.data ?? []))
+    cursor = parseNextCursor(headers)
+  } while (cursor)
+  return documents
+}
+
+export const listProjectDocuments = (
   orgSlug: string,
   projectId: string,
-  params?: { cursor?: string; limit?: number; tag?: string },
+  params?: { tag?: string },
   signal?: AbortSignal,
-): Promise<Document[]> => {
-  const response = await apiClient.get<DocumentListResponse>(
+): Promise<Document[]> =>
+  listAllDocuments(
     `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/documents/`,
     params,
     signal,
   )
-  return response?.data ?? []
-}
 
 export const createProjectDocument = (
   orgSlug: string,
@@ -2535,26 +2558,22 @@ export const deleteProjectDocument = (
 // Org-wide document index. Rows carry `attached_to` (project,
 // project type, or user), `comment_count`, and the author's display
 // name for the Documents index/feed.
-export const listOrgDocuments = async (
+export const listOrgDocuments = (
   orgSlug: string,
   params?: {
-    cursor?: string
     include_agents?: boolean
-    limit?: number
     project_id?: string
     project_type?: string
     tag?: string
     user?: string
   },
   signal?: AbortSignal,
-): Promise<Document[]> => {
-  const response = await apiClient.get<DocumentListResponse>(
+): Promise<Document[]> =>
+  listAllDocuments(
     `/organizations/${encodeURIComponent(orgSlug)}/documents/`,
     params,
     signal,
   )
-  return response?.data ?? []
-}
 
 // Attachment-agnostic single-document operations — work regardless of
 // whether the document hangs off a project, a project type, or a user.
@@ -2717,18 +2736,16 @@ export const clearDocumentEditing = (orgSlug: string, documentId: string) =>
   apiClient.delete<void>(documentEditingPath(orgSlug, documentId))
 
 // Documents attached to a user (org member).
-export const listUserDocuments = async (
+export const listUserDocuments = (
   orgSlug: string,
   email: string,
   signal?: AbortSignal,
-): Promise<Document[]> => {
-  const response = await apiClient.get<DocumentListResponse>(
+): Promise<Document[]> =>
+  listAllDocuments(
     `/organizations/${encodeURIComponent(orgSlug)}/users/${encodeURIComponent(email)}/documents/`,
     undefined,
     signal,
   )
-  return response?.data ?? []
-}
 
 export const createUserDocument = (
   orgSlug: string,
@@ -2741,18 +2758,16 @@ export const createUserDocument = (
   )
 
 // Documents attached to an agent.
-export const listAgentDocuments = async (
+export const listAgentDocuments = (
   orgSlug: string,
   agentSlug: string,
   signal?: AbortSignal,
-): Promise<Document[]> => {
-  const response = await apiClient.get<DocumentListResponse>(
+): Promise<Document[]> =>
+  listAllDocuments(
     `/organizations/${encodeURIComponent(orgSlug)}/agents/${encodeURIComponent(agentSlug)}/documents/`,
     undefined,
     signal,
   )
-  return response?.data ?? []
-}
 
 export const createAgentDocument = (
   orgSlug: string,
