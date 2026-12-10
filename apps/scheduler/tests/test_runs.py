@@ -99,7 +99,7 @@ class TransitionTests(unittest.TestCase):
         )
         self.assertEqual('c-9', runs.start(task, FIRED_AT).consent_id)
 
-    def test_finish_increments_the_version(self) -> None:
+    def test_finish_skips_the_lost_version(self) -> None:
         run = runs.start(helpers.build_task(), FIRED_AT)
         done = runs.finish(
             run,
@@ -107,7 +107,7 @@ class TransitionTests(unittest.TestCase):
             runs.Outcome(http_status=202, response='{"queued": 12}'),
             finished_at=FIRED_AT + datetime.timedelta(milliseconds=250),
         )
-        self.assertEqual(2, done.row_version)
+        self.assertEqual(3, done.row_version)
         self.assertEqual('succeeded', done.state)
         self.assertEqual(250, done.duration_ms)
         self.assertEqual(202, done.http_status)

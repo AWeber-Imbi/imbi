@@ -2,8 +2,10 @@
 
 One row per firing in ``imbi.scheduler_runs``, rewritten as the run
 transitions: the executor writes it ``running`` before attempting anything and
-the engine writes the terminal state over it. ``_row_version`` increments on
-that second write, so ReplacingMergeTree collapses the pair into one row.
+the engine writes the terminal state over it. ``_row_version`` goes from 1 to
+3 on that second write, so ReplacingMergeTree collapses the pair into one row.
+Version 2 is for the `lost` row of ``Engine.sweep``, which a real terminal row
+must always replace, also when it reaches ClickHouse after the `lost` row.
 Retries do not add rows — only the attempt that ended the run is recorded, and
 its ``attempt`` says how many it took.
 
@@ -15,6 +17,7 @@ import datetime
 import logging
 import typing
 import uuid
+from collections import abc
 
 import pydantic
 
@@ -150,8 +153,9 @@ def finish(
 ) -> Run:
     """Return `run` transitioned to a terminal `state`.
 
-    The version increments so the terminal row supersedes the `running` one
-    rather than adding to it.
+    The version skips one so the terminal row supersedes the `running` one,
+    and also the `lost` row (version + 1) that ``Engine.sweep`` may have
+    written for it.
     """
     result = outcome or Outcome()
     finished = finished_at or datetime.datetime.now(datetime.UTC)
@@ -172,7 +176,7 @@ def finish(
             # the column has no more tolerance for one than the other. Named
             # for response bodies; applied here for the same reason.
             'error_message': excerpt(result.error_message),
-            'row_version': run.row_version + 1,
+            'row_version': run.row_version + 2,
         }
     )
 
@@ -230,17 +234,22 @@ async def get(run_id: str) -> Run | None:
     return _as_run(found[0]) if found else None
 
 
-async def running() -> list[Run]:
-    """Return every run fired in the last week whose latest row is `running`.
+async def running(known: abc.Iterable[str] = ()) -> list[Run]:
+    """Return every run whose latest row is `running`, fired in the last
+    week or named in `known`.
 
-    The window lets ClickHouse prune old partitions. All rows of a run share
-    ``fired_at``, so they share a partition and FINAL need not merge across.
+    The window lets ClickHouse prune old partitions. `known` keeps a run
+    found before eligible after it crosses the window. All rows of a run
+    share ``fired_at``, so they share a partition and FINAL need not merge
+    across.
     """
     found = await clickhouse.query(
-        # S608: TABLE is a module constant.
+        # S608: TABLE is a module constant; every value is a bound parameter.
         f"SELECT * FROM {TABLE} FINAL WHERE state = 'running'"  # noqa: S608
-        ' AND fired_at > now() - INTERVAL 7 DAY'
-        ' SETTINGS do_not_merge_across_partitions_select_final = 1'
+        ' AND (fired_at > now() - INTERVAL 7 DAY'
+        ' OR run_id IN {known:Array(String)})'
+        ' SETTINGS do_not_merge_across_partitions_select_final = 1',
+        {'known': list(known)},
     )
     return [_as_run(row) for row in found]
 

@@ -80,8 +80,11 @@ class Engine:
         # Runs whose lease this replica could not keep. Another firing can
         # take the slot once the lease expires, so `_renew` stops the run.
         self._lost: set[str] = set()
-        # Runs that the last sweep found `running` with no live lease.
-        self._suspects: set[str] = set()
+        # Runs that a sweep found `running` with no live lease, and the
+        # monotonic time it first found each.
+        self._suspects: dict[str, float] = {}
+        # When `run_forever` next starts a sweep; `_sleep` wakes for it.
+        self._next_sweep = float('inf')
 
     async def tick(
         self, now: datetime.datetime | None = None
@@ -554,13 +557,20 @@ class Engine:
         Its replica died, or `_record` could not publish the terminal row.
         The runs are read before the leases: a run that starts between the
         two reads has its lease by then, so it is not a suspect. A run is
-        failed only when the previous sweep found it too, because the
-        terminal row of a run that just ended can still be on its way to
-        ClickHouse. Each replica writes the same row, so many can sweep.
+        failed only when it has had no lease for `SWEEP_INTERVAL`, because
+        the terminal row of a run that just ended can still be on its way to
+        ClickHouse. The `lost` row is version + 1 and a real terminal row is
+        version + 2 (`runs.finish`), so a late real row still wins. Each
+        replica writes the same row, so many can sweep.
         """
-        running = await runs.running()
+        running = await runs.running(self._suspects)
         live = await self._tasks.live_run_ids()
-        suspects = [run for run in running if run.run_id not in live]
+        now = time.monotonic()
+        self._suspects = {
+            run.run_id: self._suspects.get(run.run_id, now)
+            for run in running
+            if run.run_id not in live
+        }
         lost = [
             runs.finish(
                 run,
@@ -570,11 +580,10 @@ class Engine:
                     error_message='no scheduler replica holds this run; the '
                     'target may have already acted on it',
                 ),
-            )
-            for run in suspects
-            if run.run_id in self._suspects
+            ).model_copy(update={'row_version': run.row_version + 1})
+            for run in running
+            if now - self._suspects.get(run.run_id, now) >= SWEEP_INTERVAL
         ]
-        self._suspects = {run.run_id for run in suspects}
         for run in lost:
             LOGGER.warning(
                 'Failing lost run %s of %s', run.run_id, run.task_slug
@@ -596,10 +605,10 @@ class Engine:
             ticks.add(task)
             task.add_done_callback(ticks.discard)
 
-        next_sweep = time.monotonic()
+        self._next_sweep = time.monotonic()
         while not stop.is_set():
-            if time.monotonic() >= next_sweep:
-                next_sweep = time.monotonic() + SWEEP_INTERVAL
+            if time.monotonic() >= self._next_sweep:
+                self._next_sweep = time.monotonic() + SWEEP_INTERVAL
                 spawn(self.sweep, 'Sweep')
             # Cleared before the tick, not before the sleep: a notification
             # that lands *during* a tick must survive into the next sleep, or
@@ -630,8 +639,12 @@ class Engine:
             return []
 
     async def _sleep(self, stop: asyncio.Event) -> None:
-        """Wait until the next firing is due, a change lands, or stop."""
-        delay = await self._delay()
+        """Wait until the next firing or sweep is due, a change lands, or
+        stop."""
+        delay = min(
+            await self._delay(),
+            max(0.0, self._next_sweep - time.monotonic()),
+        )
         if self._wake.is_set():
             return
         waiters = [
