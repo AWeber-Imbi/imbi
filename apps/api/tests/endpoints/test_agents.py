@@ -1084,7 +1084,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(
             lock_key,
-            documents.attachment_lock_key('agent', 'engineering', 'agent-1'),
+            documents.attachment_lock_key('agent', 'agent-1'),
         )
         (versions,) = self.delete_attached.await_args.kwargs['before']
         self.assertIn('target:Agent', target)

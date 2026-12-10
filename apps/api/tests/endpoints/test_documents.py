@@ -322,9 +322,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(
             self.mock_db._execute_batch.await_args.kwargs['shared_lock'],
-            documents.attachment_lock_key(
-                'project', 'engineering', 'proj-abc'
-            ),
+            documents.attachment_lock_key('project', 'proj-abc'),
         )
 
     def test_create_agent_document(self) -> None:
@@ -357,7 +355,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         # The key is the id, so a rename does not split the lock.
         self.assertEqual(
             self.mock_db._execute_batch.await_args.kwargs['shared_lock'],
-            documents.attachment_lock_key('agent', 'engineering', 'agent-1'),
+            documents.attachment_lock_key('agent', 'agent-1'),
         )
 
     def test_create_agent_document_agent_not_found(self) -> None:

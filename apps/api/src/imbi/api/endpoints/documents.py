@@ -271,21 +271,23 @@ _RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
 
 
 def attachment_lock_key(
-    kind: typing.Literal['project', 'project_type', 'agent'],
-    org_slug: str,
-    target: str,
+    kind: typing.Literal['project', 'project_type', 'agent'], target: str
 ) -> str:
-    """The advisory lock key of the vertex that documents attach to:
-    the project id, the project-type slug, or the agent id. An agent
-    keys on its id, because its delete matches the agent by id and a
-    rename changes the slug.
+    """The advisory lock key of the vertex that documents attach to.
+
+    ``target`` is the project id, the agent id, or ``org/slug`` of the
+    project type. A project and an agent key on the id alone, because
+    their delete matches the vertex by id and a rename of the vertex or
+    of its organization must not change the key. A project-type delete
+    matches by both slugs in every statement, so after a rename it
+    matches nothing and leaves no document without its attachment.
 
     :func:`delete_attached` holds it exclusively and a document create
     holds it shared, so a create cannot commit a document between the
     sweep of the attached documents and the delete of the vertex. User
     documents need no key: no user delete sweeps them.
     """
-    return f'document-attachment:{kind}:{org_slug}:{target}'
+    return f'document-attachment:{kind}:{target}'
 
 
 async def _create_document_impl(
@@ -405,7 +407,7 @@ async def create_document(
         anchor,
         {'project_id': project_id},
         f'Project {project_id!r} not found',
-        attachment_lock_key('project', org_slug, project_id),
+        attachment_lock_key('project', project_id),
     )
 
 
@@ -437,7 +439,7 @@ async def create_project_type_document(
         anchor,
         {'type_slug': type_slug},
         f'Project type {type_slug!r} not found',
-        attachment_lock_key('project_type', org_slug, type_slug),
+        attachment_lock_key('project_type', f'{org_slug}/{type_slug}'),
     )
 
 
@@ -513,7 +515,7 @@ async def create_agent_document(
         anchor,
         {'agent_id': agent_id},
         not_found,
-        attachment_lock_key('agent', org_slug, agent_id),
+        attachment_lock_key('agent', agent_id),
     )
 
 

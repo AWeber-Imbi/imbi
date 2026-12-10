@@ -4711,7 +4711,7 @@ async def delete_project(
     RETURN o.id AS org_id
     """,
         ['org_id'],
-        documents.attachment_lock_key('project', org_slug, project_id),
+        documents.attachment_lock_key('project', project_id),
     )
 
     if not records:

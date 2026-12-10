@@ -158,9 +158,7 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
                 ['ok'],
             )
 
-        key = documents.attachment_lock_key(
-            'agent', self.p['org'], self.p['agent']
-        )
+        key = documents.attachment_lock_key('agent', self.p['agent'])
         deleting = asyncio.create_task(
             self.graph.locked_with_connection(key, delete_agent)
         )
