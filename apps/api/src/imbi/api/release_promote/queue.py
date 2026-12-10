@@ -29,8 +29,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
-import socket
 import time
 from collections import abc
 
@@ -298,9 +296,7 @@ async def consume_release_promote(
     drives each as its own task, so a long build never blocks another
     project's promote.
     """
-    consumer = (
-        consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
-    )
+    consumer = consumer or streams.consumer_name(CONSUMER_PREFIX)
     await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info(
         'Release-promote consumer loop running (consumer=%s)', consumer

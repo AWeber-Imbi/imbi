@@ -20,6 +20,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import socket
 import typing
 from collections import abc
 
@@ -31,6 +33,16 @@ Entry = tuple[bytes, abc.Mapping[bytes | str, bytes | str]]
 
 #: Where the next XAUTOCLAIM of each (stream, group, consumer) starts.
 _claim_cursors: dict[tuple[str, str, str], bytes | str] = {}
+
+
+def consumer_name(prefix: str) -> str:
+    """A consumer name for this process: *prefix*, host name and PID.
+
+    Each process must use its own name.  Valkey keeps one pending
+    entries list for each name, so processes that share a name also
+    share claim renewals and cannot reclaim the entries of a dead peer.
+    """
+    return f'{prefix}-{socket.gethostname()}-{os.getpid()}'
 
 
 async def ensure_group(client: valkey.Valkey, stream: str, group: str) -> None:

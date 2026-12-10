@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import socket
 import time
 from collections import abc
 
@@ -238,9 +236,7 @@ async def consume_pr_sync(
     stop: asyncio.Event | None = None,
 ) -> None:
     """Run the PR-sync consumer loop until *stop* is set."""
-    consumer = (
-        consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
-    )
+    consumer = consumer or streams.consumer_name(CONSUMER_PREFIX)
     await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info('PR-sync consumer loop running (consumer=%s)', consumer)
     while stop is None or not stop.is_set():

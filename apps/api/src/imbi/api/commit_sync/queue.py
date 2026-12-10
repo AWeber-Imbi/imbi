@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import socket
 import time
 from collections import abc
 
@@ -274,9 +272,7 @@ async def consume_commit_sync(
     """Run the commit-sync consumer loop until *stop* is set."""
     # Derive a per-process consumer name so concurrent workers don't share
     # a Pending Entries List and stale-claim each other's in-flight jobs.
-    consumer = (
-        consumer or f'{CONSUMER_PREFIX}-{socket.gethostname()}-{os.getpid()}'
-    )
+    consumer = consumer or streams.consumer_name(CONSUMER_PREFIX)
     await streams.ensure_group(client, STREAM, GROUP)
     LOGGER.info('Commit-sync consumer loop running (consumer=%s)', consumer)
     while stop is None or not stop.is_set():

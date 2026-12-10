@@ -416,6 +416,32 @@ class ConsumeRecomputeTests(unittest.IsolatedAsyncioTestCase):
 
         mock_proc.assert_awaited_once()
 
+    async def test_default_consumer_name_is_per_process(self) -> None:
+        import asyncio
+        import os
+        import socket
+
+        client = mock.AsyncMock()
+        client.xautoclaim = mock.AsyncMock(return_value=['0-0', [], []])
+        stop = asyncio.Event()
+
+        async def xreadgroup_stop(*_args, **_kwargs):
+            stop.set()
+            return []
+
+        client.xreadgroup = mock.AsyncMock(side_effect=xreadgroup_stop)
+
+        await score_queue.consume_recompute(
+            client, mock.AsyncMock(), stop=stop
+        )
+
+        expected = (
+            f'{score_queue.CONSUMER_PREFIX}-'
+            f'{socket.gethostname()}-{os.getpid()}'
+        )
+        self.assertEqual(client.xreadgroup.await_args.args[1], expected)
+        self.assertEqual(client.xautoclaim.await_args.args[2], expected)
+
 
 class AllProjectIdsTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_project_ids_no_filter(self) -> None:
