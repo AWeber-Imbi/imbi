@@ -537,6 +537,16 @@ describe('ParamsForm select', () => {
     expect(screen.getByText('Choose…')).toBeVisible()
   })
 
+  it('keeps a real option named like the None sentinel', () => {
+    const { onChange } = renderForm(
+      [{ ...status, options: [{ label: 'Literal', value: '__none__' }] }],
+      {},
+    )
+    openStatus()
+    fireEvent.click(screen.getByRole('option', { name: 'Literal' }))
+    expect(onChange).toHaveBeenCalledWith({ status: '__none__' })
+  })
+
   it('offers no None for a required value', () => {
     renderForm([{ ...status, required: true }], {})
     openStatus()

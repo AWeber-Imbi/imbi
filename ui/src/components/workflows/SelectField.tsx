@@ -6,8 +6,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-// A Radix select item cannot have the empty string as its value.
-const NONE = '__none__'
+// A Radix select item cannot have the empty string as its value. The
+// NUL prefix keeps the sentinel apart from any real option value.
+const NONE = '\u0000none'
 
 /** `optional` adds a "None" option, which sets the value to ''. */
 export function SelectField({
@@ -26,7 +27,10 @@ export function SelectField({
   value: string
 }) {
   return (
-    <Select onValueChange={(v) => onChange(v === NONE ? '' : v)} value={value}>
+    <Select
+      onValueChange={(v) => onChange(optional && v === NONE ? '' : v)}
+      value={value}
+    >
       <SelectTrigger aria-label={label} id={id}>
         <SelectValue placeholder="Choose…" />
       </SelectTrigger>
