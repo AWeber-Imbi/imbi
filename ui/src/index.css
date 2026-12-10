@@ -363,7 +363,8 @@
    danger looks like amber, so info becomes violet and danger a true red.
    Chosen with a tritanopia simulation (Machado 2009): every pair of
    info, danger, success and warning stays apart (Delta E 34 or more), and
-   the text keeps 4.5:1 contrast. */
+   the text keeps 4.5:1 contrast on the page and on its own status
+   background. */
 [data-color-vision='blue_yellow'] {
   --ds-bg-info: var(--ds-bg-accent);
   --ds-text-info: #2e1f7a;
@@ -374,8 +375,8 @@
 .dark[data-color-vision='blue_yellow'] {
   --ds-text-info: #aa76dd;
   --ds-border-info: #aa76dd;
-  --ds-text-danger: #de6262;
-  --ds-border-danger: #de6262;
+  --ds-text-danger: #e96363;
+  --ds-border-danger: #e96363;
 }
 
 @layer base {
