@@ -6,8 +6,8 @@ import { usePreference } from './usePreference'
 export interface UiPreferences {
   /** The sidebar zone groups that the user closed. */
   closed_groups: string[]
-  /** Status colors use blue in place of green. */
-  color_blind: boolean
+  /** The status palette: `red_green` shows blue in place of green. */
+  color_vision: 'default' | 'red_green'
   /** The main navigation: the top bar or the sidebar. */
   nav: 'side' | 'top'
   /** The sidebar shows icons only. */
@@ -19,7 +19,7 @@ export interface UiPreferences {
 type GroupList = 'closed_groups' | 'settings_open_groups'
 
 export function useUiPreferences() {
-  const { update, value } = usePreference('ui', parse)
+  const { isLoaded, update, value } = usePreference('ui', parse)
   // A failed save shows the stored value again, so errors are dropped.
   const save = useCallback(
     (apply: (p: UiPreferences) => UiPreferences) =>
@@ -27,6 +27,8 @@ export function useUiPreferences() {
     [update],
   )
   return {
+    /** The server value has been read (until then `prefs` is the cache or the defaults). */
+    isLoaded,
     prefs: value,
     /** Change some fields. */
     set: useCallback(
@@ -48,11 +50,11 @@ export function useUiPreferences() {
 }
 
 function parse(raw: unknown): UiPreferences {
-  const { closed_groups, color_blind, nav, rail, settings_open_groups } =
+  const { closed_groups, color_vision, nav, rail, settings_open_groups } =
     (raw ?? {}) as Partial<UiPreferences>
   return {
     closed_groups: strings(closed_groups),
-    color_blind: color_blind === true,
+    color_vision: color_vision === 'red_green' ? 'red_green' : 'default',
     nav: nav === 'side' ? 'side' : 'top',
     rail: rail === true,
     settings_open_groups: strings(settings_open_groups),

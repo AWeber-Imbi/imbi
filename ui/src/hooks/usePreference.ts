@@ -98,7 +98,7 @@ export function usePreference<T>(
   value: T
 } {
   const client = useQueryClient()
-  const { data, isFetched } = useQuery({
+  const { data, isPlaceholderData } = useQuery({
     placeholderData: () => cached(namespace),
     queryFn: () => load(namespace),
     queryKey: queryKeys.preferences(namespace),
@@ -189,7 +189,10 @@ export function usePreference<T>(
     [client, namespace, parse],
   )
   const value = useMemo(() => parse(data?.value ?? {}), [data, parse])
-  return { isLoaded: isFetched, update, value }
+  // Loaded: a server value was read (a failed refetch keeps it), or a
+  // change was made here. Not after a failed first read, which leaves
+  // only the defaults.
+  return { isLoaded: data !== undefined && !isPlaceholderData, update, value }
 }
 
 function cached(namespace: PreferenceNamespace): Stored | undefined {

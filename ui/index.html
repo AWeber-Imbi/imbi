@@ -52,6 +52,10 @@
           if (theme === 'dark') {
             document.documentElement.classList.add('dark')
           }
+          // Color vision: a copy of the user preference (AppShell writes it).
+          if (window.localStorage.getItem('imbi-color-vision') === 'red_green') {
+            document.documentElement.setAttribute('data-red-green-safe', '')
+          }
         } catch (e) {}
       })()
     </script>

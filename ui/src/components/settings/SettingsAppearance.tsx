@@ -7,7 +7,6 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { Switch } from '@/components/ui/switch'
 import { type ThemeChoice, useTheme } from '@/contexts/ThemeContext'
 import { type UiPreferences, useUiPreferences } from '@/hooks/useUiPreferences'
 import { radioGroupKeyDown } from '@/lib/radioGroup'
@@ -104,15 +103,21 @@ export function SettingsAppearance() {
         </div>
         <SettingRow
           className="pt-4 pb-5"
-          description="Shows blue in place of green in status colors, so success and failure do not depend on red and green."
-          htmlFor="color-blind-mode"
-          label="Color blind mode"
+          description="Red/green safe shows blue in place of green in status colors, so success and failure do not depend on red and green. Your browser cannot detect color vision, so set it here."
+          label="Color vision"
         >
-          <Switch
-            checked={prefs.color_blind}
-            id="color-blind-mode"
-            onCheckedChange={(color_blind) => set({ color_blind })}
-          />
+          <SegmentedControl
+            ariaLabel="Color vision"
+            onValueChange={(v) =>
+              set({ color_vision: v as UiPreferences['color_vision'] })
+            }
+            value={prefs.color_vision}
+          >
+            <SegmentedControlItem value="default">Default</SegmentedControlItem>
+            <SegmentedControlItem value="red_green">
+              Red/green safe
+            </SegmentedControlItem>
+          </SegmentedControl>
         </SettingRow>
         <div className="border-tertiary bg-tertiary flex flex-wrap items-center gap-2.5 rounded-b-lg border-t px-6 py-3.5">
           <span className="text-tertiary mr-1.5 text-[13px] font-medium tracking-wide">
