@@ -92,8 +92,9 @@ LOGGER = logging.getLogger(__name__)
 #: Parameters can come from a trigger payload, so the values that name
 #: a path or a ref are checked before a call, and every path segment is
 #: quoted. A project and an environment are an id or a slug; a version
-#: is a tag or a commit, with no ``/`` and no ``..``.
-_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$')
+#: is a tag or a commit, with no ``/`` and no ``..``. A nanoid id can
+#: start with ``_`` or ``-``.
+_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 _REF = re.compile(r'^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$')
 
 _DURATION = re.compile(rf'^{wait.DURATION}$')
@@ -1800,7 +1801,7 @@ def _refused(error: str) -> Outcome:
 
 def _check(name: str, value: str | None, pattern: re.Pattern[str]) -> None:
     """Refuse a value that is not safe in a URL or a ref. Not retried."""
-    if value is not None and not pattern.match(value):
+    if value is not None and not pattern.fullmatch(value):
         raise StepError(f'invalid_{name}', retry=False)
 
 
