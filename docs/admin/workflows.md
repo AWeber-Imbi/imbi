@@ -1006,7 +1006,30 @@ Sends an email to users and teams of the organization.
 |---|---|
 | `to` | One or more recipients. Each has a `kind` (`user` or `team`) and an `id` |
 | `subject` | The subject. Templates are allowed |
-| `body` | The body. Templates are allowed |
+| `title` | Optional. The heading of the email. Default: the subject |
+| `label` | Optional. A short label at the top right, for example `Workflow alert` |
+| `status` | Optional. `success`, `failure`, `warning`, or `info`. Shows a coloured status pill, and sets the colour of the callout |
+| `body` | Optional. Plain text. A blank line starts a new paragraph. Templates are allowed |
+| `fields` | Optional. A list of `{key, value}` rows, shown as a table in the order given. Templates are allowed in each value |
+| `callout` | Optional. Text in a box below the table, for example an error code. `callout_label` is its heading |
+| `action_label`, `action_url` | Optional. A button and its link. Set both or neither. The URL must start with `http://` or `https://`, or be a template. If the rendered URL is not an http or https URL, the step fails with `invalid_email` |
+| `reason` | Optional. Why the recipient got the email. It shows below the message |
+
+Each optional part shows only when it is set. Imbi escapes all values: the
+email cannot contain HTML from the workflow. For example:
+
+```yaml
+subject: "Deploy of {{ trigger.project }} failed"
+label: Deployment
+status: failure
+fields:
+  - {key: Project, value: "{{ trigger.project }}"}
+  - {key: Version, value: "{{ trigger.version }}"}
+callout: "{{ deploy.error }}"
+callout_label: Error
+action_label: View deployment
+action_url: "{{ deploy.url }}"
+```
 
 Enter a user by user id. Select a team from the list. Imbi sends only to
 active members of the organization. It never sends to an address outside

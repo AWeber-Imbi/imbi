@@ -28,6 +28,7 @@ from imbi.api import models, settings
 from imbi.api.auth import local_auth, permissions
 from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers, users
+from imbi.common import email as common_email
 from imbi.common import graph
 from imbi.common import patch as json_patch
 
@@ -146,14 +147,21 @@ async def invite_member(
                     reset_url_base=f'{ui_url}/reset-password',
                 )
             elif existing:
-                await mailer.send_workflow_email(
+                await mailer.send_content_email(
                     email_client,
+                    templates,
                     to_email=address,
-                    subject=f'You are a member of {org_slug} in Imbi',
-                    body=(
-                        f'You are now a member of the organization '
-                        f'{org_slug} in Imbi.\n\n'
-                        f'Sign in: {ui_url}/login\n'
+                    content=common_email.EmailContent(
+                        subject=f'You are a member of {org_slug} in Imbi',
+                        label='Account',
+                        body=(
+                            'You are now a member of the organization '
+                            f'{org_slug} in Imbi.'
+                        ),
+                        action_label='Sign in',
+                        action_url=f'{ui_url}/login',
+                        reason='You got this email because an admin of '
+                        f'{org_slug} added you.',
                     ),
                     organization_id=org_id,
                     template_name='member_added',

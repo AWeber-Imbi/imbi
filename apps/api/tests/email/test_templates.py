@@ -2,7 +2,11 @@
 
 import unittest
 
+import pydantic
+
 from imbi.api.email import templates
+from imbi.common import email
+from imbi.common.workflows.registry import email as email_step
 
 
 class TemplateManagerTestCase(unittest.TestCase):
@@ -187,3 +191,74 @@ class TemplateManagerTestCase(unittest.TestCase):
             message = self.manager.render_email('welcome', context)
 
             self.assertEqual(message.subject, 'Notification from Imbi')
+
+    def test_render_content_minimal(self) -> None:
+        """Subject only: no pill, table, callout, or button."""
+        message = self.manager.render_email(
+            'content',
+            {
+                'to_email': 'user@example.com',
+                'subject': 'Deploy <failed> & {{ x }}',
+                'body': 'First <b>line</b>\n\nSecond line\n',
+            },
+        )
+        self.assertEqual(message.subject, 'Deploy <failed> & {{ x }}')
+        self.assertEqual(
+            message.text_body,
+            'Deploy <failed> & {{ x }}\n\nFirst <b>line</b>\n\nSecond line\n',
+        )
+        self.assertIn('Deploy &lt;failed&gt; &amp;', message.html_body)
+        self.assertIn('First &lt;b&gt;line&lt;/b&gt;</p>', message.html_body)
+        self.assertIn('>Second line</p>', message.html_body)
+        card = message.html_body.split('</head>', 1)[1]
+        for part in ('pill-', 'callout-', '</a>', 'class="muted rule"'):
+            self.assertNotIn(part, card)
+
+    def test_render_content_all_parts(self) -> None:
+        content = email.EmailContent(
+            subject='Workflow X failed',
+            title='X failed',
+            label='Workflow alert',
+            status='failure',
+            fields=[
+                email.EmailField(key='Run', value='r-1'),
+                email.EmailField(key='Step', value='<Check>'),
+            ],
+            callout='invalid_project_id',
+            callout_label='Error',
+            action_label='View run',
+            action_url='https://imbi.example.com/runs/r-1',
+            reason='You own X.',
+        )
+        message = self.manager.render_email(
+            'content', {**content.model_dump(), 'to_email': 'a@example.com'}
+        )
+        html = message.html_body
+        self.assertEqual(message.subject, 'Workflow X failed')
+        self.assertIn('X failed</h1>', html)
+        self.assertIn('Workflow alert', html)
+        self.assertIn('pill-failure', html)
+        self.assertLess(html.index('>Run<'), html.index('&lt;Check&gt;'))
+        self.assertIn('invalid_project_id', html)
+        self.assertIn('href="https://imbi.example.com/runs/r-1"', html)
+        self.assertIn('You own X.', html)
+
+    def test_content_action_needs_http_url(self) -> None:
+        for url in ('javascript:alert(1)', 'mailto:a@example.com'):
+            with self.assertRaises(pydantic.ValidationError):
+                email.EmailContent(
+                    subject='s', action_label='Go', action_url=url
+                )
+        with self.assertRaises(pydantic.ValidationError):
+            email.EmailContent(subject='s', action_url='https://x.test')
+        # Only a saved workflow step can hold a template as the URL.
+        with self.assertRaises(pydantic.ValidationError):
+            email.EmailContent(
+                subject='s', action_label='Go', action_url='{{ run.url }}'
+            )
+        email_step.Params(
+            to=[{'kind': 'user', 'id': 'u'}],
+            subject='s',
+            action_label='Go',
+            action_url='{{ run.url }}',
+        )

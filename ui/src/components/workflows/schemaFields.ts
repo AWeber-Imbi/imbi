@@ -89,6 +89,7 @@ const SOURCES: Record<string, FieldSource> = {
 
 const MULTILINE = new Set([
   'body',
+  'callout',
   'context',
   'filter',
   'instruction',
