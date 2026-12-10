@@ -194,6 +194,90 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    async def test_update_title_and_description(self) -> None:
+        task = await self.make()
+        response = await self.client.patch(
+            self.url(task['short_id']),
+            json={'title': 'Rotate both keys', 'description': 'Both.'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['title'], 'Rotate both keys')
+        self.assertEqual(response.json()['description'], 'Both.')
+        events = await self.store.events(task['id'], 0, 100)
+        changes = {e['type']: e['payload'] for e in events}
+        self.assertEqual(
+            changes['title.changed'],
+            {'from': 'Rotate the key', 'to': 'Rotate both keys'},
+        )
+        self.assertEqual(
+            changes['description.changed'],
+            {'from': 'Rotate the deploy key.', 'to': 'Both.'},
+        )
+
+    async def test_update_refuses_empty_text(self) -> None:
+        task = await self.make()
+        for body in ({'title': ''}, {'title': None}, {'description': None}):
+            with self.subTest(body=body):
+                response = await self.client.patch(
+                    self.url(task['short_id']), json=body
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_owner_edits_text_without_manage(self) -> None:
+        mine = await self.make()
+        theirs = await self.make()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET owner = %s, assignee = %s'
+                ' WHERE id = %s',
+                ('other@example.com', None, theirs['id']),
+            )
+        self.permissions = {'ticket:read'}
+        response = await self.client.patch(
+            self.url(mine['short_id']), json={'title': 'Mine'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        for short_id, body in (
+            (mine['short_id'], {'title': 'Mine', 'type': 'bug'}),
+            (theirs['short_id'], {'title': 'Theirs'}),
+        ):
+            with self.subTest(short_id=short_id, body=body):
+                response = await self.client.patch(
+                    self.url(short_id), json=body
+                )
+                self.assertEqual(response.status_code, 403, response.text)
+        self.permissions = {'ticket:manage'}
+        response = await self.client.patch(
+            self.url(theirs['short_id']), json={'title': 'Theirs'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_agent_ticket_text_changes_until_claimed(self) -> None:
+        await self.make_agent()
+        response = await self.create_task()
+        self.assertEqual(response.status_code, 201, response.text)
+        task = response.json()
+        self.assertEqual(task['status'], 'queued')
+        response = await self.client.patch(
+            self.url(task['short_id']), json={'description': 'Narrower.'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'running' WHERE id = %s",
+                (task['id'],),
+            )
+        response = await self.client.patch(
+            self.url(task['short_id']), json={'description': 'Wider.'}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_claimed')
+        # The other fields still change.
+        response = await self.client.patch(
+            self.url(task['short_id']), json={'type': 'bug'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_team_set_cleared_and_filtered(self) -> None:
         team = {'id': self.team_id, 'slug': self.team_id, 'name': 'Ops'}
         a = await self.make(team=self.team_id)

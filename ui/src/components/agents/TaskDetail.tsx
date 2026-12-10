@@ -123,6 +123,12 @@ import {
 } from './ticketAttributes'
 import { TicketReopen } from './TicketReopen'
 import { TicketSlackChannel } from './TicketSlackChannel'
+import {
+  EditButton,
+  TicketDescriptionEditor,
+  TicketTitle,
+  useCanEditText,
+} from './TicketText'
 import { buildTrajectory } from './trajectoryModel'
 import { TrajectoryTab } from './TrajectoryTab'
 import { useNow } from './useNow'
@@ -503,6 +509,8 @@ function OverviewTab({
   task: Ticket
 }) {
   const [raw, setRaw] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const canEditText = useCanEditText(orgSlug, task)
   const canManage = useHasPermission('ticket:manage', orgSlug)
   const priority = useTicketMutation(
     orgSlug,
@@ -659,17 +667,28 @@ function OverviewTab({
       <Card className="overflow-hidden p-0">
         <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
           <h3 className="text-overline text-tertiary uppercase">Description</h3>
-          <Button
-            onClick={() => setRaw((r) => !r)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            {raw ? 'View rendered' : 'View raw'}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {canEditText && !editing && (
+              <EditButton label="Edit description" onClick={setEditing} />
+            )}
+            <Button
+              onClick={() => setRaw((r) => !r)}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {raw ? 'View rendered' : 'View raw'}
+            </Button>
+          </div>
         </div>
         <div className="p-5">
-          {raw ? (
+          {editing ? (
+            <TicketDescriptionEditor
+              onClose={() => setEditing(false)}
+              orgSlug={orgSlug}
+              task={task}
+            />
+          ) : raw ? (
             <pre className="text-primary font-mono text-sm wrap-break-word whitespace-pre-wrap">
               {task.description}
             </pre>
@@ -923,9 +942,7 @@ function TaskHeader({
         <span className="text-tertiary pt-0.5 font-mono text-sm">
           {task.short_id}
         </span>
-        <h2 className="min-w-0 flex-1 text-lg font-medium text-pretty">
-          {task.title}
-        </h2>
+        <TicketTitle orgSlug={orgSlug} task={task} />
         <PriorityBadge priority={task.priority} />
         <AgentActivityIcon
           activity={task.agent_activity}

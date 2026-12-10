@@ -8045,15 +8045,22 @@ export interface paths {
         head?: never;
         /**
          * Update Ticket
-         * @description Change the type, the due date, the labels, the roles, or the
-         *     team of a ticket. Only the fields in the body change; each one that changes
-         *     writes ``<field>.changed``. Labels and role names are normalized.
+         * @description Change the title, the description, the type, the due date, the
+         *     labels, the roles, or the team of a ticket. Only the fields in the
+         *     body change; each one that changes writes ``<field>.changed``.
+         *     Labels and role names are normalized.
+         *
+         *     The owner and the assignee change the title and the description;
+         *     other callers, and every other field, need ``ticket:manage``. The
+         *     text of an agent ticket changes only before the agent claims it
+         *     (``held`` or ``queued``): the agent works from the text it read.
          *
          *     Raises:
-         *         403: The caller is not a member of the org.
+         *         403: The caller has no ``ticket:manage`` for the change.
          *         404: No such task.
-         *         409: The task is closed, or its roles changed while this
-         *             request checked them (``roles_changed``).
+         *         409: The task is closed, its roles changed while this
+         *             request checked them (``roles_changed``), or the agent
+         *             claimed it (``ticket_claimed``).
          *         422: A person in ``roles`` is not in the org, ``team`` is not
          *             a team of the org (``team_not_found``), or a custom field
          *             is not valid (``custom_fields_invalid``; only the sent
@@ -29054,6 +29061,13 @@ export interface components {
          * @description The fields to change; a field that is not sent stays.
          */
         TicketUpdate: {
+            /** Title */
+            title?: string | null;
+            /**
+             * Description
+             * @description What the assignee should do.
+             */
+            description?: string | null;
             /**
              * Type
              * @default task

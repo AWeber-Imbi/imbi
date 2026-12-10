@@ -2838,8 +2838,9 @@ class TicketStore:
         roles_read: Row | None = None,
         check: abc.Callable[[Row], bool] | None = None,
     ) -> tuple[Row, bool]:
-        """Change ``type``, ``due_date``, ``labels``, ``roles``,
-        ``team_id``, or ``custom_fields`` of the task, and return the
+        """Change ``title``, ``description``, ``type``, ``due_date``,
+        ``labels``, ``roles``, ``team_id``, or ``custom_fields`` of the
+        task, and return the
         new row and whether the write changed it (the locked row had a
         value that differs). Each value that
         differs writes ``<field>.changed`` with ``from`` and ``to``

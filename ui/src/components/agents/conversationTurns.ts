@@ -57,6 +57,7 @@ const NOTE_TYPES = new Set([
   'check.reported',
   'control.changed',
   'custom_fields.changed',
+  'description.changed',
   'due_date.changed',
   'labels.changed',
   'outcome.set',
@@ -68,6 +69,7 @@ const NOTE_TYPES = new Set([
   'roles.changed',
   'state.changed',
   'team.changed',
+  'title.changed',
   'type.changed',
 ])
 

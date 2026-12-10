@@ -31,6 +31,8 @@ export function systemText(e: TicketEvent): string {
       return `Dependency added: ${p.dependent_short_id} waits on ${p.prerequisite_short_id}`
     case 'dependency.removed':
       return `Dependency removed: ${p.dependent_short_id} no longer waits on ${p.prerequisite_short_id}`
+    case 'description.changed':
+      return 'Description edited'
     case 'due_date.changed':
       return p.to ? `Due ${p.to}` : 'Due date removed'
     case 'egress.destination_pending':
@@ -84,6 +86,8 @@ export function systemText(e: TicketEvent): string {
       return p.parent ? `Ticket created under ${p.parent}` : 'Ticket created'
     case 'team.changed':
       return p.to ? 'Team changed' : 'Team removed'
+    case 'title.changed':
+      return `Title: ${String(p.to)}`
     case 'todos.updated':
       return 'Plan updated'
     case 'type.changed':
