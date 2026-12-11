@@ -21,6 +21,10 @@ import {
 } from 'reagraph'
 import type { GraphEdge, InternalGraphNode } from 'reagraph'
 
+import {
+  type GraphPngExport,
+  GraphPngExporter,
+} from '@/components/GraphPngExporter'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
@@ -32,7 +36,6 @@ import {
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
 import { downloadBlob } from '@/lib/csv'
-import { exportGraphPng } from '@/lib/graph-export'
 import { getIconUrl, useIconRegistryVersion } from '@/lib/icons'
 import {
   EDGE_COLOR_DEPENDED_UPON,
@@ -60,9 +63,6 @@ const LAYOUT_OPTIONS: { label: string; value: LayoutTypes }[] = [
 // Camera distance at which node labels are comfortably legible.
 // Increase to zoom out further at 100%, decrease to zoom in closer.
 const ZOOM_100_DISTANCE = 1800
-
-// Keep the frame after it is drawn so the PNG export can copy it.
-const GL_OPTIONS = { preserveDrawingBuffer: true }
 
 interface ProjectsGraphCanvasProps {
   centerId?: string
@@ -155,23 +155,17 @@ export function ProjectsGraphCanvas({
   }, [graphKey])
 
   const [isExporting, setIsExporting] = useState(false)
+  const exportRef = useRef<GraphPngExport | null>(null)
   const downloadPng = useCallback(async () => {
-    const glCanvas = containerRef.current?.querySelector('canvas')
-    if (!ref.current || !glCanvas) return
+    if (!exportRef.current) return
     setIsExporting(true)
     try {
-      const theme = isDarkMode ? darkTheme : lightTheme
-      const blob = await exportGraphPng(
-        ref.current,
-        glCanvas,
-        ZOOM_100_DISTANCE,
-        String(theme.canvas?.background ?? '#fff'),
-      )
+      const blob = await exportRef.current()
       if (blob) downloadBlob('graph.png', blob)
     } finally {
       setIsExporting(false)
     }
-  }, [isDarkMode])
+  }, [])
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -423,7 +417,6 @@ export function ProjectsGraphCanvas({
               draggable
               edgeArrowPosition="end"
               edges={edges}
-              glOptions={GL_OPTIONS}
               key={graphKey}
               labelType="nodes"
               layoutType={layout}
@@ -434,7 +427,12 @@ export function ProjectsGraphCanvas({
               ref={ref}
               selections={selections}
               theme={isDarkMode ? darkTheme : lightTheme}
-            />
+            >
+              <GraphPngExporter
+                exportRef={exportRef}
+                zoom100Distance={ZOOM_100_DISTANCE}
+              />
+            </GraphCanvas>
           )}
         </CardContent>
       </Card>
