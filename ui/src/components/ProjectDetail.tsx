@@ -426,6 +426,11 @@ export function ProjectDetail({
     return byField
   }, [scoreBreakdown])
   const showScoredField = (c: AttributeContribution) => {
+    // The target row is a skeleton until its data loads.
+    const loading = c.link_slug
+      ? linkDefsPending || orgIntegrationsPending
+      : projectSchemaPending
+    if (loading) return
     // A link that is not shown, or a field with no row here (url,
     // description): open Settings, where it can be set. An integration's
     // dashboard link is keyed ``service:<slug>``.
