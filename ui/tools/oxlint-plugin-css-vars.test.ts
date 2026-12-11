@@ -195,4 +195,22 @@ describe('parseColorVisionHexes', () => {
     rmSync(dir, { recursive: true })
     expect([...nested].sort()).toEqual(['#111111', '#222222'])
   })
+
+  it('ignores braces in comments and strings', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'css-vars-'))
+    const file = join(dir, 'braces.css')
+    writeFileSync(
+      file,
+      [
+        "[data-color-vision='x'] {",
+        '  /* } */',
+        "  --quoted: '}';",
+        '  --remapped: #222222;',
+        '}',
+      ].join('\n'),
+    )
+    const braces = parseColorVisionHexes(file)
+    rmSync(dir, { recursive: true })
+    expect([...braces]).toEqual(['#222222'])
+  })
 })

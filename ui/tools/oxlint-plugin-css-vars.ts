@@ -12,6 +12,8 @@ export const RAW_GREEN_RE = /\b(?:green|emerald)-\d{2,3}\b/
 
 const HEX_RE = /#[0-9a-f]{6}\b/gi
 const MODE_BLOCK_RE = /\[data-color-vision=[^\]]*\][^{]*\{/
+const STRING_OR_COMMENT_RE =
+  /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g
 
 const DEFAULT_CSS_FILE = 'src/index.css'
 const DEFAULT_IGNORE_PREFIXES = ['--radix-', '--assistant-', '--tw-']
@@ -73,7 +75,10 @@ export function levenshtein(a: string, b: string): number {
  * color in every Color vision mode.
  */
 export function parseColorVisionHexes(cssFilePath: string): Set<string> {
-  const lines = readFileSync(cssFilePath, 'utf8').split('\n')
+  const lines = readFileSync(cssFilePath, 'utf8')
+    // Braces in comments and strings are not structural.
+    .replace(STRING_OR_COMMENT_RE, (m) => m.replace(/[{}]/g, ' '))
+    .split('\n')
   const remapped = new Set<string>()
   // Brace depth at the start of the open mode block, or -1 outside one.
   let depth = 0
