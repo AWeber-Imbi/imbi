@@ -3,6 +3,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import { Copy, Trash2 } from 'lucide-react'
 
 import { TagPicker } from '@/components/tags/TagPicker'
+import { Checkbox } from '@/components/ui/checkbox'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { UserIdentity } from '@/components/ui/user-identity'
@@ -447,6 +448,22 @@ export function SettingsPanel({
             value={settings.on_failure}
           />
         </FormField>
+        <label className="flex items-start gap-2 text-sm">
+          <Checkbox
+            checked={settings.notify_ticket_on_failure}
+            className="mt-0.5"
+            id="workflow-notify-ticket"
+            onCheckedChange={(checked) =>
+              setSettings({ notify_ticket_on_failure: checked === true })
+            }
+          />
+          <span className="flex flex-col">
+            Comment on the ticket that started the run
+            <span className="text-tertiary text-xs">
+              When a run that a ticket started fails or passes its max run time.
+            </span>
+          </span>
+        </label>
       </fieldset>
     </>
   )

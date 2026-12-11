@@ -114,10 +114,32 @@ Click empty canvas to see the workflow settings.
 | **Dedupe window (days)** | How long a key skips a repeat. Shows when a dedupe key is set | Empty (no limit) |
 | **Max run time (minutes)** | A run that runs longer stops as `timed_out`. The time counts from when the run starts, so time spent queued behind other runs of its concurrency key does not count | 120 |
 | **When a run fails** | **Notify the owner team**, **Do nothing** | **Notify the owner team** |
+| **Comment on the ticket that started the run** | On or off. When a run that a ticket started fails or passes its max run time, Imbi comments on that ticket. See [Tell the ticket of a failed run](#tell-the-ticket-of-a-failed-run) | Off |
 
 Only an admin or a member of the owner team can make a workflow for that
 team. Only an admin or a member of the current owner team can change the owner
 team.
+
+#### Tell the ticket of a failed run
+
+A run that a ticket trigger started can fail or time out before it reaches
+the step that tells the ticket owner. With **Comment on the ticket that
+started the run** on, Imbi then comments on that ticket once. The comment
+names the workflow and the step that failed, with its error code, or says
+that the run passed its max run time. It says that the run does nothing
+more, so the owner retries the run or takes the next step on the ticket.
+
+- Only runs of the ticket triggers (ticket state changed, commented, fields
+  changed, labels changed) get it. Other runs are not tied to a ticket.
+- A closed ticket gets no comment.
+- The workflow service account writes the comment, as for an
+  [Update ticket](#update-ticket) comment, so it starts no
+  [Ticket commented](#ticket-commented) run.
+- It is off by default, because a workflow that every ticket of the
+  organization starts would comment on tickets whose people do not know
+  the workflow.
+- It does not change **When a run fails**: the owner team still gets its
+  email.
 
 You do not write the description. When a save changes the name, the
 steps, or the connections, a model writes one sentence that says what the

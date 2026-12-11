@@ -93,6 +93,7 @@ const NEW_SETTINGS: WorkflowWrite['settings'] = {
   dedupe_key: null,
   dedupe_window_seconds: null,
   max_run_time_seconds: 7200,
+  notify_ticket_on_failure: false,
   on_failure: 'notify_owner_team',
 }
 

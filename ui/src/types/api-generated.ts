@@ -9712,6 +9712,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/ticket-failure-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Ticket Failure Notice
+         * @description Comment on the ticket that started a run that failed or timed
+         *     out. Engine only.
+         *
+         *     The ``notify_ticket_on_failure`` setting (ADR 0021, Amendment: tell
+         *     the origin ticket). The comment goes through the same ticket write
+         *     as the comment of an ``update_ticket`` step, by the workflow service
+         *     account, so it starts no ``ticket_commented`` run. Its comment key
+         *     is per run, so a repeat with another ``Idempotency-Key`` does not
+         *     comment twice. A closed ticket gets no comment.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or ticket.
+         *         409: The run did not fail or time out, the setting is off in
+         *             the version of the run, or no ticket started the run.
+         */
+        post: operations["send_ticket_failure_notice_api_organizations__org_slug__workflows__slug__runs__run_id__ticket_failure_notice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/agent-task": {
         parameters: {
             query?: never;
@@ -27162,6 +27195,11 @@ export interface components {
              * @enum {string}
              */
             on_failure: "notify_owner_team" | "none";
+            /**
+             * Notify Ticket On Failure
+             * @default false
+             */
+            notify_ticket_on_failure: boolean;
         };
         /** SideEffectResolve */
         SideEffectResolve: {
@@ -28749,6 +28787,13 @@ export interface components {
              * @default false
              */
             gates: boolean;
+        };
+        /** TicketFailureNoticeResult */
+        TicketFailureNoticeResult: {
+            /** Ticket */
+            ticket: string;
+            /** Commented */
+            commented: boolean;
         };
         /**
          * TicketHandOff
@@ -46301,6 +46346,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmailResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    send_ticket_failure_notice_api_organizations__org_slug__workflows__slug__runs__run_id__ticket_failure_notice_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketFailureNoticeResult"];
                 };
             };
             /** @description Validation Error */

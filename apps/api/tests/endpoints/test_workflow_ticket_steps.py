@@ -2293,3 +2293,193 @@ class RunRedactionTestCase(TicketStepTestCase):
                 ],
             )
             self.assertIsNone(run['steps'][0]['output'], step_type)
+
+
+class TicketFailureNoticeTestCase(TicketStepTestCase):
+    """The ticket failure notice: a comment on the ticket that started a
+    run that failed or timed out (``notify_ticket_on_failure``)."""
+
+    FAILED_STEP: typing.ClassVar[dict[str, typing.Any]] = {
+        'node_key': 'check',
+        'title': 'Check the stage',
+        'node_type': 'condition',
+        'attempt': 1,
+        'error': 'timeout: the expression took too long',
+        'output': None,
+    }
+
+    async def _workflow(self, **kwargs: typing.Any) -> str:
+        kwargs.setdefault('settings', {'notify_ticket_on_failure': True})
+        return await super()._workflow(**kwargs)
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.url = (
+            f'{self.base}/{self.slug}/runs/{self.run_id}/ticket-failure-notice'
+        )
+        self.addAsyncCleanup(self._forget, str(self.run_id))
+        patcher = mock.patch.object(
+            workflow_runs.api_settings, 'get_server_config'
+        )
+        self.config = patcher.start().return_value
+        self.config.ui_url = None
+        self.addCleanup(patcher.stop)
+
+    async def stop(
+        self,
+        task: dict[str, typing.Any],
+        status: str = 'failed',
+        failed_step: dict[str, typing.Any] | None = None,
+        origin_kind: str = 'ticket_state_changed',
+    ) -> None:
+        """Close the run as ``status``, as if ``task`` started it."""
+        step = self.FAILED_STEP if failed_step is None else failed_step
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET status = %s,'
+                " error = 'timeout', failed_step = %s, origin_kind = %s,"
+                ' origin_id = %s, origin = %s WHERE id = %s',
+                (
+                    status,
+                    pg_json.Jsonb(step),
+                    origin_kind,
+                    str(task['id']),
+                    pg_json.Jsonb(
+                        {'kind': origin_kind, 'task_id': task['short_id']}
+                    ),
+                    self.run_id,
+                ),
+            )
+
+    async def notice(self, key: str | None = None) -> httpx.Response:
+        # Keys stay between tests, so each call has its own.
+        return await self.client.post(
+            self.url,
+            headers={
+                'Idempotency-Key': f'{self.run_id}:{key or uuid.uuid4().hex}'
+            },
+        )
+
+    async def turns(self, short_id: str) -> list[dict[str, typing.Any]]:
+        task = await self.tasks.get(self.org, short_id)
+        assert task is not None
+        events = await self.tasks.events(task['id'], 0, 1000)
+        return [e for e in events if e['type'] == 'turn']
+
+    async def test_failed_run_comments_once(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        await self.stop(task)
+        # A comment filter that lets the org start ticket_commented
+        # runs, so only the actor keeps the comment out of the outbox.
+        with mock.patch.object(
+            tickets.store,
+            '_comment_filter',
+            mock.AsyncMock(return_value=True),
+        ):
+            first = await self.notice('k')
+            again = await self.notice('k')
+            other = await self.notice()
+        for response in (first, again, other):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+                response.json(), {'ticket': short_id, 'commented': True}
+            )
+        turns = await self.turns(short_id)
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(
+            turns[0]['payload'],
+            {
+                'body': 'Workflow Deploy guard failed at step Check the'
+                ' stage (timeout). The run will not do anything more for'
+                ' this ticket, so retry the run or take the next step on'
+                ' the ticket yourself.',
+                'comment_key': f'{self.run_id}/failure-notice',
+            },
+        )
+        self.assertEqual(turns[0]['actor_kind'], 'system')
+        # A workflow comment starts no ticket_commented run.
+        async with self.task_pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.comment_outbox'
+                ' WHERE ticket_id = %s',
+                (task['id'],),
+            )
+            row = await cursor.fetchone()
+        self.assertEqual(row[0] if row else None, 0)
+
+    async def test_step_key_when_no_title(self) -> None:
+        task = await self.ticket()
+        await self.stop(task, failed_step={**self.FAILED_STEP, 'title': ''})
+        response = await self.notice()
+        self.assertEqual(response.status_code, 200, response.text)
+        [turn] = await self.turns(task['short_id'])
+        self.assertTrue(
+            turn['payload']['body'].startswith(
+                'Workflow Deploy guard failed at step check (timeout).'
+            )
+        )
+
+    async def test_timed_out_run(self) -> None:
+        task = await self.ticket()
+        await self.stop(task, status='timed_out', failed_step={})
+        self.config.ui_url = 'https://imbi.example.com'
+        response = await self.notice()
+        self.assertEqual(response.status_code, 200, response.text)
+        [turn] = await self.turns(task['short_id'])
+        self.assertEqual(
+            turn['payload']['body'],
+            'Workflow Deploy guard stopped: the run passed its max run'
+            ' time. The run will not do anything more for this ticket, so'
+            ' retry the run or take the next step on the ticket yourself.'
+            '\n\nRun: https://imbi.example.com/agents/workflows/'
+            f'{self.slug}/runs/{self.run_id}',
+        )
+
+    async def test_closed_ticket_gets_no_comment(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        await self.stop(task)
+        response = await self.notice()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(), {'ticket': short_id, 'commented': False}
+        )
+        self.assertEqual(await self.turns(short_id), [])
+
+    async def test_run_that_did_not_fail_is_refused(self) -> None:
+        task = await self.ticket()
+        await self.stop(task, status='succeeded')
+        response = await self.notice()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(await self.turns(task['short_id']), [])
+
+    async def test_setting_off_is_refused(self) -> None:
+        task = await self.ticket()
+        await self.stop(task)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflows.workflow_versions AS v'
+                " SET settings = v.settings - 'notify_ticket_on_failure'"
+                ' FROM workflow_runtime.runs AS r'
+                ' WHERE r.id = %s AND v.workflow_id = r.workflow_id'
+                ' AND v.version = r.version',
+                (self.run_id,),
+            )
+        response = await self.notice()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(await self.turns(task['short_id']), [])
+
+    async def test_run_not_started_by_a_ticket_is_refused(self) -> None:
+        task = await self.ticket()
+        await self.stop(task, origin_kind='human')
+        response = await self.notice()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(await self.turns(task['short_id']), [])

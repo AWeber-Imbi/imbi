@@ -70,6 +70,8 @@ class FakeApi:
         self.bodies: list[dict[str, typing.Any]] = []
         #: The paths of the email calls that sent.
         self.emails: list[str] = []
+        #: The paths of the ticket failure notices.
+        self.ticket_notices: list[str] = []
         #: Addresses that the email endpoint reports as failed.
         self.failed: list[str] = []
         #: The bodies of the Slack calls that posted.
@@ -162,6 +164,13 @@ class FakeApi:
             )
         return httpx.Response(200, json=self.by_key[key])
 
+    def _ticket_notice(self, request: httpx.Request) -> httpx.Response:
+        def act() -> dict[str, typing.Any]:
+            self.ticket_notices.append(request.url.path)
+            return {'ticket': 'T-1', 'commented': True}
+
+        return self._once(request, act)
+
     def _email(self, request: httpx.Request) -> dict[str, typing.Any]:
         self.emails.append(request.url.path)
         return {'recipients': [self.recipient], 'failed': self.failed}
@@ -211,6 +220,8 @@ class FakeApi:
             return self.ticket_step
         if path.endswith('/create-ticket'):
             return self.create_ticket
+        if path.endswith('/ticket-failure-notice'):
+            return self._ticket_notice
         return None
 
     def handle(
@@ -3538,6 +3549,122 @@ class TimeoutTestCase(EngineTestCase):
             )
         run = await self._drive(run_id)
         self.assertEqual(run['status'], 'succeeded', run['error'])
+
+
+class TicketFailureNoticeTestCase(EngineTestCase):
+    """``notify_ticket_on_failure`` comments on the ticket that started
+    a run that failed or timed out."""
+
+    async def _ticket_run(
+        self,
+        settings_: dict[str, typing.Any],
+        origin_kind: str = 'ticket_state_changed',
+        hold: str = '1h',
+    ) -> uuid.UUID:
+        """Start a run that waits ``hold``, from a ticket unless
+        ``origin_kind`` says otherwise."""
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': hold}),
+            ],
+            [_edge('start', 'hold')],
+            settings_,
+        )
+        row, _ = await self.runs.create(
+            workflows.NewRun(
+                organization_id=self.org,
+                workflow_id=workflow_id,
+                version=1,
+                trigger_node_id='start',
+                origin_kind=origin_kind,
+                origin_id=str(uuid.uuid4()),
+                origin={'kind': origin_kind, 'task_id': 'T-1'},
+                idempotency_key=None,
+                payload={},
+                concurrency_key=None,
+                activated_by=self.email,
+            )
+        )
+        return row['id']
+
+    async def test_timed_out_run_tells_the_ticket(self) -> None:
+        run_id = await self._ticket_run(
+            {'max_run_time_seconds': 1, 'notify_ticket_on_failure': True}
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'timed_out')
+        self.assertEqual(
+            [p.rsplit('/', 2)[1:] for p in self.api.ticket_notices],
+            [[str(run_id), 'ticket-failure-notice']],
+        )
+        self.assertIn(f'{run_id}/ticket-failure-notice', self.api.by_key)
+        # A timed out run never told the owner team, and still does not.
+        self.assertEqual(self.api.emails, [])
+
+    async def test_failed_run_tells_the_ticket(self) -> None:
+        # A duration that is not valid fails the step: no Failed edge.
+        run_id = await self._ticket_run(
+            {'notify_ticket_on_failure': True}, hold='soon'
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'failed')
+        self.assertEqual(len(self.api.ticket_notices), 1)
+        # The owner team policy is unchanged.
+        self.assertEqual(
+            [e.rsplit('/', 1)[1] for e in self.api.emails], ['failure-notice']
+        )
+
+    async def test_removed_step_type_tells_the_ticket(self) -> None:
+        run_id = await self._ticket_run({'notify_ticket_on_failure': True})
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflows.workflow_versions AS v'
+                " SET graph = jsonb_set(v.graph, '{nodes,1,type}',"
+                ' \'"gone.step"\') FROM workflow_runtime.runs AS r'
+                ' WHERE r.id = %s AND v.workflow_id = r.workflow_id',
+                (run_id,),
+            )
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'failed')
+        self.assertEqual(run['error'], 'unknown_type:gone.step')
+        self.assertEqual(len(self.api.ticket_notices), 1)
+
+    async def test_setting_off(self) -> None:
+        run_id = await self._ticket_run({'max_run_time_seconds': 1})
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'timed_out')
+        self.assertEqual(self.api.ticket_notices, [])
+
+    async def test_run_not_started_by_a_ticket(self) -> None:
+        run_id = await self._ticket_run(
+            {'max_run_time_seconds': 1, 'notify_ticket_on_failure': True},
+            origin_kind='webhook',
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'timed_out')
+        self.assertEqual(self.api.ticket_notices, [])
+
+    async def test_refused_notice_does_not_block_the_close(self) -> None:
+        original = FakeApi.__call__
+
+        def refusing(
+            api: FakeApi, request: httpx.Request
+        ) -> httpx.Response | abc.Awaitable[httpx.Response]:
+            if request.url.path.endswith('/ticket-failure-notice'):
+                return httpx.Response(409, json={'detail': 'no'})
+            return original(api, request)
+
+        run_id = await self._ticket_run(
+            {'max_run_time_seconds': 1, 'notify_ticket_on_failure': True}
+        )
+        with (
+            mock.patch.object(FakeApi, '__call__', refusing),
+            self.assertLogs(engine.LOGGER, 'WARNING') as logs,
+        ):
+            run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'timed_out')
+        self.assertIn('Could not tell the ticket', logs.output[0])
 
 
 class SearchLogsStepTestCase(EngineTestCase):

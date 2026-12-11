@@ -1000,6 +1000,23 @@ describe('WorkflowsManagement', () => {
     })
   })
 
+  it('saves the ticket comment on failure from the settings', async () => {
+    vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
+    renderAt('/agents/workflows/deploy-guard')
+    const box = await screen.findByRole('checkbox', {
+      name: /Comment on the ticket that started the run/,
+    })
+    expect(box).not.toBeChecked()
+    fireEvent.click(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(endpoints.updateWorkflow).toHaveBeenCalled())
+    const body = vi.mocked(endpoints.updateWorkflow).mock.calls[0][2]
+    expect(body.settings).toMatchObject({
+      notify_ticket_on_failure: true,
+      on_failure: 'notify_owner_team',
+    })
+  })
+
   it('keeps a partial dedupe window while it is typed', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
