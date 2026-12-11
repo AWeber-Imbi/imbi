@@ -3,8 +3,11 @@ import { type RefObject, useEffect } from 'react'
 import { useThree } from '@react-three/fiber'
 import {
   Box3,
+  type Mesh,
+  type Object3D,
   OrthographicCamera,
   type PerspectiveCamera,
+  Quaternion,
   type Scene,
   Vector2,
   type WebGLRenderer,
@@ -12,6 +15,9 @@ import {
 
 // Space around the content in the exported image, in CSS pixels.
 const PADDING_PX = 48
+// Largest angle, in radians, that counts as the same rotation.
+const EPSILON = 1e-4
+const IDENTITY = new Quaternion()
 // ponytail: browsers refuse canvases past ~16k px a side; larger graphs
 // export scaled down. Raise only with a tiled/streamed PNG encoder.
 const MAX_SIDE = 16384
@@ -45,13 +51,80 @@ export function GraphPngExporter({
   return null
 }
 
+/**
+ * Bounds of what the render draws: visible meshes, without fully
+ * transparent ones such as the hidden selection ring of each node.
+ */
+function contentBox(scene: Scene): Box3 {
+  scene.updateMatrixWorld()
+  const box = new Box3()
+  const part = new Box3()
+  scene.traverseVisible((o) => {
+    const { geometry, material } = o as Mesh
+    if (!geometry || !material) return
+    const materials = Array.isArray(material) ? material : [material]
+    if (materials.every((m) => m.opacity === 0)) return
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    box.union(part.copy(geometry.boundingBox!).applyMatrix4(o.matrixWorld))
+  })
+  return box
+}
+
 function exportPng(
   gl: WebGLRenderer,
   scene: Scene,
   camera: PerspectiveCamera,
   zoom100Distance: number,
 ): Promise<Blob | null> {
-  const box = new Box3().setFromObject(scene)
+  // Turn billboards to face the unrotated export camera before measuring;
+  // they face the live camera, which the user can rotate.
+  const turned = faceExportCamera(
+    scene,
+    camera.getWorldQuaternion(new Quaternion()),
+  )
+  try {
+    return renderPng(gl, scene, camera, zoom100Distance)
+  } finally {
+    for (const [o, q] of turned) {
+      o.quaternion.copy(q)
+      o.updateMatrixWorld()
+    }
+  }
+}
+
+/**
+ * drei billboards have the live camera's world rotation. Give each one the
+ * identity world rotation that the export camera has. Returns the old local
+ * rotations, to restore after the render.
+ */
+function faceExportCamera(
+  root: Object3D,
+  cameraQ: Quaternion,
+  turned: [Object3D, Quaternion][] = [],
+): [Object3D, Quaternion][] {
+  // ponytail: finds billboards by a world rotation equal to the camera's;
+  // other objects at that exact rotation would turn too.
+  if (cameraQ.angleTo(IDENTITY) < EPSILON) return turned
+  const q = new Quaternion()
+  for (const child of root.children) {
+    if (child.getWorldQuaternion(q).angleTo(cameraQ) < EPSILON) {
+      turned.push([child, child.quaternion.clone()])
+      child.quaternion.copy(root.getWorldQuaternion(q).invert())
+      child.updateMatrixWorld()
+    } else {
+      faceExportCamera(child, cameraQ, turned)
+    }
+  }
+  return turned
+}
+
+function renderPng(
+  gl: WebGLRenderer,
+  scene: Scene,
+  camera: PerspectiveCamera,
+  zoom100Distance: number,
+): Promise<Blob | null> {
+  const box = contentBox(scene)
   if (box.isEmpty()) return Promise.resolve(null)
   // World units per CSS pixel at 100% zoom, on the z = 0 plane.
   const units =
