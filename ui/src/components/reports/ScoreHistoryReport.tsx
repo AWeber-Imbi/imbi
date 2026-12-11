@@ -749,7 +749,6 @@ const REASON_META: Record<
   ScoreChangeReason,
   {
     bgClass: string
-    dot: string
     Icon: LucideIcon
     label: string
     textClass: string
@@ -757,35 +756,30 @@ const REASON_META: Record<
 > = {
   attribute_change: {
     bgClass: 'bg-info',
-    dot: '#3d86d1',
     Icon: PencilLine,
     label: 'Attribute',
     textClass: 'text-info',
   },
   blueprint_change: {
     bgClass: 'bg-accent',
-    dot: '#7f77dd',
     Icon: LayoutTemplate,
     label: 'Blueprint',
     textClass: 'text-accent',
   },
   bulk_rescore: {
     bgClass: 'bg-secondary',
-    dot: '#888780',
     Icon: RefreshCw,
     label: 'Rescore',
     textClass: 'text-secondary',
   },
   policy_change: {
     bgClass: 'bg-warning',
-    dot: '#ef9f27',
     Icon: SlidersHorizontal,
     label: 'Policy',
     textClass: 'text-warning',
   },
   system: {
     bgClass: 'bg-secondary',
-    dot: '#aaa9a5',
     Icon: Server,
     label: 'System',
     textClass: 'text-secondary',
