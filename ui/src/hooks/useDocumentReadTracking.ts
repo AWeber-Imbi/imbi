@@ -163,6 +163,10 @@ export function useDocumentReadTracking(
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onResize, { passive: true })
+    // The page can grow taller without a window resize (the article
+    // reflows when its column narrows), so watch the document height too.
+    const observer = new ResizeObserver(onResize)
+    observer.observe(document.documentElement)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)
     // Focus changes gate accrual, so fold the elapsed span in at the
@@ -178,6 +182,7 @@ export function useDocumentReadTracking(
       }
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onResize)
+      observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', onPageHide)
       window.removeEventListener('blur', accrue)

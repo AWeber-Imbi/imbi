@@ -144,17 +144,21 @@ export function useInlineComments({
     return () => document.removeEventListener('keydown', onKey)
   }, [enabled])
 
-  // Recompute card positions on scroll/resize.
+  // Recompute card positions on scroll/resize. The observer catches article
+  // reflows that do not resize the window (e.g. the sidebar collapses).
   useEffect(() => {
     if (!enabled) return
     const onChange = () => bump()
+    const observer = new ResizeObserver(onChange)
+    if (articleRef.current) observer.observe(articleRef.current)
     window.addEventListener('scroll', onChange, { passive: true })
     window.addEventListener('resize', onChange)
     return () => {
+      observer.disconnect()
       window.removeEventListener('scroll', onChange)
       window.removeEventListener('resize', onChange)
     }
-  }, [enabled, bump])
+  }, [articleRef, enabled, bump])
 
   const onStartDraft = useCallback(() => {
     const article = articleRef.current
