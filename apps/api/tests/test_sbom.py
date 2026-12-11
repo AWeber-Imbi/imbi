@@ -652,6 +652,10 @@ class GraphUpsertTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.db = graph.Graph()
         await self.db.open()
+        # Cleanups run last-in first-out: fixture cleanup, then close,
+        # and a failed fixture cleanup cannot skip the close.
+        self.addAsyncCleanup(self.db.close)
+        self.addAsyncCleanup(self._cleanup)
         await self._cleanup()
         # AGE creates a label's table on first use, and parallel
         # chunks racing to create one fail with DuplicateTable. A
@@ -679,10 +683,6 @@ class GraphUpsertTests(unittest.IsolatedAsyncioTestCase):
         )
         semaphore.start()
         self.addCleanup(semaphore.stop)
-
-    async def asyncTearDown(self) -> None:
-        await self._cleanup()
-        await self.db.close()
 
     async def _cleanup(self) -> None:
         for query in (
@@ -788,16 +788,50 @@ class GraphUpsertTests(unittest.IsolatedAsyncioTestCase):
         listed = await self.db.execute(
             'MATCH (c:Component)-[:HAS_RELEASE]->(cr:ComponentRelease) '
             'WHERE c.purl_name STARTS WITH {prefix} '
-            'RETURN c.id AS c, cr.id AS cr',
+            'RETURN c.purl_name AS purl_name, cr.version AS version, '
+            'c.id AS c, cr.id AS cr',
             {'prefix': _PREFIX},
-            ['c', 'cr'],
+            ['purl_name', 'version', 'c', 'cr'],
         )
         self.assertEqual(
-            {(fact.component_id, fact.component_release_id) for fact in facts},
             {
-                (graph.parse_agtype(row['c']), graph.parse_agtype(row['cr']))
+                (fact.purl_name, fact.version): (
+                    fact.component_id,
+                    fact.component_release_id,
+                )
+                for fact in facts
+            },
+            {
+                (
+                    graph.parse_agtype(row['purl_name']),
+                    graph.parse_agtype(row['version']),
+                ): (
+                    graph.parse_agtype(row['c']),
+                    graph.parse_agtype(row['cr']),
+                )
                 for row in listed
             },
+        )
+
+    async def test_missing_release_creates_no_components(self) -> None:
+        await self.db.execute(
+            'MATCH (r:Release) WHERE r.id = {release} DETACH DELETE r',
+            {'release': _RELEASE},
+        )
+        with self.assertLogs('imbi.api.sbom', 'WARNING'):
+            await sbom.replace_release_components(
+                self.db, 'p-1', _RELEASE, self._components()
+            )
+        self.assertNotIn(
+            'release_components',
+            [call.args[0] for call in self.publish.await_args_list],
+        )
+        self.assertEqual(
+            await self._count(
+                'MATCH (c:Component) WHERE c.purl_name STARTS WITH {prefix} '
+                'RETURN count(c) AS n'
+            ),
+            0,
         )
 
     async def test_reingest_is_idempotent(self) -> None:

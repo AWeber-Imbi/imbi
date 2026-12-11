@@ -398,7 +398,11 @@ _CHUNK_SIZE: typing.Final = 100
 # Rows passed to a create statement must be unique on the node's
 # key: every row sees the same "absent" state, so a duplicate would
 # be created twice and fail on the unique index.
+#
+# The Release MATCH gates the create: a release deleted after the
+# PUT looked it up must not leave new Components with no versions.
 _CREATE_MISSING_COMPONENTS: typing.LiteralString = """
+MATCH (r:Release) WHERE r.id = {release_id}
 UNWIND {rows} AS row
 OPTIONAL MATCH (c:Component) WHERE c.purl_name = row.purl_name
 WITH row, c WHERE c IS NULL
@@ -725,43 +729,49 @@ async def _upsert_chunk_tolerant(
     Returns the ClickHouse row for each component that landed. A
     component that failed contributes nothing, which is what keeps
     the two stores describing the same partial ingest.
+
+    The fallback takes the shared permit once per component, not
+    once for the whole loop, so other requests' chunks can run
+    between its attempts.
     """
-    async with semaphore, _UPSERT_SEMAPHORE:
-        for attempt in (1, 2):
-            try:
-                return await _upsert_chunk(
-                    db,
-                    project_id,
-                    release_id,
-                    chunk,
-                    now,
-                    batch_id,
-                    recorded_at,
-                )
-            except Exception as exc:  # noqa: BLE001
-                LOGGER.warning(
-                    'Chunk of %d components failed for release %s '
-                    '(attempt %d of 2): %s: %s',
-                    len(chunk),
-                    release_id,
-                    attempt,
-                    type(exc).__name__,
-                    exc,
-                )
-        records: list[models.ReleaseComponentRecord] = []
-        for component in chunk:
-            try:
-                records.extend(
-                    await _upsert_chunk(
+    async with semaphore:
+        async with _UPSERT_SEMAPHORE:
+            for attempt in (1, 2):
+                try:
+                    return await _upsert_chunk(
                         db,
                         project_id,
                         release_id,
-                        [component],
+                        chunk,
                         now,
                         batch_id,
                         recorded_at,
                     )
-                )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        'Chunk of %d components failed for release %s '
+                        '(attempt %d of 2): %s: %s',
+                        len(chunk),
+                        release_id,
+                        attempt,
+                        type(exc).__name__,
+                        exc,
+                    )
+        records: list[models.ReleaseComponentRecord] = []
+        for component in chunk:
+            try:
+                async with _UPSERT_SEMAPHORE:
+                    records.extend(
+                        await _upsert_chunk(
+                            db,
+                            project_id,
+                            release_id,
+                            [component],
+                            now,
+                            batch_id,
+                            recorded_at,
+                        )
+                    )
             except Exception as exc:  # noqa: BLE001
                 LOGGER.warning(
                     'Failed to ingest component %s@%s for release %s: %s: %s',
@@ -821,7 +831,11 @@ async def _upsert_chunk(
     }
     await db.execute(
         _CREATE_MISSING_COMPONENTS,
-        {'rows': list(new_components.values()), 'now': now},
+        {
+            'release_id': release_id,
+            'rows': list(new_components.values()),
+            'now': now,
+        },
     )
     upserted = await db.execute(
         _UPSERT_COMPONENTS_AND_LINK,
