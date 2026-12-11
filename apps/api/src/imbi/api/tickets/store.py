@@ -373,7 +373,9 @@ _TODO: typing.LiteralString = (
     " (e.type IN ('assignee.changed', 'owner.changed')"
     " AND lower(e.payload->>'to') = %(email)s)"
     " OR (e.type = 'handed_off'"
-    " AND lower(e.payload->'to'->>'assignee') = %(email)s))))"
+    " AND lower(e.payload->'to'->>'assignee') = %(email)s"
+    # A note to the holder (the same from and to) is no new assignment.
+    " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
     ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
     ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'

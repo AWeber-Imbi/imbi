@@ -1035,6 +1035,25 @@ class HandOffMessageTests(HandOffTestCase):
             [None, 'The PR is ready.'],
         )
 
+    async def test_a_note_to_the_holder_keeps_assigned_since(
+        self,
+    ) -> None:
+        await self.holder_has_it()
+        org = (await self.task_row())['organization_id']
+
+        async def assigned_since() -> object:
+            rows = await self.store.todo(org, self.member)
+            return next(
+                r['assigned_since']
+                for r in rows
+                if str(r['id']) == str(self.ticket_id)
+            )
+
+        before = await assigned_since()
+        response = await self.to_person(note='The PR is ready.')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await assigned_since(), before)
+
     async def test_hand_off_to_the_holder_without_a_note_is_a_no_op(
         self,
     ) -> None:
