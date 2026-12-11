@@ -10,6 +10,7 @@ import { iconSet as lucideSet } from '@/lib/icon-sets/lucide'
 import { iconSet as phosphorSet } from '@/lib/icon-sets/phosphor'
 import { iconSet as simpleIconsSet } from '@/lib/icon-sets/simple-icons'
 import { iconSet as tablerSet } from '@/lib/icon-sets/tabler'
+import { withSvgSize } from '@/lib/icon-sets/utils'
 import { render, waitFor } from '@/test/utils'
 
 beforeAll(() => {
@@ -154,6 +155,19 @@ describe('Devicon icon set', () => {
   it('returns null for unknown devicon values', () => {
     const set = iconRegistry.getSets().find((s) => s.id === 'devicon')!
     expect(set.resolve('devicon-nonexistent-xyz-999')).toBeNull()
+  })
+})
+
+describe('withSvgSize', () => {
+  it('adds a 128 px size to an svg without a width', () => {
+    expect(withSvgSize('<svg viewBox="0 0 128 128"><path/></svg>')).toBe(
+      '<svg width="128" height="128" viewBox="0 0 128 128"><path/></svg>',
+    )
+  })
+
+  it('keeps an svg that has a width', () => {
+    const markup = '<?xml version="1.0"?><svg width="80px" height="80px"></svg>'
+    expect(withSvgSize(markup)).toBe(markup)
   })
 })
 

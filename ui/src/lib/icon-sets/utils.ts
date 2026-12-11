@@ -42,3 +42,13 @@ export function isForwardRefComponent(v: unknown): v is IconComponent {
     (v as Record<string, unknown>)['$$typeof'] === REACT_FORWARD_REF
   )
 }
+
+/**
+ * Give an `<svg>` without a width a 128 px size. WebGL cannot upload an SVG
+ * image that has no intrinsic size, so such icons draw nothing in the graph.
+ */
+export function withSvgSize(markup: string): string {
+  return markup.replace(/<svg\b([^>]*)>/, (tag, attrs: string) =>
+    /\swidth=/.test(attrs) ? tag : `<svg width="128" height="128"${attrs}>`,
+  )
+}
