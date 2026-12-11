@@ -1,4 +1,6 @@
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -168,5 +170,29 @@ describe('parseColorVisionHexes', () => {
 
   it('ignores tokens that no mode changes', () => {
     expect(hexes.has('#ef9f27')).toBe(false) // --color-status-feedback-dot
+  })
+
+  it('ends a nested mode block at its own closing brace', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'css-vars-'))
+    const file = join(dir, 'nested.css')
+    writeFileSync(
+      file,
+      [
+        '@layer base {',
+        '  :root {',
+        '    --remapped: #111111;',
+        '  }',
+        "  [data-color-vision='x'] {",
+        '    --remapped: #222222;',
+        '  }',
+        '  :root {',
+        '    --unmapped: #123456;',
+        '  }',
+        '}',
+      ].join('\n'),
+    )
+    const nested = parseColorVisionHexes(file)
+    rmSync(dir, { recursive: true })
+    expect([...nested].sort()).toEqual(['#111111', '#222222'])
   })
 })

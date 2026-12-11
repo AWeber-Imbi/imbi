@@ -75,12 +75,15 @@ export function levenshtein(a: string, b: string): number {
 export function parseColorVisionHexes(cssFilePath: string): Set<string> {
   const lines = readFileSync(cssFilePath, 'utf8').split('\n')
   const remapped = new Set<string>()
-  let inMode = false
+  // Brace depth at the start of the open mode block, or -1 outside one.
+  let depth = 0
+  let modeDepth = -1
   for (const line of lines) {
-    if (MODE_BLOCK_RE.test(line)) inMode = true
-    else if (line.startsWith('}')) inMode = false
-    const match = inMode && line.match(CSS_PROP_DEF_RE)
+    if (modeDepth < 0 && MODE_BLOCK_RE.test(line)) modeDepth = depth
+    const match = modeDepth >= 0 && line.match(CSS_PROP_DEF_RE)
     if (match) remapped.add(match[1])
+    depth += line.split('{').length - line.split('}').length
+    if (depth <= modeDepth) modeDepth = -1
   }
   const hexes = new Set<string>()
   for (const line of lines) {
