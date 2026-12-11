@@ -1,24 +1,14 @@
 import { Link, useLocation } from 'react-router-dom'
 
-import {
-  ChevronDown,
-  Moon,
-  Plus,
-  Settings,
-  Sparkles,
-  Sun,
-  User,
-} from 'lucide-react'
+import { ChevronDown, Plus, Settings, Sparkles, User } from 'lucide-react'
 
-import logoDark from '@/assets/logo-dark.svg'
-import logoLight from '@/assets/logo-light.svg'
 import { useOrganization } from '@/contexts/OrganizationContext'
-import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 
 import { useWaitingTaskCount } from './agents/taskQueries'
+import { HomeLogo } from './HomeLogo'
 import { TopBarSearch } from './search/TopBarSearch'
 import {
   CreateMenuItems,
@@ -39,7 +29,6 @@ import { ZoneNav } from './ZoneNav'
 
 /** The top bar: the zones, search, create, and the user controls. */
 export function Navigation({ onReplay }: { onReplay: () => void }) {
-  const { isDarkMode, toggleTheme } = useTheme()
   const { user } = useAuth()
   const { organizations, selectedOrganization } = useOrganization()
   const { pathname } = useLocation()
@@ -69,18 +58,7 @@ export function Navigation({ onReplay }: { onReplay: () => void }) {
                   data-tour="home"
                   to="/dashboard"
                 >
-                  <span className="relative">
-                    <img
-                      alt=""
-                      className="size-8"
-                      src={isDarkMode ? logoDark : logoLight}
-                    />
-                    {waiting ? (
-                      <span className="border-amber-border bg-amber-bg text-amber-text absolute -top-1 -right-1.5 min-w-4 rounded-full border px-1 text-center font-mono text-[10px] leading-4 tabular-nums">
-                        {waiting}
-                      </span>
-                    ) : null}
-                  </span>
+                  <HomeLogo className="size-8" waiting={waiting} />
                   <span className="text-primary" style={{ fontWeight: 800 }}>
                     Imbi
                   </span>
@@ -151,23 +129,6 @@ export function Navigation({ onReplay }: { onReplay: () => void }) {
                 variant="ghost"
               >
                 <Sparkles className="size-4" />
-              </Button>
-            </IconTooltip>
-
-            {/* Theme Toggle */}
-            <IconTooltip label={isDarkMode ? 'Light mode' : 'Dark mode'}>
-              <Button
-                aria-label={isDarkMode ? 'Light mode' : 'Dark mode'}
-                className="text-secondary hover:bg-secondary rounded-full"
-                onClick={toggleTheme}
-                size="icon"
-                variant="ghost"
-              >
-                {isDarkMode ? (
-                  <Sun className="size-4" />
-                ) : (
-                  <Moon className="size-4" />
-                )}
               </Button>
             </IconTooltip>
 

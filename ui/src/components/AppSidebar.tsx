@@ -5,23 +5,17 @@ import { Link, useLocation } from 'react-router-dom'
 import {
   ArrowLeft,
   ChevronDown,
-  House,
   type LucideIcon,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Settings,
   Sparkles,
-  Sun,
   User,
   X,
 } from 'lucide-react'
 
-import logoDark from '@/assets/logo-dark.svg'
-import logoLight from '@/assets/logo-light.svg'
 import { useOrganization } from '@/contexts/OrganizationContext'
-import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useUiPreferences } from '@/hooks/useUiPreferences'
 import { pageForPath } from '@/lib/nav'
@@ -30,6 +24,7 @@ import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
 
 import { useWaitingTaskCount } from './agents/taskQueries'
+import { HomeLogo, Logo } from './HomeLogo'
 import { TopBarSearch } from './search/TopBarSearch'
 import { SettingsNav } from './settings/SettingsNav'
 import {
@@ -160,14 +155,12 @@ function AssistantButton({ rail }: { rail?: boolean }) {
   )
 }
 
+const BRAND = 'text-primary flex flex-1 items-center gap-2 px-1.5 text-base'
+
 function Brand({ label, to }: { label: string; to: string }) {
-  const { isDarkMode } = useTheme()
   return (
-    <Link
-      className="text-primary flex flex-1 items-center gap-2 px-1.5 text-base font-semibold"
-      to={to}
-    >
-      <img alt="" className="size-6" src={isDarkMode ? logoDark : logoLight} />
+    <Link className={BRAND} to={to}>
+      <Logo />
       <span style={{ fontWeight: 800 }}>{label}</span>
     </Link>
   )
@@ -231,7 +224,7 @@ function Expanded({
   return (
     <>
       <div className="flex items-center gap-1">
-        <Brand label="Imbi" to="/dashboard" />
+        <HomeLink />
         <IconTooltip label="Collapse sidebar">
           <Button
             aria-label="Collapse sidebar"
@@ -251,7 +244,6 @@ function Expanded({
         <CreateButton actions={actions} />
       </div>
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-1">
-        <HomeItem />
         <Pinned />
         <ZoneGroups />
       </div>
@@ -264,33 +256,22 @@ function Expanded({
   )
 }
 
-function HomeItem({ rail }: { rail?: boolean }) {
+/** The logo is the Home link; its badge counts what waits on you. */
+function HomeLink({ rail }: { rail?: boolean }) {
   const { pathname } = useLocation()
   const { selectedOrganization } = useOrganization()
   const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
-  const current = pageForPath(pathname)?.id === 'home'
-  const badge = waiting ? (
-    <span
-      className={cn(
-        'bg-amber-bg text-amber-text border-amber-border rounded-full border px-1.5 font-mono text-[10px] leading-4 tabular-nums',
-        rail && 'absolute top-0.5 right-0.5 px-1',
-      )}
-    >
-      {waiting}
-    </span>
-  ) : null
   return (
     <RailTip label="Home" rail={rail}>
       <Link
-        aria-current={current ? 'page' : undefined}
+        aria-current={pageForPath(pathname)?.id === 'home' ? 'page' : undefined}
         aria-label={waiting ? `Home, ${waiting} waiting on you` : 'Home'}
-        className={cn(rail ? RAIL_ITEM : ITEM, current ? CURRENT : IDLE)}
+        className={rail ? RAIL_ITEM : BRAND}
         data-tour="home"
         to="/dashboard"
       >
-        <House className="size-4 shrink-0" />
-        {!rail && <span className="flex-1">Home</span>}
-        {badge}
+        <HomeLogo waiting={waiting} />
+        {!rail && <span style={{ fontWeight: 800 }}>Imbi</span>}
       </Link>
     </RailTip>
   )
@@ -369,24 +350,14 @@ function Rail({
   onReplay: () => void
 }) {
   const { set } = useUiPreferences()
-  const { isDarkMode } = useTheme()
   return (
     <>
-      <IconTooltip label="Home" side="right">
-        <Link aria-label="Imbi home" className={RAIL_ITEM} to="/dashboard">
-          <img
-            alt=""
-            className="size-6"
-            src={isDarkMode ? logoDark : logoLight}
-          />
-        </Link>
-      </IconTooltip>
+      <HomeLink rail />
       <div className="relative">
         <TopBarSearch actions={actions} variant="rail" />
       </div>
       <CreateButton actions={actions} rail />
       <div className="border-tertiary my-1.5 w-7 border-t" />
-      <HomeItem rail />
       <ZoneFlyouts />
       <div className="mt-auto flex flex-col items-center gap-1">
         <AssistantButton rail />
@@ -479,24 +450,6 @@ function SettingsSidebar({
   )
 }
 
-function ThemeButton() {
-  const { isDarkMode, toggleTheme } = useTheme()
-  const label = isDarkMode ? 'Light mode' : 'Dark mode'
-  return (
-    <IconTooltip label={label}>
-      <Button
-        aria-label={label}
-        className="text-secondary size-8"
-        onClick={toggleTheme}
-        size="icon"
-        variant="ghost"
-      >
-        {isDarkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
-      </Button>
-    </IconTooltip>
-  )
-}
-
 /** The user menu; in the full sidebar its trigger shows the name. */
 function UserMenu({
   onReplay,
@@ -547,9 +500,8 @@ function UserMenu({
 
 function UserRow({ onReplay }: { onReplay: () => void }) {
   return (
-    <div className="flex items-center gap-1 pt-1">
+    <div className="flex pt-1">
       <UserMenu onReplay={onReplay} />
-      <ThemeButton />
     </div>
   )
 }

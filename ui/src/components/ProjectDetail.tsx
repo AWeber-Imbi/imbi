@@ -64,7 +64,6 @@ import {
 } from '@/components/project/HealthCard'
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
-import { projectMetaLine } from '@/components/project/projectMeta'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
 import { ProjectActivityLog } from '@/components/ProjectActivityLog'
 import {
@@ -427,15 +426,37 @@ export function ProjectDetail({
     return byField
   }, [scoreBreakdown])
   const showScoredField = (c: AttributeContribution) => {
-    // No link to show: open the links editor in Settings.
-    if (c.link_slug && externalLinks.length === 0) {
+    // Without its data (still loading, or failed) the target row is not
+    // drawn, so whether it exists is unknown: do nothing.
+    const unknown = c.link_slug
+      ? linkDefsPending || orgIntegrationsPending
+      : !projectSchema
+    if (unknown) return
+    // A link that is not shown, or a field with no row here (url,
+    // description): open Settings, where it can be set. An integration's
+    // dashboard link is keyed ``service:<slug>``.
+    const el = c.link_slug
+      ? externalLinks.some(
+          (l) => l.key === c.link_slug || l.key === `service:${c.link_slug}`,
+        )
+        ? document.getElementById('project-links')
+        : null
+      : document.getElementById(`field-${c.attribute_name}`)
+    if (!el) {
       handleTabChange('settings')
       return
     }
-    const id = c.link_slug ? 'project-links' : `field-${c.attribute_name}`
-    document
-      .getElementById(id)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // Flash the row: when it is already on screen, the scroll alone
+    // shows nothing.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    el.animate(
+      [
+        { backgroundColor: 'var(--background-color-amber-bg)' },
+        { backgroundColor: 'transparent' },
+      ],
+      { duration: 1600, easing: 'ease-out' },
+    )
   }
 
   // Drives the Doctor tab icon color. A 404 from the API means no
@@ -858,7 +879,7 @@ export function ProjectDetail({
     return 'the identity provider'
   })()
 
-  const { data: openPrCountData, isLoading: openPrLoading } = useQuery({
+  const { data: openPrCountData } = useQuery({
     enabled: hasLifecyclePlugin && !!orgSlug && !!project.id,
     queryFn: ({ signal }) =>
       getProjectPullRequests(
@@ -871,12 +892,10 @@ export function ProjectDetail({
     staleTime: 60_000,
   })
   const openPrCount = openPrCountData?.total ?? 0
-  // Type, team and open PRs, on the right of the Overview links row.
-  const overviewMeta = projectMetaLine(
-    (project.project_types ?? []).map((pt) => pt.name),
+  const overviewMeta = [
+    ...(project.project_types ?? []).map((pt) => pt.name),
     project.team.name,
-    openPrLoading ? 'loading' : hasLifecyclePlugin ? openPrCount : null,
-  )
+  ].join(' · ')
 
   // Drift marks the tab with a rocket: something is ready to ship. The
   // verdict is the projects list's, so the tab and the list agree.
@@ -1233,7 +1252,7 @@ export function ProjectDetail({
   )
 
   const content = (
-    <div className="max-w-project-detail mx-auto px-6 py-8">
+    <div className="px-6 py-8">
       {/* Project Header */}
       <div className="mb-6">
         <Breadcrumb entity={project.name} />
@@ -1321,6 +1340,48 @@ export function ProjectDetail({
             {description}
           </div>
         )}
+      </div>
+
+      {/* Links on the left; project types and team on the right. */}
+      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
+          {/* Reveal once link definitions land so labels and icons
+              resolve, rather than flashing raw keys first. */}
+          {externalLinks.length > 0 && (
+            <Swap
+              ready={!linkDefsPending && !orgIntegrationsPending}
+              skeleton={<LinksSkeleton count={externalLinks.length} />}
+            >
+              <nav
+                aria-label="Project links"
+                className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm font-medium"
+                id="project-links"
+              >
+                {externalLinks.map(
+                  ({ Icon, key, label: linkLabel, url }, index) => (
+                    <span className="flex items-center gap-3.5" key={key}>
+                      {index > 0 && (
+                        <span aria-hidden="true" className="text-tertiary">
+                          |
+                        </span>
+                      )}
+                      <a
+                        className="text-warning flex items-center gap-1.5 hover:underline"
+                        href={url}
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      >
+                        <Icon className="size-4" />
+                        <span>{linkLabel}</span>
+                      </a>
+                    </span>
+                  ),
+                )}
+              </nav>
+            </Swap>
+          )}
+        </div>
+        <span className="text-tertiary text-sm">{overviewMeta}</span>
       </div>
 
       {/* Tabs */}
@@ -1411,55 +1472,6 @@ export function ProjectDetail({
         ) : null}
 
         <TabsContent className="space-y-6" value="overview">
-          {/* Links on the left; type, team and open PRs on the right. */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
-              {/* Reveal once link definitions land so labels and icons
-                  resolve, rather than flashing raw keys first. */}
-              {externalLinks.length > 0 && (
-                <Swap
-                  ready={!linkDefsPending && !orgIntegrationsPending}
-                  skeleton={<LinksSkeleton count={externalLinks.length} />}
-                >
-                  <nav
-                    aria-label="Project links"
-                    className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm font-medium"
-                    id="project-links"
-                  >
-                    {externalLinks.map(
-                      ({ Icon, key, label: linkLabel, url }, index) => (
-                        <span className="flex items-center gap-3.5" key={key}>
-                          {index > 0 && (
-                            <span aria-hidden="true" className="text-tertiary">
-                              |
-                            </span>
-                          )}
-                          <a
-                            className="text-warning flex items-center gap-1.5 hover:underline"
-                            href={url}
-                            rel="noopener noreferrer"
-                            target="_blank"
-                          >
-                            <Icon className="size-4" />
-                            <span>{linkLabel}</span>
-                          </a>
-                        </span>
-                      ),
-                    )}
-                  </nav>
-                </Swap>
-              )}
-            </div>
-            <span className="text-tertiary text-sm">
-              {overviewMeta}
-              {openPrLoading && (
-                <span className="ml-1 inline-block align-middle">
-                  <Sk h={13} w={72} />
-                </span>
-              )}
-            </span>
-          </div>
-
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
             {/* Left column: Details */}
             <div className="space-y-6">

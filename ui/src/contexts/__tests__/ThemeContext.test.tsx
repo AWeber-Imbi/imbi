@@ -24,8 +24,5 @@ describe('ThemeProvider choice', () => {
     expect(result.current.choice).toBe('system')
     expect(localStorage.removeItem).toHaveBeenCalledWith('imbi-theme')
     expect(document.documentElement.classList.contains('dark')).toBe(false)
-
-    act(() => result.current.toggleTheme())
-    expect(result.current.choice).toBe('dark')
   })
 })
