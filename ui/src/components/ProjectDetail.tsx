@@ -1098,7 +1098,8 @@ export function ProjectDetail({
     { id: 'configuration', label: 'Configuration' },
     { id: 'dependencies', label: 'Dependencies' },
     {
-      drift: isReleaseOnly ? hasReleaseDrift : hasDeploymentDrift,
+      drift:
+        hasShipTab && (isReleaseOnly ? hasReleaseDrift : hasDeploymentDrift),
       id: 'deployments',
       label: isReleaseOnly ? 'Releases' : 'Deployments',
     },
