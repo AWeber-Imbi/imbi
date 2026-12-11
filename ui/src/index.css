@@ -357,9 +357,11 @@
   --ds-text-success: var(--ds-text-info);
   --ds-border-success: var(--ds-border-info);
   /* Violet reads as the new blue success and the red as the salmon
-     danger, so they move to purple and orange-red. */
+     danger, so they move to purple and orange-red. The review dot moves
+     to teal so that it stays apart from the blue info (Ship) dot. */
   --color-status-implementing-dot: #b949df;
   --color-status-failed-dot: #df6e49;
+  --color-status-review-dot: #007f99;
 }
 
 /* Blue/yellow safe (tritanopia): blue looks like green and the salmon
