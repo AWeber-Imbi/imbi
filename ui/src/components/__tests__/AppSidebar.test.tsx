@@ -30,7 +30,7 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ isDarkMode: false, toggleTheme: vi.fn() }),
+  useTheme: () => ({ isDarkMode: false }),
 }))
 
 // fallow-ignore-next-line unresolved-import

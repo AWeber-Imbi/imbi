@@ -92,7 +92,7 @@ const TAB_SKELETON_WIDTHS = [72, 104, 96, 88, 120, 80]
 
 function ProjectDetailHeaderSkeleton() {
   return (
-    <div className="max-w-project-detail mx-auto px-6 py-8">
+    <div className="px-6 py-8">
       <div className="mb-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-3">

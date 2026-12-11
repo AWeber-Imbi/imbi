@@ -24,7 +24,6 @@ interface ThemeContextValue {
   isDarkMode: boolean
   setChoice: (choice: ThemeChoice) => void
   theme: Theme
-  toggleTheme: () => void
 }
 
 const ThemeContext = createContext<null | ThemeContextValue>(null)
@@ -62,7 +61,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       isDarkMode: theme === 'dark',
       setChoice,
       theme,
-      toggleTheme: () => setChoice(theme === 'dark' ? 'light' : 'dark'),
     }
   }, [choice, theme])
 
