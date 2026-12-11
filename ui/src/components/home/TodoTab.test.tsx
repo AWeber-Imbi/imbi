@@ -353,7 +353,7 @@ describe('TodoTab', () => {
     )
   })
 
-  it('says a started agent ticket is queued, with Undo', async () => {
+  it('says a started agent ticket is ranked first, with Undo', async () => {
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
       targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
       tickets: [
@@ -368,7 +368,7 @@ describe('TodoTab', () => {
       string,
       { action: { label: string; onClick: () => void } },
     ]
-    expect(message).toBe('T-40 is queued for an agent')
+    expect(message).toBe('T-40 ranked first in your backlog')
     options.action.onClick()
     expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-40')
   })

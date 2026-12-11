@@ -541,9 +541,11 @@ function ReviewerAction({
 }
 
 /**
- * Start an agent ticket: rank it first in the backlog so the next free
- * runner claims it. The row leaves To do for Handed off, so say so,
- * and offer Undo for a click made to see what Start does.
+ * Start an agent ticket: rank it first in the backlog, which takes it
+ * off Go / no-go. Its agent claims queued tickets by priority, then
+ * age; the rank does not change that order, so do not promise pickup.
+ * The row leaves To do for Handed off, so say so, and offer Undo for a
+ * click made to see what Start does.
  */
 function StartAgentAction({
   orgSlug,
@@ -557,26 +559,35 @@ function StartAgentAction({
     <MutationAction
       label="Start"
       onSuccess={() =>
-        toast(`${shortId} is queued for an agent`, {
+        toast(`${shortId} ranked first in your backlog`, {
           action: {
             label: 'Undo',
             onClick: () =>
               void unrankTicket(orgSlug, shortId)
+                // The keys useTicketMutation refreshes, so an open
+                // detail view drops its Ranked state too.
                 .then(() =>
-                  queryClient.invalidateQueries({
-                    queryKey: queryKeys.tickets(orgSlug),
-                  }),
+                  Promise.all(
+                    [
+                      queryKeys.ticket(orgSlug, shortId),
+                      queryKeys.ticketEvents(orgSlug, shortId),
+                      queryKeys.tickets(orgSlug),
+                      queryKeys.ticketsWaiting(orgSlug),
+                    ].map((queryKey) =>
+                      queryClient.invalidateQueries({ queryKey }),
+                    ),
+                  ),
                 )
                 .catch((e: unknown) => toast.error(errorMessage(e as Error))),
           },
           description:
-            'The next free agent picks it up. Follow it under Handed off.',
+            'Its agent takes queued tickets by priority, then age. Follow it under Handed off.',
         })
       }
       orgSlug={orgSlug}
       run={() => rankTicket(orgSlug, shortId, null)}
       shortId={shortId}
-      tooltip="Queue it first for an agent: the next free one picks it up"
+      tooltip="Say go: rank it first in your backlog for its agent to work"
     />
   )
 }
