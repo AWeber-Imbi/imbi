@@ -68,7 +68,7 @@ export function AttributeValue({
   // must not be shifted into the viewer's zone the way `date-time` is.
   const title =
     isDate && rawValue != null
-      ? formatByFormat(String(rawValue), format)
+      ? formatByFormat(String(rawValue).trim(), format)
       : undefined
 
   return (

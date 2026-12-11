@@ -61,7 +61,7 @@ export function dateFormatOf(
   format?: null | string,
 ): null | string | undefined {
   if (format || typeof value !== 'string') return format
-  const match = ISO_RE.exec(value)
+  const match = ISO_RE.exec(value.trim())
   if (!match || !isRealIso(match)) return format
   return match[4] === undefined ? 'date' : 'date-time'
 }
@@ -225,7 +225,9 @@ export function toDateOnlyIso(date: Date): string {
  */
 function isRealIso(match: RegExpExecArray): boolean {
   const [y, mo, d, h, mi, s, oh, om] = match.slice(1).map(Number)
-  const day = new Date(Date.UTC(y, mo - 1, d))
+  // setUTCFullYear keeps years 0-99; Date.UTC maps them to 1900-1999.
+  const day = new Date(0)
+  day.setUTCFullYear(y, mo - 1, d)
   if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false
   return !(h > 23 || mi > 59 || s > 59 || oh > 23 || om > 59)
 }

@@ -372,5 +372,10 @@ describe('dateFormatOf', () => {
 
   it('detects a leap day', () => {
     expect(dateFormatOf('2028-02-29')).toBe('date')
+    expect(dateFormatOf('0000-02-29')).toBe('date')
+  })
+
+  it('ignores surrounding whitespace', () => {
+    expect(dateFormatOf(' 2026-12-04 ')).toBe('date')
   })
 })
