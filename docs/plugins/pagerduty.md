@@ -3,7 +3,8 @@
 The `pagerduty` plugin keeps one PagerDuty service for each Imbi project.
 It routes the service to the escalation policy of the owning team, keeps
 the service dependencies the same as the Imbi project dependencies, and
-shows the service incidents on the project **Incidents** tab.
+shows the service incidents on the project **Incidents** tab. A workflow
+step finds who is on call for a project.
 
 ## Capabilities
 
@@ -13,6 +14,7 @@ shows the service incidents on the project **Incidents** tab.
 | `incidents` | Incidents | On | Project-scoped |
 | `webhook-actions` | Webhook actions | On | Project-scoped. Has no actions |
 | `analysis` | Project doctor | On | Project-scoped |
+| `workflow-steps` | Workflow steps | On | Organization-wide. Read-only |
 
 ## Configuration
 
@@ -102,6 +104,54 @@ service since the selected start time. It can filter by status.
 None. The capability has no actions. imbi-gateway records PagerDuty
 deliveries as events.
 
+## Workflow steps
+
+| Type | Kind | What it does |
+|---|---|---|
+| `pagerduty.on_call` | Action | Finds who is on call at `escalation_level` (default 1) of the project's escalation policy. Takes the `Found` port with the person, or the `No one on call` port |
+
+The step reads PagerDuty only. Give it a project in its optional
+**Project** field, for example `{{ trigger.project }}`. It selects the
+escalation policy in this order:
+
+1. The escalation policy of the project's PagerDuty service. The plugin
+   finds the service from the `EXISTS_IN` edge, then by the project
+   slug as the service name. If PagerDuty returns `404` for the
+   service, it goes to the next item.
+2. The entry for the owning team in `team_escalation_policy_mapping`.
+3. `default_escalation_policy_id`.
+
+With no project, only `default_escalation_policy_id` applies. The step
+then asks PagerDuty `GET /oncalls` for that policy and level, with the
+users included. It keeps only entries at that level whose user has an
+email address. When more than one person is on call there, the step
+picks one in this order:
+
+1. An entry from a schedule, before a user that the level names directly.
+2. The entry with no end time, then the one that ends last.
+3. The lowest PagerDuty user ID.
+
+| Output | Meaning |
+|---|---|
+| `email` | The email address of the person. `null` on `No one on call` |
+| `name` | The name of the person. `null` on `No one on call` |
+| `user_id` | The PagerDuty user ID. `null` on `No one on call` |
+| `escalation_policy_id` | The escalation policy it asked about. `null` when it found none |
+| `escalation_level` | The level it asked about |
+
+The step takes `No one on call` when it finds no escalation policy, or
+when no one is on call at the level. A PagerDuty error fails the step,
+after two retries.
+
+To mention the person in Slack, give the step the key `oncall` and connect
+its `Found` port to a `slack` step with this text:
+
+```text
+<@{{ oncall.email }}> please approve the production release.
+```
+
+See [Workflow Steps Capability](../common/plugins/workflow-steps.md).
+
 ## Doctor checks
 
 | Finding | Result | Fix |
@@ -137,6 +187,7 @@ Two operations in **Admin > Maintenance** apply fixes to all projects:
 
 ## Known limits
 
+- The on-call step reads one page of up to 100 on-call entries.
 - The service name is the project slug. A service with a different name
   is not found by name.
 - The plugin finds the subscriptions of a service by listing all
