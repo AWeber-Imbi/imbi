@@ -205,8 +205,11 @@ _RULES = """\
   above. A task keeps at least one project, so attach the next project
   before you detach the last one.
 - Use `add_link` to put a URL on this task: each pull request that you
-  open (kind `pull_request`), and pages that a person needs to review
-  your work (kind `reference`).
+  open (kind `pull_request`), and a page that you made or changed that a
+  person must open to review your work, such as a document or a preview
+  (kind `reference`). Don't link pages that you only read, such as CI
+  runs, logs, source files, or the repository: name them in your report
+  instead.
 - Use `request_input` to ask a person a question. Use
   `create_child_task` to give work to another agent: {subagents}.
   To give work to more than one agent at the same time, use
@@ -3353,7 +3356,10 @@ class TaskRun:
         @sdk.tool(
             'add_link',
             'Put a URL on this task: a pull request that you opened, or a '
-            'reference page. People see the links on the ticket.',
+            'page that you made or changed and that a person must open to '
+            'review your work. Not a page that you only read, such as a CI '
+            'run, a log, or a source file. People see the links on the '
+            'ticket.',
             _ADD_LINK_SCHEMA,
         )
         async def add_link(args: Body) -> Body:
