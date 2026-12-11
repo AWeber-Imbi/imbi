@@ -1295,7 +1295,8 @@ with `ticket:read` see the input and output of the step in run detail.
 ### Update ticket
 
 Changes a ticket: its stage, labels, roles, or due date. It can also
-comment on the ticket, reopen it, and hand it to someone. Each change
+comment on the ticket, reopen it, hand it to someone, and set the
+status of a person ticket. Each change
 goes through the same ticket writes that people use, with the workflow
 service account as the actor, so the ticket activity shows each one,
 a change of status starts `Ticket state changed` runs, and a change of
@@ -1316,6 +1317,7 @@ give an agent context in `hand_off.note` instead.
 | `comment_key` | Skip the comment when the ticket already has a comment with this key, for example `merged:{{ trigger.sha }}`. Without it, the key is the run and the step, so a repeat of the step does not comment twice. Imbi does not see the keys of a ticket whose activity was archived after it closed |
 | `reopen` | `true` reopens the ticket when it is closed |
 | `hand_off` | Give the ticket to someone. See below |
+| `status` | The new status of a person ticket: `open`, `in_progress`, or `needs_review`. See [Update ticket status](#update-ticket-status) |
 
 `hand_off` takes the first of these that names someone:
 
@@ -1331,9 +1333,9 @@ give an agent context in `hand_off.note` instead.
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
 The step makes its changes in this order: the reopen, the fields, the
-comment, then the hand-off. A reopen with a hand-off gives the ticket to
-the new assignee in the reopen when that person or agent is the target
-before the step changes anything. A person ticket whose `hand_off.roles`
+comment, the hand-off, then the status. A reopen with a hand-off gives
+the ticket to the new assignee in the reopen when that person or agent
+is the target before the step changes anything. A person ticket whose `hand_off.roles`
 reads a role that the same step sets in `roles` reopens under its
 current assignee instead, and the hand-off is a separate write after
 the fields. If that write is refused, the ticket stays reopened under
@@ -1378,11 +1380,33 @@ key returns that failure and changes nothing.
 A workflow with this step needs `ticket:manage` to activate, and
 `ticket:create` too when `hand_off.agent_id` is set.
 
-**Output:** `task_id`, `stage`, `custom_fields`, `assignee`, `assignee_kind`, `roles`,
+**Output:** `task_id`, `stage`, `status` (the status after the step), `custom_fields`, `assignee`, `assignee_kind`, `roles`,
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
 `stage_refused` (`true` when `stage_from` did not allow the current stage),
+`status_refused` (`true` when the ticket refused `status`),
 and `error` (`null` unless the step failed after a change).
+
+#### Update ticket status
+
+`status` moves a person ticket through the same write as the
+[person status API](tickets.md#person-tickets), so the change starts
+`Ticket state changed` runs. Use it to keep the
+status in step with the stage: `in_progress` while agents build the
+ticket, `needs_review` when its pull requests wait on the person's
+review, which puts the ticket in the **Review** stage of their To do
+list. A status that the ticket has already changes nothing. The status
+is the last change of the step, so a hand-off from an agent to a
+person, which makes the ticket `open`, does not undo it. `stage_from`
+guards it as it guards every change of the step. A move to
+`needs_review` carries no agent outcome, so a `Ticket state changed`
+trigger that lists `outcomes` does not start for it.
+
+The ticket refuses the status, and the step still takes `Updated` with
+`status_refused: true` and its other changes made, when the ticket is
+an agent ticket (also one that `hand_off` just gave to an agent), is
+closed, or cannot move to `status` from its current status: a `held` or
+`blocked` ticket, or `needs_review` to `open`.
 
 ### Create ticket
 

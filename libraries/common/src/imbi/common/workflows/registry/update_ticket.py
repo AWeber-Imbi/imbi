@@ -1,6 +1,6 @@
 """Update ticket: change the stage, other custom fields, labels, roles,
-or due date of a ticket, comment on it, reopen it, or hand it to
-someone.
+or due date of a ticket, comment on it, reopen it, hand it to someone,
+or set the status of a person ticket.
 
 imbi-api makes each change for the engine
 (``POST .../steps/{node_id}/update-ticket``) through the same ticket
@@ -19,6 +19,9 @@ from imbi.common.workflows.registry import slack
 
 #: The custom field that holds the delivery stage of a ticket.
 STAGE_FIELD = 'stage'
+
+#: The statuses that the step sets on a person ticket.
+Status = typing.Literal['open', 'in_progress', 'needs_review']
 
 #: The longest comment or hand-off note, in characters.
 MAX_TEXT_LENGTH = 64 * 1024
@@ -147,6 +150,14 @@ class Params(pydantic.BaseModel):
     hand_off: HandOff | None = pydantic.Field(
         default=None, description='Give the ticket to someone.'
     )
+    status: Status | None = pydantic.Field(
+        default=None,
+        description='The new status of a person ticket, after the other '
+        'changes: open, in_progress, or needs_review. An agent ticket, a '
+        'closed ticket, or a move that the status does not allow (from '
+        'held or blocked) changes nothing and sets status_refused; the '
+        'step still takes the Updated port.',
+    )
 
     @pydantic.field_validator('custom_fields')
     @classmethod
@@ -162,6 +173,8 @@ class Output(pydantic.BaseModel):
     task_id: str
     #: The ``stage`` custom field after the step.
     stage: str | None = None
+    #: The status of the ticket after the step.
+    status: str | None = None
     #: The values of the custom fields after the step, ``{field: value}``.
     custom_fields: dict[str, typing.Any] | None = None
     #: The email of the person who holds the ticket. ``None`` when an
@@ -179,6 +192,10 @@ class Output(pydantic.BaseModel):
     #: The current stage is not in ``stage_from``: the step changed
     #: nothing and takes the ``Stage refused`` port.
     stage_refused: bool = False
+    #: The ticket refused ``status``: an agent ticket, a closed ticket,
+    #: or a move that its status does not allow. The other changes of
+    #: the step stand.
+    status_refused: bool = False
     #: The code of a write that the ticket refused after an earlier
     #: write of the step changed it. The step fails with it.
     error: str | None = None
@@ -200,13 +217,14 @@ STEP = step_type.StepType(
     category='action',
     label='Update ticket',
     description='Moves a ticket to a stage, changes its custom fields, '
-    'labels, roles, or due date, comments on it, reopens it, or hands it '
-    'off.',
+    'labels, roles, or due date, comments on it, reopens it, hands it '
+    'off, or sets the status of a person ticket.',
     params=Params,
     output=Output,
     sample_output={
         'task_id': 'T-1',
         'stage': 'in_review',
+        'status': 'needs_review',
         'custom_fields': {'stage': 'in_review', 'design': 'Sample design.'},
         'assignee': 'person@example.com',
         'assignee_kind': 'person',

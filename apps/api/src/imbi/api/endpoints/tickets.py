@@ -903,7 +903,9 @@ class TicketDependencySet(pydantic.BaseModel):
 class TicketStatusSet(pydantic.BaseModel):
     """A status change of a person ticket (ADR 0028)."""
 
-    status: typing.Literal['open', 'in_progress', 'blocked', 'closed']
+    status: typing.Literal[
+        'open', 'in_progress', 'needs_review', 'blocked', 'closed'
+    ]
     outcome: PersonOutcome | None = pydantic.Field(
         default=None, description='Required to close, else not allowed.'
     )
@@ -2986,6 +2988,7 @@ async def set_ticket_status(
     """Move a person ticket to a status, or close it (ADR 0028).
 
     ``open`` or ``needs_review`` -> ``in_progress``; ``open`` or
+    ``in_progress`` -> ``needs_review``; ``open`` or
     ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
     ``closed`` with an ``outcome`` from every status. A ``held`` ticket
     opens when its gating prerequisites are done. The assignee makes

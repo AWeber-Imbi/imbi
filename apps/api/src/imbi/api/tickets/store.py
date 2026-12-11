@@ -251,10 +251,13 @@ _TEXT_FIELDS = ('title', 'description')
 
 #: The statuses that a person sets on a person ticket, and the statuses
 #: that each one can come from (ADR 0028). ``held`` changes only by its
-#: gates, and ``closed`` comes from every other status.
+#: gates, and ``closed`` comes from every other status. A move to
+#: ``needs_review`` sends the ticket to its person for review, as a
+#: workflow does when the pull requests of the ticket wait on them.
 PERSON_TRANSITIONS: dict[Status, tuple[Status, ...]] = {
     'open': ('blocked',),
     'in_progress': ('open', 'blocked', 'needs_review'),
+    'needs_review': ('open', 'in_progress'),
     'blocked': ('open', 'in_progress'),
 }
 
@@ -4506,8 +4509,10 @@ class TicketStore:
         ``closed`` closes it with ``outcome`` from every status; see
         :func:`_close`. Other moves follow :data:`PERSON_TRANSITIONS`
         and write ``state.changed`` with the reason ``started``,
-        ``blocked``, or ``unblocked``, and ``reason`` as ``note``. A
-        move to the current status changes nothing.
+        ``blocked``, ``unblocked``, or ``review_requested`` (a move to
+        ``needs_review``, as a hand-off for review writes, with no
+        outcome), and ``reason`` as ``note``. A move to the current
+        status changes nothing.
 
         Raises:
             TaskNotFound: No such task.
@@ -4527,6 +4532,8 @@ class TicketStore:
                 code = 'started'
                 if status == 'blocked':
                     code = 'blocked'
+                elif status == 'needs_review':
+                    code = 'review_requested'
                 elif task['status'] == 'blocked':
                     code = 'unblocked'
                 await write.event(

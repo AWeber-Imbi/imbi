@@ -182,6 +182,36 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         # Held follows every scored stage.
         self.assertEqual(body['tickets'][-1]['short_id'], 'T-6')
 
+    async def test_person_ticket_set_to_needs_review(self) -> None:
+        """A person ticket that moves to ``needs_review`` is in the
+        ``review`` stage, its clock at the move."""
+        response = await self.client.post(
+            self.url(),
+            json={
+                'assignee_kind': 'person',
+                'assignee': self.email,
+                'title': 'Rotate',
+                'description': 'Rotate the key.',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        short_id = response.json()['short_id']
+        await self.age(short_id, 48)
+        response = await self.client.post(
+            self.url(f'{short_id}/status'), json={'status': 'in_progress'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.todo())['tickets'], [])
+        moved = datetime.datetime.now(datetime.UTC)
+        response = await self.client.post(
+            self.url(f'{short_id}/status'), json={'status': 'needs_review'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        [row] = (await self.todo())['tickets']
+        self.assertEqual(row['stage'], 'review')
+        since = datetime.datetime.fromisoformat(row['since'])
+        self.assertGreaterEqual(since, moved - datetime.timedelta(seconds=5))
+
     async def test_order_puts_urgent_then_blocking_first(self) -> None:
         await self.create_task()  # T-1: plain, 100h
         await self.create_task()  # T-2: blocks T-4, 60h

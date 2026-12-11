@@ -33,6 +33,31 @@ describe('paramFields for the script step', () => {
     expect(field).toMatchObject({ anyNames: false, kind: 'inputs' })
   })
 
+  it('edits an optional choice, such as a ticket status, as a select', () => {
+    const [field] = paramFields({
+      properties: {
+        status: {
+          anyOf: [
+            { enum: ['open', 'in_progress', 'needs_review'], type: 'string' },
+            { type: 'null' },
+          ],
+          default: null,
+        },
+      },
+      type: 'object',
+    })
+    expect(field).toMatchObject({
+      kind: 'select',
+      options: [
+        { label: 'Open', value: 'open' },
+        { label: 'In progress', value: 'in_progress' },
+        { label: 'Needs review', value: 'needs_review' },
+      ],
+      required: false,
+    })
+    expect(field?.default).toBeUndefined()
+  })
+
   it('treats a param as code only when the step type names it raw', () => {
     const [field] = paramFields(SCRIPT.params_schema).filter(
       (f) => f.name === 'code',

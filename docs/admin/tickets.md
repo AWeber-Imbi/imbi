@@ -57,7 +57,7 @@ when it has the permission.
 | `paused` | Paused | A person paused the ticket |
 | `open` | Open | A person ticket that its assignee has not started |
 | `in_progress` | In progress | The assignee of a person ticket started work |
-| `needs_review` | Needs review | An agent finished or failed a ticket that a person made. The owner reviews it |
+| `needs_review` | Needs review | An agent finished or failed a ticket that a person made, and the owner reviews it. A person ticket is also `needs_review` when its assignee, or a workflow, moved it there because its work waits on the assignee's review |
 | `closed` | Closed | The ticket is done. It has an outcome |
 
 An agent ticket is never `open`, `in_progress`, or `needs_review`; a person ticket is
@@ -132,9 +132,16 @@ A person ticket starts **Open**. Its assignee, or a person with
 | From | To | Body |
 |---|---|---|
 | `open`, `needs_review` | `in_progress` | `{"status": "in_progress"}` |
+| `open`, `in_progress` | `needs_review` | `{"status": "needs_review"}` |
 | `open`, `in_progress` | `blocked` | `{"status": "blocked", "reason": "Waiting on ops"}` |
 | `blocked` | `open`, `in_progress` | `{"status": "in_progress"}` |
 | every status | `closed` | `{"status": "closed", "outcome": "done_acted"}` |
+
+The ticket page has no button for `needs_review`. Ticket workflows set
+it with the `status` of an [Update ticket](workflows.md#update-ticket)
+step, for example when the pull requests of a ticket wait on its
+person's review. A ticket in `needs_review` is in the **Review** stage
+of its person's To do list from the moment it moved there.
 
 The outcome of a person ticket is `done_acted`, `done_nothing_to_act_on`,
 `superseded`, or `cancelled_by_human`. Pause, resume, cancel, and retry
