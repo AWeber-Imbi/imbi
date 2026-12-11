@@ -4,23 +4,7 @@ import { Check } from 'lucide-react'
 
 import { Label } from '@/components/ui/label'
 import { useTheme } from '@/contexts/ThemeContext'
-import { deriveChipColors, hexToRgb } from '@/lib/chip-colors'
-
-interface Swatch {
-  hex: string
-  name: string
-}
-
-const SWATCHES: Swatch[] = [
-  { hex: '#C86B5E', name: 'Clay' },
-  { hex: '#D98847', name: 'Ember' },
-  { hex: '#C9A227', name: 'Honey' },
-  { hex: '#6B9A3F', name: 'Moss' },
-  { hex: '#5A89C9', name: 'Dusk' },
-  { hex: '#8C82D4', name: 'Lilac' },
-  { hex: '#C96B97', name: 'Rose' },
-  { hex: '#7A7873', name: 'Stone' },
-]
+import { deriveChipColors, hexToRgb, LABEL_SWATCHES } from '@/lib/chip-colors'
 
 interface ColorPickerProps {
   /** The label/name value previewed in the chip. Mirrors the name field above. */
@@ -47,7 +31,7 @@ export function ColorPicker({
   }, [value])
 
   const normalized = value?.toUpperCase() ?? ''
-  const selectedIdx = SWATCHES.findIndex(
+  const selectedIdx = LABEL_SWATCHES.findIndex(
     (s) => s.hex.toUpperCase() === normalized,
   )
 
@@ -61,18 +45,18 @@ export function ColorPicker({
     const currentIdx = selectedIdx >= 0 ? selectedIdx : 0
     let nextIdx = currentIdx
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      nextIdx = (currentIdx + 1) % SWATCHES.length
+      nextIdx = (currentIdx + 1) % LABEL_SWATCHES.length
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      nextIdx = (currentIdx - 1 + SWATCHES.length) % SWATCHES.length
+      nextIdx = (currentIdx - 1 + LABEL_SWATCHES.length) % LABEL_SWATCHES.length
     } else if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault()
-      commit(SWATCHES[currentIdx].hex)
+      commit(LABEL_SWATCHES[currentIdx].hex)
       return
     } else {
       return
     }
     e.preventDefault()
-    commit(SWATCHES[nextIdx].hex)
+    commit(LABEL_SWATCHES[nextIdx].hex)
     swatchRefs.current[nextIdx]?.focus()
   }
 
@@ -139,7 +123,7 @@ export function ColorPicker({
           onKeyDown={handleKeyDown}
           role="radiogroup"
         >
-          {SWATCHES.map((s, i) => {
+          {LABEL_SWATCHES.map((s, i) => {
             const checked = selectedIdx === i
             return (
               <button
@@ -173,7 +157,7 @@ export function ColorPicker({
 
         {/* Swatch names */}
         <div className="mt-1.5 grid grid-cols-8 gap-2">
-          {SWATCHES.map((s) => (
+          {LABEL_SWATCHES.map((s) => (
             <span
               className="text-tertiary text-center font-mono text-[10.5px]"
               key={s.hex}

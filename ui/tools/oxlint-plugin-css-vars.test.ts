@@ -1,10 +1,13 @@
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import {
   extractVarRefs,
   findSuggestion,
   levenshtein,
+  parseColorVisionHexes,
   parseCssCustomProperties,
   RAW_GREEN_RE,
 } from './oxlint-plugin-css-vars'
@@ -150,5 +153,64 @@ describe('RAW_GREEN_RE', () => {
 
   it('ignores the success tokens', () => {
     expect(RAW_GREEN_RE.test('text-success bg-success')).toBe(false)
+  })
+})
+
+describe('parseColorVisionHexes', () => {
+  const hexes = parseColorVisionHexes(
+    resolve(import.meta.dirname, '../src/index.css'),
+  )
+
+  it('collects the default and mode values of the remapped tokens', () => {
+    expect(hexes.has('#6b9a3f')).toBe(true) // --ds-text-success, light
+    expect(hexes.has('#7cbf4a')).toBe(true) // --ds-text-success, dark
+    expect(hexes.has('#e24b4a')).toBe(true) // --color-status-failed-dot
+    expect(hexes.has('#2e1f7a')).toBe(true) // blue/yellow info
+  })
+
+  it('ignores tokens that no mode changes', () => {
+    expect(hexes.has('#ef9f27')).toBe(false) // --color-status-feedback-dot
+  })
+
+  it('ends a nested mode block at its own closing brace', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'css-vars-'))
+    const file = join(dir, 'nested.css')
+    writeFileSync(
+      file,
+      [
+        '@layer base {',
+        '  :root {',
+        '    --remapped: #111111;',
+        '  }',
+        "  [data-color-vision='x'] {",
+        '    --remapped: #222222;',
+        '  }',
+        '  :root {',
+        '    --unmapped: #123456;',
+        '  }',
+        '}',
+      ].join('\n'),
+    )
+    const nested = parseColorVisionHexes(file)
+    rmSync(dir, { recursive: true })
+    expect([...nested].sort()).toEqual(['#111111', '#222222'])
+  })
+
+  it('ignores braces in comments and strings', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'css-vars-'))
+    const file = join(dir, 'braces.css')
+    writeFileSync(
+      file,
+      [
+        "[data-color-vision='x'] {",
+        '  /* } */',
+        "  --quoted: '}';",
+        '  --remapped: #222222;',
+        '}',
+      ].join('\n'),
+    )
+    const braces = parseColorVisionHexes(file)
+    rmSync(dir, { recursive: true })
+    expect([...braces]).toEqual(['#222222'])
   })
 })

@@ -21,6 +21,12 @@
   "jsPlugins": ["eslint-plugin-react-refresh", "eslint-plugin-perfectionist", "oxlint-tailwindcss", "./tools/oxlint-plugin-css-vars.ts"],
   "overrides": [
     {
+      "files": ["src/lib/chip-colors.ts", "**/*.test.{ts,tsx}"],
+      "rules": {
+        "css-vars/no-status-hex": "off"
+      }
+    },
+    {
       "files": ["test/**/*.{ts,tsx}"],
       "rules": {
         "react-refresh/only-export-components": "off"
@@ -264,6 +270,7 @@
     "tailwindcss/no-unnecessary-whitespace": "error",
     "tailwindcss/no-unknown-classes": "error",
     "css-vars/no-raw-green": "error",
+    "css-vars/no-status-hex": "error",
     "css-vars/no-unknown-css-var": "error"
   }
 }
