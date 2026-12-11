@@ -1702,6 +1702,69 @@ class StreamResponseTestCase(
         self.assertIsNone(final['tool_use'])
         self.assertIn('Stopped after 2 tool rounds', final['content'])
 
+    async def test_stream_max_tokens_with_tool_use_not_dispatched(
+        self,
+    ) -> None:
+        """A turn cut off at max_tokens with a pending tool_use does
+        not dispatch or store the calls, and tells the user."""
+        start = mock.MagicMock()
+        start.type = 'content_block_start'
+        start.content_block.type = 'tool_use'
+        start.content_block.id = 'tu-1'
+        start.content_block.name = 'patch_blueprint_api_blueprints'
+        stop = mock.MagicMock()
+        stop.type = 'content_block_stop'
+        done = mock.MagicMock()
+        done.type = 'message_delta'
+        done.delta.stop_reason = 'max_tokens'
+        done.usage = None
+
+        mock_api_client = mock.MagicMock()
+        mock_api_client.messages.stream.return_value = self._make_stream_ctx(
+            [start, stop, done]
+        )
+        dispatch = mock.AsyncMock()
+        msg = models.Message(
+            id='msg-resp',
+            conversation_id='conv-123',
+            role='assistant',
+            content='',
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        with (
+            mock.patch(
+                'imbi.assistant.age_ops.add_message', return_value=msg
+            ) as add,
+            mock.patch.object(endpoints, '_dispatch_tool_uses', dispatch),
+            mock.patch.object(endpoints, '_persist_tool_round') as persist,
+        ):
+            chunks = [
+                c
+                async for c in endpoints._stream_response(
+                    org_id='org-1',
+                    api_client=mock_api_client,
+                    trace_id='turn',
+                    db=mock.AsyncMock(),
+                    conversation_id='conv-123',
+                    auth_ctx=_make_auth_context(),
+                    api_messages=[{'role': 'user', 'content': 'Hi'}],
+                    system='System prompt',
+                    model='claude-sonnet-4-20250514',
+                    max_tokens=4096,
+                    is_first_exchange=False,
+                    user_message_content='Hi',
+                )
+            ]
+
+        final = add.call_args.kwargs
+        self.assertIn('cut off at the token limit', final['content'])
+        self.assertTrue(any('cut off at the token limit' in c for c in chunks))
+        self.assertIsNone(final['tool_use'])
+        dispatch.assert_not_called()
+        persist.assert_not_called()
+        self.assertEqual(mock_api_client.messages.stream.call_count, 1)
+
     async def test_persist_tool_round_writes_pair_in_order(self) -> None:
         """``_persist_tool_round`` writes the assistant tool_use
         message and its matching tool_result user message in order,

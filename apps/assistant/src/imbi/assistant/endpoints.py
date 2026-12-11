@@ -908,6 +908,19 @@ async def _stream_response(
         accumulated_text += notice
         yield _sse_event('text', {'text': notice})
 
+    if state['stop_reason'] == 'max_tokens' and tool_use_blocks:
+        # The reply was cut off mid-tool-call, so its tool_use blocks
+        # may be incomplete and were never dispatched. Do not store
+        # them (no tool_result would follow), and tell the user.
+        tool_use_blocks = []
+        notice = (
+            '\n\n[The reply was cut off at the token limit, so its tool '
+            'calls did not run. Ask again with smaller steps.]'
+        )
+        state['text'] += notice
+        accumulated_text += notice
+        yield _sse_event('text', {'text': notice})
+
     msg = await age_ops.add_message(
         db,
         conversation_id=conversation_id,
