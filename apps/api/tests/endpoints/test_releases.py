@@ -12,7 +12,7 @@ from unittest import mock
 import fastapi.testclient
 
 from apps.api.tests import support
-from imbi.api import models
+from imbi.api import models, sbom
 from imbi.api.endpoints import projects, releases
 from imbi.common import deployments as deployment_nodes
 from imbi.common import graph
@@ -2827,17 +2827,49 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_put_success_returns_204(self) -> None:
-        # _fetch_release row, then CLEAR_RELEASE_COMPONENTS (no rows),
-        # then UPSERT_COMPONENT_AND_LINK (one row), then identifier
-        # upsert (no rows expected back).
-        self.mock_db.execute.side_effect = [
-            [{'release': _release_row()}],
-            [],
-            [],  # deployments_by_project: no Deployment nodes
-            [{'component_id': 'comp-1', 'component_release_id': 'cr-1'}],
-            [],
+    @staticmethod
+    def _upserted(
+        rows: list[dict[str, typing.Any]],
+    ) -> list[dict[str, typing.Any]]:
+        """What ``_UPSERT_COMPONENTS_AND_LINK`` returns for *rows*."""
+        return [
+            {
+                'purl_name': row['purl_name'],
+                'version': row['version'],
+                'component_id': f'comp-{row["purl_name"]}',
+                'component_release_id': (
+                    f'cr-{row["purl_name"]}@{row["version"]}'
+                ),
+            }
+            for row in rows
         ]
+
+    async def _fake_execute(
+        self,
+        query: str,
+        params: dict[str, typing.Any] | None = None,
+        columns: list[str] | None = None,
+    ) -> list[dict[str, typing.Any]]:
+        """Find the release, answer the upsert, and return no rows else."""
+        del columns
+        if 'MATCH (p:Project' in query and 'RETURN r' in query:
+            return [{'release': _release_row()}]
+        if query is sbom._UPSERT_COMPONENTS_AND_LINK:
+            assert params is not None
+            return self._upserted(params['rows'])
+        return []
+
+    def _upsert_rows(self) -> list[dict[str, typing.Any]]:
+        """Every row sent to ``_UPSERT_COMPONENTS_AND_LINK``."""
+        return [
+            row
+            for call in self.mock_db.execute.call_args_list
+            if call.args[0] is sbom._UPSERT_COMPONENTS_AND_LINK
+            for row in call.args[1]['rows']
+        ]
+
+    def test_put_success_returns_204(self) -> None:
+        self.mock_db.execute.side_effect = self._fake_execute
         with mock.patch(
             'imbi.common.graph.parse_agtype',
             side_effect=lambda x: x,
@@ -2854,16 +2886,15 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
             'DELETE edge',
             clear_call.args[0],
         )
-        # The third call (UPSERT_COMPONENT_AND_LINK) carries the
-        # edge-attribution params for ReleaseComponentEdge — the
-        # tiny SBoM emits no scope and no group properties, so
-        # both come through as None / "[]" rather than absent.
-        upsert_call = self.mock_db.execute.call_args_list[2]
-        upsert_params = upsert_call.args[1]
-        self.assertIn('scope', upsert_params)
-        self.assertIn('groups', upsert_params)
-        self.assertIsNone(upsert_params['scope'])
-        self.assertEqual(upsert_params['groups'], '[]')
+        # The upsert carries the edge-attribution params for
+        # ReleaseComponentEdge — the tiny SBoM emits no scope and no
+        # group properties, so both come through as None / "[]"
+        # rather than absent.
+        (upsert_row,) = self._upsert_rows()
+        self.assertIn('scope', upsert_row)
+        self.assertIn('groups', upsert_row)
+        self.assertIsNone(upsert_row['scope'])
+        self.assertEqual(upsert_row['groups'], '[]')
 
     def test_put_unknown_release_returns_404(self) -> None:
         self.mock_db.execute.side_effect = [[]]
@@ -2901,13 +2932,7 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
         # Two PUTs in succession: each must run a CLEAR_RELEASE_COMPONENTS
         # before re-linking — that is the durable contract.
         for _ in range(2):
-            self.mock_db.execute.side_effect = [
-                [{'release': _release_row()}],
-                [],
-                [],  # deployments_by_project: no Deployment nodes
-                [{'component_id': 'comp-1', 'component_release_id': 'cr-1'}],
-                [],
-            ]
+            self.mock_db.execute.side_effect = self._fake_execute
             with mock.patch(
                 'imbi.common.graph.parse_agtype',
                 side_effect=lambda x: x,
@@ -2923,11 +2948,10 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
 
     def test_put_continues_past_per_component_failure(self) -> None:
         # Two-component SBoM where one component's upsert raises.
-        # The action must log a warning for the failing component
-        # and still return 204 — partial graph state is more useful
-        # than an aborted ingest. The mock keys responses off the
-        # Cypher template + purl_name so the parallel-gather order
-        # is irrelevant.
+        # The chunk fails, is retried, then runs per component: the
+        # action must log a warning for the failing component and
+        # still return 204 — partial graph state is more useful than
+        # an aborted ingest.
         two_component_sbom = {
             'bomFormat': 'CycloneDX',
             'specVersion': '1.7',
@@ -2959,22 +2983,12 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
             params = params or {}
             if 'MATCH (p:Project' in query and 'RETURN r' in query:
                 return [{'release': _release_row()}]
-            if 'DELETE edge' in query:
-                return []
-            if 'MERGE (c:Component' in query:
-                if params['purl_name'] == 'pkg:npm/broken':
+            if query is sbom._UPSERT_COMPONENTS_AND_LINK:
+                rows = params['rows']
+                if any(row['purl_name'] == 'pkg:npm/broken' for row in rows):
                     raise RuntimeError('simulated AGE error')
-                return [
-                    {
-                        'component_id': f'comp-{params["purl_name"]}',
-                        'component_release_id': (
-                            f'cr-{params["purl_name"]}@{params["version"]}'
-                        ),
-                    }
-                ]
-            if 'MERGE (ci:ComponentIdentifier' in query:
-                return []
-            raise AssertionError(f'unexpected query in mock: {query[:60]!r}')
+                return self._upserted(rows)
+            return []
 
         self.mock_db.execute.side_effect = fake_execute
 
@@ -3004,21 +3018,14 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
         self.assertIn('simulated AGE error', failure_lines[0])
         # The healthy component must still have made its upsert
         # call — that's the "some data > no data" contract.
-        upsert_purls = {
-            call.args[1]['purl_name']
-            for call in self.mock_db.execute.call_args_list
-            if 'MERGE (c:Component' in call.args[0]
-        }
+        upsert_purls = {row['purl_name'] for row in self._upsert_rows()}
         self.assertEqual(upsert_purls, {'pkg:npm/good', 'pkg:npm/broken'})
 
-    def test_put_same_purl_versions_run_sequentially_in_same_bucket(
-        self,
-    ) -> None:
+    def test_put_same_purl_versions_share_one_chunk(self) -> None:
         # Regression for the AGE "Entity failed to be updated: 3"
         # conflict — two versions of the same package (sharing one
-        # purl_name and therefore one Component vertex) MUST be
-        # serialized in the same bucket. Across-bucket parallelism
-        # is fine; within-bucket parallelism deadlocks AGE.
+        # purl_name and therefore one Component vertex) MUST go in
+        # the same chunk, never in two parallel statements.
         multi_version_sbom = {
             'bomFormat': 'CycloneDX',
             'specVersion': '1.7',
@@ -3038,10 +3045,7 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
                     'version': '18.3.1',
                     'purl': 'pkg:npm/react-is@18.3.1',
                 },
-                # An unrelated package in a different bucket — it
-                # may interleave with the react-is bucket but
-                # MUST NOT serialize *between* the two react-is
-                # versions.
+                # An unrelated package.
                 {
                     'type': 'library',
                     'bom-ref': 'pkg:npm/chalk@5.0.0',
@@ -3071,32 +3075,24 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
             params = params or {}
             if 'MATCH (p:Project' in query and 'RETURN r' in query:
                 return [{'release': _release_row()}]
-            if 'DELETE edge' in query:
-                return []
-            if 'MERGE (c:Component' in query:
-                purl = params['purl_name']
-                if purl in in_flight:
-                    overlapping_calls.append(purl)
-                in_flight.add(purl)
+            if query is sbom._UPSERT_COMPONENTS_AND_LINK:
+                purls = {row['purl_name'] for row in params['rows']}
+                overlapping_calls.extend(purls & in_flight)
+                in_flight.update(purls)
                 await _asyncio.sleep(0)
-                in_flight.discard(purl)
-                return [
-                    {
-                        'component_id': f'comp-{purl}',
-                        'component_release_id': (
-                            f'cr-{purl}@{params["version"]}'
-                        ),
-                    }
-                ]
-            if 'MERGE (ci:ComponentIdentifier' in query:
-                return []
-            raise AssertionError(f'unexpected query in mock: {query[:60]!r}')
+                in_flight.difference_update(purls)
+                return self._upserted(params['rows'])
+            return []
 
         self.mock_db.execute.side_effect = fake_execute
 
-        with mock.patch(
-            'imbi.common.graph.parse_agtype',
-            side_effect=lambda x: x,
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype',
+                side_effect=lambda x: x,
+            ),
+            # One component per chunk unless a purl_name needs more.
+            mock.patch.object(sbom, '_CHUNK_SIZE', 1),
         ):
             response = self.client.put(
                 self._url(f'/{RELEASE_ID}/sbom'),
@@ -3110,11 +3106,17 @@ class PutReleaseSbomTestCase(_ReleasesTestBase):
         # reproduce the AGE "Entity failed to be updated: 3"
         # error in production.
         self.assertEqual(overlapping_calls, [])
-        # And both react-is versions still ended up upserted.
+        self.assertEqual(
+            sorted(
+                len(call.args[1]['rows'])
+                for call in self.mock_db.execute.call_args_list
+                if call.args[0] is sbom._UPSERT_COMPONENTS_AND_LINK
+            ),
+            [1, 2],
+        )
+        # And both react-is versions went in one statement.
         upsert_purls_with_versions = sorted(
-            (call.args[1]['purl_name'], call.args[1]['version'])
-            for call in self.mock_db.execute.call_args_list
-            if 'MERGE (c:Component' in call.args[0]
+            (row['purl_name'], row['version']) for row in self._upsert_rows()
         )
         self.assertEqual(
             upsert_purls_with_versions,
