@@ -6,13 +6,13 @@ import type { TicketListItem, TicketTodo, TicketTodoItem } from '@/types'
 export type Stage = TicketTodoItem['stage']
 
 export const STAGES: Record<Stage, { color: string; label: string }> = {
-  answer: { color: '#7f77dd', label: 'Answer' },
-  go_no_go: { color: '#ef9f27', label: 'Go / no-go' },
-  held: { color: '#e24b4a', label: 'Held' },
-  merge: { color: '#ba7517', label: 'Merge · you' },
-  review: { color: '#639922', label: 'Review' },
+  answer: { color: 'var(--color-status-implementing-dot)', label: 'Answer' },
+  go_no_go: { color: 'var(--color-status-feedback-dot)', label: 'Go / no-go' },
+  held: { color: 'var(--color-status-failed-dot)', label: 'Held' },
+  merge: { color: 'var(--text-color-amber-text-mid)', label: 'Merge · you' },
+  review: { color: 'var(--color-status-review-dot)', label: 'Review' },
   ship: { color: 'var(--ds-text-info)', label: 'Ship' },
-  verify: { color: '#ba7517', label: 'Verify · you' },
+  verify: { color: 'var(--text-color-amber-text-mid)', label: 'Verify · you' },
 }
 
 /**

@@ -55,28 +55,28 @@ const REASON_META: Record<
 > = {
   attribute_change: {
     bgClass: 'bg-info',
-    dot: '#3d86d1',
+    dot: 'var(--ds-text-info)',
     Icon: PencilLine,
     label: 'Attribute',
     textClass: 'text-info',
   },
   blueprint_change: {
     bgClass: 'bg-accent',
-    dot: '#7f77dd',
+    dot: 'var(--color-status-implementing-dot)',
     Icon: LayoutTemplate,
     label: 'Blueprint',
     textClass: 'text-accent',
   },
   bulk_rescore: {
     bgClass: 'bg-secondary',
-    dot: '#888780',
+    dot: 'var(--color-status-queued-dot)',
     Icon: RefreshCw,
     label: 'Rescore',
     textClass: 'text-secondary',
   },
   policy_change: {
     bgClass: 'bg-warning',
-    dot: '#ef9f27',
+    dot: 'var(--color-status-feedback-dot)',
     Icon: SlidersHorizontal,
     label: 'Policy',
     textClass: 'text-warning',
