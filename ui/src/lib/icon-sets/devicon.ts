@@ -1,20 +1,21 @@
 import { createElement, type CSSProperties, useEffect, useState } from 'react'
 
-import type {
-  IconComponent,
-  IconEntry,
-  IconSetDefinition,
+import {
+  type IconComponent,
+  type IconEntry,
+  iconRegistry,
+  type IconSetDefinition,
 } from '@/lib/icon-registry'
+import { encodeSvgToDataUrl, withSvgSize } from '@/lib/icon-sets/utils'
 
-// Lazy glob: returns `() => Promise<string>` per file. We avoid `eager: true`
-// because that emits 1877 static `?import&url` imports, which floods the dev
-// server (and Okteto proxy) on first picker open and leaves the index
-// half-populated with broken `?import&url` URLs that the browser tries to
-// render as <img>. Lazy mode bundles the SVGs in production while keeping
-// dev imports on-demand.
+// Lazy glob: returns `() => Promise<string>` (the SVG markup) per file. We
+// avoid `eager: true` because that emits 1877 static imports, which floods
+// the dev server (and Okteto proxy) on first picker open. Lazy mode bundles
+// the SVGs in production while keeping dev imports on-demand. The markup is
+// loaded, not a file URL, so the icon can be given a size (see withSvgSize).
 const deviconLoaders = import.meta.glob<string>(
   '/node_modules/devicon/icons/**/*.svg',
-  { import: 'default', query: '?url' },
+  { import: 'default', query: '?raw' },
 )
 
 // Build "devicon-<name>" → file path index synchronously from glob keys.
@@ -107,9 +108,11 @@ function loadUrl(value: string): null | Promise<string> {
   if (existing) return existing
   const loader = deviconLoaders[path]
   if (!loader) return null
-  const promise = loader().then((url) => {
+  const promise = loader().then((markup) => {
+    const url = encodeSvgToDataUrl(withSvgSize(markup))
     urlCache.set(value, url)
     inflight.delete(value)
+    iconRegistry.iconsChanged()
     return url
   })
   inflight.set(value, promise)
@@ -126,7 +129,7 @@ function resolveUrl(value: string): null | string {
   if (!value.startsWith('devicon-')) return null
   const cached = urlCache.get(value)
   if (cached) return cached
-  // Kick off load so a later sync call can return the URL.
+  // Kick off load; loadUrl asks callers to look again when the URL is cached.
   void loadUrl(value)
   return null
 }

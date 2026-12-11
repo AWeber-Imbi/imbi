@@ -96,6 +96,11 @@ export class IconRegistry {
     return this.version
   }
 
+  /** An icon set's lookups changed: tell subscribers to look again. */
+  iconsChanged(): void {
+    this.emit()
+  }
+
   isLoaded(id: string): boolean {
     return this.sets.has(id)
   }
