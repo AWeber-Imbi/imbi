@@ -46,6 +46,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DatePicker } from '@/components/ui/date-picker'
+import { isFieldEditable } from '@/components/ui/inline-edit/field-policy'
 import { ItemGroup } from '@/components/ui/item'
 import { ListRow } from '@/components/ui/list'
 import {
@@ -1329,7 +1330,7 @@ function TicketMarkdownFields({
   const sections = useTicketSections(orgSlug, task)
   return markdownFields(sections).map(([key, def]) => (
     <TicketMarkdownCard
-      editable={editable}
+      editable={editable && isFieldEditable(key, def)}
       fieldKey={key}
       key={key}
       label={def.title || formatFieldKey(key)}

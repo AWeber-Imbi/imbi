@@ -367,8 +367,9 @@ and labels.
   With `ticket:manage`, click a value to change it.
 - A [Markdown field](blueprints.md#markdown-fields) gets its own card
   on the **Overview** tab, under the **Description** card, for example
-  **Design**. With `ticket:manage`, click its pencil, change the text,
-  and click **Save**.
+  **Design**. With `ticket:manage`, on a ticket that is not closed,
+  click its pencil, change the text, and click **Save**. A field whose
+  blueprint sets `"x-ui": {"editable": false}` has no pencil.
 - When the type or the labels change, other blueprints can match. Imbi
   keeps the values of fields that no longer match, and does not show
   them. Imbi never deletes a value.

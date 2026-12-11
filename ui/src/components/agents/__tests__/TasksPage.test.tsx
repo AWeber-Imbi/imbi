@@ -1469,6 +1469,34 @@ describe('Tasks', () => {
     )
   })
 
+  it('has no edit button on a Markdown field marked not editable', async () => {
+    vi.mocked(endpoints.getTicket).mockResolvedValue({
+      ...BLOCKED,
+      custom_fields: { design: '## Plan' },
+    } as typeof BLOCKED)
+    vi.mocked(endpoints.getTicketSchema).mockResolvedValue({
+      sections: [
+        {
+          name: 'Delivery Stage',
+          properties: {
+            design: {
+              contentMediaType: 'text/markdown',
+              title: 'Design',
+              type: 'string',
+              'x-ui': { editable: false },
+            },
+          },
+          slug: 'delivery-stage',
+        },
+      ],
+    })
+    renderAt('/tickets/acme/T-3/overview')
+    await screen.findByRole('heading', { name: 'Plan' })
+    expect(
+      screen.queryByRole('button', { name: 'Edit Design' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('has no reply box on a closed task', async () => {
     vi.mocked(endpoints.getTicket).mockResolvedValue({
       ...BLOCKED,
