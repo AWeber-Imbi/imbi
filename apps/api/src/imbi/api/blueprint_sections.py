@@ -52,6 +52,11 @@ class BlueprintSectionProperty(pydantic.BaseModel):
     min_length: int | None = pydantic.Field(default=None, alias='minLength')
     max_length: int | None = pydantic.Field(default=None, alias='maxLength')
     items: BlueprintSectionItems | None = None
+    #: The media type of a string, e.g. ``text/markdown``, which the UI
+    #: renders as Markdown.
+    content_media_type: str | None = pydantic.Field(
+        default=None, alias='contentMediaType'
+    )
     x_ui: dict[str, typing.Any] = pydantic.Field(
         default_factory=dict,
         alias='x-ui',
@@ -97,6 +102,7 @@ def section_property(prop_schema: models.Schema) -> BlueprintSectionProperty:
         'multipleOf': getattr(prop_schema, 'multiple_of', None),
         'minLength': getattr(prop_schema, 'min_length', None),
         'maxLength': getattr(prop_schema, 'max_length', None),
+        'contentMediaType': getattr(prop_schema, 'content_media_type', None),
         'x-ui': x_ui,
         'x-display': dict(raw_x_display or {}),
     }

@@ -518,6 +518,8 @@ export interface ProjectSchemaSection {
 }
 
 export interface ProjectSchemaSectionProperty {
+  /** `text/markdown` renders a string as Markdown. */
+  contentMediaType?: null | string
   default?: unknown
   description?: null | string
   enum?: null | string[]

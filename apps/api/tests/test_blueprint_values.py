@@ -481,3 +481,13 @@ class SectionPropertyTests(unittest.TestCase):
             )
         )
         self.assertEqual(number.model_dump()['multipleOf'], 0.01)
+
+    def test_content_media_type(self) -> None:
+        prop = blueprint_sections.section_property(
+            models.Schema.model_validate(
+                {'type': 'string', 'contentMediaType': 'text/markdown'}
+            )
+        )
+        self.assertEqual(
+            prop.model_dump()['contentMediaType'], 'text/markdown'
+        )

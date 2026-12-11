@@ -17045,6 +17045,8 @@ export interface components {
             /** Maxlength */
             maxLength?: number | null;
             items?: components["schemas"]["BlueprintSectionItems"] | null;
+            /** Contentmediatype */
+            contentMediaType?: string | null;
             /** X-Ui */
             "x-ui"?: {
                 [key: string]: unknown;
