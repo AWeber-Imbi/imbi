@@ -744,7 +744,8 @@ async def _apply(
             return
     # A person target goes through the store also when it has the
     # ticket: the role and the assignee are checked under the lock, and
-    # a hand-off to the assignee writes nothing. A closed ticket goes
+    # a hand-off to the assignee writes only the note that tells them
+    # (see :meth:`hand_off_changed`). A closed ticket goes
     # through it too, so that the store refuses it with
     # ``ticket_closed``. ``changed`` comes from the locked row, not the
     # row read before it.

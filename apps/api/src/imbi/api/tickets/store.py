@@ -373,7 +373,9 @@ _TODO: typing.LiteralString = (
     " (e.type IN ('assignee.changed', 'owner.changed')"
     " AND lower(e.payload->>'to') = %(email)s)"
     " OR (e.type = 'handed_off'"
-    " AND lower(e.payload->'to'->>'assignee') = %(email)s))))"
+    " AND lower(e.payload->'to'->>'assignee') = %(email)s"
+    # A note to the holder (the same from and to) is no new assignment.
+    " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
     ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
     ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
@@ -4712,7 +4714,10 @@ class TicketStore:
         """Give the ticket to another assignee (ADR 0028).
 
         Return the new row, and whether the write changed the ticket: a
-        hand-off to the assignee that the locked row has writes nothing.
+        hand-off to the assignee that the locked row has writes nothing,
+        except to a person with a ``note`` and ``notify``: that writes
+        ``handed_off`` with the same ``from`` and ``to``, and changes no
+        column, so the person gets the handoff message.
 
         A change of kind writes ``handed_off`` and changes the status in
         the same write: ``held`` stays ``held``, every other status
@@ -4787,6 +4792,18 @@ class TicketStore:
                             'return_step': to.return_step,
                             'progress_note': None,
                         }
+                    )
+                elif _tells_holder(to):
+                    # The holder is told the note: the event schedules
+                    # the handoff message, and nothing else changes.
+                    await write.event(
+                        'handed_off',
+                        {
+                            'from': _assignee_of(task),
+                            'to': _assignee_of(task),
+                            'note': to.note,
+                        },
+                        actor,
                     )
             else:
                 await _hand_off(write, to, actor)
@@ -5208,6 +5225,18 @@ async def _assignee_columns(conn: Conn, task: Row, to: HandOff) -> Row:
         row = await cursor.fetchone()
         columns['platform_config_version'] = row[0] if row else None
     return columns
+
+
+def _tells_holder(to: HandOff) -> bool:
+    """Whether a hand-off to the person who holds the ticket writes
+    ``handed_off``: it has a note and a message. Without them it
+    writes nothing, so a repeat does not spam the person."""
+    return (
+        to.assignee_kind == 'person'
+        and to.assignee is not None
+        and to.notify
+        and bool((to.note or '').strip())
+    )
 
 
 def _quiet(to: HandOff) -> Row:
