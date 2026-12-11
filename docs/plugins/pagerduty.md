@@ -110,6 +110,11 @@ deliveries as events.
 |---|---|---|
 | `pagerduty.on_call` | Action | Finds who is on call at `escalation_level` (default 1) of the project's escalation policy. Takes the `Found` port with the person, or the `No one on call` port |
 
+An integration made before the step existed has the `workflow-steps`
+capability off, and the step fails until you turn it on. Open
+the integration page and turn on **Workflow steps**. A new integration
+has it on.
+
 The step reads PagerDuty only. Give it a project in its optional
 **Project** field, for example `{{ trigger.project }}`. It selects the
 escalation policy in this order:
