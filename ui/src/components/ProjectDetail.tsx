@@ -427,9 +427,12 @@ export function ProjectDetail({
   }, [scoreBreakdown])
   const showScoredField = (c: AttributeContribution) => {
     // A link that is not shown, or a field with no row here (url,
-    // description): open Settings, where it can be set.
+    // description): open Settings, where it can be set. An integration's
+    // dashboard link is keyed ``service:<slug>``.
     const el = c.link_slug
-      ? externalLinks.some((l) => l.key === c.link_slug)
+      ? externalLinks.some(
+          (l) => l.key === c.link_slug || l.key === `service:${c.link_slug}`,
+        )
         ? document.getElementById('project-links')
         : null
       : document.getElementById(`field-${c.attribute_name}`)
