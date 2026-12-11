@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 
 import {
   ChevronDown,
+  Download,
   Expand,
   Maximize2,
   Shrink,
@@ -30,6 +31,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
+import { downloadBlob } from '@/lib/csv'
+import { exportGraphPng } from '@/lib/graph-export'
 import { getIconUrl, useIconRegistryVersion } from '@/lib/icons'
 import {
   EDGE_COLOR_DEPENDED_UPON,
@@ -57,6 +60,9 @@ const LAYOUT_OPTIONS: { label: string; value: LayoutTypes }[] = [
 // Camera distance at which node labels are comfortably legible.
 // Increase to zoom out further at 100%, decrease to zoom in closer.
 const ZOOM_100_DISTANCE = 1800
+
+// Keep the frame after it is drawn so the PNG export can copy it.
+const GL_OPTIONS = { preserveDrawingBuffer: true }
 
 interface ProjectsGraphCanvasProps {
   centerId?: string
@@ -147,6 +153,25 @@ export function ProjectsGraphCanvas({
     // graphKey already encodes layout + node set
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphKey])
+
+  const [isExporting, setIsExporting] = useState(false)
+  const downloadPng = useCallback(async () => {
+    const glCanvas = containerRef.current?.querySelector('canvas')
+    if (!ref.current || !glCanvas) return
+    setIsExporting(true)
+    try {
+      const theme = isDarkMode ? darkTheme : lightTheme
+      const blob = await exportGraphPng(
+        ref.current,
+        glCanvas,
+        ZOOM_100_DISTANCE,
+        String(theme.canvas?.background ?? '#fff'),
+      )
+      if (blob) downloadBlob('graph.png', blob)
+    } finally {
+      setIsExporting(false)
+    }
+  }, [isDarkMode])
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -306,6 +331,18 @@ export function ProjectsGraphCanvas({
                 <Maximize2 className="size-4" />
               </Button>
             </IconTooltip>
+            <IconTooltip label="Download PNG at 100%">
+              <Button
+                aria-label="Download PNG"
+                className={btnClass}
+                disabled={isExporting || nodes.length === 0}
+                onClick={downloadPng}
+                size="sm"
+                variant="outline"
+              >
+                <Download className="size-4" />
+              </Button>
+            </IconTooltip>
             <IconTooltip
               label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
             >
@@ -386,6 +423,7 @@ export function ProjectsGraphCanvas({
               draggable
               edgeArrowPosition="end"
               edges={edges}
+              glOptions={GL_OPTIONS}
               key={graphKey}
               labelType="nodes"
               layoutType={layout}
