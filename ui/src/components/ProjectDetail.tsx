@@ -835,6 +835,15 @@ export function ProjectDetail({
     isDeployable && !!deploymentPlugin && sortedEnvironments.length > 0
   // Both panes live under one tab slug (see TAB_ALIASES).
   const hasShipTab = isReleaseOnly || hasDeploymentsTab
+  // Plugin-backed tabs: shown disabled while the project lacks the plugin.
+  const tabDisabled: Partial<Record<TabType, boolean>> = {
+    configuration: !hasConfigurationPlugin,
+    deployments: !hasShipTab,
+    incidents: !hasIncidentsPlugin,
+    logs: !hasLogsPlugin,
+    'pull-requests': !hasLifecyclePlugin,
+  }
+  const activeTabDisabled = tabDisabled[activeTab] ?? false
 
   // fallow-ignore-next-line complexity
   const deploymentConnectLabel = (() => {
@@ -900,25 +909,11 @@ export function ProjectDetail({
   // resolve successfully before deciding — otherwise the empty default
   // during the initial fetch redirects every direct navigation to
   // /logs or /configuration.
-  // fallow-ignore-next-line complexity
   useEffect(() => {
     if (!projectPluginsFetched || !projectPluginsSuccess) return
-    if (
-      (activeTab === 'configuration' && !hasConfigurationPlugin) ||
-      (activeTab === 'logs' && !hasLogsPlugin) ||
-      (activeTab === 'incidents' && !hasIncidentsPlugin) ||
-      (activeTab === 'deployments' && !hasShipTab) ||
-      (activeTab === 'pull-requests' && !hasLifecyclePlugin)
-    ) {
-      navigate(projectBase, { replace: true })
-    }
+    if (activeTabDisabled) navigate(projectBase, { replace: true })
   }, [
-    activeTab,
-    hasConfigurationPlugin,
-    hasIncidentsPlugin,
-    hasLifecyclePlugin,
-    hasLogsPlugin,
-    hasShipTab,
+    activeTabDisabled,
     navigate,
     projectBase,
     projectPluginsFetched,
@@ -1092,21 +1087,21 @@ export function ProjectDetail({
     [value],
   )
 
-  const tabs: { drift?: boolean; id: TabType; label: string }[] = [
+  // Plugin-backed tabs always show (see ``tabDisabled``), so the tab row
+  // does not shift when the plugin query resolves.
+  const tabs: {
+    drift?: boolean
+    id: TabType
+    label: string
+  }[] = [
     { id: 'overview', label: 'Overview' },
-    ...(hasConfigurationPlugin
-      ? [{ id: 'configuration' as const, label: 'Configuration' }]
-      : []),
+    { id: 'configuration', label: 'Configuration' },
     { id: 'dependencies', label: 'Dependencies' },
-    ...(hasShipTab
-      ? [
-          {
-            drift: isReleaseOnly ? hasReleaseDrift : hasDeploymentDrift,
-            id: 'deployments' as const,
-            label: isReleaseOnly ? 'Releases' : 'Deployments',
-          },
-        ]
-      : []),
+    {
+      drift: isReleaseOnly ? hasReleaseDrift : hasDeploymentDrift,
+      id: 'deployments',
+      label: isReleaseOnly ? 'Releases' : 'Deployments',
+    },
     {
       id: 'documents',
       label:
@@ -1114,22 +1109,14 @@ export function ProjectDetail({
           ? `Documents (${projectDocuments.length})`
           : 'Documents',
     },
-    ...(hasIncidentsPlugin
-      ? [{ id: 'incidents' as const, label: 'Incidents' }]
-      : []),
-    ...(hasLogsPlugin ? [{ id: 'logs' as const, label: 'Logs' }] : []),
+    { id: 'incidents', label: 'Incidents' },
+    { id: 'logs', label: 'Logs' },
     { id: 'operations-log', label: 'Operations log' },
-    ...(hasLifecyclePlugin
-      ? [
-          {
-            id: 'pull-requests' as const,
-            label:
-              openPrCount > 0
-                ? `Pull Requests (${openPrCount})`
-                : 'Pull requests',
-          },
-        ]
-      : []),
+    {
+      id: 'pull-requests',
+      label:
+        openPrCount > 0 ? `Pull Requests (${openPrCount})` : 'Pull requests',
+    },
     {
       id: 'relationships',
       // fallow-ignore-next-line complexity
@@ -1142,16 +1129,22 @@ export function ProjectDetail({
     { id: 'score-history', label: 'Score history' },
     { id: 'doctor', label: 'Doctor' },
   ]
-  const visible = new Map(tabs.map((t) => [t.id, t]))
-  const tabGroups = TAB_GROUPS.map((g) => ({
-    id: g.id,
-    label:
-      g.id === 'documents' ? (visible.get('documents')?.label ?? '') : g.label,
-    tabs: g.tabs
-      .flatMap((id) => visible.get(id) ?? [])
-      .sort((a, b) => a.label.localeCompare(b.label)),
-  }))
-    .filter((g) => g.tabs.length > 0)
+  const byId = new Map(
+    tabs.map((t) => [t.id, { ...t, disabled: tabDisabled[t.id] }]),
+  )
+  const tabGroups = TAB_GROUPS.map((g) => {
+    const groupTabs = g.tabs
+      .flatMap((id) => byId.get(id) ?? [])
+      .sort((a, b) => a.label.localeCompare(b.label))
+    return {
+      // A group is disabled only when every tab in it is.
+      disabled: groupTabs.every((t) => t.disabled),
+      id: g.id,
+      label:
+        g.id === 'documents' ? (byId.get('documents')?.label ?? '') : g.label,
+      tabs: groupTabs,
+    }
+  })
     // Overview first, then A-Z.
     .sort((a, b) =>
       a.id === 'overview'
@@ -1334,11 +1327,12 @@ export function ProjectDetail({
         <TabsList className={activeGroup.length > 1 ? 'mb-3' : 'mb-6'}>
           {tabGroups.map((group) => (
             <TabsTrigger
+              disabled={group.disabled}
               key={group.id}
               value={
                 group.tabs.some((t) => t.id === activeTab)
                   ? activeTab
-                  : group.tabs[0].id
+                  : (group.tabs.find((t) => !t.disabled) ?? group.tabs[0]).id
               }
             >
               {group.label}
@@ -1361,6 +1355,7 @@ export function ProjectDetail({
                     ? 'bg-amber-bg text-amber-text hover:bg-amber-bg hover:text-amber-text font-medium'
                     : ''
                 }`}
+                disabled={tab.disabled}
                 key={tab.id}
                 onClick={() => handleTabChange(tab.id)}
                 variant="ghost"
