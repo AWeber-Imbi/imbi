@@ -360,4 +360,17 @@ describe('dateFormatOf', () => {
     expect(dateFormatOf('KzvWA9IRd5MIBLJ4d4zIV')).toBeUndefined()
     expect(dateFormatOf(93325796)).toBeUndefined()
   })
+
+  it('leaves an ISO-shaped value that is not a real date alone', () => {
+    expect(dateFormatOf('2026-02-30')).toBeUndefined()
+    expect(dateFormatOf('2026-13-01')).toBeUndefined()
+    expect(dateFormatOf('2026-02-30T12:00:00Z')).toBeUndefined()
+    expect(dateFormatOf('2026-12-04T24:00:00Z')).toBeUndefined()
+    expect(dateFormatOf('2026-12-04T13:60Z')).toBeUndefined()
+    expect(dateFormatOf('2026-12-04T13:24:09+25:00')).toBeUndefined()
+  })
+
+  it('detects a leap day', () => {
+    expect(dateFormatOf('2028-02-29')).toBe('date')
+  })
 })

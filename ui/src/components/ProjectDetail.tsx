@@ -1338,12 +1338,13 @@ export function ProjectDetail({
         )}
       </div>
 
-      {/* Links on the left; project types and team on the right. */}
-      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
-          {/* Reveal once link definitions land so labels and icons
-              resolve, rather than flashing raw keys first. */}
-          {externalLinks.length > 0 && (
+      {/* External links. Not rendered when the project has none, so an
+          empty row does not hold space above the tabs. */}
+      {externalLinks.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
+            {/* Reveal once link definitions land so labels and icons
+                resolve, rather than flashing raw keys first. */}
             <Swap
               ready={!linkDefsPending && !orgIntegrationsPending}
               skeleton={<LinksSkeleton count={externalLinks.length} />}
@@ -1375,9 +1376,9 @@ export function ProjectDetail({
                 )}
               </nav>
             </Swap>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Tabs */}
       <Tabs onValueChange={handleTabChange} value={activeTab}>
