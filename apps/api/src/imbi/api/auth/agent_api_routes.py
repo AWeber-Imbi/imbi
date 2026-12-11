@@ -410,6 +410,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/workflows/{slug}/runs',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/cancel',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/failure-notice',
+        'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/ticket-failure-notice',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/agent-task',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/agent-task/cancel',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/assign-ticket',

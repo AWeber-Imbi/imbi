@@ -138,8 +138,9 @@ more, so the owner retries the run or takes the next step on the ticket.
 - It is off by default, because a workflow that every ticket of the
   organization starts would comment on tickets whose people do not know
   the workflow.
-- It does not change **When a run fails**: the owner team still gets its
-  email.
+- It does not change **When a run fails**: the owner team gets its
+  email as before, only for a failed run with **Notify the owner team**
+  set, and never for a run that passed its max run time.
 
 You do not write the description. When a save changes the name, the
 steps, or the connections, a model writes one sentence that says what the

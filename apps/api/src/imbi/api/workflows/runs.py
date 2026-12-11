@@ -79,10 +79,10 @@ ENGINE_PRINCIPAL = permissions.WORKFLOWS_ACCOUNT
 #: The stale side effects of runs of an organization. A key is
 #: ``[principal, action, caller key]`` (:func:`side_effect_key`), and the
 #: engine's caller key is ``<run_id>:<node_key>`` for a step, or
-#: ``<run_id>/failure-notice``. Only keys of the engine principal are
-#: listed: a key of another caller (a person who deploys with an
-#: ``Idempotency-Key``) is not a workflow call, also when it starts
-#: with a run ID.
+#: ``<run_id>/failure-notice`` or ``<run_id>/ticket-failure-notice``.
+#: Only keys of the engine principal are listed: a key of another
+#: caller (a person who deploys with an ``Idempotency-Key``) is not a
+#: workflow call, also when it starts with a run ID.
 #: ``retryable``: the step failed the run with ``outcome_unknown``, the
 #: run is not archived, has no cancel request, and its deadline has not
 #: passed. The deadline counts from the run's start, as in the engine,
