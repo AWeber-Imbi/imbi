@@ -117,6 +117,31 @@ describe('useDocumentReadTracking', () => {
     expect(navigator.sendBeacon).not.toHaveBeenCalled()
   })
 
+  it('raises read depth when the page shrinks without a scroll', () => {
+    let height = 2_000
+    vi.spyOn(
+      document.documentElement,
+      'scrollHeight',
+      'get',
+    ).mockImplementation(() => height)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(1_000)
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(500)
+    const { unmount } = renderHook(() =>
+      useDocumentReadTracking('acme', 'doc-1'),
+    )
+    window.dispatchEvent(new Event('scroll'))
+
+    // 500 of 1000 scrollable is 50%; shrinking to 600 scrollable makes
+    // the same position 83%.
+    height = 1_600
+    window.dispatchEvent(new Event('resize'))
+    post.mockClear()
+    unmount()
+
+    const events = post.mock.calls[0][2] as { max_scroll_pct: number }[]
+    expect(events[0].max_scroll_pct).toBe(83)
+  })
+
   it('uses a beacon when the page itself is going away', () => {
     // A closing tab will not wait for fetch, so the tail of the session
     // has to go out via sendBeacon even though it cannot set headers.

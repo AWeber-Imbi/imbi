@@ -94,8 +94,7 @@ export function useDocumentReadTracking(
       lastActivityAt = Date.now()
     }
 
-    const onScroll = (): void => {
-      onActivity()
+    const updateDepth = (): void => {
       if (scrollable > 0) {
         const pct = Math.round((window.scrollY / scrollable) * 100)
         maxScrollPct = Math.min(100, Math.max(maxScrollPct, pct))
@@ -107,8 +106,16 @@ export function useDocumentReadTracking(
       }
     }
 
+    const onScroll = (): void => {
+      onActivity()
+      updateDepth()
+    }
+
+    // A resize is not reader activity, but it can move the depth: when
+    // the page shrinks, the same scroll position is a larger fraction.
     const onResize = (): void => {
       scrollable = document.documentElement.scrollHeight - window.innerHeight
+      updateDepth()
     }
 
     const flush = (isFinal: boolean, teardown = false): void => {
