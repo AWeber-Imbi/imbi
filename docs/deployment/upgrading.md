@@ -75,6 +75,18 @@ To restart iggy-connect:
 These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.81.0
+
+No step is required.
+
+1. Optional: a workflow can now comment on the ticket that started a run
+   when the run fails or times out (#1500). The setting is off by
+   default. After the deploy, turn on **Comment on the ticket that
+   started the run** for `analysis` and the ticket-flow workflows. See
+   [Tell the ticket of a failed run](../admin/workflows.md#tell-the-ticket-of-a-failed-run).
+   Deploy imbi-api and the workflow engine together: an engine that calls
+   an older API logs a warning and posts no comment.
+
 ## 2.80.0
 
 No step is required. Read the behavior changes before you deploy.
