@@ -1,0 +1,53 @@
+name: Signed commits
+
+# pull_request_target gives fork PRs a token that can write comments.
+# This workflow never checks out PR code, so the trigger is safe here.
+on: pull_request_target
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: signed-commits-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const marker = '<!-- signed-commits -->';
+
+            const [commits, comments] = await Promise.all([
+              github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: issue_number, per_page: 100 }),
+              github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 }),
+            ]);
+            const unsigned = commits.filter(c => !c.commit.verification.verified);
+            const existing = comments.find(c => c.body?.includes(marker));
+
+            if (!unsigned.length) {
+              if (existing) await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+              return;
+            }
+
+            const body = `${marker}
+            This repository requires signed commits. These commits are not verified:
+
+            ${unsigned.map(c => `- ${c.sha.slice(0, 7)} ${c.commit.message.split('\n')[0]}`).join('\n')}
+
+            **To fix:**
+            1. Set up commit signing: https://docs.github.com/en/authentication/managing-commit-signature-verification
+               SSH quick path: \`git config --global gpg.format ssh\`, \`git config --global user.signingkey ~/.ssh/id_ed25519.pub\`, \`git config --global commit.gpgsign true\`, then add the key on GitHub as a **Signing key**.
+            2. Re-sign your commits: \`git rebase --exec 'git commit --amend --no-edit -S' origin/main\`
+            3. Force-push: \`git push --force-with-lease\``;
+
+            if (!existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            } else if (existing.body !== body) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            }
