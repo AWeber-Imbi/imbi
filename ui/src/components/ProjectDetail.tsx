@@ -892,10 +892,6 @@ export function ProjectDetail({
     staleTime: 60_000,
   })
   const openPrCount = openPrCountData?.total ?? 0
-  const overviewMeta = [
-    ...(project.project_types ?? []).map((pt) => pt.name),
-    project.team.name,
-  ].join(' · ')
 
   // Drift marks the tab with a rocket: something is ready to ship. The
   // verdict is the projects list's, so the tab and the list agree.
@@ -1381,7 +1377,6 @@ export function ProjectDetail({
             </Swap>
           )}
         </div>
-        <span className="text-tertiary text-sm">{overviewMeta}</span>
       </div>
 
       {/* Tabs */}
