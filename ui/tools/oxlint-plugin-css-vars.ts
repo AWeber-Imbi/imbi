@@ -10,12 +10,16 @@ const SHORTHAND_REF_RE = /(?<=[\w-])\(\s*(--[\w-]+)\s*\)/g
 /** Raw Tailwind greens, which the red/green safe setting does not remap. */
 export const RAW_GREEN_RE = /\b(?:green|emerald)-\d{2,3}\b/
 
+const HEX_RE = /#[0-9a-f]{6}\b/gi
+const MODE_BLOCK_RE = /\[data-color-vision=[^\]]*\][^{]*\{/
+
 const DEFAULT_CSS_FILE = 'src/index.css'
 const DEFAULT_IGNORE_PREFIXES = ['--radix-', '--assistant-', '--tw-']
 
 interface CachedState {
   ignorePrefixes: string[]
   knownProperties: Set<string>
+  statusHexes: Set<string>
 }
 
 interface CssVarsSettings {
@@ -63,6 +67,30 @@ export function levenshtein(a: string, b: string): number {
   return d[m][n]
 }
 
+/**
+ * The hex values of every custom property that a `[data-color-vision]`
+ * block sets, in lower case. A literal copy of one of these keeps its
+ * color in every Color vision mode.
+ */
+export function parseColorVisionHexes(cssFilePath: string): Set<string> {
+  const lines = readFileSync(cssFilePath, 'utf8').split('\n')
+  const remapped = new Set<string>()
+  let inMode = false
+  for (const line of lines) {
+    if (MODE_BLOCK_RE.test(line)) inMode = true
+    else if (line.startsWith('}')) inMode = false
+    const match = inMode && line.match(CSS_PROP_DEF_RE)
+    if (match) remapped.add(match[1])
+  }
+  const hexes = new Set<string>()
+  for (const line of lines) {
+    const match = line.match(CSS_PROP_DEF_RE)
+    if (!match || !remapped.has(match[1])) continue
+    for (const hex of line.match(HEX_RE) ?? []) hexes.add(hex.toLowerCase())
+  }
+  return hexes
+}
+
 export function parseCssCustomProperties(cssFilePath: string): Set<string> {
   const css = readFileSync(cssFilePath, 'utf8')
   const props = new Set<string>()
@@ -108,13 +136,15 @@ function getState(context: Context): CachedState | null {
   const ignorePrefixes = settings?.ignorePrefixes ?? DEFAULT_IGNORE_PREFIXES
 
   let knownProperties: Set<string>
+  let statusHexes: Set<string>
   try {
     knownProperties = parseCssCustomProperties(cssFilePath)
+    statusHexes = parseColorVisionHexes(cssFilePath)
   } catch {
     return null
   }
 
-  cachedState = { ignorePrefixes, knownProperties }
+  cachedState = { ignorePrefixes, knownProperties, statusHexes }
   return cachedState
 }
 
@@ -170,36 +200,58 @@ const noUnknownCssVar = defineRule({
   },
 })
 
-const noRawGreen = defineRule({
-  create(context: Context): Visitor {
-    return {
-      Literal(node: ESTree.StringLiteral) {
-        if (typeof node.value === 'string' && RAW_GREEN_RE.test(node.value)) {
-          context.report({ messageId: 'rawGreen', node })
-        }
-      },
-      TemplateElement(node: ESTree.TemplateElement) {
-        if (RAW_GREEN_RE.test(node.value.raw)) {
-          context.report({ messageId: 'rawGreen', node })
-        }
-      },
-    }
-  },
-  meta: {
-    docs: { description: 'Disallow raw Tailwind green status colors' },
-    messages: {
-      rawGreen:
-        'Use text-success, bg-success or border-success so the red/green safe setting applies.',
+function literalRule(
+  matches: (context: Context, value: string) => boolean,
+  description: string,
+  message: string,
+) {
+  return defineRule({
+    create(context: Context): Visitor {
+      return {
+        Literal(node: ESTree.StringLiteral) {
+          if (typeof node.value === 'string' && matches(context, node.value)) {
+            context.report({ messageId: 'found', node })
+          }
+        },
+        TemplateElement(node: ESTree.TemplateElement) {
+          if (matches(context, node.value.raw)) {
+            context.report({ messageId: 'found', node })
+          }
+        },
+      }
     },
-    schema: [],
-    type: 'problem',
+    meta: {
+      docs: { description },
+      messages: { found: message },
+      schema: [],
+      type: 'problem',
+    },
+  })
+}
+
+const noRawGreen = literalRule(
+  (_, value) => RAW_GREEN_RE.test(value),
+  'Disallow raw Tailwind green status colors',
+  'Use text-success, bg-success or border-success so the red/green safe setting applies.',
+)
+
+const noStatusHex = literalRule(
+  (context, value) => {
+    const hexes = getState(context)?.statusHexes
+    return (
+      !!hexes &&
+      (value.match(HEX_RE) ?? []).some((h) => hexes.has(h.toLowerCase()))
+    )
   },
-})
+  'Disallow hex copies of the status colors',
+  'Use var(--ds-text-success), var(--color-status-failed-dot) or another status token so the Color vision setting applies.',
+)
 
 export default definePlugin({
   meta: { name: 'css-vars' },
   rules: {
     'no-raw-green': noRawGreen,
+    'no-status-hex': noStatusHex,
     'no-unknown-css-var': noUnknownCssVar,
   },
 })
