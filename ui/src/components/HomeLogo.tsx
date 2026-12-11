@@ -3,18 +3,6 @@ import logoLight from '@/assets/logo-light.svg'
 import { useTheme } from '@/contexts/ThemeContext'
 import { cn } from '@/lib/utils'
 
-/** The Imbi logo for the current theme. */
-export function Logo({ className }: { className?: string }) {
-  const { isDarkMode } = useTheme()
-  return (
-    <img
-      alt=""
-      className={cn('size-6', className)}
-      src={isDarkMode ? logoDark : logoLight}
-    />
-  )
-}
-
 /** The logo of the Home link, with a badge for what waits on you. */
 export function HomeLogo({
   className,
@@ -32,5 +20,17 @@ export function HomeLogo({
         </span>
       ) : null}
     </span>
+  )
+}
+
+/** The Imbi logo for the current theme. */
+export function Logo({ className }: { className?: string }) {
+  const { isDarkMode } = useTheme()
+  return (
+    <img
+      alt=""
+      className={cn('size-6', className)}
+      src={isDarkMode ? logoDark : logoLight}
+    />
   )
 }
