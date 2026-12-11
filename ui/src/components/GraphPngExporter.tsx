@@ -158,7 +158,11 @@ function renderPng(
 
   // Render large tiles at 1x, then put the canvas back. Render and copy in
   // the same task so the drawing buffer is still intact.
-  const tile = Math.min(TILE_PX, gl.capabilities.maxTextureSize)
+  const tile = Math.min(
+    TILE_PX,
+    gl.capabilities.maxTextureSize,
+    Math.max(out.width, out.height),
+  )
   const size = gl.getSize(new Vector2())
   const pixelRatio = gl.getPixelRatio()
   gl.setPixelRatio(1)
