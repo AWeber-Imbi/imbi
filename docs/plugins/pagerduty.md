@@ -120,9 +120,10 @@ The step reads PagerDuty only. Give it a project in its optional
 escalation policy in this order:
 
 1. The escalation policy of the project's PagerDuty service. The plugin
-   finds the service from the `EXISTS_IN` edge, then by the project
-   slug as the service name. If PagerDuty returns `404` for the
-   service, it goes to the next item.
+   finds the service from the `EXISTS_IN` edge, then the
+   `pagerduty-service` project link, then by the project slug as the
+   service name. If PagerDuty returns `404` for the service, it goes to
+   the next item.
 2. The entry for the owning team in `team_escalation_policy_mapping`.
 3. `default_escalation_policy_id`.
 

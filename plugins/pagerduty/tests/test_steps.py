@@ -27,6 +27,7 @@ def _ctx(
     team_slug: str | None = 'platform',
     edge: str | None = None,
     options: dict[str, typing.Any] | None = None,
+    links: dict[str, str] | None = None,
 ) -> base.PluginContext:
     connections = (
         [
@@ -47,6 +48,7 @@ def _ctx(
         integration_slug='pagerduty',
         integration_options=_OPTIONS if options is None else options,
         service_connections=connections,
+        project_links=links or {},
     )
 
 
@@ -116,6 +118,19 @@ class OnCallTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params['escalation_policy_ids[]'], 'PSERVICE')
         self.assertEqual(params['escalation_levels[]'], '2')
         self.assertEqual(params['include[]'], 'users')
+
+    @respx.mock
+    async def test_service_from_project_link(self) -> None:
+        respx.get(f'{_API}/services/PLINK').mock(
+            return_value=httpx.Response(
+                200,
+                json={'service': {'escalation_policy': {'id': 'PLINKED'}}},
+            )
+        )
+        _oncalls(_entry('PUSER1'))
+        link = 'https://acme.pagerduty.com/service-directory/PLINK'
+        _, output = await _run(_ctx(links={'pagerduty-service': link}))
+        self.assertEqual(output.escalation_policy_id, 'PLINKED')
 
     @respx.mock
     async def test_team_mapping_fallback(self) -> None:
