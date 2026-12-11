@@ -1282,10 +1282,10 @@ function TicketMarkdownCard({
   orgSlug: string
   task: Ticket
 }) {
-  const [open, setEditing] = useState(false)
+  const [editing, setEditing] = useState(false)
   // A ticket that closes, or a blueprint that stops the edit, closes the
-  // editor.
-  const editing = open && editable
+  // editor; it stays closed when the field is editable again.
+  if (editing && !editable) setEditing(false)
   const value = task.custom_fields?.[fieldKey]
   const text = value == null ? '' : String(value)
   return (

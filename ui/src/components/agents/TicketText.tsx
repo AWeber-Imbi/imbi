@@ -72,13 +72,17 @@ export function TicketCustomFieldEditor({
   const value = task.custom_fields?.[fieldKey]
   return (
     <TextForm
+      clearable
       initial={value == null ? '' : String(value)}
       label={label}
       multiline
       onClose={onClose}
       orgSlug={orgSlug}
       task={task}
-      toBody={(text) => ({ custom_fields: { [fieldKey]: text } })}
+      // An empty value is null, which clears the field.
+      toBody={(text) => ({
+        custom_fields: { [fieldKey]: text.trim() ? text : null },
+      })}
     />
   )
 }
@@ -150,6 +154,7 @@ function TextEditor({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
  * into the update; Save sends it, unless the text is unchanged.
  */
 function TextForm({
+  clearable = false,
   initial,
   label,
   multiline = false,
@@ -158,6 +163,8 @@ function TextForm({
   task,
   toBody,
 }: {
+  /** Save an empty value too, which clears the field. */
+  clearable?: boolean
   initial: string
   label: string
   multiline?: boolean
@@ -212,7 +219,7 @@ function TextForm({
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button
-          disabled={save.isPending || !text.trim()}
+          disabled={save.isPending || (!clearable && !text.trim())}
           size="sm"
           type="submit"
         >

@@ -1469,6 +1469,41 @@ describe('Tasks', () => {
     )
   })
 
+  it('clears a Markdown custom field with an empty save', async () => {
+    vi.mocked(endpoints.getTicket).mockResolvedValue({
+      ...BLOCKED,
+      custom_fields: { design: '## Plan' },
+    } as typeof BLOCKED)
+    vi.mocked(endpoints.getTicketSchema).mockResolvedValue({
+      sections: [
+        {
+          name: 'Delivery Stage',
+          properties: {
+            design: {
+              contentMediaType: 'text/markdown',
+              title: 'Design',
+              type: 'string',
+            },
+          },
+          slug: 'delivery-stage',
+        },
+      ],
+    })
+    vi.mocked(endpoints.updateTicket).mockResolvedValue(BLOCKED)
+    renderAt('/tickets/acme/T-3/overview')
+    await screen.findByRole('heading', { name: 'Plan' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Design' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Design' }), {
+      target: { value: '  ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(endpoints.updateTicket).toHaveBeenCalledWith('acme', 'T-3', {
+        custom_fields: { design: null },
+      }),
+    )
+  })
+
   it('has no edit button on a Markdown field marked not editable', async () => {
     vi.mocked(endpoints.getTicket).mockResolvedValue({
       ...BLOCKED,
