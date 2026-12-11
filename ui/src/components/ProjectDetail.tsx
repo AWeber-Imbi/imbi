@@ -426,10 +426,12 @@ export function ProjectDetail({
     return byField
   }, [scoreBreakdown])
   const showScoredField = (c: AttributeContribution) => {
-    // A missing link, or a field with no row here (url, description):
-    // open Settings, where it can be set.
+    // A link that is not shown, or a field with no row here (url,
+    // description): open Settings, where it can be set.
     const el = c.link_slug
-      ? null
+      ? externalLinks.some((l) => l.key === c.link_slug)
+        ? document.getElementById('project-links')
+        : null
       : document.getElementById(`field-${c.attribute_name}`)
     if (!el) {
       handleTabChange('settings')
@@ -438,6 +440,7 @@ export function ProjectDetail({
     el.scrollIntoView({ behavior: 'smooth', block: 'center' })
     // Flash the row: when it is already on screen, the scroll alone
     // shows nothing.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     el.animate(
       [
         { backgroundColor: 'var(--background-color-amber-bg)' },

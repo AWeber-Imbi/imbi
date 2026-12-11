@@ -73,7 +73,7 @@ export function SettingsAppearance() {
       <SettingsCard className="flex flex-wrap items-center justify-between gap-6 p-6">
         <div className="min-w-0 flex-[1_1_360px]">
           <SettingsHeading
-            description="System follows your operating system and switches with it. The theme button in the header picks light or dark here too."
+            description="System follows your operating system and switches with it."
             title="Theme"
           />
         </div>
