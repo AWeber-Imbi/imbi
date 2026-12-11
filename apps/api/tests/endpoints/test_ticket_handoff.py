@@ -996,6 +996,81 @@ class HandOffMessageTests(HandOffTestCase):
         self.assertIs(handed['payload']['notify'], False)
         self.assertIsNone(await self.waiting())
 
+    async def holder_has_it(self) -> int:
+        """Give T-1 to the member and send that message; return the
+        ``last_seq`` of the ticket."""
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 1)
+        self.assertIsNone(await self.waiting())
+        return int((await self.task_row())['last_seq'])
+
+    async def test_hand_off_to_the_holder_with_a_note_tells_them(
+        self,
+    ) -> None:
+        await self.holder_has_it()
+        before = await self.task_row()
+        response = await self.to_person(note='The PR is ready.')
+        self.assertEqual(response.status_code, 200, response.text)
+        task = response.json()
+        self.assertEqual(task['assignee'], self.member)
+        self.assertEqual(task['status'], before['status'])
+        event = (await self.events())[-1]
+        holder = {'kind': 'person', 'assignee': self.member}
+        self.assertEqual(event['type'], 'handed_off')
+        self.assertEqual(
+            event['payload'],
+            {'from': holder, 'to': holder, 'note': 'The PR is ready.'},
+        )
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], self.member)
+        self.assertEqual(waiting['note'], 'The PR is ready.')
+        self.assertEqual(waiting['seq'], event['seq'])
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 1)
+        self.assertEqual(
+            [e['note'] for e in await self.sent()],
+            [None, 'The PR is ready.'],
+        )
+
+    async def test_hand_off_to_the_holder_without_a_note_is_a_no_op(
+        self,
+    ) -> None:
+        last_seq = await self.holder_has_it()
+        for note in (None, '  '):
+            response = await self.to_person(note=note)
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.task_row())['last_seq'], last_seq)
+        self.assertIsNone(await self.waiting())
+
+    async def test_hand_off_to_the_holder_without_notify_is_a_no_op(
+        self,
+    ) -> None:
+        last_seq = await self.holder_has_it()
+        _, wrote = await self.store.hand_off_changed(
+            self.org,
+            'T-1',
+            tickets.HandOff(
+                'person', self.member, note='Merged.', notify=False
+            ),
+            tickets.Actor('system', 'imbi-workflows', 'api'),
+        )
+        self.assertFalse(wrote)
+        self.assertEqual((await self.task_row())['last_seq'], last_seq)
+        self.assertIsNone(await self.waiting())
+
+    async def test_holder_who_hands_it_to_themselves_is_not_told(
+        self,
+    ) -> None:
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.to_person(assignee=self.email, note='Mine.')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.events())[-1]['type'], 'handed_off')
+        self.assertIsNone(await self.waiting())
+
     async def test_usual_hand_off_has_no_notify(self) -> None:
         response = await self.to_person()
         self.assertEqual(response.status_code, 200, response.text)

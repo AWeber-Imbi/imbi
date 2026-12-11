@@ -208,6 +208,10 @@ ticket. The status changes in the same write:
 - An agent ticket cannot go to another agent.
 - From a person to another person, only the assignee changes
   (`assignee.changed`). Other handoffs write `handed_off`.
+- A handoff to the person who already has the ticket changes nothing.
+  With a note, it writes `handed_off` with the same person as `from`
+  and `to`, so that person gets the note in Slack. Without a note, or
+  with `notify` set to `false`, it writes nothing.
 - To unassign a person ticket, send `"assignee_kind": "person",
   "assignee": null`, or click **Unassign** in the Hand off menu.
 
@@ -228,7 +232,9 @@ new assignee, and an agent ticket that goes back to its owner as
 
 - Each person has one thread for each ticket. The first message starts
   it; a later handoff of the same ticket to the same person is a reply in
-  it. A [Slack message](workflows.md#slack-message) step with `user` and
+  it. That includes a handoff with a note to the person who already has
+  the ticket, such as a workflow that tells the owner a pull request is
+  ready. A [Slack message](workflows.md#slack-message) step with `user` and
   `ticket` posts in the same thread.
 - The message waits 2 minutes. When the ticket goes to someone else in
   that time, only the last person gets a message, and a ticket that went

@@ -17,6 +17,7 @@ from imbi.api import harness, models, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import pull_requests as pr_endpoints
 from imbi.api.endpoints import workflow_runs
+from imbi.api.tickets import handoffs
 from imbi.api.workflows import ticket_steps
 from imbi.common import clickhouse, iggy
 from imbi.common import deployments as deployment_nodes
@@ -2100,6 +2101,78 @@ class UpdateTicketTestCase(TicketStepTestCase):
             if e['type'] == 'assignee.changed'
         ]
         self.assertNotIn('notify', changed['payload'])
+
+    async def hand_off_to_the_holder(
+        self, hand_off: dict[str, typing.Any]
+    ) -> tuple[str, httpx.Response, mock.AsyncMock]:
+        """Hand the owner's own ticket to the owner, with a Valkey that
+        records what the handoff schedule writes."""
+        task = await self.ticket()
+        client = mock.AsyncMock()
+        with mock.patch.object(
+            handoffs.valkey, 'get_client', return_value=client
+        ):
+            response = await self.update(
+                {
+                    'ticket': task['short_id'],
+                    'hand_off': {'fallback_owner': True, **hand_off},
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        return task['short_id'], response, client
+
+    async def test_hand_off_to_the_holder_with_a_note_tells_them(
+        self,
+    ) -> None:
+        short_id, response, client = await self.hand_off_to_the_holder(
+            {'note': 'The PR is ready for review.'}
+        )
+        body = response.json()
+        self.assertTrue(body['handed_off'])
+        self.assertTrue(body['changed'])
+        self.assertEqual(body['assignee'], self.email)
+        task = await self.get(short_id)
+        self.assertEqual(task['status'], 'open')
+        [handed] = [
+            e for e in await self.events(short_id) if e['type'] == 'handed_off'
+        ]
+        holder = {'kind': 'person', 'assignee': self.email}
+        self.assertEqual(
+            handed['payload'],
+            {
+                'from': holder,
+                'to': holder,
+                'note': 'The PR is ready for review.',
+            },
+        )
+        client.eval.assert_awaited_once()
+        entry = json.loads(client.eval.await_args.args[7])
+        self.assertEqual(entry['recipient'], self.email)
+        self.assertEqual(entry['note'], 'The PR is ready for review.')
+        self.assertEqual(entry['seq'], handed['seq'])
+
+    async def test_hand_off_to_the_holder_without_a_note_writes_nothing(
+        self,
+    ) -> None:
+        short_id, response, client = await self.hand_off_to_the_holder({})
+        self.assertTrue(response.json()['handed_off'])
+        self.assertFalse(response.json()['changed'])
+        types = [e['type'] for e in await self.events(short_id)]
+        self.assertNotIn('handed_off', types)
+        self.assertNotIn('assignee.changed', types)
+        client.eval.assert_not_awaited()
+
+    async def test_hand_off_to_the_holder_without_notify_writes_nothing(
+        self,
+    ) -> None:
+        short_id, response, client = await self.hand_off_to_the_holder(
+            {'note': 'Merged.', 'notify': False}
+        )
+        self.assertTrue(response.json()['handed_off'])
+        self.assertFalse(response.json()['changed'])
+        types = [e['type'] for e in await self.events(short_id)]
+        self.assertNotIn('handed_off', types)
+        client.eval.assert_not_awaited()
 
     async def test_hand_off_nobody(self) -> None:
         task = await self.ticket(assignee=self.lead)
