@@ -36,6 +36,8 @@ import { headerWithFilter } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useExpandedKeys } from '@/hooks/useExpandedKeys'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 import type {
@@ -563,9 +565,7 @@ function PackageSearch({
     : hits.map((hit) => ({
         ecosystem: hit.ecosystem,
         id: hit.id,
-        meta: `${hit.version_count} version${
-          hit.version_count === 1 ? '' : 's'
-        } · ${hit.project_count} project${hit.project_count === 1 ? '' : 's'}`,
+        meta: `${plural(hit.version_count, { one: '# version', other: '# versions' })} · ${plural(hit.project_count, { one: '# project', other: '# projects' })}`,
         name: hit.purl_name,
       }))
 
@@ -673,7 +673,7 @@ function PackageSearch({
               ? 'Recently viewed'
               : isSearching
                 ? 'Searching'
-                : `${total} match${total === 1 ? '' : 'es'}`}
+                : plural(total, { one: '# match', other: '# matches' })}
           </p>
           {options.map((row, i) => (
             <OptionRow
@@ -863,7 +863,7 @@ function VersionRow({
           />
         </TableCell>
         <TableCell className="px-4 py-2.5 text-right font-mono text-xs font-semibold tabular-nums">
-          {version.project_count}
+          {formatCount(version.project_count)}
         </TableCell>
         <TableCell className="px-[18px] py-2.5">
           <Button

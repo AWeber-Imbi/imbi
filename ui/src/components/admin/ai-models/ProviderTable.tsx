@@ -29,6 +29,7 @@ import {
   useTableFacets,
 } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
+import { formatCount } from '@/lib/formatCount'
 import { cn } from '@/lib/utils'
 import type { AIModel, AIProvider, AIProviderDriver } from '@/types'
 
@@ -290,7 +291,7 @@ export function ProviderTable({
                           {row.provider ? (
                             <span className="text-secondary font-mono text-sm tabular-nums">
                               {row.provider.enabled_model_count} /{' '}
-                              {row.provider.model_count}
+                              {formatCount(row.provider.model_count)}
                             </span>
                           ) : (
                             <span className="text-tertiary">—</span>

@@ -11,6 +11,7 @@ import {
   runMaintenanceOperation,
 } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 
 const POLL_MS = 3000
 const QUERY_KEY = ['maintenance-operations']
@@ -74,7 +75,9 @@ export function useMaintenanceOperations() {
     onSettled: (_res, _err, slug) =>
       setPendingRuns((prev) => withoutSlug(prev, slug)),
     onSuccess: (res) => {
-      toast.success(`Operation started for ${res.total} project(s)`)
+      toast.success(
+        `Operation started for ${plural(res.total, { one: '# project', other: '# projects' })}`,
+      )
       invalidate()
     },
   })

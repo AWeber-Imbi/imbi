@@ -67,6 +67,8 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { session, storage } from '@/lib/storage'
 import { cn } from '@/lib/utils'
@@ -236,6 +238,9 @@ export function TasksPage() {
   )
 }
 
+const ROWS = { one: '# row', other: '# rows' }
+const TICKETS = { one: '# ticket', other: '# tickets' }
+
 /** The footer: the tickets, or in the run view the rows and the
  * tickets they hold. */
 function footerText(
@@ -243,10 +248,10 @@ function footerText(
   tickets: null | number | undefined,
   byRun: boolean,
 ) {
-  if (!byRun) return plural(rows, 'ticket')
+  if (!byRun) return plural(rows, TICKETS)
   return tickets == null
-    ? plural(rows, 'row')
-    : `${plural(rows, 'row')} for ${plural(tickets, 'ticket')}`
+    ? plural(rows, ROWS)
+    : `${plural(rows, ROWS)} for ${plural(tickets, TICKETS)}`
 }
 
 /** A row of the run view that stands for more than one ticket. */
@@ -280,10 +285,6 @@ function Marked({
 
 function nonEmpty<T>(values: T[]) {
   return values.length ? values : undefined
-}
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
 /** Whether the unit lists the ticket `shortId`. */
@@ -346,7 +347,7 @@ function GroupHeader({
           <GroupIcon id={group.id} />
           {group.label}
         </span>
-        <span className="font-mono tabular-nums">{count}</span>
+        <span className="font-mono tabular-nums">{formatCount(count)}</span>
       </Button>
     </h3>
   )

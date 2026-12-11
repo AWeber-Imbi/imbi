@@ -34,6 +34,7 @@ import { useTheme } from '@/contexts/ThemeContext'
 import { downloadBlob } from '@/lib/csv'
 import { exportGraphPng } from '@/lib/graph-export'
 import { getIconUrl, useIconRegistryVersion } from '@/lib/icons'
+import { plural } from '@/lib/plural'
 import {
   EDGE_COLOR_DEPENDED_UPON,
   EDGE_COLOR_DEPENDS_ON,
@@ -394,8 +395,13 @@ export function ProjectsGraphCanvas({
               Used by
             </span>
             <span>
-              {nodes.length} projects · {edges.length} relationships ·
-              Double-click to open
+              {plural(nodes.length, { one: '# project', other: '# projects' })}{' '}
+              ·{' '}
+              {plural(edges.length, {
+                one: '# relationship',
+                other: '# relationships',
+              })}{' '}
+              · Double-click to open
             </span>
           </div>
         </CardHeader>

@@ -33,6 +33,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { PatchOperation, Tag } from '@/types'
 
@@ -361,7 +362,5 @@ function MergeTagDialog({
 }
 
 function usage(t: Tag): string {
-  const plural = (n: number, word: string) =>
-    `${n} ${word}${n === 1 ? '' : 's'}`
-  return `${plural(documentCount(t), 'document')} and ${plural(agentCount(t), 'agent')}`
+  return `${plural(documentCount(t), { one: '# document', other: '# documents' })} and ${plural(agentCount(t), { one: '# agent', other: '# agents' })}`
 }

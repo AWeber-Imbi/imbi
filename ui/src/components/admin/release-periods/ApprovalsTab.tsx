@@ -30,12 +30,8 @@ import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import { settingsPath } from '@/lib/nav'
-import {
-  daysBetween,
-  formatDay,
-  plural,
-  todayIn,
-} from '@/lib/releasePeriodDates'
+import { plural } from '@/lib/plural'
+import { daysBetween, formatDay, todayIn } from '@/lib/releasePeriodDates'
 
 import { AdminSection } from '../AdminSection'
 import { ColumnPicker, useHiddenColumns } from '../ColumnPicker'
@@ -228,7 +224,7 @@ function ActiveStrip({
         <Alert
           icon={Lock}
           key={p.slug}
-          title={`${p.name}: ${formatDay(p.start_date)} to ${formatDay(p.end_date)}, ends in ${plural(daysBetween(today, p.end_date), 'day')}`}
+          title={`${p.name}: ${formatDay(p.start_date)} to ${formatDay(p.end_date)}, ends in ${plural(daysBetween(today, p.end_date), { one: '# day', other: '# days' })}`}
           variant="warning"
         >
           {p.environments.join(', ')} blocked. {counts(p).pending} pending,{' '}
@@ -360,7 +356,7 @@ function DriftCell({ row }: { row: PendingReleaseApproval }) {
   if (row.ahead == null) return <span className="text-tertiary">unknown</span>
   return (
     <span>
-      {plural(row.ahead, 'commit')}
+      {plural(row.ahead, { one: '# commit', other: '# commits' })}
       {!!row.unanswered_commits && (
         <span className="text-warning ml-2 text-xs">
           {row.unanswered_commits} unverified
@@ -406,7 +402,7 @@ function PendingTable({
       const failed = results.filter((r) => r.error)
       if (failed.length) {
         toast.error(
-          `${plural(failed.length, 'change')} not approved: ${failed[0].error}`,
+          `${plural(failed.length, { one: '# change', other: '# changes' })} not approved: ${failed[0].error}`,
         )
       }
       setApproving(null)

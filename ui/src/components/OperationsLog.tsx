@@ -11,6 +11,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useInfiniteOperationsLog } from '@/hooks/useInfiniteOperationsLog'
 import { useEnvironments } from '@/hooks/useOrgResources'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type {
   Environment,
@@ -687,7 +688,11 @@ export function OperationsLog({
                       <OperationsLogFeedSkeleton count={3} />
                     ) : hasNextPage ? null : (
                       <div className="text-tertiary text-center text-xs">
-                        End of log · {visibleEntries.length} entries
+                        End of log ·{' '}
+                        {plural(visibleEntries.length, {
+                          one: '# entry',
+                          other: '# entries',
+                        })}
                       </div>
                     )}
                   </div>

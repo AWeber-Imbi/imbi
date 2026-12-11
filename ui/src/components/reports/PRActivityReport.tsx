@@ -26,6 +26,8 @@ import {
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { downloadCsv } from '@/lib/csv'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 
 interface CountColumn {
   key: string
@@ -225,14 +227,14 @@ function ActivityTable({
         <TableFooter className="bg-transparent">
           <TableRow className="hover:bg-transparent">
             <TableCell className="text-secondary px-[18px] py-3 text-xs font-medium tracking-wide uppercase">
-              Total ({shown.length})
+              Total ({formatCount(shown.length)})
             </TableCell>
             {COUNT_COLUMNS.map((col, c) => (
               <TableCell
                 className={`text-primary ${countCellX(c)} py-3 text-right font-mono text-xs tabular-nums`}
                 key={col.key}
               >
-                {totals[c]}
+                {formatCount(totals[c])}
               </TableCell>
             ))}
           </TableRow>
@@ -280,7 +282,7 @@ function CountCell({
           value > 0 ? 'text-primary' : 'text-tertiary'
         }`}
       >
-        {value}
+        {formatCount(value)}
       </span>
     </div>
   )
@@ -319,12 +321,6 @@ function isoDaysAgo(days: number): string {
   return `${year}-${month}-${day}`
 }
 
-/** "1 member" / "2 members" */
-function pluralize(count: number, noun: string): string {
-  const suffix = count === 1 ? '' : 's'
-  return `${count} ${noun}${suffix}`
-}
-
 function StatusText({
   data,
   error,
@@ -336,7 +332,10 @@ function StatusText({
 }) {
   if (isFetching) return <>Fetching…</>
   if (error) return <>Failed to load activity.</>
-  if (data) return <>{`Done — ${pluralize(data.members, 'member')}.`}</>
+  if (data)
+    return (
+      <>{`Done — ${plural(data.members, { one: '# member', other: '# members' })}.`}</>
+    )
   return null
 }
 

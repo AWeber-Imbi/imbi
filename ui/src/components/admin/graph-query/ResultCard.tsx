@@ -16,7 +16,9 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useGraphQuery } from '@/contexts/GraphQueryContext'
+import { formatCount } from '@/lib/formatCount'
 import { inspectRow } from '@/lib/graphInspection'
+import { plural } from '@/lib/plural'
 import type {
   GraphQueryCard,
   GraphQueryCardTab,
@@ -140,11 +142,12 @@ export function ResultCard({ card }: ResultCardProps) {
             style={{ borderTopWidth: '0.5px' }}
           >
             {isError ? (
-              <span>Failed in {card.elapsedMs ?? 0} ms</span>
+              <span>Failed in {formatCount(card.elapsedMs ?? 0)} ms</span>
             ) : (
               <span>
-                Started streaming {recordCount} record
-                {recordCount === 1 ? '' : 's'} in {card.elapsedMs ?? 0} ms
+                Started streaming{' '}
+                {plural(recordCount, { one: '# record', other: '# records' })}{' '}
+                in {formatCount(card.elapsedMs ?? 0)} ms
               </span>
             )}
             <span>{new Date(card.startedAt).toLocaleTimeString()}</span>

@@ -1,4 +1,5 @@
 import { Table, TableBody, TableRow } from '@/components/ui/table'
+import { formatCount } from '@/lib/formatCount'
 
 import { useDeploymentMetrics, useEnvironmentName } from './queries'
 import { DayBars, Empty, Panel, PanelSkeleton, Td } from './ui'
@@ -27,7 +28,9 @@ export function ReleasesByEnvironment({ orgSlug }: { orgSlug: string }) {
             {data.environments.map((e) => (
               <TableRow className="border-0 hover:bg-transparent" key={e.slug}>
                 <Td className="text-secondary py-1">{nameOf(e.slug)}</Td>
-                <Td className="w-10 py-1 text-right tabular-nums">{e.total}</Td>
+                <Td className="w-10 py-1 text-right tabular-nums">
+                  {formatCount(e.total)}
+                </Td>
                 <Td className="w-30 py-1 pl-2">
                   <DayBars
                     label={`${nameOf(e.slug)}, releases per day: ${e.daily.join(', ')}`}

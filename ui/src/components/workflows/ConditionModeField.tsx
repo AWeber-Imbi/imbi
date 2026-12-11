@@ -4,11 +4,11 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { plural } from '@/lib/plural'
 
 import {
   type ConditionMode,
   conditionMode,
-  counted,
   listed,
   switchMode,
 } from './conditions'
@@ -103,8 +103,12 @@ function losses(
   ).length
   return listed([
     ...(droppedLabel ? [`the label ${droppedLabel}`] : []),
-    ...(droppedCases > 0 ? [counted(droppedCases, 'case')] : []),
-    ...(connections > 0 ? [counted(connections, 'connection')] : []),
+    ...(droppedCases > 0
+      ? [plural(droppedCases, { one: '# case', other: '# cases' })]
+      : []),
+    ...(connections > 0
+      ? [plural(connections, { one: '# connection', other: '# connections' })]
+      : []),
   ])
 }
 

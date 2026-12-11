@@ -14,6 +14,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 import { Chip, ChipGroup } from './controls'
@@ -384,8 +385,6 @@ const blockers = (chosen: SecretBinding[], mode: string) =>
 const toggle = (list: string[], value: string, on: boolean) =>
   on ? [...list, value] : list.filter((v) => v !== value)
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-
 /** A filtered checkbox list, with a count, "Selected only", and Clear. */
 // fallow-ignore-next-line complexity
 function Picker({
@@ -499,7 +498,9 @@ function summary(
     ] as const
   )
     .filter(([, count]) => count > 0)
-    .map(([word, count]) => plural(count, word))
+    .map(([word, count]) =>
+      plural(count, { one: `# ${word}`, other: `# ${word}s` }),
+    )
   if (!holders.length) return 'Choose at least one agent or workflow.'
   if (!chosen.length) return null
   const single = form.agent_ids.length + form.workflow_ids.length === 1
@@ -525,7 +526,7 @@ function summary(
         ` by ${titleList(form.delivery_modes).toLowerCase()}`}
       {ttl > 0 && `, ${duration(ttl)}`},{' '}
       {someProjects
-        ? `in ${plural(form.project_ids.length, 'project')}`
+        ? `in ${plural(form.project_ids.length, { one: '# project', other: '# projects' })}`
         : 'all projects'}
       .
     </>

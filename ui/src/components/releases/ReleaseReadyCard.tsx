@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { MarkdownEditor } from '@/components/ui/markdown-editor/MarkdownEditor'
 import { SkText } from '@/components/ui/skeleton'
+import { plural } from '@/lib/plural'
 import { isTagAllowed, tagFormatHint } from '@/lib/versionFormats'
 import type {
   DraftReleaseNotesResponse,
@@ -196,7 +197,10 @@ export function ReleaseReadyCard({
     })
   }
 
-  const commitCount = `${drift.commits_since_tag} commit${drift.commits_since_tag === 1 ? '' : 's'}`
+  const commitCount = plural(drift.commits_since_tag, {
+    one: '# commit',
+    other: '# commits',
+  })
   // CI answered `false` for every commit since the tag: nothing here
   // needs a release, so the card stays neutral, as the projects list
   // drops its badge. A release can still be cut.

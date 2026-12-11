@@ -4,6 +4,8 @@ import { ChevronDown, Search, SlidersHorizontal } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { TagRef } from '@/types'
 
@@ -85,8 +87,8 @@ export function DocumentsFilterRail({
       {activeCount > 0 && (
         <div className="border-warning bg-warning mb-3 flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5">
           <span className="text-warning text-[11.5px]">
-            {activeCount} filter{activeCount > 1 ? 's' : ''} · {totalFiltered}{' '}
-            documents
+            {plural(activeCount, { one: '# filter', other: '# filters' })} ·{' '}
+            {plural(totalFiltered, { one: '# document', other: '# documents' })}
           </span>
           <Button
             className="text-warning text-[11.5px]"
@@ -169,7 +171,9 @@ function TagButton({
       >
         {tag.name}
       </span>
-      <span className="text-tertiary font-mono text-[11px]">{count}</span>
+      <span className="text-tertiary font-mono text-[11px]">
+        {formatCount(count)}
+      </span>
     </button>
   )
 }

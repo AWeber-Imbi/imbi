@@ -31,7 +31,9 @@ import { UserIdentity } from '@/components/ui/user-identity'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import type { ChipColors } from '@/lib/chip-colors'
+import { formatCount } from '@/lib/formatCount'
 import { formatRelativeDate } from '@/lib/formatDate'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type {
   DeploymentCommit,
@@ -155,8 +157,8 @@ export function PendingReleasesCard({
       subtitle={
         multi ? (
           <>
-            {pending.length} releases live in {upstreamName.toLowerCase()} ·
-            choose which to deploy
+            {plural(pending.length, { one: '# release', other: '# releases' })}{' '}
+            live in {upstreamName.toLowerCase()} · choose which to deploy
           </>
         ) : (
           <>
@@ -170,7 +172,7 @@ export function PendingReleasesCard({
       }
       title={
         multi ? (
-          `${pending.length} releases waiting to go live`
+          `${plural(pending.length, { one: '# release', other: '# releases' })} waiting to go live`
         ) : (
           <>
             Release <span className="font-mono">{active.tag}</span> is waiting
@@ -471,8 +473,8 @@ function SingleReleaseChanges({
       <div className="text-tertiary flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs">
         <span>
           {compare && compare.ahead > commits.length
-            ? `${commits.length} of ${compare.ahead} commits`
-            : `${commits.length} commits`}
+            ? `${formatCount(commits.length)} of ${plural(compare.ahead, { one: '# commit', other: '# commits' })}`
+            : plural(commits.length, { one: '# commit', other: '# commits' })}
         </span>
         <span className="ml-auto">
           {stage.current?.release?.tag ?? '—'} … {entry.tag}
