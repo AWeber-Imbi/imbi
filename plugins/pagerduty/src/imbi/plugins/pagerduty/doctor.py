@@ -120,15 +120,6 @@ def _sync_dependencies_offer() -> RemediationOffer:
     )
 
 
-def _find_connection(
-    ctx: PluginContext, slug: str
-) -> ServiceConnection | None:
-    return next(
-        (c for c in ctx.service_connections if c.integration_slug == slug),
-        None,
-    )
-
-
 def _service_from_get(payload: object) -> dict[str, typing.Any] | None:
     """Extract the ``service`` object from a ``GET /services/{id}`` body."""
     if not isinstance(payload, dict):
@@ -184,7 +175,7 @@ class PagerDutyDoctor(AnalysisCapability):
                 )
             )
 
-        connection = _find_connection(ctx, slug)
+        connection = _services.find_connection(ctx, slug)
         try:
             async with _client.client(credentials) as client:
                 results.extend(
@@ -442,7 +433,7 @@ class PagerDutyDoctor(AnalysisCapability):
         *,
         allow_create: bool,
     ) -> RemediationResult:
-        connection = _find_connection(
+        connection = _services.find_connection(
             ctx, typing.cast(str, ctx.integration_slug)
         )
 
@@ -601,7 +592,9 @@ async def _dependencies_item(
 
 
 def _live_service_id(ctx: PluginContext) -> str | None:
-    connection = _find_connection(ctx, typing.cast(str, ctx.integration_slug))
+    connection = _services.find_connection(
+        ctx, typing.cast(str, ctx.integration_slug)
+    )
     return connection.identifier if connection is not None else None
 
 
