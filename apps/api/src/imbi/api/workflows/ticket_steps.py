@@ -607,6 +607,8 @@ class _Progress:
     changed: bool = False
     #: The target of the hand-off has the ticket.
     handed_off: bool = False
+    #: The ticket refused the status of the update.
+    status_refused: bool = False
 
 
 def _stale_check(
@@ -761,6 +763,39 @@ async def _apply(
     progress.handed_off = True
 
 
+#: The refusals of a status change that do not fail the step.
+_STATUS_REFUSALS = (
+    ticket_store.WrongAssigneeKind,
+    ticket_store.TaskClosed,
+    ticket_store.TransitionInvalid,
+)
+
+
+async def _set_status(
+    caller: Caller, params: update_step.Params, progress: _Progress
+) -> None:
+    """Set the status of a person ticket, after the other writes of the
+    update, so it wins over the ``open`` of a hand-off to a person. It
+    goes through the write that people use, so a change starts the
+    ``ticket_state_changed`` runs. An agent ticket, a closed ticket, or
+    a move that the status does not allow sets ``status_refused`` and
+    leaves the other changes standing. The current status changes
+    nothing."""
+    if params.status is None:
+        return
+    try:
+        progress.task, changed = await caller.tasks.set_person_status_changed(
+            caller.org_id,
+            progress.task['short_id'],
+            params.status,
+            caller.actor,
+        )
+    except _STATUS_REFUSALS:
+        progress.status_refused = True
+        return
+    progress.changed |= changed
+
+
 def _assignee_check(
     task: dict[str, typing.Any],
 ) -> abc.Callable[[dict[str, typing.Any]], bool]:
@@ -828,6 +863,7 @@ def _output(
     return update_step.Output(
         task_id=task['short_id'],
         stage=stage_of(task),
+        status=task['status'],
         custom_fields=task.get('custom_fields') or {},
         assignee=task['assignee'],
         assignee_kind=task['assignee_kind'],
@@ -835,6 +871,7 @@ def _output(
         labels=list(task['labels'] or []),
         changed=progress.changed,
         handed_off=None if params.hand_off is None else progress.handed_off,
+        status_refused=progress.status_refused,
         error=error,
     ).model_dump(mode='json')
 
@@ -849,7 +886,8 @@ async def update(
     """Apply an ``update_ticket`` step and return its output.
 
     The changes are made in this order, each in its own write: a
-    reopen, the fields, the comment, the hand-off. A reopen with a
+    reopen, the fields, the comment, the hand-off, the status (see
+    :func:`_set_status`). A reopen with a
     hand-off gives the ticket to the new assignee in the reopen, except
     on a person ticket whose hand-off reads a role that the same update
     changes: that reopen keeps the assignee, and the hand-off is its
@@ -905,6 +943,7 @@ async def update(
                 reason=reason,
                 comment_key=comment_key,
             )
+            await _set_status(caller, params, progress)
         except ticket_store.TaskNotFound as e:
             raise _Refused('ticket_not_found', str(e)) from e
         except ticket_store.ReopenRefused as e:

@@ -283,6 +283,67 @@ class TransitionTests(PersonTicketTestCase):
                 )
                 self.assertEqual(response.status_code, 422, response.text)
 
+    async def test_needs_review(self) -> None:
+        """``open`` and ``in_progress`` move to ``needs_review``, which
+        writes ``state.changed`` as a hand-off for review does, with no
+        outcome. ``held`` and ``blocked`` do not."""
+        await self.create_person(assignee=self.email)
+        for short_id, start in (('T-1', None), ('T-2', 'in_progress')):
+            with self.subTest(short_id):
+                if start:
+                    await self.set_status(short_id, start)
+                before = await self.status_of(short_id)
+                response = await self.set_status(short_id, 'needs_review')
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()['status'], 'needs_review')
+                events = (
+                    await self.client.get(self.url(f'{short_id}/events'))
+                ).json()
+                event = events[-1]
+                self.assertEqual(event['type'], 'state.changed')
+                self.assertEqual(
+                    event['payload'],
+                    {
+                        'from': before,
+                        'to': 'needs_review',
+                        'reason': 'review_requested',
+                        'note': None,
+                    },
+                )
+                # The same status changes nothing.
+                response = await self.set_status(short_id, 'needs_review')
+                self.assertEqual(response.status_code, 200, response.text)
+                again = (
+                    await self.client.get(self.url(f'{short_id}/events'))
+                ).json()
+                self.assertEqual(len(again), len(events))
+        # Back to work from review.
+        response = await self.set_status('T-1', 'in_progress')
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.set_status('T-1', 'blocked', reason='Waiting on ops')
+        response = await self.set_status('T-1', 'needs_review')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'transition_invalid'
+        )
+        await self.create_person()
+        response = await self.client.put(
+            self.url('T-3/requires/T-1'), json={'gates': True}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(await self.status_of('T-3'), 'held')
+        response = await self.set_status('T-3', 'needs_review')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(await self.status_of('T-3'), 'held')
+
+    async def test_needs_review_needs_the_assignee_or_manage(self) -> None:
+        await self.create_person()
+        self.permissions = {'ticket:read'}
+        response = await self.set_status('T-1', 'needs_review')
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.set_status('T-2', 'needs_review')
+        self.assertEqual(response.status_code, 403, response.text)
+
     async def test_held_opens_only_by_its_gates(self) -> None:
         await self.create_person()
         response = await self.client.put(

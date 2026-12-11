@@ -786,6 +786,8 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'changed': True,
                 'handed_off': None,
                 'stage_refused': False,
+                'status': 'open',
+                'status_refused': False,
                 'error': None,
             },
         )
@@ -2341,6 +2343,206 @@ class UpdateTicketTestCase(TicketStepTestCase):
         )
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(response.json()['detail']['error'], 'role_not_member')
+
+    async def test_status(self) -> None:
+        """The step moves a person ticket through the person
+        statuses, as the workflow service account, and the change
+        writes the ``trigger_outbox`` row of ``ticket_state_changed``.
+        The current status changes nothing."""
+        task = await self.ticket()
+        short_id = task['short_id']
+        with mock.patch.object(
+            tickets.store, '_outbox_filter', mock.AsyncMock(return_value=True)
+        ):
+            for status, changed in (
+                ('in_progress', True),
+                ('in_progress', False),
+                ('needs_review', True),
+                ('needs_review', False),
+                ('in_progress', True),
+            ):
+                before = await self.events(short_id)
+                response = await self.update(
+                    {'ticket': short_id, 'status': status}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertEqual(body['status'], status)
+                self.assertEqual(body['changed'], changed, status)
+                self.assertFalse(body['status_refused'])
+                after = await self.events(short_id)
+                self.assertEqual(len(after), len(before) + changed, status)
+        review = [
+            e
+            for e in await self.events(short_id)
+            if e['type'] == 'state.changed'
+            and e['payload']['to'] == 'needs_review'
+        ]
+        self.assertEqual(len(review), 1)
+        self.assertEqual(review[0]['payload']['reason'], 'review_requested')
+        self.assertEqual(
+            (review[0]['actor_kind'], review[0]['actor_id']),
+            ('system', 'imbi-workflows'),
+        )
+        rows = await self.tasks.state_changes(task['id'])
+        self.assertEqual(
+            [(r['from_state'], r['to_state']) for r in rows],
+            [
+                ('open', 'in_progress'),
+                ('in_progress', 'needs_review'),
+                ('needs_review', 'in_progress'),
+            ],
+        )
+        # A workflow made the change: its runs count in the lineage cap.
+        self.assertFalse(any(r['by_person'] for r in rows))
+        self.assertIsNone(rows[1]['outcome'])
+
+    async def test_status_changed_reads_the_locked_write(self) -> None:
+        """Another writer that sets the status after the step read the
+        ticket, and before its status write, leaves the step with
+        ``changed`` false: the write, not the earlier read, says."""
+        task = await self.ticket()
+        short_id = task['short_id']
+        real = self.tasks.set_person_status_changed
+
+        async def first_another_writer(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> typing.Any:
+            await real(args[0], args[1], 'in_progress', args[3])
+            return await real(*args, **kwargs)
+
+        with mock.patch.object(
+            self.tasks,
+            'set_person_status_changed',
+            side_effect=first_another_writer,
+        ):
+            response = await self.update(
+                {'ticket': short_id, 'status': 'in_progress'}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['status'], 'in_progress')
+        self.assertFalse(body['changed'])
+
+    async def test_status_refused(self) -> None:
+        """An agent ticket, a closed ticket, or a blocked ticket refuses
+        the status without failing the step; the other changes stand."""
+        agent = await self.ticket(
+            agent_id='agent-1',
+            agent_version=1,
+            prompt_version=1,
+            service_account_id='sa-1',
+            assignee_kind='agent',
+            assignee=None,
+        )
+        blocked = await self.ticket()
+        await self.tasks.set_person_status(
+            self.org,
+            blocked['short_id'],
+            'blocked',
+            tickets.Actor('human', self.email, 'web'),
+            reason='Waiting',
+        )
+        closed = await self.ticket()
+        await self.tasks.set_person_status(
+            self.org,
+            closed['short_id'],
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        for task, labels, changed in (
+            (agent, ['x'], True),
+            (blocked, ['x'], True),
+            (closed, [], False),
+        ):
+            short_id = task['short_id']
+            with self.subTest(short_id):
+                before = (await self.get(short_id))['status']
+                response = await self.update(
+                    {
+                        'ticket': short_id,
+                        'labels_add': labels,
+                        'status': 'needs_review',
+                    }
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertTrue(body['status_refused'])
+                self.assertEqual(body['status'], before)
+                self.assertEqual(body['changed'], changed)
+                self.assertEqual(body['labels'], labels)
+                self.assertEqual((await self.get(short_id))['status'], before)
+
+    async def test_stage_refused_keeps_the_status(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
+        )
+        short_id = task['short_id']
+        before = await self.events(short_id)
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'stage': 'reviewing',
+                'stage_from': ['planned'],
+                'status': 'needs_review',
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body['stage_refused'])
+        self.assertFalse(body['status_refused'])
+        self.assertEqual(body['status'], 'open')
+        self.assertEqual(await self.events(short_id), before)
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'stage': 'reviewing',
+                'stage_from': ['building'],
+                'status': 'needs_review',
+            }
+        )
+        body = response.json()
+        self.assertEqual(
+            (body['stage'], body['status']), ('reviewing', 'needs_review')
+        )
+
+    async def test_status_after_a_hand_off(self) -> None:
+        """The status comes after the hand-off, so the ``open`` of a
+        hand-off from an agent to a person does not undo it."""
+        task = await self.ticket(
+            agent_id='agent-1',
+            agent_version=1,
+            prompt_version=1,
+            service_account_id='sa-1',
+            assignee_kind='agent',
+            assignee=None,
+        )
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'hand_off': {'email': self.tester},
+                'status': 'needs_review',
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body['handed_off'])
+        self.assertFalse(body['status_refused'])
+        self.assertEqual(
+            (body['assignee'], body['status']), (self.tester, 'needs_review')
+        )
+        moves = [
+            (e['payload']['from'], e['payload']['to'])
+            for e in await self.events(short_id)
+            if e['type'] == 'state.changed'
+        ]
+        self.assertEqual(
+            moves[-2:], [('queued', 'open'), ('open', 'needs_review')]
+        )
 
 
 class RunRedactionTestCase(TicketStepTestCase):

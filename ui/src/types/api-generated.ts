@@ -8305,6 +8305,7 @@ export interface paths {
          * @description Move a person ticket to a status, or close it (ADR 0028).
          *
          *     ``open`` or ``needs_review`` -> ``in_progress``; ``open`` or
+         *     ``in_progress`` -> ``needs_review``; ``open`` or
          *     ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
          *     ``closed`` with an ``outcome`` from every status. A ``held`` ticket
          *     opens when its gating prerequisites are done. The assignee makes
@@ -28978,7 +28979,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "open" | "in_progress" | "blocked" | "closed";
+            status: "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /**
              * Outcome
              * @description Required to close, else not allowed.
@@ -30371,6 +30372,8 @@ export interface components {
             task_id: string;
             /** Stage */
             stage?: string | null;
+            /** Status */
+            status?: string | null;
             /** Custom Fields */
             custom_fields?: {
                 [key: string]: unknown;
@@ -30397,6 +30400,11 @@ export interface components {
              * @default false
              */
             stage_refused: boolean;
+            /**
+             * Status Refused
+             * @default false
+             */
+            status_refused: boolean;
             /** Error */
             error?: string | null;
         };

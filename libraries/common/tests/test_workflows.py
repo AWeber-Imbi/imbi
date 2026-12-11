@@ -796,6 +796,19 @@ class RegistryTestCase(unittest.TestCase):
                 {'ticket': 'T-1', 'custom_fields': {'stage': 'done'}}
             )
 
+    def test_update_ticket_status(self) -> None:
+        params = registry.STEP_TYPES['update_ticket'].params
+        self.assertIsNone(params.model_validate({'ticket': 'T-1'}).status)
+        for status in ('open', 'in_progress', 'needs_review'):
+            step = params.model_validate({'ticket': 'T-1', 'status': status})
+            self.assertEqual(step.status, status)
+        for status in ('blocked', 'closed', 'held', 'queued', ''):
+            with (
+                self.subTest(status),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                params.model_validate({'ticket': 'T-1', 'status': status})
+
     def test_update_ticket_null_role(self) -> None:
         params = registry.STEP_TYPES['update_ticket'].params
         step = params.model_validate(
