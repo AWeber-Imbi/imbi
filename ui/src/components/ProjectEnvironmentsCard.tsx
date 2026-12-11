@@ -46,7 +46,7 @@ import { UserIdentity } from '@/components/ui/user-identity'
 import { useEnvironmentEdgePatch } from '@/hooks/useEnvironmentEdgePatch'
 import { useLoginToEmail } from '@/hooks/useLoginToEmail'
 import { ENVIRONMENT_BASE_FIELDS_SET } from '@/lib/constants'
-import { formatByFormat } from '@/lib/formatDate'
+import { dateFormatOf, formatByFormat } from '@/lib/formatDate'
 import {
   formatFieldKey,
   formatFieldValue,
@@ -122,6 +122,7 @@ const RESERVED_ENV_KEYS = new Set([
   'id',
   'label_color',
   'name',
+  'org_id',
   'organization',
   'relationships',
   'slug',
@@ -297,21 +298,23 @@ export function ProjectEnvironmentsCard({
                       className={`size-4 transition-transform ${isOpen ? 'rotate-90' : ''}`}
                     />
                   </button>
-                  {/* Fixed widths keep the columns lined up row to row. */}
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
-                    <span className="w-[104px] shrink-0">
+                  {/* Percent widths (of the space left of the URL) keep the
+                      columns lined up row to row; the minimums keep long names
+                      and tags from overlapping the next column. */}
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2">
+                    <span className="w-[20%] min-w-[11rem] shrink-0">
                       <EnvironmentBadge
                         label_color={env.label_color}
                         name={env.name}
                         slug={env.slug}
                       />
                     </span>
-                    <span className="w-[100px] shrink-0">
+                    <span className="w-[12%] min-w-[100px] shrink-0">
                       {deployment?.status ? (
                         <ReleaseStatus status={deployment.status} />
                       ) : null}
                     </span>
-                    <span className="w-[84px] shrink-0">
+                    <span className="w-[12%] min-w-[8.5rem] shrink-0 whitespace-nowrap">
                       <Version
                         committish={deployment?.committish}
                         tag={deployment?.tag}
@@ -325,7 +328,7 @@ export function ProjectEnvironmentsCard({
                     {/* A newer attempt than the release above: what is
                         deploying now, or what failed trying. */}
                     {deployment?.latest ? (
-                      <span className="flex items-center gap-3">
+                      <span className="flex items-center gap-3 whitespace-nowrap">
                         <ReleaseStatus status={deployment.latest.status} />
                         <Version
                           committish={deployment.latest.committish}
@@ -655,13 +658,14 @@ function DetailValue({
 }) {
   // Blueprint x-ui color/icon maps win: AttributeValue applies them.
   const plain = !def?.['x-ui']
-  const isDate = def?.format === 'date-time' || def?.format === 'date'
+  const format = dateFormatOf(rawValue, def?.format)
+  const isDate = format === 'date-time' || format === 'date'
   const isSet = rawValue != null && rawValue !== ''
   if (plain && isDate && isSet) {
     return (
       <div className="text-sm">
         <div className="text-primary">
-          {formatByFormat(String(rawValue), def?.format)}
+          {formatByFormat(String(rawValue), format)}
         </div>
         <div className="text-secondary">{formatFieldValue(rawValue, def)}</div>
       </div>

@@ -7,7 +7,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatByFormat } from '@/lib/formatDate'
+import { dateFormatOf, formatByFormat } from '@/lib/formatDate'
 import { getIcon, useIconRegistryVersion } from '@/lib/icons'
 import {
   applyDisplayFormat,
@@ -60,12 +60,15 @@ export function AttributeValue({
     ? (COLOR_TEXT[mappedColor] ?? 'text-primary')
     : 'text-primary'
 
-  const isDate = def?.format === 'date-time' || def?.format === 'date'
+  // Infer the format from an ISO value when the schema declares none,
+  // the same as `formatFieldValue`, so the relative text keeps its tooltip.
+  const format = dateFormatOf(rawValue, def?.format)
+  const isDate = format === 'date-time' || format === 'date'
   // A `date` field names a calendar day, so it gets no clock time — and
   // must not be shifted into the viewer's zone the way `date-time` is.
   const title =
     isDate && rawValue != null
-      ? formatByFormat(String(rawValue), def?.format)
+      ? formatByFormat(String(rawValue).trim(), format)
       : undefined
 
   return (

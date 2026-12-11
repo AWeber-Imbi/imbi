@@ -892,10 +892,6 @@ export function ProjectDetail({
     staleTime: 60_000,
   })
   const openPrCount = openPrCountData?.total ?? 0
-  const overviewMeta = [
-    ...(project.project_types ?? []).map((pt) => pt.name),
-    project.team.name,
-  ].join(' · ')
 
   // Drift marks the tab with a rocket: something is ready to ship. The
   // verdict is the projects list's, so the tab and the list agree.
@@ -1342,12 +1338,13 @@ export function ProjectDetail({
         )}
       </div>
 
-      {/* Links on the left; project types and team on the right. */}
-      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
-          {/* Reveal once link definitions land so labels and icons
-              resolve, rather than flashing raw keys first. */}
-          {externalLinks.length > 0 && (
+      {/* External links. Not rendered when the project has none, so an
+          empty row does not hold space above the tabs. */}
+      {externalLinks.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-h-9 min-w-0 flex-[1_1_600px] items-center">
+            {/* Reveal once link definitions land so labels and icons
+                resolve, rather than flashing raw keys first. */}
             <Swap
               ready={!linkDefsPending && !orgIntegrationsPending}
               skeleton={<LinksSkeleton count={externalLinks.length} />}
@@ -1379,10 +1376,9 @@ export function ProjectDetail({
                 )}
               </nav>
             </Swap>
-          )}
+          </div>
         </div>
-        <span className="text-tertiary text-sm">{overviewMeta}</span>
-      </div>
+      )}
 
       {/* Tabs */}
       <Tabs onValueChange={handleTabChange} value={activeTab}>
@@ -1800,7 +1796,7 @@ function AttributesSkeleton({
     )
   }
   return (
-    <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
       {withGeneral(groups).map((g) => (
         <section key={g.slug}>
           <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">

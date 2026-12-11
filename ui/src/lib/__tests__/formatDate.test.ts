@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   absTime,
   clockTime,
+  dateFormatOf,
   formatByFormat,
   formatDate,
   formatDateTime,
@@ -337,5 +338,44 @@ describe('fullTime', () => {
   it('ends with the 24-hour time and the zone', () => {
     const at = new Date(2026, 2, 17, 15, 5, 9).getTime()
     expect(fullTime(at)).toMatch(/15\D05\D09 \S+$/)
+  })
+})
+
+describe('dateFormatOf', () => {
+  it('keeps a declared format', () => {
+    expect(dateFormatOf('2026-12-04T13:24:09Z', 'date')).toBe('date')
+  })
+
+  it('detects an ISO date-time with fractions and an offset', () => {
+    expect(dateFormatOf('2026-12-04T13:24:09.440518+00:00')).toBe('date-time')
+    expect(dateFormatOf('2026-12-04T13:24Z')).toBe('date-time')
+  })
+
+  it('detects a date-only value', () => {
+    expect(dateFormatOf('2026-12-04')).toBe('date')
+  })
+
+  it('leaves other values alone', () => {
+    expect(dateFormatOf('3.37.1')).toBeUndefined()
+    expect(dateFormatOf('KzvWA9IRd5MIBLJ4d4zIV')).toBeUndefined()
+    expect(dateFormatOf(93325796)).toBeUndefined()
+  })
+
+  it('leaves an ISO-shaped value that is not a real date alone', () => {
+    expect(dateFormatOf('2026-02-30')).toBeUndefined()
+    expect(dateFormatOf('2026-13-01')).toBeUndefined()
+    expect(dateFormatOf('2026-02-30T12:00:00Z')).toBeUndefined()
+    expect(dateFormatOf('2026-12-04T24:00:00Z')).toBeUndefined()
+    expect(dateFormatOf('2026-12-04T13:60Z')).toBeUndefined()
+    expect(dateFormatOf('2026-12-04T13:24:09+25:00')).toBeUndefined()
+  })
+
+  it('detects a leap day', () => {
+    expect(dateFormatOf('2028-02-29')).toBe('date')
+    expect(dateFormatOf('0000-02-29')).toBe('date')
+  })
+
+  it('ignores surrounding whitespace', () => {
+    expect(dateFormatOf(' 2026-12-04 ')).toBe('date')
   })
 })

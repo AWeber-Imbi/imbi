@@ -12,6 +12,14 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 const HAS_OFFSET_RE = /(Z|[+-]\d{2}:?\d{2})$/i
 
 /**
+ * An ISO 8601 date, with an optional time and offset:
+ * "2026-12-04" or "2026-12-04T13:24:09.440518+00:00". Captures year,
+ * month, day, hour, minute, second, offset hours, offset minutes.
+ */
+const ISO_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):?(\d{2}))?)?$/i
+
+/**
  * Full absolute timestamp for tooltip reveals: "Jan 15, 2025, 3:45 PM".
  * Accepts an ISO string or millisecond timestamp.
  */
@@ -41,6 +49,21 @@ export function clockTime(at: number | string, seconds = false): string {
     minute: '2-digit',
     second: seconds ? '2-digit' : undefined,
   })
+}
+
+/**
+ * The date format of a value: the schema's own format when it has one,
+ * else `date-time` or `date` when the value is an ISO 8601 string. Lets
+ * a field with no `format` in its schema still read as a date.
+ */
+export function dateFormatOf(
+  value: unknown,
+  format?: null | string,
+): null | string | undefined {
+  if (format || typeof value !== 'string') return format
+  const match = ISO_RE.exec(value.trim())
+  if (!match || !isRealIso(match)) return format
+  return match[4] === undefined ? 'date' : 'date-time'
 }
 
 /**
@@ -192,4 +215,19 @@ export function relTime(
 export function toDateOnlyIso(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/**
+ * True when an `ISO_RE` match names a real calendar day, clock time, and
+ * offset. The regex checks only the shape, and `Date` rolls an invalid
+ * value such as "2026-02-30" over into the next month. Absent parts are
+ * `NaN`, and every comparison with `NaN` is false, so they pass.
+ */
+function isRealIso(match: RegExpExecArray): boolean {
+  const [y, mo, d, h, mi, s, oh, om] = match.slice(1).map(Number)
+  // setUTCFullYear keeps years 0-99; Date.UTC maps them to 1900-1999.
+  const day = new Date(0)
+  day.setUTCFullYear(y, mo - 1, d)
+  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false
+  return !(h > 23 || mi > 59 || s > 59 || oh > 23 || om > 59)
 }
