@@ -369,6 +369,14 @@ class EmailResult(pydantic.BaseModel):
     failed: list[str] = []
 
 
+class TicketFailureNoticeResult(pydantic.BaseModel):
+    #: The short id of the ticket that started the run.
+    ticket: str
+    #: Whether the ticket has the comment. ``False``: the ticket was
+    #: closed, so it got none.
+    commented: bool
+
+
 class SlackResult(pydantic.BaseModel):
     channel: str
     #: The timestamp of the message. ``None`` when Slack refused it, or
@@ -2735,6 +2743,100 @@ def _failure_notice(
         reason='You got this email because your team owns this workflow.',
         **action,
     )
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/ticket-failure-notice',
+    response_model=TicketFailureNoticeResult,
+)
+async def send_ticket_failure_notice(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    auth: EngineAuth,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, typing.Any]:
+    """Comment on the ticket that started a run that failed or timed
+    out. Engine only.
+
+    The ``notify_ticket_on_failure`` setting (ADR 0021, Amendment: tell
+    the origin ticket). The comment goes through the same ticket write
+    as the comment of an ``update_ticket`` step, by the workflow service
+    account, so it starts no ``ticket_commented`` run. Its comment key
+    is per run, so a repeat with another ``Idempotency-Key`` does not
+    comment twice. A closed ticket gets no comment.
+
+    Raises:
+        404: No such workflow, run, or ticket.
+        409: The run did not fail or time out, the setting is off in
+            the version of the run, or no ticket started the run.
+
+    """
+    workflow = await _workflow(store, org_id, slug)
+    run = await _run(runs, workflow, run_id)
+    _, settings = await _version_graph(store, org_id, slug, run['version'])
+    origin: dict[str, typing.Any] = run['origin'] or {}
+    short_id = origin.get('task_id')
+    if (
+        run['status'] not in ('failed', 'timed_out')
+        or not settings.notify_ticket_on_failure
+        or run['origin_kind'] not in ticket_trigger.KINDS
+        or not isinstance(short_id, str)
+    ):
+        raise fastapi.HTTPException(
+            status_code=409, detail='No ticket failure notice for this run'
+        )
+    body = _ticket_failure_notice(workflow['name'], slug, run)
+    actor = ticket_store.Actor('system', auth.principal_name, 'api')
+
+    async def call() -> dict[str, typing.Any]:
+        try:
+            await tasks.reply(
+                org_id,
+                short_id,
+                body,
+                actor,
+                comment_key=f'{run_id}/failure-notice',
+            )
+        except ticket_store.TaskClosed:
+            return {'ticket': short_id, 'commented': False}
+        except ticket_store.TaskNotFound as e:
+            raise fastapi.HTTPException(
+                status_code=404, detail=f'Ticket {short_id} not found'
+            ) from e
+        return {'ticket': short_id, 'commented': True}
+
+    return await runs.once(
+        auth.principal_name, 'ticket-failure-notice', idempotency_key, call
+    )
+
+
+def _ticket_failure_notice(
+    name: str, slug: str, run: dict[str, typing.Any]
+) -> str:
+    """Return the comment of a ticket failure notice: what stopped
+    the run, and that the owner must act. Only the error code of the
+    failed step is shown, as in :func:`_failure_notice`."""
+    if run['status'] == 'timed_out':
+        what = f'Workflow {name} stopped: the run passed its max run time.'
+    else:
+        failure = _failure(run.get('failed_step') or None, task_content=False)
+        code = (failure or {}).get('error') or _error_code(run['error'])
+        what = f'Workflow {name} failed'
+        if failure:
+            what += f' at step {failure["title"] or failure["node_key"]}'
+        what += f' ({code}).' if code else '.'
+    text = (
+        f'{what} The run will not do anything more for this ticket,'
+        ' so retry the run or take the next step on the ticket yourself.'
+    )
+    ui_url = api_settings.get_server_config().ui_url
+    if ui_url:
+        text += f'\n\nRun: {ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
+    return text
 
 
 @workflow_runs_router.post(

@@ -1319,6 +1319,27 @@ class Executors:
             headers={'Idempotency-Key': f'{run_id}/failure-notice'},
         )
 
+    async def notify_ticket_failure(
+        self, organization_id: str, slug: str, run_id: uuid.UUID
+    ) -> None:
+        """Ask imbi-api to comment on the ticket that started a run
+        that failed or timed out."""
+        org = await self.org_slug(organization_id)
+        await self.api.request(
+            'POST',
+            _path(
+                'organizations',
+                org,
+                'workflows',
+                slug,
+                'runs',
+                run_id,
+                'ticket-failure-notice',
+            ),
+            # A node key has no '/', so no step can make this key.
+            headers={'Idempotency-Key': f'{run_id}/ticket-failure-notice'},
+        )
+
     async def _deploy(self, call: Call) -> Outcome:
         params = _params(deploy.Params, call)
         return await self._deployment(

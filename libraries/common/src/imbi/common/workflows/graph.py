@@ -66,6 +66,11 @@ class Settings(pydantic.BaseModel):
     on_failure: typing.Literal['notify_owner_team', 'none'] = (
         'notify_owner_team'
     )
+    #: Comment on the ticket that started a run when the run fails or
+    #: times out (ADR 0021, Amendment: tell the origin ticket). Off by
+    #: default: a workflow that every ticket of the org starts would
+    #: comment on tickets whose people do not know it.
+    notify_ticket_on_failure: bool = False
 
 
 class ValidationIssue(pydantic.BaseModel):

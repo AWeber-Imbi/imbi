@@ -8,6 +8,9 @@ Accepted. Amended on 2026-11-28: an operator can retry a failed agent step
 (see [Amendment: retry a failed agent step](#amendment-retry-a-failed-agent-step)).
 Amended on 2026-12-01: a new step type needs no ADR of its own (see
 [Amendment: step types need no ADR](#amendment-step-types-need-no-adr)).
+Amended on 2026-12-10: a run can tell the ticket that started it that it
+failed (see
+[Amendment: tell the origin ticket](#amendment-tell-the-origin-ticket)).
 
 The plan for this work lives in the dev-environment repository's
 `docs/workflows-plan.md`. The UI design is the "Workflow Builder" file in
@@ -583,3 +586,39 @@ not change it.
 
 - Adding a step type is a code change plus documentation.
 - ADRs 0026, 0027, and 0030 stay as records of their step types.
+
+## Amendment: tell the origin ticket
+
+Date: 2026-12-10
+
+### Context
+
+The failure policy (`on_failure`) emails the owner team of the workflow.
+A run that a ticket started has a second audience: the ticket owner, who
+waits for the run to move the ticket. When such a run fails or times out
+before the step that tells the owner, the failure is on the run only, and
+the ticket stays where it is with no word. A run that passes its max run
+time gets no notice at all.
+
+### Decision
+
+- A workflow setting, `notify_ticket_on_failure`, off by default. When a
+  run whose origin is a ticket trigger closes as `failed` or `timed_out`,
+  and the setting is on in the run's version, the engine asks imbi-api
+  (`POST .../runs/{run_id}/ticket-failure-notice`, engine only) to comment
+  on the origin ticket. The call is best effort, like the owner team
+  notice: a failure is logged and does not change the run.
+- The comment goes through the same ticket write as the comment of an
+  `update_ticket` step, by the workflow service account, so it starts no
+  `ticket_commented` run. Its comment key is per run, so it is written
+  once. A closed ticket gets none.
+- The comment names the workflow and the failed step with its error code,
+  or says that the run passed its max run time, and says that the owner
+  must retry the run or act on the ticket.
+
+### Consequences
+
+- The setting is opt-in: a workflow that fires on every ticket of an
+  organization does not comment on tickets whose people do not know it.
+- `on_failure` is unchanged. A timed out run still sends no owner team
+  email.

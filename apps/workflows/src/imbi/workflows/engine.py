@@ -35,11 +35,26 @@ from imbi.common.workflows.registry import (
     http,
     run_swarm,
     run_workflow,
+    ticket_commented,
+    ticket_fields_changed,
+    ticket_labels_changed,
+    ticket_state_changed,
 )
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
 LOGGER = logging.getLogger(__name__)
+
+#: The origin kinds of the runs that a ticket started: the ticket
+#: triggers. ``origin.task_id`` holds the short id of the ticket.
+TICKET_ORIGIN_KINDS = frozenset(
+    {
+        ticket_commented.TYPE,
+        ticket_fields_changed.TYPE,
+        ticket_labels_changed.TYPE,
+        ticket_state_changed.TYPE,
+    }
+)
 
 #: Seconds of the first retry backoff; it doubles per attempt.
 RETRY_BACKOFF = 5
@@ -213,6 +228,7 @@ class Engine:
             await self._unknown_type(run, steps, unknown)
             if wf_settings.on_failure == 'notify_owner_team':
                 await self._notify_owner_team(run, version['slug'])
+            await self._notify_ticket(run, wf_settings, version['slug'])
             return None
         if run['status'] == 'queued':
             if not await self._activator_allowed(
@@ -232,6 +248,7 @@ class Engine:
                 run, steps, version['slug'], every=True
             )
             await self._close(run, steps, 'timed_out')
+            await self._notify_ticket(run, wf_settings, version['slug'])
             return None
         # A failure with no Failed port, or with a Failed port that has no
         # edge, fails the run at once: the steps that did not start are
@@ -249,6 +266,7 @@ class Engine:
             await self._close(run, steps, 'failed', failed[0]['error'])
             if wf_settings.on_failure == 'notify_owner_team':
                 await self._notify_owner_team(run, version['slug'])
+            await self._notify_ticket(run, wf_settings, version['slug'])
             return None
         status = {n: s['status'] for n, s in steps.items()}
         ports = {n: s['port'] for n, s in steps.items()}
@@ -1080,6 +1098,28 @@ class Engine:
         except Exception:  # noqa: BLE001 -- the run is closed already
             LOGGER.warning(
                 'Could not tell the owner team that run %s failed',
+                run['id'],
+                exc_info=True,
+            )
+
+    async def _notify_ticket(
+        self, run: store.Row, wf_settings: wf.Settings, slug: str
+    ) -> None:
+        """Comment on the ticket that started a failed or timed out
+        run, with ``notify_ticket_on_failure``. Best effort."""
+        if (
+            not wf_settings.notify_ticket_on_failure
+            or run['origin_kind'] not in TICKET_ORIGIN_KINDS
+        ):
+            return
+        try:
+            await self.steps.notify_ticket_failure(
+                run['organization_id'], slug, run['id']
+            )
+        except (executors.StepError, psycopg.Error):
+            # The run is closed already.
+            LOGGER.warning(
+                'Could not tell the ticket of run %s that it stopped',
                 run['id'],
                 exc_info=True,
             )
