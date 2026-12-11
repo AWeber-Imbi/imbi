@@ -217,7 +217,7 @@ export function BlueprintFields({
   // Groups flow in two columns, in order: row by row, left then right.
   // The leading rows go in General, not in whichever group is first.
   return (
-    <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
       {groupFields(
         attributeFields,
         leading ? withGeneral(groups) : groups,

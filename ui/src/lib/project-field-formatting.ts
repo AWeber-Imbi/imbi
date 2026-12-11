@@ -1,7 +1,7 @@
 import { formatDistanceToNow } from 'date-fns'
 
 import type { ProjectSchemaSection } from '@/api/endpoints'
-import { parseServerTs } from '@/lib/formatDate'
+import { dateFormatOf, parseServerTs } from '@/lib/formatDate'
 import type { Project } from '@/types'
 
 export const COLOR_TEXT: Record<string, string> = {
@@ -97,7 +97,7 @@ export function formatFieldValue(
   if (raw === '') return null
 
   const type = def?.type
-  const format = def?.format
+  const format = dateFormatOf(raw, def?.format)
 
   // Booleans — stored as strings "true"/"false" from Neo4j
   if (type === 'boolean' || raw === 'true' || raw === 'false') {

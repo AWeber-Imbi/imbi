@@ -11,6 +11,25 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 /** A trailing UTC designator or numeric offset: "Z", "+00:00", "-0500". */
 const HAS_OFFSET_RE = /(Z|[+-]\d{2}:?\d{2})$/i
 
+/** An ISO 8601 date and time: "2026-12-04T13:24:09.440518+00:00". */
+const ISO_DATE_TIME_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+
+/**
+ * The date format of a value: the schema's own format when it has one,
+ * else `date-time` or `date` when the value is an ISO 8601 string. Lets
+ * a field with no `format` in its schema still read as a date.
+ */
+export function dateFormatOf(
+  value: unknown,
+  format?: null | string,
+): null | string | undefined {
+  if (format || typeof value !== 'string') return format
+  if (ISO_DATE_TIME_RE.test(value)) return 'date-time'
+  if (DATE_ONLY_RE.test(value)) return 'date'
+  return format
+}
+
 /**
  * Full absolute timestamp for tooltip reveals: "Jan 15, 2025, 3:45 PM".
  * Accepts an ISO string or millisecond timestamp.

@@ -1800,7 +1800,7 @@ function AttributesSkeleton({
     )
   }
   return (
-    <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
       {withGeneral(groups).map((g) => (
         <section key={g.slug}>
           <h3 className="text-overline text-tertiary pt-3 pb-1 tracking-wide uppercase">
