@@ -94,8 +94,7 @@ export function useDocumentReadTracking(
       lastActivityAt = Date.now()
     }
 
-    const onScroll = (): void => {
-      onActivity()
+    const updateDepth = (): void => {
       if (scrollable > 0) {
         const pct = Math.round((window.scrollY / scrollable) * 100)
         maxScrollPct = Math.min(100, Math.max(maxScrollPct, pct))
@@ -107,8 +106,16 @@ export function useDocumentReadTracking(
       }
     }
 
+    const onScroll = (): void => {
+      onActivity()
+      updateDepth()
+    }
+
+    // A resize is not reader activity, but it can move the depth: when
+    // the page shrinks, the same scroll position is a larger fraction.
     const onResize = (): void => {
       scrollable = document.documentElement.scrollHeight - window.innerHeight
+      updateDepth()
     }
 
     const flush = (isFinal: boolean, teardown = false): void => {
@@ -163,6 +170,10 @@ export function useDocumentReadTracking(
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onResize, { passive: true })
+    // The page can grow taller without a window resize (the article
+    // reflows when its column narrows), so watch the document height too.
+    const observer = new ResizeObserver(onResize)
+    observer.observe(document.documentElement)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)
     // Focus changes gate accrual, so fold the elapsed span in at the
@@ -178,6 +189,7 @@ export function useDocumentReadTracking(
       }
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onResize)
+      observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', onPageHide)
       window.removeEventListener('blur', accrue)
