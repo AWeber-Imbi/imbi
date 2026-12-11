@@ -169,6 +169,14 @@ describe('withSvgSize', () => {
     const markup = '<?xml version="1.0"?><svg width="80px" height="80px"></svg>'
     expect(withSvgSize(markup)).toBe(markup)
   })
+
+  it('keeps a spaced width and does not repeat a height', () => {
+    const spaced = '<svg width = "80" viewBox="0 0 8 8"></svg>'
+    expect(withSvgSize(spaced)).toBe(spaced)
+    expect(withSvgSize('<svg height="64" viewBox="0 0 8 8"></svg>')).toBe(
+      '<svg width="128" height="64" viewBox="0 0 8 8"></svg>',
+    )
+  })
 })
 
 describe('AWS icon set', () => {

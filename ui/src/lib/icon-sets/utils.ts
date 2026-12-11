@@ -49,6 +49,8 @@ export function isForwardRefComponent(v: unknown): v is IconComponent {
  */
 export function withSvgSize(markup: string): string {
   return markup.replace(/<svg\b([^>]*)>/, (tag, attrs: string) =>
-    /\swidth=/.test(attrs) ? tag : `<svg width="128" height="128"${attrs}>`,
+    /\swidth\s*=/.test(attrs)
+      ? tag
+      : `<svg width="128"${/\sheight\s*=/.test(attrs) ? '' : ' height="128"'}${attrs}>`,
   )
 }
