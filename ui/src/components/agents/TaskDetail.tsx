@@ -32,6 +32,8 @@ import {
   controlTicket,
   deleteTicket,
   getTicketSchema,
+  type ProjectSchemaSection,
+  type ProjectSchemaSectionProperty,
   rankTicket,
   reassignTicket,
   retryTicket,
@@ -59,6 +61,7 @@ import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useAssistantPageContext } from '@/hooks/useAssistantChat'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { formatFieldKey, isMarkdownField } from '@/lib/project-field-formatting'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Ticket, TicketDetail, TicketEvent, TicketUpdate } from '@/types'
@@ -125,6 +128,7 @@ import { TicketReopen } from './TicketReopen'
 import { TicketSlackChannel } from './TicketSlackChannel'
 import {
   EditButton,
+  TicketCustomFieldEditor,
   TicketDescriptionEditor,
   TicketTitle,
   useCanEditText,
@@ -699,6 +703,7 @@ function OverviewTab({
           )}
         </div>
       </Card>
+      <TicketMarkdownFields editable={editable} orgSlug={orgSlug} task={task} />
       {todos && todos.length > 0 && (
         <Card className="p-5">
           <h3 className="text-overline text-tertiary mb-3 uppercase">Todos</h3>
@@ -1167,20 +1172,8 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
   )
 }
 
-/**
- * The custom fields that the `Ticket` blueprints of the ticket declare,
- * editable with `ticket:manage`. A stored value that no blueprint
- * declares now stays hidden.
- */
-function TicketCustomFields({
-  editable,
-  orgSlug,
-  task,
-}: {
-  editable: boolean
-  orgSlug: string
-  task: Ticket
-}) {
+/** The schema sections of the `Ticket` blueprints that match a ticket. */
+function useTicketSections(orgSlug: string, task: Ticket) {
   const params = {
     label: task.labels,
     priority: task.priority,
@@ -1192,6 +1185,56 @@ function TicketCustomFields({
     queryKey: queryKeys.ticketSchema(orgSlug, params),
     staleTime: 60_000,
   })
+  return data?.sections ?? NO_SECTIONS
+}
+
+const NO_SECTIONS: ProjectSchemaSection[] = []
+
+/**
+ * The Markdown fields of the sections, by label. As in the API, a
+ * later section overrides an earlier one for the same field.
+ */
+function markdownFields(
+  sections: ProjectSchemaSection[],
+): [string, ProjectSchemaSectionProperty][] {
+  const defs = new Map<string, ProjectSchemaSectionProperty>()
+  for (const section of sections)
+    for (const [key, def] of Object.entries(section.properties))
+      defs.set(key, def)
+  const label = ([key, def]: [string, ProjectSchemaSectionProperty]) =>
+    def.title || formatFieldKey(key)
+  return [...defs]
+    .filter(([, def]) => isMarkdownField(def))
+    .sort((a, b) => label(a).localeCompare(label(b)))
+}
+
+/**
+ * The custom fields that the `Ticket` blueprints of the ticket declare,
+ * editable with `ticket:manage`. A stored value that no blueprint
+ * declares now stays hidden. Markdown fields get their own cards
+ * (`TicketMarkdownFields`).
+ */
+function TicketCustomFields({
+  editable,
+  orgSlug,
+  task,
+}: {
+  editable: boolean
+  orgSlug: string
+  task: Ticket
+}) {
+  const allSections = useTicketSections(orgSlug, task)
+  const sections = useMemo(() => {
+    const markdown = new Set(markdownFields(allSections).map(([key]) => key))
+    return allSections.map((section) => ({
+      ...section,
+      properties: Object.fromEntries(
+        Object.entries(section.properties).filter(
+          ([key]) => !markdown.has(key),
+        ),
+      ),
+    }))
+  }, [allSections])
   const update = useTicketMutation(
     orgSlug,
     task.short_id,
@@ -1200,7 +1243,6 @@ function TicketCustomFields({
   )
   const values = task.custom_fields
   const valueOf = useCallback((key: string) => values?.[key], [values])
-  const sections = data?.sections ?? []
   if (!sections.some((s) => Object.keys(s.properties).length)) return null
   const pending = update.isPending && Object.keys(update.variables ?? {})[0]
   return (
@@ -1224,6 +1266,77 @@ function TicketCustomFields({
       />
     </Card>
   )
+}
+
+function TicketMarkdownCard({
+  editable,
+  fieldKey,
+  label,
+  orgSlug,
+  task,
+}: {
+  editable: boolean
+  fieldKey: string
+  label: string
+  orgSlug: string
+  task: Ticket
+}) {
+  const [editing, setEditing] = useState(false)
+  const value = task.custom_fields?.[fieldKey]
+  const text = value == null ? '' : String(value)
+  return (
+    <Card className="overflow-hidden p-0">
+      <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
+        <h3 className="text-overline text-tertiary uppercase">{label}</h3>
+        {editable && !editing && (
+          <EditButton label={`Edit ${label}`} onClick={setEditing} />
+        )}
+      </div>
+      <div className="p-5">
+        {editing ? (
+          <TicketCustomFieldEditor
+            fieldKey={fieldKey}
+            label={label}
+            onClose={() => setEditing(false)}
+            orgSlug={orgSlug}
+            task={task}
+          />
+        ) : text.trim() ? (
+          <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+            <RichMarkdown deferImages>{text}</RichMarkdown>
+          </div>
+        ) : (
+          <p className="text-tertiary text-sm italic">Not set</p>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/**
+ * A card per Markdown custom field (`contentMediaType: text/markdown`),
+ * rendered like the description and editable with `ticket:manage`.
+ */
+function TicketMarkdownFields({
+  editable,
+  orgSlug,
+  task,
+}: {
+  editable: boolean
+  orgSlug: string
+  task: Ticket
+}) {
+  const sections = useTicketSections(orgSlug, task)
+  return markdownFields(sections).map(([key, def]) => (
+    <TicketMarkdownCard
+      editable={editable}
+      fieldKey={key}
+      key={key}
+      label={def.title || formatFieldKey(key)}
+      orgSlug={orgSlug}
+      task={task}
+    />
+  ))
 }
 
 /**

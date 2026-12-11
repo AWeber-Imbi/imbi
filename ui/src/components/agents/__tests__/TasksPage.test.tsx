@@ -1412,6 +1412,63 @@ describe('Tasks', () => {
     )
   })
 
+  it('renders a Markdown custom field in its own card and saves it', async () => {
+    vi.mocked(endpoints.getTicket).mockResolvedValue({
+      ...BLOCKED,
+      custom_fields: { design: '## Plan\n\n- one step', severity: 'sev2' },
+    } as typeof BLOCKED)
+    vi.mocked(endpoints.getTicketSchema).mockResolvedValue({
+      sections: [
+        {
+          name: 'Delivery Stage',
+          properties: {
+            design: {
+              contentMediaType: 'text/markdown',
+              title: 'Design',
+              type: 'string',
+            },
+            severity: { title: 'Severity', type: 'string' },
+          },
+          slug: 'delivery-stage',
+        },
+      ],
+    })
+    let save: (t: typeof BLOCKED) => void = () => {}
+    vi.mocked(endpoints.updateTicket).mockImplementation(
+      () => new Promise((resolve) => (save = resolve)),
+    )
+    renderAt('/tickets/acme/T-3/overview')
+    const heading = await screen.findByRole('heading', { name: 'Plan' })
+    const design = screen
+      .getByText('Design')
+      .closest('.rounded-lg') as HTMLElement
+    expect(design).toContainElement(heading)
+    expect(within(design).getByText('one step').tagName).toBe('LI')
+    // The plain string stays in the Custom fields card; the Markdown
+    // field does not show there.
+    const custom = screen
+      .getByText('Custom fields')
+      .closest('.rounded-lg') as HTMLElement
+    expect(within(custom).getByText('sev2')).toBeInTheDocument()
+    expect(within(custom).queryByText('Design')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Design' }))
+    const box = screen.getByRole('textbox', { name: 'Design' })
+    expect(box).toHaveValue('## Plan\n\n- one step')
+    fireEvent.change(box, { target: { value: '## New' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(box).toHaveAttribute('readonly'))
+    expect(endpoints.updateTicket).toHaveBeenCalledWith('acme', 'T-3', {
+      custom_fields: { design: '## New' },
+    })
+    save(BLOCKED)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('textbox', { name: 'Design' }),
+      ).not.toBeInTheDocument(),
+    )
+  })
+
   it('has no reply box on a closed task', async () => {
     vi.mocked(endpoints.getTicket).mockResolvedValue({
       ...BLOCKED,

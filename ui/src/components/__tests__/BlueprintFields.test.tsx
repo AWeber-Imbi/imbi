@@ -4,6 +4,35 @@ import { describe, expect, it, vi } from 'vitest'
 import { BlueprintFields } from '../ProjectAttributesSection'
 
 describe('BlueprintFields', () => {
+  it('renders a Markdown field as Markdown under its label', () => {
+    render(
+      <BlueprintFields
+        patch={vi.fn()}
+        pendingPaths={new Set()}
+        readOnly
+        sections={[
+          {
+            name: 'Base',
+            properties: {
+              notes: {
+                contentMediaType: 'text/markdown',
+                title: 'Notes',
+                type: 'string',
+              },
+              summary: { title: 'Summary', type: 'string' },
+            },
+            slug: 'base',
+          },
+        ]}
+        valueOf={(key) => (key === 'notes' ? '## Runbook\n\n- page' : '# x')}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: 'Runbook' })).toBeInTheDocument()
+    expect(screen.getByText('page').tagName).toBe('LI')
+    // A plain string still shows as the raw value.
+    expect(screen.getByText('# x')).toBeInTheDocument()
+  })
+
   it('lets a later section override a field, as the API does', () => {
     render(
       <BlueprintFields

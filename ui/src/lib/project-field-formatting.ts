@@ -140,6 +140,14 @@ export function formatFieldValue(
   return raw
 }
 
+/** Whether a field holds Markdown: a string with `contentMediaType: text/markdown`. */
+export function isMarkdownField(def: {
+  contentMediaType?: null | string
+  type?: null | string
+}): boolean {
+  return def.type === 'string' && def.contentMediaType === 'text/markdown'
+}
+
 export function resolveFieldValue(
   key: string,
   _section: ProjectSchemaSection,

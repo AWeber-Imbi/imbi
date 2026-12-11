@@ -17,10 +17,12 @@ import {
 } from '@/components/ui/hover-card'
 import { isFieldEditable } from '@/components/ui/inline-edit/field-policy'
 import { InlineField } from '@/components/ui/inline-edit/InlineField'
+import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { IconTooltip } from '@/components/ui/tooltip'
 import {
   formatFieldKey,
   formatFieldValue,
+  isMarkdownField,
   resolveFieldValue,
 } from '@/lib/project-field-formatting'
 import type { Project } from '@/types'
@@ -98,10 +100,29 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
   )
 
   const editable = !readOnly && isFieldEditable(key, def)
+  // A Markdown value renders as a block under the label.
+  const markdown = isMarkdownField(def)
   const richDisplay =
-    fieldValue !== null ? (
+    fieldValue === null ? null : markdown ? (
+      <div className="document-markdown text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+        <RichMarkdown deferImages>{String(rawValue)}</RichMarkdown>
+      </div>
+    ) : (
       <AttributeValue def={def} rawValue={rawValue} />
-    ) : null
+    )
+  const valueNode = editable ? (
+    <InlineField
+      def={def}
+      display={richDisplay}
+      onCommit={handleCommit}
+      pending={pending}
+      raw={rawValue}
+    />
+  ) : richDisplay !== null ? (
+    richDisplay
+  ) : (
+    <span className={`text-sm italic ${MUTED_CLASS}`}>Not set</span>
+  )
 
   const labelNode = fieldDescription ? (
     <HoverCard openDelay={200}>
@@ -139,20 +160,9 @@ const ProjectAttributeRow = memo(function ProjectAttributeRow({
             </IconTooltip>
           )}
         </span>
-        {editable ? (
-          <InlineField
-            def={def}
-            display={richDisplay}
-            onCommit={handleCommit}
-            pending={pending}
-            raw={rawValue}
-          />
-        ) : richDisplay !== null ? (
-          richDisplay
-        ) : (
-          <span className={`text-sm italic ${MUTED_CLASS}`}>Not set</span>
-        )}
+        {!markdown && valueNode}
       </div>
+      {markdown && <div className="mt-1.5">{valueNode}</div>}
       {score && score.gain > 0 && (
         <p className="text-danger mt-0.5 text-xs">
           Losing {fmtPts(score.gain)} pts

@@ -105,6 +105,27 @@ Imbi does not check the formats `hostname` and `uri-reference`. For
 tickets and deployments, Imbi also checks an array or object field
 against its full schema; see [Deployment blueprints](#deployment-blueprints).
 
+## Markdown fields
+
+Give a string field `"contentMediaType": "text/markdown"` to show its
+value as rendered Markdown. Imbi stores and checks the value as a plain
+string.
+
+```json
+{
+  "title": "Design",
+  "description": "The design from analysis, in Markdown.",
+  "type": "string",
+  "contentMediaType": "text/markdown"
+}
+```
+
+- On a ticket, each Markdown field gets its own card on the **Overview**
+  tab, under the **Description** card, titled with the field `title`.
+  It does not show in the **Custom fields** card.
+- Everywhere else, such as project attributes, the value shows as
+  Markdown under the field label.
+
 ## Ticket blueprints
 
 A blueprint of type `Ticket` adds custom fields to tickets. Its filter

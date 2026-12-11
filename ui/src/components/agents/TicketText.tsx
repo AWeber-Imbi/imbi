@@ -12,8 +12,6 @@ import type { Ticket, TicketUpdate } from '@/types'
 
 import { errorMessage, useTicketMutation } from './taskQueries'
 
-type Field = 'description' | 'title'
-
 /**
  * Whether the caller can change the title and the description: the
  * owner, the assignee, or anyone with `ticket:manage`, while the ticket
@@ -57,6 +55,34 @@ export function EditButton({
   )
 }
 
+/** The form for a Markdown custom field, saved in `custom_fields`. */
+export function TicketCustomFieldEditor({
+  fieldKey,
+  label,
+  onClose,
+  orgSlug,
+  task,
+}: {
+  fieldKey: string
+  label: string
+  onClose: () => void
+  orgSlug: string
+  task: Ticket
+}) {
+  const value = task.custom_fields?.[fieldKey]
+  return (
+    <TextForm
+      initial={value == null ? '' : String(value)}
+      label={label}
+      multiline
+      onClose={onClose}
+      orgSlug={orgSlug}
+      task={task}
+      toBody={(text) => ({ custom_fields: { [fieldKey]: text } })}
+    />
+  )
+}
+
 /** The edit button and form for the description card. */
 export function TicketDescriptionEditor({
   onClose,
@@ -69,10 +95,13 @@ export function TicketDescriptionEditor({
 }) {
   return (
     <TextForm
-      field="description"
+      initial={task.description}
+      label="Description"
+      multiline
       onClose={onClose}
       orgSlug={orgSlug}
       task={task}
+      toBody={(description) => ({ description })}
     />
   )
 }
@@ -87,7 +116,6 @@ export function TicketTitle({
 }) {
   return (
     <TextEditor
-      field="title"
       key={`${orgSlug}/${task.short_id}`}
       orgSlug={orgSlug}
       task={task}
@@ -95,24 +123,18 @@ export function TicketTitle({
   )
 }
 
-function TextEditor({
-  field,
-  orgSlug,
-  task,
-}: {
-  field: Field
-  orgSlug: string
-  task: Ticket
-}) {
+function TextEditor({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
   const [editing, setEditing] = useState(false)
   const canEdit = useCanEditText(orgSlug, task)
   if (editing)
     return (
       <TextForm
-        field={field}
+        initial={task.title}
+        label="Title"
         onClose={() => setEditing(false)}
         orgSlug={orgSlug}
         task={task}
+        toBody={(title) => ({ title })}
       />
     )
   return (
@@ -123,23 +145,32 @@ function TextEditor({
   )
 }
 
+/**
+ * A one-line (title) or Markdown text form. `toBody` turns the text
+ * into the update; Save sends it, unless the text is unchanged.
+ */
 function TextForm({
-  field,
+  initial,
+  label,
+  multiline = false,
   onClose,
   orgSlug,
   task,
+  toBody,
 }: {
-  field: Field
+  initial: string
+  label: string
+  multiline?: boolean
   onClose: () => void
   orgSlug: string
   task: Ticket
+  toBody: (text: string) => TicketUpdate
 }) {
-  const [draft, setDraft] = useState(task[field])
+  const [draft, setDraft] = useState(initial)
   const save = useTicketMutation(orgSlug, task.short_id, (body: TicketUpdate) =>
     updateTicket(orgSlug, task.short_id, body),
   )
-  const text = field === 'title' ? draft.trim() : draft
-  const label = field === 'title' ? 'Title' : 'Description'
+  const text = multiline ? draft : draft.trim()
   // An edit clears the error of the last save.
   const change = (value: string) => {
     save.reset()
@@ -150,11 +181,11 @@ function TextForm({
       className="flex min-w-0 flex-1 flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault()
-        if (text === task[field]) return onClose()
-        save.mutate({ [field]: text }, { onSuccess: onClose })
+        if (text === initial) return onClose()
+        save.mutate(toBody(text), { onSuccess: onClose })
       }}
     >
-      {field === 'title' ? (
+      {!multiline ? (
         <Input
           aria-label={label}
           autoFocus
