@@ -783,9 +783,8 @@ async def _set_status(
     nothing."""
     if params.status is None:
         return
-    before = progress.task['status']
     try:
-        progress.task = await caller.tasks.set_person_status(
+        progress.task, changed = await caller.tasks.set_person_status_changed(
             caller.org_id,
             progress.task['short_id'],
             params.status,
@@ -794,7 +793,7 @@ async def _set_status(
     except _STATUS_REFUSALS:
         progress.status_refused = True
         return
-    progress.changed |= progress.task['status'] != before
+    progress.changed |= changed
 
 
 def _assignee_check(

@@ -4493,7 +4493,6 @@ class TicketStore:
                 )
         return write.task
 
-    @_retry_deadlock
     async def set_person_status(
         self,
         organization_id: str,
@@ -4504,7 +4503,31 @@ class TicketStore:
         outcome: PersonOutcome | None = None,
         reason: str | None = None,
     ) -> Row:
-        """Move a person ticket to ``status`` (ADR 0028).
+        """Move a person ticket to ``status``; see
+        :meth:`set_person_status_changed`."""
+        row, _ = await self.set_person_status_changed(
+            organization_id,
+            short_id,
+            status,
+            actor,
+            outcome=outcome,
+            reason=reason,
+        )
+        return row
+
+    @_retry_deadlock
+    async def set_person_status_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        status: Status,
+        actor: Actor,
+        *,
+        outcome: PersonOutcome | None = None,
+        reason: str | None = None,
+    ) -> tuple[Row, bool]:
+        """Move a person ticket to ``status`` (ADR 0028). Return the
+        row, and whether this write changed it (read under the lock).
 
         ``closed`` closes it with ``outcome`` from every status; see
         :func:`_close`. Other moves follow :data:`PERSON_TRANSITIONS`
@@ -4522,6 +4545,7 @@ class TicketStore:
                 :data:`PERSON_TRANSITIONS`.
 
         """
+        changed = True
         async with self._write(organization_id, short_id) as write:
             task = write.task
             if task['assignee_kind'] != 'person':
@@ -4549,7 +4573,9 @@ class TicketStore:
                 await write.update({'status': status})
             elif task['status'] != status:
                 raise TransitionInvalid(short_id, task['status'], status)
-        return write.task
+            else:
+                changed = False
+        return write.task, changed
 
     @_retry_deadlock
     async def reopen(

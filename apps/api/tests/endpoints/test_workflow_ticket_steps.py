@@ -2397,6 +2397,33 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertFalse(any(r['by_person'] for r in rows))
         self.assertIsNone(rows[1]['outcome'])
 
+    async def test_status_changed_reads_the_locked_write(self) -> None:
+        """Another writer that sets the status after the step read the
+        ticket, and before its status write, leaves the step with
+        ``changed`` false: the write, not the earlier read, says."""
+        task = await self.ticket()
+        short_id = task['short_id']
+        real = self.tasks.set_person_status_changed
+
+        async def first_another_writer(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> typing.Any:
+            await real(args[0], args[1], 'in_progress', args[3])
+            return await real(*args, **kwargs)
+
+        with mock.patch.object(
+            self.tasks,
+            'set_person_status_changed',
+            side_effect=first_another_writer,
+        ):
+            response = await self.update(
+                {'ticket': short_id, 'status': 'in_progress'}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['status'], 'in_progress')
+        self.assertFalse(body['changed'])
+
     async def test_status_refused(self) -> None:
         """An agent ticket, a closed ticket, or a blocked ticket refuses
         the status without failing the step; the other changes stand."""
