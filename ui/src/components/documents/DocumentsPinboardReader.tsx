@@ -392,6 +392,11 @@ export function DocumentsPinboardReader({
     </div>
   )
 
+  // Header, article and discussion share one template so their first columns align.
+  const gridCols = showComments
+    ? 'lg:grid-cols-[minmax(0,1fr)_220px_300px]'
+    : 'lg:grid-cols-[minmax(0,1fr)_260px]'
+
   // Reader is navigable from the same tab; filter rail keeps rail semantics.
   const reader = (
     <div
@@ -412,7 +417,12 @@ export function DocumentsPinboardReader({
 
       <div>
         {!frame && (
-          <div className="mb-3.5 grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,860px)_260px]">
+          <div
+            className={cn(
+              'mb-3.5 grid grid-cols-1 items-start gap-5',
+              gridCols,
+            )}
+          >
             <div className="flex flex-wrap items-center gap-2.5">
               <Button onClick={onBack} size="sm" variant="ghost">
                 <ArrowLeft className="size-3" />
@@ -423,14 +433,7 @@ export function DocumentsPinboardReader({
           </div>
         )}
 
-        <div
-          className={cn(
-            'grid grid-cols-1 items-start gap-5',
-            showComments
-              ? 'lg:grid-cols-[minmax(0,860px)_220px_300px]'
-              : 'lg:grid-cols-[minmax(0,860px)_260px]',
-          )}
-        >
+        <div className={cn('grid grid-cols-1 items-start gap-5', gridCols)}>
           <article className="border-tertiary bg-primary rounded-lg border px-5 py-6 lg:px-8 lg:py-7">
             {showAttachment && document.attached_to && (
               <DocumentAttachmentBadge attachment={document.attached_to} />
@@ -616,7 +619,7 @@ export function DocumentsPinboardReader({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,860px)_260px]">
+        <div className={cn('grid grid-cols-1 gap-5', gridCols)}>
           <BottomDiscussion
             busy={commentsBusy}
             currentUserEmail={currentUserEmail}
