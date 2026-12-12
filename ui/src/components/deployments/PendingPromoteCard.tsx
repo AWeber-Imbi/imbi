@@ -289,7 +289,7 @@ export function PendingPromoteCard({
             </span>
           ) : null}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-tertiary min-w-0 truncate text-xs">
+            <span className="text-tertiary min-w-0 text-xs">
               {draftMutation.isPending && !draft ? (
                 'AI drafting…'
               ) : draft ? (

@@ -271,6 +271,7 @@ class AnthropicClient:
 
 
 __all__ = [
+    'DEFAULT_MAX_TOKENS',
     'DEFAULT_MODEL',
     'AnthropicClient',
     'AnthropicSettings',
