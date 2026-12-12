@@ -154,7 +154,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                         <StageMark stage={t.stage} />
                       </TableCell>
                       <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
-                        <div className="font-medium">{t.title}</div>
+                        <TicketTitle orgSlug={orgSlug} t={t} />
                         <Meta orgSlug={orgSlug} t={t} />
                       </TableCell>
                       <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
@@ -202,7 +202,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                   <Waited t={t} />
                 </TableCell>
                 <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
-                  <div className="font-medium">{t.title}</div>
+                  <TicketTitle orgSlug={orgSlug} t={t} />
                   <Meta orgSlug={orgSlug} t={t} />
                 </TableCell>
                 <TableCell className="p-0 py-2.5 pr-4.5 align-[inherit]">
@@ -247,7 +247,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                     {others[i - 1]?.group === group ? '' : group}
                   </TableCell>
                   <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
-                    <div className="font-medium">{t.title}</div>
+                    <TicketTitle orgSlug={orgSlug} t={t} />
                     <div className="text-tertiary text-xs">
                       <Link
                         className="font-mono hover:underline"
@@ -332,7 +332,9 @@ function DoNext({
             <StageMark stage={t.stage} />
             {why && <span className="text-danger font-medium">{why}</span>}
           </div>
-          <h2 className="text-[21px] leading-snug font-medium">{t.title}</h2>
+          <h2 className="text-[21px] leading-snug font-medium">
+            <TicketTitle orgSlug={orgSlug} t={t} />
+          </h2>
           <Meta orgSlug={orgSlug} t={t} />
           <div className="mt-1.5 text-[15px]">
             <WhatToDo me={me} orgSlug={orgSlug} t={t} />
@@ -451,6 +453,24 @@ function TableCard({
         </Table>
       </div>
     </section>
+  )
+}
+
+/** A ticket's title, linked to the ticket like its short id. */
+function TicketTitle({
+  orgSlug,
+  t,
+}: {
+  orgSlug: string
+  t: { short_id: string; title: string }
+}) {
+  return (
+    <Link
+      className="font-medium hover:underline"
+      to={ticketsPath(orgSlug, t.short_id)}
+    >
+      {t.title}
+    </Link>
   )
 }
 

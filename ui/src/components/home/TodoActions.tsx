@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import {
@@ -13,6 +13,7 @@ import {
   rankTicket,
   requestPullRequestReviewers,
   setTicketStatus,
+  unrankTicket,
   updateTicket,
 } from '@/api/endpoints'
 import { ticketsPath } from '@/components/agents/agentsNav'
@@ -32,6 +33,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { MaybeTooltip } from '@/components/ui/tooltip'
+import { queryKeys } from '@/lib/queryKeys'
 import type { Ticket, TicketTodoItem } from '@/types'
 
 import {
@@ -126,32 +129,34 @@ export function TodoActions({
       break
     case 'go_no_go':
       actions.push(
-        <Button key="rank" onClick={onRank} size="sm">
-          Rank
-        </Button>,
+        <MaybeTooltip
+          key="rank"
+          label="Pick where it goes in your backlog of ranked tickets"
+        >
+          <Button onClick={onRank} size="sm">
+            Rank
+          </Button>
+        </MaybeTooltip>,
         isPerson && t.status === 'open' ? (
           <MutationAction
             key="start"
             label="Start"
+            onSuccess={() => toast(`${id} is in progress`)}
             orgSlug={orgSlug}
             run={() => setTicketStatus(orgSlug, id, { status: 'in_progress' })}
             shortId={id}
+            tooltip="Mark it in progress: you are working on it now"
           />
         ) : (
           // An agent ticket starts when a runner claims it: rank it first.
-          <MutationAction
-            key="start"
-            label="Start"
-            orgSlug={orgSlug}
-            run={() => rankTicket(orgSlug, id, null)}
-            shortId={id}
-          />
+          <StartAgentAction key="start" orgSlug={orgSlug} shortId={id} />
         ),
         <HandOffControl
           key={`handoff:${orgSlug}:${id}`}
           label="Hand off"
           orgSlug={orgSlug}
           task={asTicket(t)}
+          tooltip="Give it to a person or an agent to work on"
         />,
         <MutationAction
           key="park"
@@ -159,6 +164,7 @@ export function TodoActions({
           orgSlug={orgSlug}
           run={() => park(orgSlug, id)}
           shortId={id}
+          tooltip="Set it aside: it leaves Go / no-go until the parked label is removed"
         />,
         <MutationAction
           key="close"
@@ -170,6 +176,7 @@ export function TodoActions({
               : () => controlTicket(orgSlug, id, 'cancel')
           }
           shortId={id}
+          tooltip="Close it as cancelled, without doing the work"
           variant="ghost"
         />,
       )
@@ -319,28 +326,42 @@ function LinkAction({
 /** A button that runs one ticket mutation and shows its error. */
 function MutationAction({
   label,
+  onSuccess,
   orgSlug,
   run,
   shortId,
+  tooltip,
   variant = 'outline',
 }: {
   label: string
+  /** Runs after the mutation succeeds, even if the row unmounts. */
+  onSuccess?: () => void
   orgSlug: string
   run: () => Promise<unknown>
   shortId: string
+  /** What the button does, shown on hover. */
+  tooltip?: string
   variant?: Variant
 }) {
-  const m = useTicketMutation(orgSlug, shortId, run)
+  // Not mutate()'s onSuccess: that is dropped when the refetch after a
+  // success moves the row away and unmounts this button.
+  const m = useTicketMutation(orgSlug, shortId, async () => {
+    const result = await run()
+    onSuccess?.()
+    return result
+  })
   return (
     <>
-      <Button
-        disabled={m.isPending}
-        onClick={() => m.mutate(undefined)}
-        size="sm"
-        variant={variant}
-      >
-        {label}
-      </Button>
+      <MaybeTooltip label={tooltip}>
+        <Button
+          disabled={m.isPending}
+          onClick={() => m.mutate(undefined)}
+          size="sm"
+          variant={variant}
+        >
+          {label}
+        </Button>
+      </MaybeTooltip>
       {m.error && (
         <span className="text-danger text-xs" role="alert">
           {errorMessage(m.error)}
@@ -516,5 +537,57 @@ function ReviewerAction({
         </form>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/**
+ * Start an agent ticket: rank it first in the backlog, which takes it
+ * off Go / no-go. Its agent claims queued tickets by priority, then
+ * age; the rank does not change that order, so do not promise pickup.
+ * The row leaves To do for Handed off, so say so, and offer Undo for a
+ * click made to see what Start does.
+ */
+function StartAgentAction({
+  orgSlug,
+  shortId,
+}: {
+  orgSlug: string
+  shortId: string
+}) {
+  const queryClient = useQueryClient()
+  return (
+    <MutationAction
+      label="Start"
+      onSuccess={() =>
+        toast(`${shortId} ranked first in your backlog`, {
+          action: {
+            label: 'Undo',
+            onClick: () =>
+              void unrankTicket(orgSlug, shortId)
+                // The keys useTicketMutation refreshes, so an open
+                // detail view drops its Ranked state too.
+                .then(() =>
+                  Promise.all(
+                    [
+                      queryKeys.ticket(orgSlug, shortId),
+                      queryKeys.ticketEvents(orgSlug, shortId),
+                      queryKeys.tickets(orgSlug),
+                      queryKeys.ticketsWaiting(orgSlug),
+                    ].map((queryKey) =>
+                      queryClient.invalidateQueries({ queryKey }),
+                    ),
+                  ),
+                )
+                .catch((e: unknown) => toast.error(errorMessage(e as Error))),
+          },
+          description:
+            'Its agent takes queued tickets by priority, then age. Follow it under Handed off.',
+        })
+      }
+      orgSlug={orgSlug}
+      run={() => rankTicket(orgSlug, shortId, null)}
+      shortId={shortId}
+      tooltip="Say go: rank it first in your backlog for its agent to work"
+    />
   )
 }
