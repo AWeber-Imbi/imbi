@@ -2,7 +2,7 @@
 
 The PagerDuty plugin for the [Imbi](https://github.com/AWeber-Imbi)
 platform, distributed as a single Python package (`imbi_plugin_pagerduty`)
-exposing one Integration (`pagerduty`) with four capabilities:
+exposing one Integration (`pagerduty`) with five capabilities:
 
 - **`lifecycle`** — provisions and maintains a PagerDuty *service* for
   each project, routed to the owning team's escalation policy (via the
@@ -17,6 +17,8 @@ exposing one Integration (`pagerduty`) with four capabilities:
   service's escalation policy against the team mapping, and the service
   dependencies against Imbi's `DEPENDS_ON` edges. Each problem it can
   repair has a Fix button.
+- **`workflow-steps`** — the read-only `pagerduty.on_call` step, which
+  finds who is on call for a project's escalation policy.
 
 ### Service dependencies
 

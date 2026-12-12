@@ -146,6 +146,7 @@ def plugin_args(
     project_slug: str = '',
     team_slug: str | None = None,
     service_connections: list[base.ServiceConnection] | None = None,
+    project_links: dict[str, str] | None = None,
 ) -> tuple[base.PluginContext, dict[str, str]]:
     """Return the context and the decrypted credentials of a call."""
     options: dict[str, typing.Any] = (
@@ -162,6 +163,7 @@ def plugin_args(
         capability_options=options,
         assignment_options=options,
         service_connections=service_connections or [],
+        project_links=project_links or {},
     )
     return ctx, common_plugins.decrypt_integration_credentials(
         integration.get('encrypted_credentials') or {}
@@ -249,15 +251,16 @@ async def run_workflow_step(
     integration, descriptor = await load_step(
         db, org_slug, integration_slug, step_type
     )
-    project_slug, team_slug, edges = '', None, None
+    project_slug, team_slug, edges, links = '', None, None, None
     if data.project_id is not None:
         await org_auth.member_project_org_id(
             org_slug, data.project_id, db, org_id
         )
         try:
-            slugs, edges = await asyncio.gather(
+            slugs, edges, links = await asyncio.gather(
                 _helpers.lookup_project_slugs(db, data.project_id),
                 _helpers.lookup_project_exists_in(db, data.project_id),
+                _helpers.lookup_project_links(db, data.project_id),
             )
         except Exception:  # Recorded below as project_lookup_failed.
             LOGGER.exception('Project lookup for step %s failed', step_type)
@@ -299,6 +302,7 @@ async def run_workflow_step(
         project_slug,
         team_slug,
         edges,
+        links,
     )
     limit = min(CALL_TIMEOUT, data.time_limit_seconds or CALL_TIMEOUT)
     try:

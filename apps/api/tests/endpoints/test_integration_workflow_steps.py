@@ -237,7 +237,7 @@ class RunStepTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(ctx.team_slug, self.team)
         self.assertEqual(ctx.service_connections, [])
 
-    async def test_optional_project_loads_its_edges(self) -> None:
+    async def test_optional_project_loads_its_edges_and_links(self) -> None:
         handler = self._plugin(
             return_value=base.StepResult(output={'value': 1})
         )
@@ -246,17 +246,26 @@ class RunStepTestCase(support.SharedAppAsyncTestCase):
                 integration_slug='grafana-prod', identifier='x'
             )
         ]
-        with mock.patch.object(
-            _helpers,
-            'lookup_project_exists_in',
-            mock.AsyncMock(return_value=edges),
-        ) as lookup:
+        links = {'pagerduty-service': 'https://x.pagerduty.com/services/P1'}
+        with (
+            mock.patch.object(
+                _helpers,
+                'lookup_project_exists_in',
+                mock.AsyncMock(return_value=edges),
+            ) as lookup,
+            mock.patch.object(
+                _helpers,
+                'lookup_project_links',
+                mock.AsyncMock(return_value=links),
+            ),
+        ):
             response = await self._run(project_id=self.project)
         self.assertEqual(response.status_code, 200, response.text)
         lookup.assert_awaited_once()
         ctx = handler.await_args.args[0]
         self.assertEqual(ctx.project_id, self.project)
         self.assertEqual(ctx.service_connections, edges)
+        self.assertEqual(ctx.project_links, links)
 
     async def test_failed_project_lookup_is_retried(self) -> None:
         handler = self._plugin()

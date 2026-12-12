@@ -20,7 +20,7 @@ import urllib.parse
 
 import httpx
 
-from imbi.common.plugins.base import PluginContext
+from imbi.common.plugins.base import PluginContext, ServiceConnection
 
 SERVICE_LINK_KEY = 'pagerduty-service'
 
@@ -42,6 +42,14 @@ def service_id_from_link(links: dict[str, str]) -> str | None:
         return None
     segments = [segment for segment in parsed.path.split('/') if segment]
     return segments[-1] if segments else None
+
+
+def find_connection(ctx: PluginContext, slug: str) -> ServiceConnection | None:
+    """Return the project's ``EXISTS_IN`` edge for Integration ``slug``."""
+    return next(
+        (c for c in ctx.service_connections if c.integration_slug == slug),
+        None,
+    )
 
 
 async def find_service_by_name(

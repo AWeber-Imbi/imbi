@@ -1,12 +1,12 @@
 """Imbi PagerDuty plugin.
 
 A single :class:`~imbi.common.plugins.base.Plugin` declaring one
-PagerDuty Integration with four capabilities: ``lifecycle`` (provision
+PagerDuty Integration with five capabilities: ``lifecycle`` (provision
 and maintain a service), ``incidents`` (live-query the Incidents tab),
-``webhook-actions`` (an empty v1 catalog), and ``analysis`` (the project
-doctor). The REST API key credential and the escalation-policy / gateway
-options are declared once at the Integration level and shared by every
-capability.
+``webhook-actions`` (an empty v1 catalog), ``analysis`` (the project
+doctor), and ``workflow-steps`` (the on-call lookup). The REST API key
+credential and the escalation-policy / gateway options are declared once
+at the Integration level and shared by every capability.
 """
 
 from imbi.common.plugins.base import (
@@ -19,6 +19,7 @@ from imbi.common.plugins.base import (
 from imbi.plugins.pagerduty.doctor import PagerDutyDoctor
 from imbi.plugins.pagerduty.incidents import PagerDutyIncidents
 from imbi.plugins.pagerduty.lifecycle import PagerDutyLifecycle
+from imbi.plugins.pagerduty.steps import PagerDutySteps
 from imbi.plugins.pagerduty.webhook import PagerDutyWebhookActions
 
 _OPTIONS: list[PluginOption] = [
@@ -130,6 +131,16 @@ class PagerDutyPlugin(Plugin):
                 ),
                 handler=PagerDutyDoctor,
             ),
+            Capability(
+                kind='workflow-steps',
+                label='Workflow steps',
+                description=(
+                    'A read-only workflow step that finds who is on call '
+                    "for the project's escalation policy."
+                ),
+                project_scoped=False,
+                handler=PagerDutySteps,
+            ),
         ],
     )
 
@@ -142,5 +153,6 @@ __all__ = [
     'PagerDutyIncidents',
     'PagerDutyLifecycle',
     'PagerDutyPlugin',
+    'PagerDutySteps',
     'PagerDutyWebhookActions',
 ]
