@@ -876,6 +876,7 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         self.assertIn('aaa..bbb', prompt)
         self.assertTrue(call.kwargs['cache_system_prompt'])
         self.assertIn('Imbi tickets: a whole key', call.kwargs['system'])
+        self.assertIsNone(data['degraded_reason'])
 
     def test_draft_release_notes_unknown_base_is_422(self) -> None:
         """A base tag the source host lacks is the caller's error."""
@@ -913,7 +914,9 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
     def test_draft_release_notes_degraded_falls_back(self) -> None:
         self.mock_anthropic.complete_json = mock.AsyncMock(
             side_effect=lambda *args, **kwargs: CompletionResult(
-                data=kwargs['fallback'], degraded=True
+                data=kwargs['fallback'],
+                degraded=True,
+                degraded_reason='truncated',
             )
         )
         with testclient.TestClient(self.test_app) as client:
@@ -929,6 +932,7 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertTrue(data['degraded'])
+        self.assertEqual(data['degraded_reason'], 'truncated')
         # No commits in the stub → patch bump → v1.2.4
         self.assertEqual(data['bump'], 'patch')
         self.assertEqual(data['version'], 'v1.2.4')

@@ -178,7 +178,7 @@ unset.
 | `EMBEDDINGS_MODELS` | dict[str, EmbeddingModelConfig] | `{"text": {"fastembed_id": "BAAI/bge-small-en-v1.5", "dimensions": 384}}` | JSON map of model key to `{fastembed_id, dimensions}` |
 | `SSL_CERT_DIR` | Path | none | Directory of CA certificates that every TLS context loads, in addition to the defaults |
 | `ANTHROPIC_API_KEY` | SecretStr | none | Anthropic API key |
-| `IMBI_ANTHROPIC_DEFAULT_MODEL` | str | `claude-haiku-4-5-20251001` | Model for structured completions, for example release-note drafts |
+| `IMBI_ANTHROPIC_DEFAULT_MODEL` | str | `claude-haiku-5-5` | Model for structured completions, for example release-note drafts |
 | `IMBI_ANTHROPIC_TIMEOUT` | float | `30.0` | Request timeout in seconds |
 | `IMBI_ANTHROPIC_MAX_RETRIES` | int | `2` | Retries for each request |
 | `IMBI_CLIENT_API_BASE_URL` | HttpUrl | `http://imbi-api:8000/` | Imbi API URL for the `imbi.common.api` client |

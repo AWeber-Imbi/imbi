@@ -8,7 +8,11 @@ import pydantic
 
 from imbi.api.auth import permissions
 from imbi.common import graph
-from imbi.common.llm import AnthropicClient, CompletionResult
+from imbi.common.llm import (
+    DEFAULT_MAX_TOKENS,
+    AnthropicClient,
+    CompletionResult,
+)
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import system as system_prompts
 
@@ -50,12 +54,14 @@ async def complete[T: pydantic.BaseModel](
         )
     except llm_resolve.ModelUnusable as e:
         LOGGER.warning('Not calling a model for %s: %s', default.ref, e)
-        return CompletionResult(data=fallback, degraded=True)
+        return CompletionResult(
+            data=fallback, degraded=True, degraded_reason='unavailable'
+        )
     return await anthropic.complete_json(
         text,
         schema=schema,
         fallback=fallback,
-        max_tokens=prompt.max_tokens or 200,
+        max_tokens=prompt.max_tokens or DEFAULT_MAX_TOKENS,
         model=prompt.model_id,
         system=(
             f'{prompt.text}\n\nReply with only a JSON object with one key, '

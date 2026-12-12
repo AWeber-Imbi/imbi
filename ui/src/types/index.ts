@@ -1203,6 +1203,7 @@ export interface DraftReleaseNotesResponse {
   bump: SemverBump
   commits_considered: number
   degraded: boolean
+  degraded_reason?: Schemas['DraftReleaseNotesResponse']['degraded_reason']
   notes_markdown: string
   reasoning: string
   version: string

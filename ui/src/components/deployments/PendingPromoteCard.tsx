@@ -289,14 +289,17 @@ export function PendingPromoteCard({
             </span>
           ) : null}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-tertiary min-w-0 truncate text-xs">
+            <span className="text-tertiary min-w-0 text-xs">
               {draftMutation.isPending && !draft ? (
                 'AI drafting…'
               ) : draft ? (
                 <>
                   AI suggests a {draft.bump} bump →{' '}
                   <span className="font-mono">{draft.version}</span>
-                  {draft.degraded ? ' (AI unavailable)' : ''}
+                  {draft.degraded &&
+                    (draft.degraded_reason === 'truncated'
+                      ? ' (AI reply too long; cut off)'
+                      : ' (AI unavailable)')}
                 </>
               ) : (
                 `${commits.length} commits considered`
