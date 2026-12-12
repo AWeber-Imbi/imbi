@@ -216,9 +216,12 @@ class AnthropicClient:
                 )
             )
         try:
-            response = typing.cast(
-                typing.Any, await self._client.messages.create(**kwargs)
-            )
+            # Stream: the timeout then applies between chunks, so a long
+            # reply is not cut off by a timeout on the full response.
+            async with self._client.messages.stream(**kwargs) as stream:
+                response = typing.cast(
+                    typing.Any, await stream.get_final_message()
+                )
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning(
                 'Anthropic completion failed (%s); returning fallback', exc

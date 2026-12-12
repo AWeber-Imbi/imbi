@@ -35,6 +35,16 @@ def _fallback() -> _ReleaseNotes:
     )
 
 
+def _stream(**final_message: typing.Any) -> unittest.mock.MagicMock:
+    """A fake ``messages.stream``; ``final_message`` configures the
+    ``AsyncMock`` for ``get_final_message``."""
+    stream = unittest.mock.MagicMock()
+    stream.return_value.__aenter__.return_value.get_final_message = (
+        unittest.mock.AsyncMock(**final_message)
+    )
+    return stream
+
+
 class ExtractJsonTestCase(unittest.TestCase):
     def test_pulls_first_object(self) -> None:
         payload = 'preamble {"a": 1, "b": "two"} trailing'
@@ -86,7 +96,7 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_happy_path_returns_parsed_payload(self) -> None:
         fake = unittest.mock.MagicMock()
-        fake.messages.create = unittest.mock.AsyncMock(
+        fake.messages.stream = _stream(
             return_value=unittest.mock.MagicMock(
                 content=[
                     unittest.mock.MagicMock(
@@ -117,7 +127,7 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result.degraded_reason)
         self.assertEqual(result.data.bump, 'minor')
         self.assertEqual(result.data.version, '1.1.0')
-        kwargs = fake.messages.create.call_args.kwargs
+        kwargs = fake.messages.stream.call_args.kwargs
         self.assertEqual(kwargs['model'], 'claude-haiku-5-5')
         # A 1024-token default cut off release-note drafts for ~90 commits.
         self.assertEqual(kwargs['max_tokens'], 128_000)
@@ -129,7 +139,7 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_fallback_when_response_has_no_json(self) -> None:
         fake = unittest.mock.MagicMock()
-        fake.messages.create = unittest.mock.AsyncMock(
+        fake.messages.stream = _stream(
             return_value=unittest.mock.MagicMock(
                 content=[unittest.mock.MagicMock(type='text', text='hello')]
             )
@@ -145,7 +155,7 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_fallback_when_truncated(self) -> None:
         fake = unittest.mock.MagicMock()
-        fake.messages.create = unittest.mock.AsyncMock(
+        fake.messages.stream = _stream(
             return_value=unittest.mock.MagicMock(
                 stop_reason='max_tokens',
                 content=[
@@ -174,7 +184,7 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_fallback_on_validation_error(self) -> None:
         fake = unittest.mock.MagicMock()
-        fake.messages.create = unittest.mock.AsyncMock(
+        fake.messages.stream = _stream(
             return_value=unittest.mock.MagicMock(
                 content=[
                     unittest.mock.MagicMock(
@@ -195,9 +205,7 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_fallback_on_api_exception(self) -> None:
         fake = unittest.mock.MagicMock()
-        fake.messages.create = unittest.mock.AsyncMock(
-            side_effect=RuntimeError('boom')
-        )
+        fake.messages.stream = _stream(side_effect=RuntimeError('boom'))
         client = AnthropicClient(
             settings=AnthropicSettings(_env_file=None),  # type: ignore[call-arg]
             client=fake,
@@ -233,13 +241,11 @@ class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
     async def _call(
         self, client: AnthropicClient
     ) -> abc.Mapping[str, typing.Any]:
-        create = unittest.mock.AsyncMock(
-            return_value=unittest.mock.MagicMock(content=[])
-        )
+        stream = _stream(return_value=unittest.mock.MagicMock(content=[]))
         with unittest.mock.patch.object(
             client._client.messages,  # type: ignore[union-attr]
-            'create',
-            create,
+            'stream',
+            stream,
         ):
             await client.complete_json(
                 'p',
@@ -247,7 +253,7 @@ class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
                 fallback=_fallback(),
                 subject='A@B.c',
             )
-        return create.call_args.kwargs
+        return stream.call_args.kwargs
 
     @unittest.mock.patch('imbi.common.posthog.init', return_value=True)
     @unittest.mock.patch.dict(
