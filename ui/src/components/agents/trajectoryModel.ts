@@ -1,3 +1,4 @@
+import { plural } from '@/lib/plural'
 import type { TicketEvent } from '@/types'
 
 import {
@@ -424,7 +425,7 @@ export function rowsOf(
           fold: { key: turn.number, type: 'turn' },
           id: `fold:turn:${turn.number}`,
           kind: 'summary',
-          text: `${turn.steps} ${turn.steps === 1 ? 'step' : 'steps'} · ${calls(turn.toolCalls)}`,
+          text: `${plural(turn.steps, { one: '# step', other: '# steps' })} · ${calls(turn.toolCalls)}`,
         })
       }
       continue
@@ -546,7 +547,7 @@ function batchesOf(
 }
 
 function calls(n: number): string {
-  return `${n} ${n === 1 ? 'tool call' : 'tool calls'}`
+  return plural(n, { one: '# tool call', other: '# tool calls' })
 }
 
 /**

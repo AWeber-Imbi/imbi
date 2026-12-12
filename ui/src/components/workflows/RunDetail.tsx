@@ -21,7 +21,9 @@ import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { formatCount } from '@/lib/formatCount'
 import { formatDateTime } from '@/lib/formatDate'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
@@ -290,7 +292,8 @@ function History({
           )
         ) : summary ? (
           <span className="text-danger">
-            {summary.failed} of {summary.total} runs failed,{' '}
+            {formatCount(summary.failed)} of{' '}
+            {plural(summary.total, { one: '# run', other: '# runs' })} failed,{' '}
             {summary.others + 1}{' '}
             {summary.others ? 'different reasons' : 'reason'}
           </span>

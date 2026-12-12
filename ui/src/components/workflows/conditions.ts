@@ -1,4 +1,5 @@
 import { isRecord } from '@/lib/json'
+import { plural } from '@/lib/plural'
 
 import type { ReferenceGroup } from './references'
 
@@ -174,10 +175,6 @@ export function conditionPorts(params: Record<string, unknown>): string[] {
   return [...caseNames(casesOf(params)), NO_MATCH]
 }
 
-export function counted(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
-}
-
 export function duplicateCaseNames(cases: ConditionCase[]): Set<number> {
   const names = caseNames(cases)
   return new Set(
@@ -227,8 +224,12 @@ export function removalLosses(
   const label = trimmedLabel(conditionCase.label)
   return listed([
     ...(label ? [`the label ${label}`] : []),
-    ...(conditions > 0 ? [counted(conditions, 'condition')] : []),
-    ...(connections > 0 ? [counted(connections, 'connection')] : []),
+    ...(conditions > 0
+      ? [plural(conditions, { one: '# condition', other: '# conditions' })]
+      : []),
+    ...(connections > 0
+      ? [plural(connections, { one: '# connection', other: '# connections' })]
+      : []),
   ])
 }
 

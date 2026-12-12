@@ -22,12 +22,8 @@ import {
 } from '@/components/ui/table-controls'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
-import {
-  daysBetween,
-  formatRange,
-  plural,
-  todayIn,
-} from '@/lib/releasePeriodDates'
+import { plural } from '@/lib/plural'
+import { daysBetween, formatRange, todayIn } from '@/lib/releasePeriodDates'
 import type { Environment } from '@/types'
 
 import { AdminSection } from '../AdminSection'
@@ -272,7 +268,7 @@ function PeriodState({
       <Badge variant="warning">
         {left === 0
           ? 'Active, ends today'
-          : `Active, ends in ${plural(left, 'day')}`}
+          : `Active, ends in ${plural(left, { one: '# day', other: '# days' })}`}
       </Badge>
     )
   }
@@ -280,7 +276,10 @@ function PeriodState({
     return (
       <Badge variant="info">
         Upcoming, starts in{' '}
-        {plural(daysBetween(today, period.start_date), 'day')}
+        {plural(daysBetween(today, period.start_date), {
+          one: '# day',
+          other: '# days',
+        })}
       </Badge>
     )
   }

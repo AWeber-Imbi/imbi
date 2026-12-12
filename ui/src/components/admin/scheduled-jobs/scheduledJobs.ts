@@ -1,5 +1,6 @@
 import { hasPermission } from '@/hooks/useHasPermission'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { plural } from '@/lib/plural'
 import type { PatchOperation, UserResponse } from '@/types'
 import type {
   ScheduledRun,
@@ -70,9 +71,6 @@ const every = (parts: string[]) =>
   parts.length === 1 && parts[0].startsWith('1 ')
     ? `Every ${parts[0].slice(2)}`
     : `Every ${parts.join(' ')}`
-
-const plural = (n: number, unit: string) =>
-  `${n} ${n === 1 ? unit : `${unit}s`}`
 
 export function buildTaskPatch(
   task: ScheduledTask,
@@ -188,9 +186,15 @@ export function triggerSummary(trigger: Trigger): string {
     case 'calendar': {
       const at = trigger.at_time.slice(0, 5)
       const parts = [
-        trigger.months ? plural(trigger.months, 'month') : '',
-        trigger.weeks ? plural(trigger.weeks, 'week') : '',
-        trigger.days ? plural(trigger.days, 'day') : '',
+        trigger.months
+          ? plural(trigger.months, { one: '# month', other: '# months' })
+          : '',
+        trigger.weeks
+          ? plural(trigger.weeks, { one: '# week', other: '# weeks' })
+          : '',
+        trigger.days
+          ? plural(trigger.days, { one: '# day', other: '# days' })
+          : '',
       ].filter(Boolean)
       return `${every(parts)} at ${at}`
     }
@@ -201,7 +205,12 @@ export function triggerSummary(trigger: Trigger): string {
     case 'interval': {
       const parts = (['days', 'hours', 'minutes', 'seconds'] as const)
         .filter((unit) => trigger[unit])
-        .map((unit) => plural(trigger[unit]!, unit.slice(0, -1)))
+        .map((unit) =>
+          plural(trigger[unit]!, {
+            one: `# ${unit.slice(0, -1)}`,
+            other: `# ${unit}`,
+          }),
+        )
       return every(parts)
     }
   }

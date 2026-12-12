@@ -30,6 +30,8 @@ import { headerWithFilter } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useExpandedKeys } from '@/hooks/useExpandedKeys'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { ProblemPackageRow } from '@/types'
 
@@ -131,8 +133,9 @@ export function ProblemPackagesReport() {
 
       {data?.truncated && (
         <p className="text-tertiary text-xs">
-          Showing the first {rows.length} findings — narrow the scope to see the
-          rest.
+          Showing the first{' '}
+          {plural(rows.length, { one: '# finding', other: '# findings' })} —
+          narrow the scope to see the rest.
         </p>
       )}
       <p className="text-tertiary text-xs">
@@ -449,7 +452,8 @@ function Toolbar({
         </div>
       ))}
       <span className="text-tertiary text-xs">
-        {filteredCount} of {totalCount} findings
+        {formatCount(filteredCount)} of{' '}
+        {plural(totalCount, { one: '# finding', other: '# findings' })}
       </span>
       <div className="ml-auto flex items-center gap-2">
         {active && (

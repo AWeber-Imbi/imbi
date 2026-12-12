@@ -24,6 +24,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { formatCount } from '@/lib/formatCount'
 import { queryKeys } from '@/lib/queryKeys'
 import { starredFirst } from '@/lib/stars'
 import { cn } from '@/lib/utils'
@@ -412,8 +413,8 @@ function FailedCell({
     >
       <span className="text-danger text-sm font-medium">
         {failed === total && total > 1
-          ? `${failed} of ${total} failed`
-          : `${failed} failed`}
+          ? `${formatCount(failed)} of ${formatCount(total)} failed`
+          : `${formatCount(failed)} failed`}
       </span>
       <span className="text-secondary text-xs">
         <span className="font-mono">{top}</span> ×{topCount}

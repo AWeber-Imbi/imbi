@@ -67,9 +67,7 @@ export function daysBetween(start: string, end: string): string[] {
   return days
 }
 
-export function formatCount(n: number): string {
-  return n.toLocaleString('en-US')
-}
+export { formatCount } from '@/lib/formatCount'
 
 /** A short day label, such as "Oct 8". */
 export function formatDay(day: string): string {

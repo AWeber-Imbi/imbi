@@ -1,4 +1,6 @@
 import type { MonthlyImprovementRow, ScoreRollupRow } from '@/api/endpoints'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import type { Team } from '@/types'
 
 /** Pure helpers of the Home › Overview tab: the summary and the charts. */
@@ -38,10 +40,6 @@ export interface SummaryFigures {
   waiting?: number
 }
 
-const count = (n: number) => n.toLocaleString('en-US')
-const plural = (n: number, one: string, many: string) =>
-  `${count(n)} ${n === 1 ? one : many}`
-
 export interface TeamHealthRow {
   count: null | number
   cur: null | number
@@ -56,22 +54,24 @@ export interface TeamHealthRow {
 export function buildSummary(f: SummaryFigures): string {
   const out: string[] = []
   if (f.runs != null)
-    out.push(`Agents ran ${plural(f.runs, 'ticket', 'tickets')} in 30 days.`)
+    out.push(
+      `Agents ran ${plural(f.runs, { one: '# ticket', other: '# tickets' })} in 30 days.`,
+    )
   if (f.running != null && f.waiting != null)
     out.push(
-      `${plural(f.running, 'agent is', 'agents are')} running and ` +
-        `${plural(f.waiting, 'ticket waits', 'tickets wait')} on people.`,
+      `${plural(f.running, { one: '# agent is', other: '# agents are' })} running and ` +
+        `${plural(f.waiting, { one: '# ticket waits', other: '# tickets wait' })} on people.`,
     )
   if (f.unshipped) {
     const { oldestDays, total } = f.unshipped
     out.push(
       total === 0
         ? 'Every merged agent PR is in production.'
-        : `${plural(total, 'merged agent PR is', 'merged agent PRs are')} ` +
+        : `${plural(total, { one: '# merged agent PR is', other: '# merged agent PRs are' })} ` +
             `not in production` +
             (oldestDays == null
               ? '.'
-              : `, the oldest for ${plural(oldestDays, 'day', 'days')}.`),
+              : `, the oldest for ${plural(oldestDays, { one: '# day', other: '# days' })}.`),
     )
   }
   if (f.releases) {
@@ -79,8 +79,8 @@ export function buildSummary(f: SummaryFigures): string {
     out.push(
       total === 0 || !top
         ? 'Nothing was released this week.'
-        : `${top.name} took ${count(top.total)} of the week's ` +
-            `${plural(total, 'release', 'releases')}.`,
+        : `${top.name} took ${formatCount(top.total)} of the week's ` +
+            `${plural(total, { one: '# release', other: '# releases' })}.`,
     )
   }
   const h = f.health
@@ -175,5 +175,5 @@ export function teamHealthRows(
 }
 
 function points(p: number): string {
-  return plural(Math.round(Math.abs(p)), 'point', 'points')
+  return plural(Math.round(Math.abs(p)), { one: '# point', other: '# points' })
 }

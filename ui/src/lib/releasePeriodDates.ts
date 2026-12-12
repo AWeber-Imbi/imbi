@@ -30,6 +30,3 @@ export function formatRange(start: string, end: string): string {
 export function todayIn(timeZone: string): string {
   return new Date().toLocaleDateString('en-CA', { timeZone })
 }
-
-export const plural = (n: number, word: string) =>
-  `${n} ${word}${n === 1 ? '' : 's'}`

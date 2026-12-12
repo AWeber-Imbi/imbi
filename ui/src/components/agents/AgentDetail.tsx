@@ -24,6 +24,7 @@ import { UserIdentity } from '@/components/ui/user-identity'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { useIcon } from '@/lib/icons'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type {
   Agent,
@@ -81,9 +82,6 @@ const runDuration = (t: TicketListItem, now: number) =>
           Date.parse(t.run_started_at),
       )
     : '—'
-
-const plural = (count: number, noun: string) =>
-  `${count} ${noun}${count === 1 ? '' : 's'}`
 
 export function AgentDetail({
   agent,
@@ -628,7 +626,7 @@ function ToolAccessCard({ agent }: { agent: Agent }) {
         <h3 className="text-card-title">Tools and MCP access</h3>
         <span className="text-tertiary font-mono text-sm tabular-nums">
           {plugins.length > 0
-            ? `${plural(plugins.length, 'plugin')} · ${toolCount}`
+            ? `${plural(plugins.length, { one: '# plugin', other: '# plugins' })} · ${toolCount}`
             : toolCount}
         </span>
       </div>

@@ -11,6 +11,8 @@ import { ItemGroup } from '@/components/ui/item'
 import { ListRow } from '@/components/ui/list'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { IconTooltip } from '@/components/ui/tooltip'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { TicketListItem, TicketUnit, TicketUnitItem } from '@/types'
 
@@ -182,7 +184,8 @@ export function TaskUnitRow({
           ))}
           {unit.truncated && (
             <ListRow className="text-tertiary py-1 pl-12 text-xs">
-              Showing the first {unit.items.length} of {unit.tickets} tickets.
+              Showing the first {formatCount(unit.items.length)} of{' '}
+              {plural(unit.tickets, { one: '# ticket', other: '# tickets' })}.
             </ListRow>
           )}
           {unit.run_id && unit.workflow_slug && (

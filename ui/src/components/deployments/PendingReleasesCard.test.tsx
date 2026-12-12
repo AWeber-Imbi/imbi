@@ -263,7 +263,7 @@ describe('PendingReleasesCard', () => {
     })
     renderCard([entry('v6.5.1', 'bbb222bbb222', 'Cache TTL fix')])
     expect(await screen.findByText('the pending change')).toBeInTheDocument()
-    expect(screen.getByText('1 of 5001 commits')).toBeInTheDocument()
+    expect(screen.getByText('1 of 5,001 commits')).toBeInTheDocument()
   })
 
   it('falls back to the synced slice when the compare fails', async () => {
@@ -272,7 +272,7 @@ describe('PendingReleasesCard', () => {
     )
     renderCard([entry('v6.5.1', 'bbb222bbb222', 'Cache TTL fix')])
     expect(await screen.findByText('the pending change')).toBeInTheDocument()
-    expect(screen.getByText('1 commits')).toBeInTheDocument()
+    expect(screen.getByText('1 commit')).toBeInTheDocument()
   })
 
   it('dispatches a deploy for the selected release', async () => {

@@ -18,6 +18,7 @@ import {
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { formatCount } from '@/lib/formatCount'
 import { cn } from '@/lib/utils'
 
 import { StatusBadge } from './RunPanel'
@@ -226,8 +227,8 @@ export function RunsTab({
             <h2 className="text-card-title">Runs</h2>
             <span className="text-secondary text-sm">
               {cause
-                ? `${shown.length} failed with ${cause}`
-                : `${shown.length} in the last ${windowLabel(days)}`}
+                ? `${formatCount(shown.length)} failed with ${cause}`
+                : `${formatCount(shown.length)} in the last ${windowLabel(days)}`}
             </span>
           </div>
         </div>
@@ -412,7 +413,7 @@ function CauseTable({
               </span>
               <span className="flex items-center gap-2.5">
                 <span className="w-6 text-right text-sm font-medium">
-                  {c.count}
+                  {formatCount(c.count)}
                 </span>
                 <span className="bg-tertiary h-1.5 flex-1 overflow-hidden rounded-sm">
                   <span

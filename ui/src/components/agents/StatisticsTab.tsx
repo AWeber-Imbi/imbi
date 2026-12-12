@@ -31,6 +31,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { IconTooltip } from '@/components/ui/tooltip'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { Ticket, TicketEvent } from '@/types'
 
@@ -486,10 +487,17 @@ export function StatisticsTab({
                   Task total
                 </TableCell>
                 <TableCell className="text-secondary truncate">
-                  {plural(stats.totals.turns, 'turn')} ·{' '}
-                  {plural(stats.totals.steps, 'step')}
+                  {plural(stats.totals.turns, {
+                    one: '# turn',
+                    other: '# turns',
+                  })}{' '}
+                  ·{' '}
+                  {plural(stats.totals.steps, {
+                    one: '# step',
+                    other: '# steps',
+                  })}
                   {stats.totals.subagents > 0 &&
-                    ` · ${plural(stats.totals.subagents, 'subagent')}`}
+                    ` · ${plural(stats.totals.subagents, { one: '# subagent', other: '# subagents' })}`}
                 </TableCell>
                 <Numbers cells={stats.totals} />
                 <TableCell className="truncate text-right tabular-nums">
@@ -623,10 +631,6 @@ function percent(share: null | number): string {
   return share === null ? '—' : `${Math.round(share * 100)}%`
 }
 
-function plural(n: number, one: string): string {
-  return `${n} ${n === 1 ? one : `${one}s`}`
-}
-
 function speedText(perSecond: null | number): string | undefined {
   if (perSecond === null) return undefined
   const n = perSecond < 10 ? perSecond.toFixed(1) : Math.round(perSecond)
@@ -731,7 +735,7 @@ function SubagentRow({
       </TableCell>
       <TableCell
         className={cell}
-        title={`The prompt of the subagent’s last request. It made ${plural(sub.requests, 'model request')}.`}
+        title={`The prompt of the subagent’s last request. It made ${plural(sub.requests, { one: '# model request', other: '# model requests' })}.`}
       >
         {tokens(sub.context)}
       </TableCell>
@@ -759,8 +763,8 @@ function SubagentRow({
 
 function subagentText(sub: StatsSubagent): string {
   return [
-    plural(sub.tools, 'tool'),
-    plural(sub.requests, 'request'),
+    plural(sub.tools, { one: '# tool', other: '# tools' }),
+    plural(sub.requests, { one: '# request', other: '# requests' }),
     sub.errors > 0 && `${sub.errors} failed`,
   ]
     .filter(Boolean)
@@ -831,7 +835,7 @@ function TurnRow({
   shownSteps: number
   turn: StatsTurn
 }) {
-  const count = plural(turn.steps.length, 'step')
+  const count = plural(turn.steps.length, { one: '# step', other: '# steps' })
   return (
     <TableRow
       className={cn('font-medium', onToggle && 'cursor-pointer')}

@@ -1,5 +1,7 @@
 import { ChevronDown, ListFilter } from 'lucide-react'
 
+import { formatCount } from '@/lib/formatCount'
+
 import { Checkbox } from './checkbox'
 import { Label } from './label'
 import { Popover, PopoverContent, PopoverTrigger } from './popover'
@@ -123,7 +125,7 @@ export function FilterPopover({
                   className="text-tertiary shrink-0 font-mono text-xs tabular-nums"
                   data-testid="filter-option-count"
                 >
-                  {opt.count}
+                  {formatCount(opt.count)}
                 </span>
               )}
             </Label>

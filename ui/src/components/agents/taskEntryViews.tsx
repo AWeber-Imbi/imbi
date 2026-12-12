@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from 'react'
 
 import { RichMarkdown } from '@/components/ui/rich-markdown'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { TicketEvent } from '@/types'
 
@@ -210,7 +211,7 @@ function ShowAll({ count, onClick }: { count: number; onClick: () => void }) {
       onClick={onClick}
       type="button"
     >
-      Show all {count} lines
+      Show all {plural(count, { one: '# line', other: '# lines' })}
     </button>
   )
 }

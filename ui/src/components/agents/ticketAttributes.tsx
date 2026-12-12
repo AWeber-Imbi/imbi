@@ -40,6 +40,7 @@ import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useTeams } from '@/hooks/useOrgResources'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { TicketType } from '@/types'
@@ -290,7 +291,7 @@ export function LabelInput({
                 </span>
                 <span className="text-tertiary text-[12.5px]">
                   {o.count
-                    ? `${o.count} ${o.count === 1 ? 'ticket' : 'tickets'}`
+                    ? plural(o.count, { one: '# ticket', other: '# tickets' })
                     : 'New label'}
                 </span>
                 {o === exact && (

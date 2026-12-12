@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import type { DocumentTrendPoint } from '@/types'
 
 interface Props {
@@ -103,10 +105,14 @@ function Caption({
       {point ? (
         <>
           <span className="text-secondary">{formatDay(point.day)}</span> ·{' '}
-          <span className="text-secondary tabular-nums">{point.views}</span>{' '}
-          {plural(point.views, 'view')} ·{' '}
-          <span className="text-secondary tabular-nums">{point.readers}</span>{' '}
-          {plural(point.readers, 'reader')}
+          <span className="text-secondary tabular-nums">
+            {formatCount(point.views)}
+          </span>{' '}
+          {plural(point.views, { one: 'view', other: 'views' })} ·{' '}
+          <span className="text-secondary tabular-nums">
+            {formatCount(point.readers)}
+          </span>{' '}
+          {plural(point.readers, { one: 'reader', other: 'readers' })}
         </>
       ) : (
         <>
@@ -149,8 +155,4 @@ function formatDay(day: string): string {
     timeZone: 'UTC',
     year: 'numeric',
   })
-}
-
-function plural(count: number, noun: string): string {
-  return count === 1 ? noun : `${noun}s`
 }
