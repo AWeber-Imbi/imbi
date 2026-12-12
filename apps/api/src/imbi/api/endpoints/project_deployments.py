@@ -68,7 +68,14 @@ from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
 from imbi.api.workflows import release_trigger, run_store
 from imbi.api.workflows import tickets as workflow_tickets
-from imbi.common import blueprints, clickhouse, graph, iggy, versioning
+from imbi.common import (
+    blueprints,
+    clickhouse,
+    graph,
+    iggy,
+    llm,
+    versioning,
+)
 from imbi.common import deployments as deployment_nodes
 from imbi.common import environments as environment_chains
 from imbi.common import models as common_models
@@ -238,6 +245,7 @@ class DraftReleaseNotesResponse(pydantic.BaseModel):
     reasoning: str
     notes_markdown: str
     degraded: bool = False
+    degraded_reason: llm.DegradedReason | None = None
     commits_considered: int = 0
 
 
@@ -6693,6 +6701,7 @@ async def draft_release_notes(
         reasoning=notes.reasoning,
         notes_markdown=notes.notes_markdown,
         degraded=completion.degraded,
+        degraded_reason=completion.degraded_reason,
         commits_considered=len(commits),
     )
 

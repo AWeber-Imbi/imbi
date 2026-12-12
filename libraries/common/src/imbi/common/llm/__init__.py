@@ -41,7 +41,10 @@ LOGGER = logging.getLogger(__name__)
 
 # Default to a fast, cheap model.  Release-note drafting and similar
 # structured-output tasks don't need Opus.
-DEFAULT_MODEL = 'claude-haiku-4-5-20251001'
+DEFAULT_MODEL = 'claude-haiku-5-5'
+# The output cap of DEFAULT_MODEL. A ceiling, not a cost: billing counts
+# the tokens returned. A lower cap cut off long release-note drafts.
+DEFAULT_MAX_TOKENS = 128_000
 
 
 class AnthropicSettings(pydantic_settings.BaseSettings):
@@ -66,19 +69,24 @@ class AnthropicSettings(pydantic_settings.BaseSettings):
     max_retries: int = 2
 
 
+DegradedReason = typing.Literal['unavailable', 'error', 'truncated', 'invalid']
+
+
 class CompletionResult[T: pydantic.BaseModel](pydantic.BaseModel):
     """Outcome of a :meth:`AnthropicClient.complete_json` call.
 
     ``degraded=True`` signals that the underlying API call failed and
     the caller-provided fallback was returned in its place.  Endpoints
     typically forward this flag to the UI so the user can be told
-    "AI unavailable".
+    "AI unavailable". ``degraded_reason`` tells the causes apart:
+    ``truncated`` is a reply cut off at ``max_tokens``.
     """
 
     model_config = pydantic.ConfigDict(arbitrary_types_allowed=True)
 
     data: T
     degraded: bool = False
+    degraded_reason: DegradedReason | None = None
 
 
 _JSON_OBJECT = re.compile(r'\{(?:[^{}]|(?:\{[^{}]*\}))*\}', re.DOTALL)
@@ -163,7 +171,7 @@ class AnthropicClient:
         *,
         schema: type[T],
         fallback: T,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         model: str | None = None,
         system: str | None = None,
         cache_system_prompt: bool = False,
@@ -181,7 +189,9 @@ class AnthropicClient:
         observability is on; each call is one trace with no session.
         """
         if self._client is None:
-            return CompletionResult(data=fallback, degraded=True)
+            return CompletionResult(
+                data=fallback, degraded=True, degraded_reason='unavailable'
+            )
         chosen_model = model or self._settings.default_model
         system_blocks: typing.Any = system
         if cache_system_prompt and system:
@@ -213,8 +223,22 @@ class AnthropicClient:
             LOGGER.warning(
                 'Anthropic completion failed (%s); returning fallback', exc
             )
-            return CompletionResult(data=fallback, degraded=True)
+            return CompletionResult(
+                data=fallback, degraded=True, degraded_reason='error'
+            )
 
+        if getattr(response, 'stop_reason', None) == 'max_tokens':
+            # stacklevel=2: the log record names the calling function.
+            LOGGER.warning(
+                'Anthropic response from %s reached max_tokens=%d and was '
+                'truncated; returning fallback',
+                chosen_model,
+                max_tokens,
+                stacklevel=2,
+            )
+            return CompletionResult(
+                data=fallback, degraded=True, degraded_reason='truncated'
+            )
         content_blocks: list[typing.Any] = list(
             getattr(response, 'content', None) or []
         )
@@ -229,7 +253,9 @@ class AnthropicClient:
                 'Anthropic response had no parseable JSON object; '
                 'returning fallback'
             )
-            return CompletionResult(data=fallback, degraded=True)
+            return CompletionResult(
+                data=fallback, degraded=True, degraded_reason='invalid'
+            )
         try:
             parsed = schema.model_validate(payload)
         except pydantic.ValidationError as exc:
@@ -238,7 +264,9 @@ class AnthropicClient:
                 'returning fallback',
                 exc,
             )
-            return CompletionResult(data=fallback, degraded=True)
+            return CompletionResult(
+                data=fallback, degraded=True, degraded_reason='invalid'
+            )
         return CompletionResult(data=parsed, degraded=False)
 
 
@@ -247,4 +275,5 @@ __all__ = [
     'AnthropicClient',
     'AnthropicSettings',
     'CompletionResult',
+    'DegradedReason',
 ]

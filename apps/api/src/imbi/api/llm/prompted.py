@@ -50,7 +50,9 @@ async def complete[T: pydantic.BaseModel](
         )
     except llm_resolve.ModelUnusable as e:
         LOGGER.warning('Not calling a model for %s: %s', default.ref, e)
-        return CompletionResult(data=fallback, degraded=True)
+        return CompletionResult(
+            data=fallback, degraded=True, degraded_reason='unavailable'
+        )
     return await anthropic.complete_json(
         text,
         schema=schema,

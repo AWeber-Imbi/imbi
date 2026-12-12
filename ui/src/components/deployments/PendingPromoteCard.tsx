@@ -296,7 +296,10 @@ export function PendingPromoteCard({
                 <>
                   AI suggests a {draft.bump} bump →{' '}
                   <span className="font-mono">{draft.version}</span>
-                  {draft.degraded ? ' (AI unavailable)' : ''}
+                  {draft.degraded &&
+                    (draft.degraded_reason === 'truncated'
+                      ? ' (AI reply too long; cut off)'
+                      : ' (AI unavailable)')}
                 </>
               ) : (
                 `${commits.length} commits considered`

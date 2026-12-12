@@ -55,7 +55,7 @@ class SettingsTestCase(unittest.TestCase):
     def test_defaults(self) -> None:
         with unittest.mock.patch.dict('os.environ', {}, clear=True):
             settings = AnthropicSettings(_env_file=None)  # type: ignore[call-arg]
-        self.assertEqual(settings.default_model, 'claude-haiku-4-5-20251001')
+        self.assertEqual(settings.default_model, 'claude-haiku-5-5')
         self.assertEqual(settings.timeout, 30.0)
         self.assertIsNone(settings.api_key)
 
@@ -114,10 +114,13 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
             cache_system_prompt=True,
         )
         self.assertFalse(result.degraded)
+        self.assertIsNone(result.degraded_reason)
         self.assertEqual(result.data.bump, 'minor')
         self.assertEqual(result.data.version, '1.1.0')
         kwargs = fake.messages.create.call_args.kwargs
-        self.assertEqual(kwargs['model'], 'claude-haiku-4-5-20251001')
+        self.assertEqual(kwargs['model'], 'claude-haiku-5-5')
+        # A 1024-token default cut off release-note drafts for ~90 commits.
+        self.assertEqual(kwargs['max_tokens'], 128_000)
         # cache_system_prompt converts the string into a cache-control block.
         self.assertIsInstance(kwargs['system'], list)
         self.assertEqual(
@@ -139,6 +142,35 @@ class CompleteJsonTestCase(unittest.IsolatedAsyncioTestCase):
             'p', schema=_ReleaseNotes, fallback=_fallback()
         )
         self.assertTrue(result.degraded)
+
+    async def test_returns_fallback_when_truncated(self) -> None:
+        fake = unittest.mock.MagicMock()
+        fake.messages.create = unittest.mock.AsyncMock(
+            return_value=unittest.mock.MagicMock(
+                stop_reason='max_tokens',
+                content=[
+                    unittest.mock.MagicMock(
+                        type='text',
+                        text='{"bump": "minor", "notes_markdown": "## Fo',
+                    )
+                ],
+            )
+        )
+        client = AnthropicClient(
+            settings=AnthropicSettings(_env_file=None),  # type: ignore[call-arg]
+            client=fake,
+        )
+        with self.assertLogs('imbi.common.llm', 'WARNING') as logs:
+            result = await client.complete_json(
+                'p', schema=_ReleaseNotes, fallback=_fallback(), max_tokens=50
+            )
+        self.assertTrue(result.degraded)
+        self.assertEqual(result.degraded_reason, 'truncated')
+        self.assertEqual(result.data, _fallback())
+        self.assertIn('max_tokens=50', logs.output[0])
+        self.assertEqual(
+            logs.records[0].funcName, 'test_returns_fallback_when_truncated'
+        )
 
     async def test_returns_fallback_on_validation_error(self) -> None:
         fake = unittest.mock.MagicMock()

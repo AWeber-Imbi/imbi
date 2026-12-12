@@ -19217,6 +19217,8 @@ export interface components {
              * @default false
              */
             degraded: boolean;
+            /** Degraded Reason */
+            degraded_reason?: ("unavailable" | "error" | "truncated" | "invalid") | null;
             /**
              * Commits Considered
              * @default 0
