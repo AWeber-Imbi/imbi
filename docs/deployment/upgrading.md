@@ -72,8 +72,46 @@ To restart iggy-connect:
 
 ## Releases with no manual steps
 
-These releases need only the new image: 2.76.0, 2.39.1, 2.37.0, 2.35.1, 2.34.0,
-2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
+These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
+2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
+
+## 2.83.0
+
+Check the model settings before you deploy. Read the behavior changes.
+
+1. Behavior change: the default model (`IMBI_ANTHROPIC_DEFAULT_MODEL`) is
+   now `claude-haiku-5-5`, not `claude-haiku-4-5-20251001` (#1520). JSON
+   completions now ask for up to 128,000 output tokens. If you set
+   `IMBI_ANTHROPIC_DEFAULT_MODEL` to a model with an output cap below
+   128K, such as Haiku 4.5 (64K), the API refuses each request, and every
+   AI draft falls back with `degraded_reason` `error`. Before you deploy,
+   remove the setting or set it to a model with a 128K output cap.
+1. Behavior change: the CMS prompts `imbi-api/ticket-subject`,
+   `imbi-api/workflow-description` and `imbi-api/agent-description` now
+   use 128,000 as `max_tokens` when the prompt version sets none, not
+   200 (#1520). If a version of one of these prompts names a model with
+   an output cap below 128K, also set its `max_tokens` in the CMS, or
+   that call falls back. Haiku 5.5 thinks by default, and thinking
+   tokens count against `max_tokens`, so a low value can stop the reply
+   before any text.
+1. Optional: the PagerDuty `pagerduty.on_call` workflow step (#1518)
+   needs the **Workflow steps** capability. A PagerDuty integration made
+   before 2.83.0 has it off, and the step fails until you turn it on.
+   Open the integration page and turn on **Workflow steps**.
+1. Behavior change: a hand-off to the person who already holds a ticket
+   now sends them a Slack message when it has a note and `notify` is on
+   (#1517). Before, it did nothing. A workflow that hands a ticket to
+   its holder with a note, such as `ticket-pull-request-watch`, now
+   tells that person.
+1. Optional: the `update_ticket` workflow step takes `status` (#1519).
+   After the deploy, set `in_progress` in the ticket workflows while
+   agents work, and `needs_review` when it is a person's turn, so the To
+   do list shows the ticket correctly. A status change starts
+   `ticket_state_changed` runs. Check workflows that trigger on
+   `in_progress` or `needs_review` before you add it.
+1. Optional: to show a blueprint field as a Markdown card on the ticket
+   page (#1513), add `contentMediaType: text/markdown` to the field, for
+   example `design` in the Delivery Stage blueprint.
 
 ## 2.81.0
 
