@@ -807,7 +807,6 @@ async def _stream_response(
         'stop_reason': None,
         'usage': {},
     }
-    tool_use_blocks: list[dict[str, typing.Any]] = []
 
     for _round in range(max_rounds):
         # Re-read each round in case a prior refresh replaced the
@@ -818,7 +817,7 @@ async def _stream_response(
             'stop_reason': None,
             'usage': {},
         }
-        tool_use_blocks = []
+        tool_use_blocks: list[dict[str, typing.Any]] = []
 
         kwargs: dict[str, typing.Any] = {
             **tracking,
@@ -851,6 +850,15 @@ async def _stream_response(
         accumulated_text += state['text']
 
         if state['stop_reason'] != 'tool_use' or not tool_use_blocks:
+            if state['stop_reason'] == 'max_tokens':
+                # The reply was cut off, so its tool calls did not run.
+                notice = (
+                    f'\n\n[The reply was cut off at the {max_tokens}-token '
+                    'output limit. Any tool calls in it did not run. Send '
+                    '"continue" to resume, or ask for smaller steps.]'
+                )
+                state['text'] += notice
+                yield _sse_event('text', {'text': notice})
             break
 
         api_messages.append(
@@ -896,10 +904,8 @@ async def _stream_response(
         )
     else:
         # The rounds ran out while the model still wanted tools. The
-        # last round is already persisted with its results, so do not
-        # store its tool_use blocks again (an orphan tool_use breaks
-        # the conversation). Tell the user the work is incomplete.
-        tool_use_blocks = []
+        # last round is already persisted with its results. Tell the
+        # user the work is incomplete.
         notice = (
             f'\n\n[Stopped after {max_rounds} tool rounds. The work is '
             'not complete. Send "continue" to resume.]'
@@ -908,12 +914,16 @@ async def _stream_response(
         accumulated_text += notice
         yield _sse_event('text', {'text': notice})
 
+    # Every tool round that ran is already persisted with its results.
+    # Any tool_use left here did not run (e.g. a max_tokens cut-off, where
+    # its input can be truncated JSON), so never store it: the UI would
+    # show a call that did not run, and an orphan tool_use breaks the
+    # next turn.
     msg = await age_ops.add_message(
         db,
         conversation_id=conversation_id,
         role='assistant',
         content=state['text'],
-        tool_use=(tool_use_blocks or None),
         token_usage=(state['usage'] or None),
     )
 
