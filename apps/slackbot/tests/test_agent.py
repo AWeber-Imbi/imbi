@@ -281,6 +281,21 @@ class RunTurnTests(helpers.TestCase):
         answer = await self._run(client, manager, max_rounds=2)
         self.assertIn('tool-call limit', answer)
 
+    async def test_max_tokens_adds_notice(self) -> None:
+        client = FakeClient(
+            [
+                Response(
+                    [_text('partial'), _tool('t1', 'list', {})], 'max_tokens'
+                )
+            ]
+        )
+        manager = FakeManager([])
+        answer = await self._run(client, manager)
+        self.assertTrue(answer.startswith('partial\n\n'))
+        self.assertIn('cut off at the 100-token output limit', answer)
+        self.assertEqual([], manager.executed)
+        self.assertEqual(1, len(client.messages.calls))
+
     async def test_api_error(self) -> None:
         err = anthropic.APIError(
             'boom', request=httpx.Request('POST', 'http://x'), body=None

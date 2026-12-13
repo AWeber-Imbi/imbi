@@ -248,6 +248,12 @@ async def run_turn(
         if text:
             accumulated.append(text)
 
+        if response.stop_reason == 'max_tokens':
+            accumulated.append(
+                f'_(The reply was cut off at the {max_tokens}-token output '
+                'limit. Any tool calls in it did not run. Send "continue" '
+                'to resume, or ask for smaller steps.)_'
+            )
         if response.stop_reason != 'tool_use' or not tool_uses:
             break
 
