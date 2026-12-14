@@ -22,6 +22,7 @@ import typing
 import fastmcp
 import httpx2
 import jwt
+from fastmcp import tools as fastmcp_tools
 from fastmcp.server.auth.auth import (
     AccessToken,
     RemoteAuthProvider,
@@ -29,6 +30,7 @@ from fastmcp.server.auth.auth import (
 )
 from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.utilities import exceptions as fastmcp_exceptions
+from fastmcp.utilities import json_schema
 from pydantic import AnyHttpUrl
 from starlette.responses import JSONResponse
 
@@ -56,8 +58,8 @@ if typing.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Methods sent again after the API drops the connection before it
-#: answers. A pooled connection the API closed while recycling a worker
-#: fails this way, and the request never reached a handler.
+#: answers. A pooled connection the API closed before the request went
+#: out fails this way, and the request never reached a handler.
 _RETRIED_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 #: imbi-api's uvicorn closes a connection idle for 5 seconds. The pool
@@ -138,9 +140,23 @@ async def _inject_auth(request: httpx2.Request) -> None:
 
 
 def _component(route: HTTPRoute, component: FastMCPComponent) -> None:
-    """Record the permissions and the read-only hint of each tool."""
+    """Record the permissions and the read-only hint of each tool, and
+    inline the references of its schemas.
+
+    FastMCP inlines the references of every tool on every ``tools/list``,
+    which for the API's tools blocks the event loop for most of a second.
+    Inlined once here, a listing has nothing left to inline.
+    """
     copy_permissions_to_meta(route, component)
     annotate(route, component)
+    if isinstance(component, fastmcp_tools.Tool):
+        component.parameters = json_schema.dereference_refs(
+            component.parameters
+        )
+        if component.output_schema is not None:
+            component.output_schema = json_schema.dereference_refs(
+                component.output_schema
+            )
 
 
 class ImbiTokenVerifier(TokenVerifier):

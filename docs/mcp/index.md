@@ -75,6 +75,8 @@ In the tools mode too, a parameter the tool does not define refuses the call bef
 
 In both modes, a tool call that imbi-api answers with a 4xx other than 429, such as a ticket that does not exist, is logged at INFO: the agent gets the API's answer as the tool result. A 429, a 5xx, or a dropped connection is still logged at ERROR.
 
+imbi-mcp inlines the `$ref` references of each tool's schemas once, at startup. FastMCP would otherwise inline them for every tool on every `tools/list`, which blocked imbi-mcp's event loop for most of a second on each listing.
+
 ### Which operations are tools
 
 These operations are not tools, in either mode:
