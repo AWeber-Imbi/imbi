@@ -51,9 +51,11 @@ return {'projects': len(projects), 'teams': len(teams)}
 - `asyncio` is already imported.
 - A tool that returns a list gives the list itself, so `projects[0]` is the first project.
 - A parameter the tool does not define fails the call and lists the valid parameters, so a misspelled filter is not silently dropped.
+- A tool name that does not exist fails the call and names the closest tool names. `search`, `get_schema`, and `tags` are tools of the server, not tools for `call_tool`, and the error says so.
 - A result over 50 KB, measured as JSON, is refused with its size: the agent filters or counts in the code instead. Changes an `exec_write` run made before the end stand.
 - A run that returns nothing says so, and a syntax error names its line and column.
 - imbi-mcp logs each `search` query, each `call_tool` with its time and outcome, and how each run ended, under `imbi.mcp.code_mode`.
+- A run that fails because of its code (a syntax error, an exception, an unknown tool or parameter, a result over the limit) is the agent's mistake: the agent gets the error, and the log has only the `Code failed` line at INFO, with no traceback.
 
 ### Tools mode
 
@@ -68,6 +70,10 @@ Over the `sse` transport only the header works: the client posts each message to
 The agent runner relay sends the header, so agents in the harness still
 get each Imbi tool by name. `IMBI_MCP_MODE=tools` makes the tools mode the
 default for all clients.
+
+In the tools mode too, a parameter the tool does not define refuses the call before it reaches imbi-api, and the error lists the valid parameters. Body fields are top-level parameters, so a call that wraps them in a `body` parameter is refused rather than sent with an empty body.
+
+In both modes, a tool call that imbi-api answers with a 4xx other than 429, such as a ticket that does not exist, is logged at INFO: the agent gets the API's answer as the tool result. A 429, a 5xx, or a dropped connection is still logged at ERROR.
 
 ### Which operations are tools
 

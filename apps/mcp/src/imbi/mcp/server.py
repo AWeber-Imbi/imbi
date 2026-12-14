@@ -14,7 +14,9 @@ token validation to the API.
 from __future__ import annotations
 
 import contextlib
+import http
 import logging
+import sys
 import typing
 
 import fastmcp
@@ -26,6 +28,7 @@ from fastmcp.server.auth.auth import (
     TokenVerifier,
 )
 from fastmcp.server.dependencies import get_access_token, get_http_headers
+from fastmcp.utilities import exceptions as fastmcp_exceptions
 from pydantic import AnyHttpUrl
 from starlette.responses import JSONResponse
 
@@ -91,6 +94,39 @@ class _ApiClient(httpx2.AsyncClient):
                     retries,
                 )
         return await super().send(request, **kwargs)
+
+
+class _RefusedCallFilter(logging.Filter):
+    """Log a tool call the API refused with a 4xx at INFO.
+
+    FastMCP logs each failed tool call at ERROR. A 4xx is the API's
+    answer to what the agent sent, such as a ticket that does not exist,
+    and the agent gets it as the tool result. A 429 stays an error.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno == logging.ERROR and str(record.msg).startswith(
+            'Error calling tool'
+        ):
+            error = sys.exception()
+            status = (
+                fastmcp_exceptions.get_http_status_code(error)
+                if error is not None
+                else None
+            )
+            if (
+                status is not None
+                and http.HTTPStatus.BAD_REQUEST
+                <= status
+                < http.HTTPStatus.INTERNAL_SERVER_ERROR
+                and status != http.HTTPStatus.TOO_MANY_REQUESTS
+            ):
+                record.levelno = logging.INFO
+                record.levelname = logging.getLevelName(logging.INFO)
+        return True
+
+
+_REFUSED_CALL_FILTER = _RefusedCallFilter()
 
 
 async def _inject_auth(request: httpx2.Request) -> None:
@@ -305,6 +341,8 @@ def create_server(
     # Every tool call is a ``POST /mcp``; this names the tool in the
     # access log line so the log distinguishes them.
     mcp.add_middleware(AccessLogContextMiddleware())
+    mcp.add_middleware(code_mode.UnknownParameterMiddleware())
+    logging.getLogger('fastmcp.server.server').addFilter(_REFUSED_CALL_FILTER)
     mcp.add_transform(code_mode.ImbiCodeMode(default_mode=mode))
     _instrument(mcp)
 
