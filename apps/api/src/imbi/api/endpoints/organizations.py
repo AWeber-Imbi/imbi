@@ -856,6 +856,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.opslog_ticket_required = {opslog_ticket_required},'
             ' n.field_groups = CASE WHEN {keep_field_groups}'
             ' THEN n.field_groups ELSE {field_groups} END,'
             ' n.stage_targets = CASE WHEN {keep_stage_targets}'
@@ -878,6 +879,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.opslog_ticket_required = {opslog_ticket_required},'
             ' n.field_groups = CASE WHEN {keep_field_groups}'
             ' THEN n.field_groups ELSE {field_groups} END,'
             ' n.stage_targets = CASE WHEN {keep_stage_targets}'
@@ -899,6 +901,7 @@ async def _persist_organization(
         'description': props.get('description'),
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
+        'opslog_ticket_required': props['opslog_ticket_required'],
         'field_groups': props['field_groups'],
         'stage_targets': props['stage_targets'],
         'swarm': props['swarm'],

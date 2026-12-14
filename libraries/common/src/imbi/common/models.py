@@ -646,6 +646,20 @@ class StageTargets(pydantic.BaseModel):
         return value
 
 
+OPSLOG_ENTRY_TYPES = typing.Literal[
+    'Configured',
+    'Decommissioned',
+    'Deployed',
+    'Migrated',
+    'Provisioned',
+    'Released',
+    'Restarted',
+    'Rolled Back',
+    'Scaled',
+    'Upgraded',
+]
+
+
 class Organization(Node):
     # The slug goes into URLs, claims, and agent prompts.
     slug: str = pydantic.Field(
@@ -669,6 +683,8 @@ class Organization(Node):
     field_groups: list[FieldGroup] = []
     #: The To do stage targets of the organization.
     stage_targets: StageTargets = pydantic.Field(default_factory=StageTargets)
+    #: The operations log entry types that need a ticket.
+    opslog_ticket_required: list[OPSLOG_ENTRY_TYPES] = []
 
     @pydantic.field_validator('field_groups', mode='before')
     @classmethod
@@ -2738,20 +2754,6 @@ class Embedding(pydantic.BaseModel):
     model_name: str = 'text'
     chunk_text: str
     embedding: list[float]
-
-
-OPSLOG_ENTRY_TYPES = typing.Literal[
-    'Configured',
-    'Decommissioned',
-    'Deployed',
-    'Migrated',
-    'Provisioned',
-    'Released',
-    'Restarted',
-    'Rolled Back',
-    'Scaled',
-    'Upgraded',
-]
 
 
 class OperationLog(pydantic.BaseModel):

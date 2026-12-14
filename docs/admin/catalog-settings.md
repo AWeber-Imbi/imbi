@@ -10,7 +10,7 @@ organization.
 | Environments | **Admin > &lt;Org&gt; Admin > Environments** | Where projects run, and the order of promotion |
 | Project Types | **Admin > &lt;Org&gt; Admin > Project Types** | The kinds of project, and whether they deploy or release |
 | Link Definitions | **Admin > &lt;Org&gt; Admin > Link Definitions** | The types of link that a project can have |
-| Default Settings | **Admin > &lt;Org&gt; Admin > Default Settings** | The version formats of the organization |
+| Default Settings | **Admin > &lt;Org&gt; Admin > Default Settings** | The version formats of the organization, and the operations log entry types that need a ticket |
 | Document Templates | **Admin > &lt;Org&gt; Admin > Document Templates** | Starter content for new documents |
 | Tags | **Admin > &lt;Org&gt; Admin > Tags** | Labels for documents and agents, and their colors |
 
@@ -183,6 +183,24 @@ checks that a project has a link of one link definition.
 
 Imbi does not check if projects use a link definition before it deletes
 it.
+
+## Operations log tickets
+
+An organization can make the ticket of an operations log entry
+mandatory for some entry types. For example, a **Deployed** entry must
+have a ticket, but a **Restarted** entry does not. By default, no entry
+type needs a ticket.
+
+1. Open **Admin > &lt;Org&gt; Admin > Default Settings**.
+2. Under **Operations log tickets**, select the entry types that need a
+   ticket. Each change saves immediately.
+
+The **New Ops Log Entry** form then marks **Ticket** as required for
+those types. The API refuses (HTTP 400) a create without a ticket for
+those types, and an update that changes the entry type or the ticket so
+that the entry has no ticket. The API applies the rule to all clients:
+the UI, MCP tools, and agents. Entries that Imbi writes itself (for
+example the **Deployed** entry of a deploy) do not need a ticket.
 
 ## Version formats
 

@@ -9,6 +9,7 @@ import uuid
 from collections import abc
 from unittest import mock
 
+import fastapi
 import httpx
 import psycopg.errors
 from fastapi import testclient
@@ -24,7 +25,9 @@ from imbi.api import (
     tickets,
     workflows,
 )
+from imbi.api.endpoints import operations_log
 from imbi.common import graph, relational
+from imbi.common import models as common_models
 
 
 class OrganizationEndpointsTestCase(support.SharedAppTestCase):
@@ -856,6 +859,52 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
                 )
         await self.pool.close()
         await self.graph.close()
+
+    async def test_opslog_ticket_required_round_trip(self) -> None:
+        """PATCH stores the entry types that need a ticket, GET returns
+        them, and the operations log check reads them."""
+        types = ['Deployed', 'Rolled Back']
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/opslog_ticket_required',
+                    'value': types,
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['opslog_ticket_required'], types)
+        response = await self.client.get(f'/organizations/{self.org}')
+        self.assertEqual(response.json()['opslog_ticket_required'], types)
+
+        entry = common_models.OperationLog(
+            id='e',
+            recorded_at=datetime.datetime.now(datetime.UTC),
+            recorded_by='a',
+            project_id='p',
+            project_slug='p',
+            environment_slug='prod',
+            entry_type='Rolled Back',
+            description='d',
+        )
+        with self.assertRaises(fastapi.HTTPException):
+            await operations_log._check_ticket(self.graph, self.org, entry)
+        entry.entry_type = 'Restarted'
+        await operations_log._check_ticket(self.graph, self.org, entry)
+
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[
+                {
+                    'op': 'add',
+                    'path': '/opslog_ticket_required/-',
+                    'value': 'Bogus',
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 400, response.text)
 
     async def test_field_groups_round_trip(self) -> None:
         """PATCH stores the field groups in order and GET returns them;

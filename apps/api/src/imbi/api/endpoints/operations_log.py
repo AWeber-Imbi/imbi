@@ -271,6 +271,34 @@ async def complete_opslog_entry(
     return True
 
 
+async def _check_ticket(
+    db: graph.Pool, org_id: str, entry: models.OperationLog
+) -> None:
+    """Refuse an entry that has no ticket when its organization requires
+    a ticket for the entry type (``opslog_ticket_required``).
+
+    Raises:
+        400: The entry needs a ticket.
+
+    """
+    if (entry.ticket_slug or '').strip():
+        return
+    records = await db.execute(
+        'MATCH (o:Organization {{id: {org_id}}})'
+        ' RETURN o.opslog_ticket_required AS types',
+        {'org_id': org_id},
+        columns=['types'],
+    )
+    required: list[str] = (
+        graph.parse_agtype(records[0]['types']) if records else None
+    ) or []
+    if entry.entry_type in required:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=f'A {entry.entry_type} entry requires a ticket',
+        )
+
+
 @operations_log_org_router.post(
     '/',
     status_code=201,
@@ -292,6 +320,8 @@ async def create_operation_log(
     organization.
 
     Raises:
+        400: The entry is not valid, or it has no ticket and the
+            organization requires a ticket for its entry type.
         403: The caller is not a member of the organization, or does
             not have ``operations_log:create`` in it.
         404: The project is not in the organization.
@@ -329,6 +359,7 @@ async def create_operation_log(
         org_slug, entry.project_id, db, org_id
     )
     entry.organization_id = org_id
+    await _check_ticket(db, org_id, entry)
 
     if entry.performed_by is None:
         entry.performed_by = entry.recorded_by
@@ -773,9 +804,16 @@ async def patch_operation_log(
             permissions.require_permission('operations_log:update'),
         ),
     ],
+    db: graph.Pool,
 ) -> dict[str, typing.Any]:
     """Apply a JSON Patch to an operations log entry of the
-    organization."""
+    organization.
+
+    Raises:
+        400: The patch changes the entry type or the ticket, and the
+            organization requires a ticket that the entry does not have.
+
+    """
     current = await _fetch_current(entry_id, org_id)
 
     target = dict(current)
@@ -795,6 +833,13 @@ async def patch_operation_log(
             status_code=400,
             detail=f'Validation error: {e.errors()}',
         ) from e
+
+    # An edit of another field keeps an entry from before the setting.
+    if (entry.entry_type, entry.ticket_slug) != (
+        current['entry_type'],
+        current['ticket_slug'],
+    ):
+        await _check_ticket(db, org_id, entry)
 
     entry.id = entry_id
     entry.occurred_at = current['occurred_at']

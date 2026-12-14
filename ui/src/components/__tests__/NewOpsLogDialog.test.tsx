@@ -14,7 +14,12 @@ const { PAGE_REPO, SELECTED_REPO } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/contexts/OrganizationContext', () => ({
-  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+  useOrganization: () => ({
+    selectedOrganization: {
+      opslog_ticket_required: ['Deployed'],
+      slug: 'acme',
+    },
+  }),
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -62,6 +67,48 @@ describe('NewOpsLogDialog notes preview', () => {
     expect(await screen.findByRole('link', { name: '#341' })).toHaveAttribute(
       'href',
       `${SELECTED_REPO}/issues/341`,
+    )
+  })
+})
+
+describe('NewOpsLogDialog required ticket', () => {
+  const values = {
+    description: 'Rolled out v1',
+    environment_slug: 'production',
+    project_id: 'p1',
+  }
+
+  it('blocks Save until a ticket is set for a type that requires one', async () => {
+    const user = userEvent.setup()
+    render(
+      <NewOpsLogDialog
+        initialValues={{ ...values, entry_type: 'Deployed' }}
+        isOpen
+        onClose={() => {}}
+      />,
+    )
+    const save = screen.getByRole('button', { name: 'Save' })
+    const ticket = screen.getByLabelText(/Ticket/)
+    expect(ticket).toHaveAttribute('aria-required', 'true')
+    // Wait for the project, which Save also needs.
+    await screen.findByText('Imbi')
+    expect(save).toBeDisabled()
+    await user.type(ticket, '  ')
+    expect(save).toBeDisabled()
+    await user.type(ticket, 'INC-1')
+    expect(save).toBeEnabled()
+  })
+
+  it('does not require a ticket for other types', async () => {
+    render(
+      <NewOpsLogDialog
+        initialValues={{ ...values, entry_type: 'Restarted' }}
+        isOpen
+        onClose={() => {}}
+      />,
+    )
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
     )
   })
 })

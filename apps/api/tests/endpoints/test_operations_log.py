@@ -89,8 +89,12 @@ class _OpsLogTestBase(support.SharedAppTestCase):
             return self.auth_context
 
         support.as_org_member(self.test_app)
+        # The organization requires no ticket unless a test sets
+        # ``_require_ticket_for``.
+        self.mock_db = mock.AsyncMock()
+        self.mock_db.execute.return_value = []
         self.test_app.dependency_overrides[graph._inject_graph] = (
-            lambda: mock.AsyncMock()
+            lambda: self.mock_db
         )
         project_patcher = mock.patch.object(
             org_auth,
@@ -120,6 +124,9 @@ class _OpsLogTestBase(support.SharedAppTestCase):
         self.mock_query = self.query_patcher.start()
         self.addCleanup(self.publish_patcher.stop)
         self.addCleanup(self.query_patcher.stop)
+
+    def _require_ticket_for(self, *types: str) -> None:
+        self.mock_db.execute.return_value = [{'types': list(types)}]
 
     def _published_row(self) -> dict[str, typing.Any]:
         self.mock_publish.assert_awaited_once()
@@ -272,6 +279,30 @@ class PostOperationLogTests(_OpsLogTestBase):
         del body['entry_type']
         response = self.client.post(f'{ORG_LOG}/', json=body)
         self.assertEqual(response.status_code, 400)
+
+    def test_create_without_a_required_ticket_is_400(self) -> None:
+        self._require_ticket_for('Deployed')
+        for ticket in (None, '  '):
+            body = self._valid_body() | {'ticket_slug': ticket}
+            response = self.client.post(f'{ORG_LOG}/', json=body)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('requires a ticket', response.text)
+        self.mock_publish.assert_not_awaited()
+        self.assertEqual(
+            {'org_id': 'org-1'}, self.mock_db.execute.await_args.args[1]
+        )
+
+    def test_create_with_a_required_ticket_returns_201(self) -> None:
+        self._require_ticket_for('Deployed')
+        body = self._valid_body() | {'ticket_slug': 'INC-1'}
+        response = self.client.post(f'{ORG_LOG}/', json=body)
+        self.assertEqual(response.status_code, 201)
+
+    def test_create_of_a_type_without_the_requirement(self) -> None:
+        self._require_ticket_for('Deployed')
+        body = self._valid_body() | {'entry_type': 'Restarted'}
+        response = self.client.post(f'{ORG_LOG}/', json=body)
+        self.assertEqual(response.status_code, 201)
 
     def test_create_forbidden_without_permission(self) -> None:
         self._revoke_permissions()
@@ -495,6 +526,36 @@ class PatchOperationLogTests(_OpsLogTestBase):
         self.assertEqual(columns['id'], 'entry-abc')
         self.assertEqual(columns['organization_id'], 'org-1')
         self.assertEqual('org-1', self.mock_query.await_args.args[1]['org_id'])
+
+    def test_patch_to_a_type_that_requires_a_ticket_is_400(self) -> None:
+        self._setup_existing(entry_type='Restarted')
+        self._require_ticket_for('Deployed')
+        response = self.client.patch(
+            f'{ORG_LOG}/entry-abc',
+            json=[
+                {'op': 'replace', 'path': '/entry_type', 'value': 'Deployed'}
+            ],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.mock_publish.assert_not_awaited()
+
+    def test_patch_that_removes_a_required_ticket_is_400(self) -> None:
+        self._setup_existing(ticket_slug='INC-1')
+        self._require_ticket_for('Deployed')
+        response = self.client.patch(
+            f'{ORG_LOG}/entry-abc',
+            json=[{'op': 'replace', 'path': '/ticket_slug', 'value': None}],
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_patch_of_another_field_keeps_an_older_entry(self) -> None:
+        self._setup_existing()
+        self._require_ticket_for('Deployed')
+        response = self.client.patch(
+            f'{ORG_LOG}/entry-abc',
+            json=[{'op': 'replace', 'path': '/notes', 'value': 'x'}],
+        )
+        self.assertEqual(response.status_code, 200)
 
     def test_patch_readonly_organization_id_is_400(self) -> None:
         self._setup_existing(organization_id='org-1')
@@ -835,6 +896,7 @@ class OrganizationScopeTests(support.SharedAppAsyncTestCase):
         overrides = self.test_app.dependency_overrides
         overrides[api_permissions.get_current_user] = current_user
         overrides[org_auth.member_org_id] = lambda: self.caller_org
+        overrides[graph._inject_graph] = lambda: mock.AsyncMock()
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),
             base_url='http://test',

@@ -36,6 +36,9 @@ See [Roles and permissions](../admin/roles-and-permissions.md).
 | Configured | Imbi, when you set or delete a value on the **Configuration** tab. People can also add it |
 | Decommissioned, Migrated, Provisioned, Restarted, Rolled Back, Scaled, Upgraded | People |
 
+Your organization can make the ticket mandatory for some entry types.
+See [Operations log tickets](../admin/catalog-settings.md#operations-log-tickets).
+
 A deployable project (a service) gets no **Released** entry for a cut or
 a publish: those steps are part of the deployment, which the
 **Deployed** entry records. An administrator who deletes a release
