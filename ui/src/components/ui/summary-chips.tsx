@@ -28,8 +28,11 @@ export function SummaryChips({
   return (
     <span className={cn('inline-flex flex-wrap gap-1', className)}>
       {fields.map((field) => {
-        const def = field as ProjectSchemaSectionProperty
-        const xUi = def['x-ui'] ?? {}
+        // The response sends x-ui as a plain object: read its maps with
+        // the schema's types, as the attribute rows do.
+        const xUi = (field['x-ui'] ?? {}) as NonNullable<
+          ProjectSchemaSectionProperty['x-ui']
+        >
         const maps = {
           colorAge: xUi['color-age'],
           colorMap: xUi['color-map'],
@@ -42,8 +45,8 @@ export function SummaryChips({
         const iconName = resolveIcon(maps, field.value)
         const Icon = iconName ? getIcon(iconName) : null
         const value = applyDisplayFormat(
-          formatFieldValue(field.value, def) ?? '',
-          def['x-display'],
+          formatFieldValue(field.value, field) ?? '',
+          field['x-display'],
         )
         return (
           <Badge

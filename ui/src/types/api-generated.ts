@@ -27709,9 +27709,10 @@ export interface components {
         /**
          * SummaryField
          * @description The value of a summary field of a ticket: a custom field whose
-         *     property has ``"x-ui": {"summary": true}``. ``format``, ``x-ui``,
-         *     and ``x-display`` are those of the property, so a client colors and
-         *     formats the value as it does the field.
+         *     property has ``"x-ui": {"summary": true}``. ``type``, ``format``,
+         *     ``minimum``, ``maximum``, ``x-ui``, and ``x-display`` are those of
+         *     the property, so a client colors and formats the value as it does
+         *     the field.
          */
         SummaryField: {
             /** Key */
@@ -27720,8 +27721,14 @@ export interface components {
             title: string;
             /** Value */
             value: unknown;
+            /** Type */
+            type?: string | null;
             /** Format */
             format?: string | null;
+            /** Minimum */
+            minimum?: number | null;
+            /** Maximum */
+            maximum?: number | null;
             /** X-Ui */
             "x-ui"?: {
                 [key: string]: unknown;

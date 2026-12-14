@@ -107,9 +107,10 @@ def sections(
 
 class SummaryField(pydantic.BaseModel):
     """The value of a summary field of a ticket: a custom field whose
-    property has ``"x-ui": {"summary": true}``. ``format``, ``x-ui``,
-    and ``x-display`` are those of the property, so a client colors and
-    formats the value as it does the field."""
+    property has ``"x-ui": {"summary": true}``. ``type``, ``format``,
+    ``minimum``, ``maximum``, ``x-ui``, and ``x-display`` are those of
+    the property, so a client colors and formats the value as it does
+    the field."""
 
     model_config = pydantic.ConfigDict(
         populate_by_name=True, serialize_by_alias=True
@@ -118,7 +119,10 @@ class SummaryField(pydantic.BaseModel):
     key: str
     title: str
     value: typing.Any
+    type: str | None = None
     format: str | None = None
+    minimum: float | None = None
+    maximum: float | None = None
     x_ui: dict[str, typing.Any] = pydantic.Field(
         default_factory=dict, alias='x-ui', serialization_alias='x-ui'
     )
@@ -169,7 +173,10 @@ class Summaries:
                     'key': name,
                     'title': prop.title or name,
                     'value': values[name],
+                    'type': prop.type,
                     'format': prop.format,
+                    'minimum': prop.minimum,
+                    'maximum': prop.maximum,
                     'x-ui': prop.x_ui,
                     'x-display': prop.x_display,
                 }

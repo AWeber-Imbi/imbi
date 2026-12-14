@@ -229,7 +229,10 @@ class TicketCustomFieldTests(test_person_tickets.PersonTicketTestCase):
                 'key': 'stage',
                 'title': 'Stage',
                 'value': 'review',
+                'type': 'string',
                 'format': None,
+                'minimum': None,
+                'maximum': None,
                 'x-ui': {
                     'summary': True,
                     'color-map': {'review': 'amber'},

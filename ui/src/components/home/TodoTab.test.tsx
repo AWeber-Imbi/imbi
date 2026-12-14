@@ -257,6 +257,33 @@ describe('TodoTab', () => {
     expect(within(other).queryByText('Stage:')).not.toBeInTheDocument()
   })
 
+  it('formats a numeric summary field like the field', async () => {
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      tickets: TICKETS.map((t) =>
+        t.short_id === 'T-12'
+          ? {
+              ...t,
+              summary_fields: [
+                {
+                  key: 'done',
+                  maximum: 100,
+                  minimum: 0,
+                  title: 'Done',
+                  type: 'number',
+                  value: 12.5,
+                  'x-ui': { summary: true },
+                },
+              ],
+            }
+          : t,
+      ),
+    })
+    render(<TodoTab orgSlug="acme" />)
+    const row = (await screen.findByText('Decide on it')).closest('tr')!
+    expect(within(row).getByTitle('Done: 12.50%')).toBeInTheDocument()
+  })
+
   it('filters the Then rows by stage', async () => {
     render(<TodoTab orgSlug="acme" />)
     fireEvent.click(await screen.findByRole('radio', { name: 'Ship 1' }))
