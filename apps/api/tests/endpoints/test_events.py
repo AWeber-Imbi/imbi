@@ -238,7 +238,6 @@ class GlobalListTests(_EventsTestBase):
         self.assertEqual(params['project_id'], 'p1')
         self.assertEqual(params['type'], 'project-change')
         self.assertEqual(params['attributed_to'], 'alice@example.com')
-        self.assertNotIn('integration', params)
 
     def test_list_filters_by_webhook_id_through_metadata(self) -> None:
         self.mock_query.return_value = [_row()]

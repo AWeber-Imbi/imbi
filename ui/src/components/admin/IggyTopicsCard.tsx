@@ -13,7 +13,10 @@ import { Waypoints } from 'lucide-react'
 import { getDashboardIggy } from '@/api/endpoints'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
-import { RefreshControl } from '@/components/ui/refresh-control'
+import {
+  RefreshControl,
+  toRefetchInterval,
+} from '@/components/ui/refresh-control'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, type SortState } from '@/components/ui/sortable'
 import {
@@ -82,7 +85,7 @@ export function IggyTopicsCard() {
   const { data, isError, isFetching, isLoading, refetch } = useQuery({
     queryFn: ({ signal }) => getDashboardIggy(signal),
     queryKey: ['admin-overview', 'iggy'],
-    refetchInterval: interval ? interval * 1000 : false,
+    refetchInterval: toRefetchInterval(interval),
     staleTime: 5_000,
   })
 

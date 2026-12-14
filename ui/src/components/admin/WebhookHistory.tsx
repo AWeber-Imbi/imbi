@@ -10,7 +10,10 @@ import {
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
-import { RefreshControl } from '@/components/ui/refresh-control'
+import {
+  RefreshControl,
+  toRefetchInterval,
+} from '@/components/ui/refresh-control'
 import {
   Select,
   SelectContent,
@@ -23,6 +26,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useInfiniteWebhookEvents } from '@/hooks/useInfiniteWebhookEvents'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
 import { useWebhookEvent } from '@/hooks/useWebhookEvent'
+import { queryKeys } from '@/lib/queryKeys'
 
 import { WebhookHistoryRow } from './WebhookHistoryRow'
 
@@ -85,7 +89,7 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
     isFetchingNextPage,
     isLoading,
     refetch,
-  } = useInfiniteWebhookEvents(filters, interval ? interval * 1000 : false)
+  } = useInfiniteWebhookEvents(filters, toRefetchInterval(interval))
 
   const pinnedQuery = useWebhookEvent(eventId)
 
@@ -95,7 +99,7 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
   const { data: webhooks = [], isError: webhooksFailed } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listWebhooks(orgSlug, signal),
-    queryKey: ['webhooks', orgSlug],
+    queryKey: queryKeys.webhooks(orgSlug),
   })
   const webhookOptions = useMemo(
     () => [...webhooks].sort((a, b) => a.name.localeCompare(b.name)),

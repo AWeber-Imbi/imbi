@@ -75,3 +75,8 @@ export function RefreshControl({
     </div>
   )
 }
+
+/** Convert an interval in seconds (0 = off) to a TanStack `refetchInterval`. */
+export function toRefetchInterval(seconds: number): false | number {
+  return seconds ? seconds * 1000 : false
+}
