@@ -311,14 +311,17 @@ class DecisionEndpointTestCase(unittest.TestCase):
     """:func:`resolve.decision_endpoint`, with no graph."""
 
     def model(
-        self, model_type: str = 'decision', key: str | None = 'sk'
+        self,
+        model_type: str = 'decision',
+        key: str | None = 'sk',
+        base_url: str | None = 'https://typesafe.example/v1/',
     ) -> models.AIModel:
         org = models.Organization(id='o', name='O', slug='o')
         provider = models.AIProvider(
             name='P',
             slug='p',
             driver='typesafe',
-            base_url='https://typesafe.example/v1/',
+            base_url=base_url,
             credentials_encrypted=encryption.encrypt_config_value(key),
             organization=org,
         )
@@ -349,4 +352,23 @@ class DecisionEndpointTestCase(unittest.TestCase):
             resolve.decision_endpoint(self.model(key=None))
         self.assertEqual(
             ctx.exception.reason, 'provider_credentials_unavailable'
+        )
+
+    def test_corrupt_credential(self) -> None:
+        model = self.model()
+        provider = model.provider.model_copy(
+            update={'credentials_encrypted': 'not-a-ciphertext'}
+        )
+        with self.assertRaises(resolve.ModelUnusable) as ctx:
+            resolve.decision_endpoint(
+                model.model_copy(update={'provider': provider})
+            )
+        self.assertEqual(
+            ctx.exception.reason, 'provider_credentials_unavailable'
+        )
+
+    def test_no_base_url_uses_the_driver_default(self) -> None:
+        self.assertEqual(
+            resolve.decision_endpoint(self.model(base_url=None)),
+            ('sk', 'https://api.typesafe.ai/v1'),
         )
