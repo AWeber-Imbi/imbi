@@ -14,6 +14,7 @@ import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { AuthorCell, imbiAuthor } from '@/components/ui/author-cell'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import type { StatusKind } from '@/components/ui/status-badge'
 import {
   headerWithFilter as header,
   useTableFacets,
@@ -45,7 +46,10 @@ import type {
   WorkflowSummary,
 } from './types'
 import { useOrgRunCounts, workflowVersionQuery } from './workflowQueries'
-import { LABEL as STATUS_LABEL, StatusBadge } from './WorkflowStatusBadge'
+import {
+  LABEL as STATUS_LABEL,
+  WorkflowStatusBadge,
+} from './WorkflowStatusBadge'
 
 const FACET_KEYS = [
   'author',
@@ -70,9 +74,9 @@ const OPTIONAL_COLUMNS: [string, string][] = [
   ['status', 'Status'],
 ]
 
-const OUTCOME_TONE: Record<string, string> = {
+const OUTCOME_TONE: Partial<Record<StatusKind, string>> = {
   danger: 'text-danger',
-  info: 'text-info',
+  running: 'text-info',
   success: 'text-success',
   warning: 'text-warning',
 }
@@ -356,7 +360,7 @@ export function WorkflowList({
                 ),
               ),
               key: 'status',
-              render: (w) => <StatusBadge status={w.status} />,
+              render: (w) => <WorkflowStatusBadge status={w.status} />,
             },
           ] satisfies AdminTableColumn<WorkflowSummary>[]
         }
@@ -436,7 +440,7 @@ function LastRun({ workflow }: { workflow: WorkflowSummary }) {
       <span
         className={cn(
           'text-xs',
-          OUTCOME_TONE[status?.variant ?? ''] ?? 'text-tertiary',
+          (status && OUTCOME_TONE[status.kind]) ?? 'text-tertiary',
         )}
       >
         {status?.label ?? workflow.last_run_status}

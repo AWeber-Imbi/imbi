@@ -1,4 +1,4 @@
-import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { cn } from '@/lib/utils'
 import type { ScheduledRun } from '@/types/scheduler'
 
@@ -8,14 +8,14 @@ import {
   STATE_LABELS,
 } from './scheduledJobs'
 
-const VARIANT: Record<DisplayState, BadgeProps['variant']> = {
+const KIND: Record<DisplayState, StatusKind> = {
   busy: 'warning',
   cancelled: 'neutral',
   failed: 'danger',
   never: 'neutral',
   no_effect: 'neutral',
   paused: 'neutral',
-  running: 'info',
+  running: 'running',
   skipped: 'neutral',
   succeeded: 'success',
   timed_out: 'danger',
@@ -57,5 +57,5 @@ export function RecentRuns({ runs }: { runs: ScheduledRun[] }) {
 }
 
 export function StatePill({ state }: { state: DisplayState }) {
-  return <Badge variant={VARIANT[state]}>{STATE_LABELS[state]}</Badge>
+  return <StatusBadge status={KIND[state]}>{STATE_LABELS[state]}</StatusBadge>
 }

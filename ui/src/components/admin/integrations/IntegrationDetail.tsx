@@ -24,7 +24,6 @@ import {
 } from '@/api/endpoints'
 import { IdentityIntegrationSelect } from '@/components/plugin-options/IdentityIntegrationSelect'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -40,13 +39,14 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk, Swap } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useInlineEdit } from '@/hooks/useInlineEdit'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
-import { statusBadgeVariant } from '@/lib/status-colors'
+import { integrationStatusKind } from '@/lib/status-colors'
 import type {
   CapabilityAssignment,
   CapabilityKind,
@@ -358,9 +358,9 @@ export function IntegrationDetail({
                   <Package className="size-3" />
                   {integration.plugin}
                 </span>
-                <Badge variant={statusBadgeVariant(integration.status)}>
+                <StatusBadge status={integrationStatusKind(integration.status)}>
                   {integration.status}
-                </Badge>
+                </StatusBadge>
               </div>
             </div>
 

@@ -388,6 +388,19 @@
   --ds-border-danger: #e96363;
 }
 
+/* Status icons (StatusBadge) show only in a color vision mode, so that a
+   status does not show its meaning by color alone. A status dot shows its
+   meaning by color alone, so it is hidden in those modes. */
+.status-icon {
+  display: none;
+}
+[data-color-vision]:not([data-color-vision='default']) .status-icon {
+  display: inline-block;
+}
+[data-color-vision]:not([data-color-vision='default']) .status-dot {
+  display: none;
+}
+
 @layer base {
   * {
     @apply border-tertiary;

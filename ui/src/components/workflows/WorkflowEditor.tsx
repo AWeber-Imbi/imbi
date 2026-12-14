@@ -85,7 +85,7 @@ import {
   useWorkflowRun,
   useWorkflowVersion,
 } from './workflowQueries'
-import { StatusBadge } from './WorkflowStatusBadge'
+import { WorkflowStatusBadge } from './WorkflowStatusBadge'
 
 const NEW_SETTINGS: WorkflowWrite['settings'] = {
   concurrency_key: null,
@@ -492,7 +492,7 @@ export function WorkflowEditor({
           onChange={(e) => change({ name: e.target.value })}
           value={draft.name}
         />
-        <StatusBadge status={status} />
+        <WorkflowStatusBadge status={status} />
         <span className="text-tertiary text-xs whitespace-nowrap">
           {savedLabel}
         </span>

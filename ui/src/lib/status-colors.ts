@@ -1,7 +1,7 @@
-import type { BadgeProps } from '@/components/ui/badge'
+import type { StatusKind } from '@/components/ui/status-badge'
 
-/** Map integration status strings to semantic Badge variants. */
-const STATUS_VARIANTS: Record<string, BadgeProps['variant']> = {
+/** Map integration status strings to status kinds. */
+const STATUS_KINDS: Record<string, StatusKind> = {
   active: 'success',
   deprecated: 'warning',
   evaluating: 'info',
@@ -9,8 +9,8 @@ const STATUS_VARIANTS: Record<string, BadgeProps['variant']> = {
   revoked: 'danger',
 }
 
-export function statusBadgeVariant(
+export function integrationStatusKind(
   status: null | string | undefined,
-): BadgeProps['variant'] {
-  return (status && STATUS_VARIANTS[status]) || 'neutral'
+): StatusKind {
+  return (status && STATUS_KINDS[status]) || 'neutral'
 }

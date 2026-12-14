@@ -1,6 +1,6 @@
 import type { TicketUnit, TicketUnitItem } from '@/types'
 
-import { type InboxGroupId, statusVariant } from './taskEvents'
+import { type InboxGroupId, statusKind } from './taskEvents'
 
 /** The status words that the group header already says. */
 export const GROUP_SAYS: Partial<Record<InboxGroupId, string>> = {
@@ -10,10 +10,10 @@ export const GROUP_SAYS: Partial<Record<InboxGroupId, string>> = {
   running: 'Running',
 }
 
-const BAR_CLASSES: Record<ReturnType<typeof statusVariant>, string> = {
+const BAR_CLASSES: Record<ReturnType<typeof statusKind>, string> = {
   danger: 'bg-(--ds-border-danger)',
-  info: 'bg-(--ds-border-info)',
   neutral: 'bg-(--ds-border-secondary)',
+  running: 'bg-(--ds-border-info)',
   success: 'bg-(--ds-border-success)',
   warning: 'bg-(--ds-border-warning)',
 }
@@ -23,7 +23,7 @@ const BAR_CLASSES: Record<ReturnType<typeof statusVariant>, string> = {
 export function barClass(item: TicketUnitItem): string {
   if (item.status === 'closed' && item.outcome === 'done_nothing_to_act_on')
     return 'bg-(--ds-border-success)/40'
-  return BAR_CLASSES[statusVariant(item)]
+  return BAR_CLASSES[statusKind(item)]
 }
 
 /** The descendants of each top-level ticket of a unit, oldest first. */

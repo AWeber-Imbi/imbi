@@ -36,6 +36,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -47,7 +48,7 @@ import type { Ticket, TicketRelated } from '@/types'
 
 import { useAgentList } from './agentQueries'
 import { ticketsPath } from './agentsNav'
-import { assigneeOf, statusLabel, statusVariant } from './taskEvents'
+import { assigneeOf, statusKind, statusLabel } from './taskEvents'
 import {
   errorMessage,
   useTicketLinkMutation,
@@ -377,7 +378,9 @@ export function LinkTaskDialog({
                   <span className="text-tertiary text-xs whitespace-nowrap">
                     {assigneeOf(t, nameOf)}
                   </span>
-                  <Badge variant={statusVariant(t)}>{statusLabel(t)}</Badge>
+                  <StatusBadge status={statusKind(t)}>
+                    {statusLabel(t)}
+                  </StatusBadge>
                 </button>
               </li>
             ))}
@@ -583,9 +586,9 @@ export function RelatedTasksTab({
               <span className="text-tertiary text-xs whitespace-nowrap">
                 {assigneeOf(row.task, nameOf)}
               </span>
-              <Badge variant={statusVariant(row.task)}>
+              <StatusBadge status={statusKind(row.task)}>
                 {statusLabel(row.task)}
-              </Badge>
+              </StatusBadge>
               <RelativeTime
                 className="text-tertiary w-20 text-right font-mono text-xs whitespace-nowrap"
                 tooltip={false}

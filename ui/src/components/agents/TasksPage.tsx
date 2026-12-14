@@ -56,11 +56,11 @@ import {
   rankTicket,
 } from '@/api/endpoints'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { IconTooltip, MaybeTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -90,8 +90,8 @@ import {
   INBOX_GROUPS,
   type InboxGroupId,
   isUnassigned,
+  statusKind,
   statusLabel,
-  statusVariant,
   TRIGGERS,
 } from './taskEvents'
 import {
@@ -1156,9 +1156,9 @@ function TaskRow({
           </span>
           <AgentActivityIcon activity={task.agent_activity} />
           {label !== GROUP_SAYS[group] && (
-            <Badge className="shrink-0 py-0" variant={statusVariant(task)}>
+            <StatusBadge className="shrink-0 py-0" status={statusKind(task)}>
               {label}
-            </Badge>
+            </StatusBadge>
           )}
           <TypeIcon type={task.type} />
           <PriorityBadge priority={task.priority} />

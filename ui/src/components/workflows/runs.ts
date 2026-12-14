@@ -1,4 +1,5 @@
 import { agentsPath } from '@/components/agents/agentsNav'
+import type { StatusKind } from '@/components/ui/status-badge'
 import { isRecord } from '@/lib/json'
 
 import { NO_MATCH } from './conditions'
@@ -15,20 +16,18 @@ import type {
 // Pure helpers for runs and test runs (ADR 0021). The panel and the
 // inspector show both through one shape, `StepResult`.
 
-type BadgeVariant = 'danger' | 'info' | 'neutral' | 'success' | 'warning'
-
 export const STATUS: Record<
   RunStatus | StepRunStatus,
-  { label: string; variant: BadgeVariant }
+  { kind: StatusKind; label: string }
 > = {
-  cancelled: { label: 'Cancelled', variant: 'neutral' },
-  failed: { label: 'Failed', variant: 'danger' },
-  pending: { label: 'Pending', variant: 'neutral' },
-  queued: { label: 'Queued', variant: 'neutral' },
-  running: { label: 'Running', variant: 'info' },
-  skipped: { label: 'Skipped', variant: 'neutral' },
-  succeeded: { label: 'Succeeded', variant: 'success' },
-  timed_out: { label: 'Timed out', variant: 'warning' },
+  cancelled: { kind: 'neutral', label: 'Cancelled' },
+  failed: { kind: 'danger', label: 'Failed' },
+  pending: { kind: 'pending', label: 'Pending' },
+  queued: { kind: 'pending', label: 'Queued' },
+  running: { kind: 'running', label: 'Running' },
+  skipped: { kind: 'neutral', label: 'Skipped' },
+  succeeded: { kind: 'success', label: 'Succeeded' },
+  timed_out: { kind: 'warning', label: 'Timed out' },
 }
 
 /** The runs that failed with one reason. */

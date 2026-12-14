@@ -14,6 +14,6 @@ export const LABEL: Record<WorkflowStatus, string> = {
   paused: 'Paused',
 }
 
-export function StatusBadge({ status }: { status: WorkflowStatus }) {
+export function WorkflowStatusBadge({ status }: { status: WorkflowStatus }) {
   return <Badge variant={VARIANT[status]}>{LABEL[status]}</Badge>
 }

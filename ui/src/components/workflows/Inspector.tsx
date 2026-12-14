@@ -16,7 +16,7 @@ import { LLMCallPanel } from './LLMCallPanel'
 import { LLM_CALL, type StepPrompt } from './llmCallPrompt'
 import { ParamsForm } from './ParamsForm'
 import { referenceGroups } from './references'
-import { StatusBadge } from './RunPanel'
+import { RunStatusBadge } from './RunPanel'
 import {
   formatDuration,
   type StepResult,
@@ -598,7 +598,7 @@ function OutputView({
       <dl className="grid grid-cols-[90px_1fr] gap-x-3 gap-y-1.5 text-sm">
         <dt className="text-tertiary">Status</dt>
         <dd>
-          <StatusBadge status={result.status} />
+          <RunStatusBadge status={result.status} />
         </dd>
         <dt className="text-tertiary">Duration</dt>
         <dd className="font-mono text-xs">

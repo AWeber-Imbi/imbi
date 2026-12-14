@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { MarkdownPreview } from '@/components/ui/markdown-editor/MarkdownPreview'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -59,8 +60,8 @@ import { RunTaskButton } from './RunTaskButton'
 import {
   formatCost,
   formatElapsed,
+  statusKind,
   statusLabel,
-  statusVariant,
   TRIGGERS,
 } from './taskEvents'
 import { errorMessage, useTickets } from './taskQueries'
@@ -475,7 +476,9 @@ function HistoryCard({ agent }: { agent: Agent }) {
                   {t.title}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={statusVariant(t)}>{statusLabel(t)}</Badge>
+                  <StatusBadge status={statusKind(t)}>
+                    {statusLabel(t)}
+                  </StatusBadge>
                 </TableCell>
                 <TableCell className="text-right font-mono tabular-nums">
                   {runDuration(t, now)}

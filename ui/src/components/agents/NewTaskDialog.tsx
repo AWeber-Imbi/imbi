@@ -32,7 +32,6 @@ import {
   setTicketParent,
   suggestTicketSubject,
 } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -73,6 +72,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Textarea } from '@/components/ui/textarea'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -89,7 +89,7 @@ import { ticketsPath } from './agentsNav'
 import { detectSource, titleFrom } from './newTask'
 import { type Priority, PriorityPicker } from './priority'
 import { ProjectPicker } from './ProjectPicker'
-import { statusLabel, statusVariant } from './taskEvents'
+import { statusKind, statusLabel } from './taskEvents'
 import { errorMessage } from './taskQueries'
 import {
   LabelInput,
@@ -936,9 +936,9 @@ function PrerequisitesField({
             <span className="min-w-0 flex-1 truncate text-[13.5px]">
               {r.title}
             </span>
-            <Badge className="shrink-0 py-0" variant={statusVariant(r)}>
+            <StatusBadge className="shrink-0 py-0" status={statusKind(r)}>
               {statusLabel(r)}
-            </Badge>
+            </StatusBadge>
             <label className="text-secondary flex items-center gap-1.5 px-1 text-[13px]">
               <Checkbox
                 aria-label={`Gating for ${r.short_id}`}

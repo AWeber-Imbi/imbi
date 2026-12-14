@@ -231,7 +231,7 @@ export function ImportBlueprintDialog({
               </span>
               {parsedPreview && (
                 <span className="text-success ml-2 inline-flex items-center gap-1 text-xs">
-                  <span className="inline-block size-1.5 rounded-full bg-current" />
+                  <span className="status-dot inline-block size-1.5 rounded-full bg-current" />
                   Valid
                 </span>
               )}
