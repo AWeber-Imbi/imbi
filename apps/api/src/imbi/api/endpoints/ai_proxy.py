@@ -59,7 +59,6 @@ from imbi.api.auth import permissions
 from imbi.api.endpoints import ai_providers
 from imbi.api.llm import generate as model_generate
 from imbi.common import graph, lifespan, models
-from imbi.common.auth import encryption
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.llm import drivers, prices, proxy, spend, tokens, typesafe
 from imbi.common.llm import resolve as llm_resolve
@@ -442,26 +441,15 @@ async def decide(
             admin=admin,
             drivers=('typesafe',),
         )
+        # An explicit model always resolves to a model.
+        model = typing.cast('models.AIModel', resolved.model)
+        api_key, base_url = llm_resolve.decision_endpoint(model)
     except llm_resolve.ModelUnusable as e:
         raise llm_resolve.http_error(e) from e
-    model = resolved.model
-    if model is None or model.model_type != 'decision':
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail=f'AI model {data.model!r} is not a decision model',
-        )
-    provider = model.provider
-    api_key = encryption.decrypt_config_value(provider.credentials_encrypted)
-    if not api_key:
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail='provider_credentials_unavailable: the AI provider '
-            'has no credential',
-        )
     try:
         result = await typesafe.decide(
             api_key,
-            drivers.resolve_base_url(provider.driver, provider.base_url) or '',
+            base_url,
             model.model_id,
             data.state,
             data.questions,

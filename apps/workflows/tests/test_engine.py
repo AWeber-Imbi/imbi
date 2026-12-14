@@ -2234,6 +2234,19 @@ class ModelDecisionTestCase(EngineTestCase):
         run = await self._decide()
         self.assertEqual(run['steps']['decide']['error'], 'model_unavailable')
 
+    async def test_provider_with_no_key_is_credentials_missing(self) -> None:
+        await self.graph.execute(
+            """
+            MATCH (p:AIProvider {{id: {provider}}})
+            SET p.credentials_encrypted = null
+            """,
+            {'provider': self.provider},
+        )
+        run = await self._decide()
+        self.assertEqual(
+            run['steps']['decide']['error'], 'model_credentials_missing'
+        )
+
     async def test_model_at_its_spend_cap_is_unavailable(self) -> None:
         await tickets.initialize()
         await model_calls.initialize()

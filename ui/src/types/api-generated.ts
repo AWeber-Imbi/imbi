@@ -3328,11 +3328,13 @@ export interface paths {
          *             ``project:read``, or the model is restricted to teams that
          *             do not include the caller (``model_not_allowed``).
          *         404: No such prompt, version, label, project, or organization.
-         *         409: The provider has no usable credentials, a call with the key
+         *         409: The provider of a generative model has no usable
+         *             credentials (``provider_misconfigured``), a call with the key
          *             is still running (``call_in_progress``), or one did not
          *             finish (``outcome_unknown``).
          *         422: The prompt has no model or no questions, the model cannot
-         *             run it, or the render fails.
+         *             run it, the provider of a decision model has no stored
+         *             credentials, or the render fails.
          *         502: The model rejected or failed the call.
          *         503: The provider is unavailable or rate limited; try again.
          */

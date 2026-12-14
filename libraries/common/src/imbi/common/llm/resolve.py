@@ -25,6 +25,8 @@ import fastapi
 import psycopg
 
 from imbi.common import graph, models
+from imbi.common.auth import encryption
+from imbi.common.llm import drivers as llm_drivers
 from imbi.common.prompts import resolve as prompt_resolve
 
 #: ``unsupported_driver`` is for a consumer that can call only some
@@ -34,6 +36,8 @@ from imbi.common.prompts import resolve as prompt_resolve
 #: ``endpoint_refused`` for a provider base URL that
 #: :func:`imbi.common.llm.drivers.check_endpoint` refuses (the agent
 #: harness); :func:`resolve_model` raises none of them.
+#: :func:`decision_endpoint` raises ``not_decision_model`` and
+#: ``provider_credentials_unavailable``.
 Reason = typing.Literal[
     'not_found',
     'disabled',
@@ -44,6 +48,7 @@ Reason = typing.Literal[
     'provider_credentials_unavailable',
     'not_configured',
     'endpoint_refused',
+    'not_decision_model',
 ]
 Source = typing.Literal['explicit', 'team', 'org', 'env']
 
@@ -225,6 +230,35 @@ async def resolve_model(
     found = _parse(record, name)
     await _check(db, found, team_id, email, admin=admin, drivers=drivers)
     return ResolvedModel(source=source, model=found)
+
+
+def decision_endpoint(model: models.AIModel) -> tuple[str, str]:
+    """Return the API key and the base URL of the TypeSafe decision
+    ``model``.
+
+    Raises:
+        ModelUnusable: ``not_decision_model`` for a model that is not a
+            decision model, ``provider_credentials_unavailable`` for a
+            provider with no stored key.
+
+    """
+    if model.model_type != 'decision':
+        raise ModelUnusable(
+            'not_decision_model',
+            model.slug,
+            f'AI model {model.slug!r} is not a TypeSafe decision model',
+        )
+    provider = model.provider
+    api_key = encryption.decrypt_config_value(provider.credentials_encrypted)
+    if not api_key:
+        raise ModelUnusable(
+            'provider_credentials_unavailable',
+            model.slug,
+            'provider_credentials_unavailable: AI provider '
+            f'{provider.slug!r} has no stored credentials',
+        )
+    base_url = llm_drivers.resolve_base_url(provider.driver, provider.base_url)
+    return api_key, base_url or ''
 
 
 async def over_cap(

@@ -106,7 +106,7 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
                 mock.AsyncMock(return_value=mock.Mock(model=model)),
             ),
             mock.patch.object(
-                drift_classifier.encryption,
+                drift_classifier.llm_resolve.encryption,
                 'decrypt_config_value',
                 return_value='key',
             ),

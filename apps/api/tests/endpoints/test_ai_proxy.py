@@ -569,7 +569,7 @@ class DecideTestCase(ProxyTestCase):
             (ai_proxy.typesafe, 'decide', self.decide),
             (ai_proxy.spend, 'record_decision', self.record),
             (
-                ai_proxy.encryption,
+                ai_proxy.llm_resolve.encryption,
                 'decrypt_config_value',
                 lambda value: value and value.removeprefix('enc:'),
             ),
@@ -622,6 +622,18 @@ class DecideTestCase(ProxyTestCase):
             'explicit', ai_model()
         )
         self.assertEqual(self.decide_post().status_code, 422)
+        self.decide.assert_not_awaited()
+
+    def test_a_provider_with_no_key_is_422(self) -> None:
+        model = ai_model(credentials_encrypted=None).model_copy(
+            update={'model_type': 'decision'}
+        )
+        self.resolver.return_value = llm_resolve.ResolvedModel(
+            'explicit', model
+        )
+        response = self.decide_post()
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('provider_credentials_unavailable', response.text)
         self.decide.assert_not_awaited()
 
     def test_resolver_errors(self) -> None:

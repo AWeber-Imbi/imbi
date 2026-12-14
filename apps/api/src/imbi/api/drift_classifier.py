@@ -43,9 +43,8 @@ import httpx
 
 from imbi.api import drift, settings
 from imbi.common import clickhouse, graph
-from imbi.common.auth import encryption
-from imbi.common.llm import drivers, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
+from imbi.common.llm import spend, typesafe
 
 if typing.TYPE_CHECKING:
     from imbi.common import models
@@ -403,26 +402,14 @@ async def _decision_model(
         resolved = await llm_resolve.resolve_model(
             db, [org_id], model=slug, drivers=('typesafe',)
         )
+        # An explicit model always resolves to a model.
+        model = typing.cast('models.AIModel', resolved.model)
+        return DecisionModel(model, *llm_resolve.decision_endpoint(model))
     except llm_resolve.ModelUnusable as exc:
         LOGGER.warning(
             'drift classifier cannot use model %s: %s', slug, exc.message
         )
         return None
-    model = resolved.model
-    if model is None or model.model_type != 'decision':
-        LOGGER.warning(
-            'drift classifier model %s is not a decision model', slug
-        )
-        return None
-    provider = model.provider
-    api_key = encryption.decrypt_config_value(provider.credentials_encrypted)
-    if not api_key:
-        LOGGER.warning(
-            'drift classifier provider %s has no credentials', provider.slug
-        )
-        return None
-    base_url = drivers.resolve_base_url(provider.driver, provider.base_url)
-    return DecisionModel(model, api_key, base_url or '')
 
 
 async def _candidates(

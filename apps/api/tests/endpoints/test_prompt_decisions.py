@@ -260,7 +260,9 @@ class DecisionRunTestCase(base.PromptTestBase):
     def setUp(self) -> None:
         super().setUp()
         decrypt = mock.patch.object(
-            prompts, 'decrypt_config_value', return_value='ts-key'
+            llm_resolve.encryption,
+            'decrypt_config_value',
+            return_value='ts-key',
         )
         self.decrypt = decrypt.start()
         self.addCleanup(decrypt.stop)
@@ -367,10 +369,12 @@ class DecisionRunTestCase(base.PromptTestBase):
         response = self.client.post(RUN_URL, json={'variables': {}})
         self.assertEqual(response.status_code, 422)
 
-    def test_no_credentials_is_409(self) -> None:
+    def test_no_credentials_is_422(self) -> None:
         self.decrypt.return_value = None
         self.route_run()
-        self.assertEqual(self.run_ref().status_code, 409)
+        response = self.run_ref()
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('provider_credentials_unavailable', response.text)
 
     def test_non_typesafe_driver_is_422(self) -> None:
         self.route_run((RUN_MODEL, run_model_row({'driver': 'anthropic'})))
