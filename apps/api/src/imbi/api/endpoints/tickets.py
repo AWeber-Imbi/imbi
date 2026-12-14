@@ -676,6 +676,12 @@ class AgentTaskListItem(AgentTaskDetail):
     project_icons: dict[str, str] = pydantic.Field(default_factory=dict)
     #: With ``group_by=run``: the unit of work that the row stands for.
     unit: TicketUnit | None = None
+    #: The values of the summary fields of the task (custom fields whose
+    #: property has ``"x-ui": {"summary": true}``), in blueprint order;
+    #: only the fields that have a value.
+    summary_fields: list[custom_fields.SummaryField] = pydantic.Field(
+        default_factory=list
+    )
 
 
 class AgentTaskCounts(pydantic.BaseModel):
@@ -2163,6 +2169,10 @@ async def list_agent_tasks(
     The tickets of swarm runs (origin kind ``swarm_run``) are left out
     unless ``swarm_runs``.
 
+    ``summary_fields`` has the values of the custom fields that the
+    matching ``Ticket`` blueprints mark as summary fields
+    (``"x-ui": {"summary": true}``).
+
     ``group_by=run`` lists units of work instead of tickets: the
     tickets of one workflow run and their descendants, or a ticket
     without a run and its descendants. The filters pick the tickets; a
@@ -2233,7 +2243,9 @@ async def list_agent_tasks(
                 rows[-1]['created_at'], str(rows[-1]['id'])
             )
     response.headers['Link'] = build_link_header(request, next_cursor)
-    icons = await _project_icons(db, org_slug, rows)
+    icons, summaries = await asyncio.gather(
+        _project_icons(db, org_slug, rows), custom_fields.summaries(db)
+    )
     return [
         {
             **row,
@@ -2245,6 +2257,7 @@ async def list_agent_tasks(
                 for project in _projects_of(row)
                 if project['project_id'] in icons
             },
+            'summary_fields': summaries.of(row),
         }
         for row in rows
     ]

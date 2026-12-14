@@ -46,4 +46,21 @@ describe('blueprint schema round trip', () => {
     }
     expect(buildJsonSchema(schemaToProperties(schema))).toEqual(schema)
   })
+
+  it('reads and writes the summary hint', () => {
+    const schema = {
+      properties: {
+        stage: { type: 'string', 'x-ui': { summary: true } },
+      },
+      type: 'object',
+    }
+    const [prop] = schemaToProperties(schema)
+    expect(prop.summary).toBe(true)
+    expect(prop.xUiExtra).toBeUndefined()
+    expect(buildJsonSchema([prop])).toEqual(schema)
+    expect(buildJsonSchema([{ ...prop, summary: undefined }])).toEqual({
+      properties: { stage: { type: 'string' } },
+      type: 'object',
+    })
+  })
 })

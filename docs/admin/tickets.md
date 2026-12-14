@@ -383,6 +383,9 @@ and labels.
   **Design**. With `ticket:manage`, on a ticket that is not closed,
   click its pencil, change the text, and click **Save**. A field whose
   blueprint sets `"x-ui": {"editable": false}` has no pencil.
+- A [summary field](blueprints.md#summary-fields) shows its value as a
+  chip on the rows of the **Tickets** page and of the **To do** list,
+  for example **Stage: review**.
 - When the type or the labels change, other blueprints can match. Imbi
   keeps the values of fields that no longer match, and does not show
   them. Imbi never deletes a value.
@@ -597,6 +600,8 @@ four groups:
 - A ticket with a priority other than **Normal** shows its priority. A bug
   or a feature shows an icon for its type. A due date shows in amber when
   it is two days away or less, and in red when it is past.
+- Each [summary field](blueprints.md#summary-fields) with a value shows
+  as a chip after the priority, colored by its `color-map`.
 - The page loads more tickets as you scroll. A count shown as `N+` can still
   grow.
 - The page and the open ticket update without a reload.

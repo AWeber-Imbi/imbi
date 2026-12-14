@@ -1,8 +1,10 @@
 """Tests for ticket custom fields (``Ticket`` blueprints)."""
 
 import typing
+from unittest import mock
 
 from apps.api.tests.endpoints import test_person_tickets
+from imbi.api.tickets import custom_fields
 from imbi.common import models
 
 
@@ -193,3 +195,76 @@ class TicketCustomFieldTests(test_person_tickets.PersonTicketTestCase):
             self.url(), params={'filter': 'nope:eq:1'}
         )
         self.assertEqual(response.status_code, 400, response.text)
+
+    async def test_summary_fields(self) -> None:
+        await self.blueprint(
+            'Delivery',
+            {
+                'stage': {
+                    'type': 'string',
+                    'title': 'Stage',
+                    'x-ui': {
+                        'summary': True,
+                        'color-map': {'review': 'amber'},
+                    },
+                },
+                'risk': {'type': 'string'},
+            },
+            ticket_type=['task'],
+        )
+        a = await self.make(
+            custom_fields={'stage': 'review', 'risk': 'low', 'reviewer': 'x'}
+        )
+        # The Delivery blueprint stops matching b: its value stays,
+        # hidden.
+        b = await self.make(custom_fields={'stage': 'live'})
+        response = await self.client.patch(
+            self.url(b['short_id']),
+            json={'type': 'bug', 'custom_fields': {'severity': 'sev1'}},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        c = await self.make()
+        expected = [
+            {
+                'key': 'stage',
+                'title': 'Stage',
+                'value': 'review',
+                'type': 'string',
+                'format': None,
+                'minimum': None,
+                'maximum': None,
+                'x-ui': {
+                    'summary': True,
+                    'color-map': {'review': 'amber'},
+                    'editable': True,
+                },
+                'x-display': {},
+            }
+        ]
+        wanted = {
+            a['short_id']: expected,
+            b['short_id']: [],
+            c['short_id']: [],
+        }
+
+        reads = mock.Mock(wraps=custom_fields.all_blueprints)
+        with mock.patch.object(custom_fields, 'all_blueprints', new=reads):
+            response = await self.client.get(
+                self.url(), params={'label': self.label}
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+                {t['short_id']: t['summary_fields'] for t in response.json()},
+                wanted,
+            )
+            # The blueprints are read once for the page, not per ticket.
+            self.assertEqual(reads.call_count, 1)
+
+            response = await self.client.get(self.url('todo'))
+            self.assertEqual(response.status_code, 200, response.text)
+            todo = {
+                t['short_id']: t['summary_fields']
+                for t in response.json()['tickets']
+            }
+            self.assertEqual({k: todo[k] for k in wanted}, wanted)
+            self.assertEqual(reads.call_count, 2)

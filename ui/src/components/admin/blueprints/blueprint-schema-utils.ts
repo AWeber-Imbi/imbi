@@ -135,6 +135,7 @@ export function buildJsonSchema(
     ]
     const xUiObj: Record<string, unknown> = { ...prop.xUiExtra }
     if (prop.editable === false) xUiObj['editable'] = false
+    if (prop.summary) xUiObj['summary'] = true
     for (const [key, map] of uiEntries) {
       if (map && Object.keys(map).length > 0) xUiObj[key] = map
     }
@@ -203,6 +204,7 @@ export function schemaToProperties(
       name,
       pattern: propSchema.pattern as string | undefined,
       required: required.includes(name),
+      summary: xUi?.['summary'] === true ? true : undefined,
       type: (propSchema.type as SchemaProperty['type']) || 'string',
       xUiExtra: xUiExtra(xUi),
     })
@@ -229,6 +231,7 @@ const KNOWN_X_UI_KEYS = new Set([
   'icon-age',
   'icon-map',
   'icon-range',
+  'summary',
 ])
 
 function xUiExtra(

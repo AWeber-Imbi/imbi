@@ -356,6 +356,7 @@ _TODO: typing.LiteralString = (
     'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
     ' t.backlog_rank, t.labels, t.return_step, t.progress_note,'
+    ' t.type, t.custom_fields,'
     ' r.id AS request_id,'
     ' r.title AS request_title,'
     ' r.opened_at AS answer_since,'
@@ -2100,7 +2101,8 @@ class TicketStore:
         ``assigned_since`` (the creation, or the last time it was given
         to them). ``dependents`` counts the open tickets that depend on
         it. ``pr_urls`` and ``projects`` are its pull request links and
-        its projects. Emails match without case.
+        its projects. ``type`` and ``custom_fields`` give its summary
+        fields. Emails match without case.
         """
         params = {
             'org': organization_id,
