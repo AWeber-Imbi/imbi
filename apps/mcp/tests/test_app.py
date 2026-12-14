@@ -58,7 +58,9 @@ class ServeLoggingTests(helpers.TestCase):
     @mock.patch('imbi.mcp.app.server.create_server')
     def _serve(self, args: list[str], mock_create: mock.Mock) -> mock.Mock:
         runner = typer.testing.CliRunner()
-        result = runner.invoke(app.cli, ['serve', *args])
+        # A POSTHOG_API_KEY in the shell adds the PostHog middleware.
+        with self.override_environment(POSTHOG_API_KEY=None):
+            result = runner.invoke(app.cli, ['serve', *args])
         self.assertEqual(0, result.exit_code, result.output)
         return mock_create.return_value.run
 
