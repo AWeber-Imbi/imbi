@@ -860,9 +860,8 @@ changes:
 
 ## Reply
 
-The reply field shows at the bottom of every tab.
-Write in the reply field. You need
-`ticket:manage`.
+The reply field shows at the bottom of the **Conversation** view of the
+**Activity** tab. Write in the reply field. You need `ticket:manage`.
 
 - **Reply** sends the text to the agent. The agent reads it at its next
   turn:

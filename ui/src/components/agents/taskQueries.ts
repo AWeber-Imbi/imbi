@@ -143,12 +143,15 @@ export function useTicketCounts(orgSlug: string, params: TicketListParams) {
  * newest one in the cache and appends them, so polling is cheap and the
  * page never reloads. Polls while `live`. When `live` stops, reads once
  * more: the close is itself an event, and the task read can see the
- * close before the event read does.
+ * close before the event read does. With `slow`, polls at the list
+ * interval while not `live`, so a comment that another person adds to a
+ * closed ticket shows.
  */
 export function useTicketEvents(
   orgSlug: string,
   shortId: string,
   live: boolean,
+  slow = false,
 ) {
   const queryClient = useQueryClient()
   const queryKey = queryKeys.ticketEvents(orgSlug, shortId)
@@ -170,7 +173,7 @@ export function useTicketEvents(
       return events.length === have.length ? have : events
     },
     queryKey,
-    refetchInterval: live ? EVENT_POLL_MS : false,
+    refetchInterval: live ? EVENT_POLL_MS : slow ? LIST_POLL_MS : false,
   })
   useRefetchWhenClosed(live, queryKey, query.refetch)
   // A new event can change the task (status, phase, totals), so the

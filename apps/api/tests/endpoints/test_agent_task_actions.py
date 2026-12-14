@@ -546,6 +546,25 @@ class ReplyTests(ActionTestCase):
         self.assertEqual(turn['actor_id'], self.email)
         self.assertEqual(turn['payload'], {'body': 'Shipped in 1.2.3.'})
 
+    async def test_comment_on_a_closed_task_skips_status_hooks(self) -> None:
+        """The comment runs the workflow hook for its comment outbox
+        row, but not a hook that acts on a close, such as the swarm
+        hook: the ticket closed before."""
+        await self.bind(ticket_trigger.COMMENT_KIND)
+        await self.close()
+        hook, status_hook = mock.AsyncMock(), mock.AsyncMock()
+        with (
+            mock.patch.object(tickets.store, '_change_hooks', []),
+            mock.patch.object(tickets.store, '_status_hooks', []),
+        ):
+            tickets.store.register_change_hook(hook)
+            tickets.store.register_change_hook(status_hook, status_only=True)
+            response = await self.reply(body='Shipped in 1.2.3.')
+        self.assertEqual(response.status_code, 200, response.text)
+        [call] = hook.await_args_list
+        self.assertTrue(call.args[1])
+        status_hook.assert_not_awaited()
+
     async def test_reply_and_hold_on_a_closed_task_is_refused(self) -> None:
         await self.close()
         last_seq = (await self.task_row())['last_seq']

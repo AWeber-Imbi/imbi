@@ -183,7 +183,12 @@ export function TaskDetail({
       : null,
   )
   const live = !!task.data && task.data.status !== 'closed'
-  const events = useTicketEvents(orgSlug, shortId, live)
+  const events = useTicketEvents(
+    orgSlug,
+    shortId,
+    live,
+    task.data?.status === 'closed',
+  )
   const relations = useTicketRelations(orgSlug, shortId)
   const links = useTicketLinks(orgSlug, shortId)
   const now = useNow(live)

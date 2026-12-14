@@ -8623,8 +8623,10 @@ export interface paths {
          *         403: The caller is not a person, has no ``ticket:manage``,
          *             or is not a member of the org.
          *         404: No such task.
-         *         409: ``hold`` and the task is closed, or ``hold`` and a cancel
-         *             is not done yet.
+         *         409: ``hold`` and the task is closed, ``hold`` and a cancel is
+         *             not done yet, or ``slack_channel_id`` is not the code channel
+         *             of the ticket (``slack_channel_not_connected``), also on a
+         *             closed ticket.
          *         413: The reply is larger than :data:`MAX_PAYLOAD_BYTES`.
          */
         post: operations["reply_ticket_api_organizations__org_slug__tickets__short_id__reply_post"];

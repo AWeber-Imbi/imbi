@@ -199,7 +199,9 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
         store = SwarmStore(pool)
         tasks = TicketStore(pool)
         hook = _Hook(store, tasks)
-        ticket_store.register_change_hook(hook)
+        # Only a close ends a project run: a comment on a closed ticket
+        # must not run the close again.
+        ticket_store.register_change_hook(hook, status_only=True)
         stop = asyncio.Event()
 
         async def reconcile(db: graph.Graph) -> None:

@@ -166,7 +166,17 @@ export function turns(
   list.forEach((turn, i) => finish(turn, list[i + 1]))
   const final = last(list)
   if (final && task.live && !waiting(final)) final.status = 'running'
-  else if (final && !task.live && task.failed) final.status = 'failed'
+  else if (!task.live && task.failed) {
+    // A comment on a closed ticket starts a turn of person input only;
+    // the failure stays on the turn that the ticket closed in.
+    let closing = final
+    for (let i = list.length - 1; i >= 0; i--)
+      if (list[i].items.length > 0) {
+        closing = list[i]
+        break
+      }
+    if (closing) closing.status = 'failed'
+  }
   return list
 }
 

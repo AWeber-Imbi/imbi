@@ -112,6 +112,10 @@ type ChangeHook = abc.Callable[[Row, bool], abc.Awaitable[None]]
 type OutboxFilter = abc.Callable[[Conn, str], abc.Awaitable[bool]]
 
 _change_hooks: list[ChangeHook] = []
+#: The change hooks that run only for a creation or a status change, not
+#: for a commit that only wrote an outbox row, such as a comment on a
+#: closed ticket.
+_status_hooks: list[ChangeHook] = []
 _outbox_filter: OutboxFilter | None = None
 #: The same for ``ticket_commented`` runs and ``comment_outbox`` rows.
 _comment_filter: OutboxFilter | None = None
@@ -126,16 +130,23 @@ _labels_filter: OutboxFilter | None = None
 _CHANGE_EVENTS = frozenset({'ticket.created', 'state.changed'})
 
 
-def register_change_hook(hook: ChangeHook) -> None:
-    """Add a change hook."""
+def register_change_hook(
+    hook: ChangeHook, *, status_only: bool = False
+) -> None:
+    """Add a change hook. With ``status_only``, it runs only when the
+    commit created the ticket or changed its status."""
     if hook not in _change_hooks:
         _change_hooks.append(hook)
+    if status_only and hook not in _status_hooks:
+        _status_hooks.append(hook)
 
 
 def unregister_change_hook(hook: ChangeHook) -> None:
     """Remove a change hook."""
     if hook in _change_hooks:
         _change_hooks.remove(hook)
+    if hook in _status_hooks:
+        _status_hooks.remove(hook)
 
 
 def register_outbox_filter(outbox_filter: OutboxFilter | None) -> None:
@@ -176,17 +187,19 @@ async def after_commit(
     """Publish the events of a commit, tell the slackbot about closed
     requests, handoffs and the events of a code channel, then call every
     change hook when the events created the ticket or changed its status,
-    or the commit wrote an outbox row. A hook failure is logged; the
-    change stays."""
+    or the commit wrote an outbox row. A status-only hook is not called
+    for an outbox row alone. A hook failure is logged; the change
+    stays."""
     await log.publish(task, events, ledger)
     await announce.publish_closed(task['short_id'], events)
     await handoffs.schedule(task, events)
     await code_channel.publish(task, events)
-    if not outbox and not any(
-        event['type'] in _CHANGE_EVENTS for event in events
-    ):
+    changed = any(event['type'] in _CHANGE_EVENTS for event in events)
+    if not outbox and not changed:
         return
     for hook in list(_change_hooks):
+        if not changed and hook in _status_hooks:
+            continue
         try:
             await hook(task, outbox)
         except Exception:  # noqa: BLE001 - the change committed already
