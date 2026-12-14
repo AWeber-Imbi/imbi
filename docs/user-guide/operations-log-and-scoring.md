@@ -116,11 +116,13 @@ shows that entry.
    that project.
 4. Select the **Entry Type**.
 5. Enter the **Description**, a short summary.
-6. Optional: enter the **Version**, the **Link**, the **Ticket** (for
-   example `INC-1234`), and the **Notes**.
-7. Click **Save**.
+6. Enter the **Ticket** (for example `INC-1234`). The ticket is optional,
+   unless your organization requires it for the selected entry type.
+7. Optional: enter the **Version**, the **Link**, and the **Notes**.
+8. Click **Save**.
 
-**Save** is disabled until you complete the four required fields.
+**Save** is disabled until you complete the four required fields, and the
+**Ticket** when the entry type requires it.
 
 Imbi records who added the entry and when. The person who did the work is
 the same person, unless the API call sets another.

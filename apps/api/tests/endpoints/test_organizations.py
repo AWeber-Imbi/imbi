@@ -965,6 +965,37 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         response = await self.client.get(f'/organizations/{self.org}')
         self.assertEqual(response.json()['field_groups'], groups)
 
+    async def test_patch_keeps_opslog_ticket_required_written_after_read(
+        self,
+    ) -> None:
+        """A patch that does not change the ticket requirement keeps the
+        entry types that another request wrote after the patch read the
+        organization."""
+        types = ['Deployed']
+        real_match = self.graph.match
+
+        async def match_then_change(*args: typing.Any, **kwargs: typing.Any):
+            result = await real_match(*args, **kwargs)
+            await self.graph.execute(
+                'MATCH (o:Organization {{id: {org}}})'
+                ' SET o.opslog_ticket_required = {types} RETURN o.id AS id',
+                {'org': self.org, 'types': types},
+                ['id'],
+            )
+            return result
+
+        with mock.patch.object(
+            self.graph, 'match', side_effect=match_then_change
+        ):
+            response = await self.client.patch(
+                f'/organizations/{self.org}',
+                json=[{'op': 'replace', 'path': '/description', 'value': 'x'}],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['opslog_ticket_required'], types)
+        response = await self.client.get(f'/organizations/{self.org}')
+        self.assertEqual(response.json()['opslog_ticket_required'], types)
+
     async def test_org_admin_patch_keeps_stored_slack_team_id(self) -> None:
         """An org admin's patch keeps the stored team id, in both the plain
         and the rename update, and returns it. An install admin changes
