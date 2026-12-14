@@ -267,6 +267,65 @@ class CreateServerExcludesConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.is_error, result.content)
 
 
+class SchemaReferenceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        spec = _minimal_openapi_spec()
+        typing.cast('dict[str, object]', spec['paths'])['/links/'] = {
+            'post': {
+                'operationId': 'create_link',
+                'requestBody': {
+                    'required': True,
+                    'content': {
+                        'application/json': {
+                            'schema': {'$ref': '#/components/schemas/Link'}
+                        }
+                    },
+                },
+                'responses': {'200': {'description': 'OK'}},
+            }
+        }
+        spec['components'] = {
+            'schemas': {
+                'Link': {
+                    'type': 'object',
+                    'properties': {
+                        'url': {'type': 'string'},
+                        'kind': {'$ref': '#/components/schemas/Kind'},
+                    },
+                    'required': ['url'],
+                },
+                'Kind': {'type': 'string', 'enum': ['docs', 'repo']},
+            }
+        }
+        self.mock_response = httpx2.Response(
+            200,
+            content=json.dumps(spec).encode(),
+            headers={'content-type': 'application/json'},
+            request=httpx2.Request(
+                'GET', 'http://localhost:8000/openapi.json'
+            ),
+        )
+
+    @mock.patch('imbi.mcp.server.httpx2.get')
+    async def test_references_are_inlined_once_at_startup(
+        self, mock_get: mock.Mock
+    ) -> None:
+        mock_get.return_value = self.mock_response
+        mcp = server.create_server('http://localhost:8000', mode='tools')
+        tool = await mcp.get_tool('create_link')
+        assert tool is not None
+        self.assertNotIn('$ref', json.dumps(tool.parameters))
+        self.assertEqual(
+            ['docs', 'repo'], tool.parameters['properties']['kind']['enum']
+        )
+        async with fastmcp.Client(mcp) as client:
+            listed = {t.name: t for t in await client.list_tools()}
+        self.assertEqual(
+            tool.parameters['properties'],
+            listed['create_link'].input_schema['properties'],
+        )
+
+
 class InjectAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_injects_authorization_header(self) -> None:
         request = httpx2.Request('GET', 'http://localhost/')
