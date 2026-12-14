@@ -156,15 +156,20 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
   )
 }
 
-/** Reply and Reply and hold: steer the task while it is open. */
+/**
+ * Reply and Reply and hold: steer the task while it is open. A closed
+ * task takes a comment only: it stays closed, so there is no hold.
+ */
 export function Composer({
   body,
+  closed = false,
   onBodyChange,
   orgSlug,
   pointer,
   reply,
 }: {
   body: string
+  closed?: boolean
   onBodyChange: Dispatch<SetStateAction<string>>
   orgSlug: string
   pointer: RefObject<null | string>
@@ -214,7 +219,11 @@ export function Composer({
           onPointerDown={(e) => {
             pointer.current = e.pointerType
           }}
-          placeholder="Add a comment, answer a question, or steer the agent"
+          placeholder={
+            closed
+              ? 'Add a comment. The ticket stays closed.'
+              : 'Add a comment, answer a question, or steer the agent'
+          }
           rows={1}
           value={body}
         />
@@ -225,19 +234,21 @@ export function Composer({
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <IconTooltip label="Reply and pause the ticket">
-              <Button
-                className="h-8 rounded-full px-3"
-                disabled={!ready}
-                onClick={() => send(true)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <Pause className="size-3.5" />
-                Reply and hold
-              </Button>
-            </IconTooltip>
+            {!closed && (
+              <IconTooltip label="Reply and pause the ticket">
+                <Button
+                  className="h-8 rounded-full px-3"
+                  disabled={!ready}
+                  onClick={() => send(true)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <Pause className="size-3.5" />
+                  Reply and hold
+                </Button>
+              </IconTooltip>
+            )}
             <IconTooltip label="Reply (Enter). Shift+Enter for a new line.">
               <Button
                 aria-label="Send reply"

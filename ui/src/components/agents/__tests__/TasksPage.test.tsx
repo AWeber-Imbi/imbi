@@ -1558,16 +1558,32 @@ describe('Tasks', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('has no reply box on a closed task', async () => {
-    vi.mocked(endpoints.getTicket).mockResolvedValue({
+  it('comments on a closed task without a hold', async () => {
+    const closed = {
       ...BLOCKED,
       closed_at: '2026-10-08T13:00:00Z',
       outcome: 'done_acted',
       status: 'closed',
-    })
+    } as const
+    vi.mocked(endpoints.getTicket).mockResolvedValue(closed)
+    vi.mocked(endpoints.replyTicket).mockResolvedValue(closed)
     renderAt('/tickets/acme/T-3/conversation')
     await screen.findByText('I read the task.')
-    expect(screen.queryByLabelText('Reply')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Reply and hold' }),
+    ).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Reply'), {
+      target: { value: 'Shipped in 1.2.3.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }))
+    await waitFor(() =>
+      expect(endpoints.replyTicket).toHaveBeenCalledWith(
+        'acme',
+        'T-3',
+        'Shipped in 1.2.3.',
+        false,
+      ),
+    )
   })
 
   it('cancels a task after a confirm', async () => {

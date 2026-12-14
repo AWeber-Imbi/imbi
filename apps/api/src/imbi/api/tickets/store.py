@@ -2634,6 +2634,7 @@ class TicketStore:
         hold: bool = False,
         comment_key: str | None = None,
         slack_channel_id: str | None = None,
+        on_closed: bool = False,
     ) -> Row:
         """Write a ``turn``; see :meth:`reply_changed`. Return the new
         row."""
@@ -2645,6 +2646,7 @@ class TicketStore:
             hold=hold,
             comment_key=comment_key,
             slack_channel_id=slack_channel_id,
+            on_closed=on_closed,
         )
         return row
 
@@ -2658,6 +2660,7 @@ class TicketStore:
         hold: bool = False,
         comment_key: str | None = None,
         slack_channel_id: str | None = None,
+        on_closed: bool = False,
     ) -> tuple[Row, bool]:
         """Write a human ``turn`` (H3); with ``hold``, also pause.
         Return the new row, and whether the write changed the ticket.
@@ -2668,6 +2671,12 @@ class TicketStore:
         The harness reads the turn by seq at its next turn boundary
         (H7). The turn and the pause commit together.
 
+        With ``on_closed``, a closed ticket takes the turn as a comment
+        and stays closed. When its log is archived, the turn goes to
+        Postgres after the archived events, as after a reopen (ADR
+        0028), and the sweep archives the log again. A ``hold`` on a
+        closed ticket is still refused.
+
         A ``comment_key`` is stored in the turn. When the ticket has a
         turn with the same key, nothing is written, also on a closed
         ticket: a repeat of a comment that committed before the close
@@ -2676,8 +2685,8 @@ class TicketStore:
 
         Raises:
             TaskNotFound: No such task.
-            TaskClosed: The task is closed, and has no turn with
-                ``comment_key``.
+            TaskClosed: The task is closed, and ``hold``, or not
+                ``on_closed`` and it has no turn with ``comment_key``.
             CancelPending: ``hold`` and a cancel waits for the harness.
             WrongAssigneeKind: ``hold`` on a person ticket.
             SlackChannelNotConnected: ``slack_channel_id`` is not the
@@ -2687,7 +2696,7 @@ class TicketStore:
         async with self._write(
             organization_id,
             short_id,
-            closed=None if comment_key is not None else False,
+            closed=None if comment_key is not None or on_closed else False,
         ) as write:
             payload: Row = {'body': body}
             if comment_key is not None:
@@ -2695,9 +2704,17 @@ class TicketStore:
                     write.conn, write.task['id'], comment_key
                 ):
                     return write.task, False
-                if write.task['status'] == 'closed':
-                    raise TaskClosed(short_id)
                 payload['comment_key'] = comment_key
+            if write.task['status'] == 'closed':
+                if hold or not on_closed:
+                    raise TaskClosed(short_id)
+                if write.task['log_archived_at'] is not None:
+                    await write.update(
+                        {
+                            'log_archived_at': None,
+                            'archived_seq': write.task['last_seq'],
+                        }
+                    )
             if slack_channel_id:
                 # A reply from a channel that is not the ticket's code
                 # channel now (a stale route after a disconnect).

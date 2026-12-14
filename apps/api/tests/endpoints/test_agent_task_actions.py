@@ -528,11 +528,68 @@ class ReplyTests(ActionTestCase):
         [call] = hook.await_args_list
         self.assertTrue(call.args[1])
 
-    async def test_reply_to_a_closed_task_is_refused(self) -> None:
+    async def close(self) -> None:
         await self.without_review()
         await self.post('outcome', {'outcome': 'done_acted'})
-        response = await self.reply(body='Hello.')
+        self.assertEqual((await self.task_row())['status'], 'closed')
+
+    async def test_reply_to_a_closed_task_is_a_comment(self) -> None:
+        await self.close()
+        last_seq = (await self.task_row())['last_seq']
+        response = await self.reply(body='Shipped in 1.2.3.')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'closed')
+        self.assertEqual(response.json()['outcome'], 'done_acted')
+        self.assertEqual(response.json()['last_seq'], last_seq + 1)
+        turn = (await self.events())[-1]
+        self.assertEqual(turn['type'], 'turn')
+        self.assertEqual(turn['actor_id'], self.email)
+        self.assertEqual(turn['payload'], {'body': 'Shipped in 1.2.3.'})
+
+    async def test_reply_and_hold_on_a_closed_task_is_refused(self) -> None:
+        await self.close()
+        last_seq = (await self.task_row())['last_seq']
+        response = await self.reply(body='Stop.', hold=True)
         self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual((await self.task_row())['last_seq'], last_seq)
+
+    async def test_reply_to_an_archived_task_opens_its_log(self) -> None:
+        await self.close()
+        task_id = uuid.UUID(self.task['id'])
+        last_seq = (await self.task_row())['last_seq']
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.events WHERE ticket_id = %s',
+                (task_id,),
+            )
+            await conn.execute(
+                'UPDATE tickets.tickets SET log_archived_at = NOW()'
+                ' WHERE id = %s',
+                (task_id,),
+            )
+        response = await self.reply(body='A late note.')
+        self.assertEqual(response.status_code, 200, response.text)
+        row = await self.task_row()
+        self.assertEqual(row['status'], 'closed')
+        self.assertIsNone(row['log_archived_at'])
+        self.assertEqual(row['archived_seq'], last_seq)
+        self.assertEqual(row['last_seq'], last_seq + 1)
+        (turn,) = await self.store.events(task_id, last_seq, 10)
+        self.assertEqual(turn['payload'], {'body': 'A late note.'})
+        # The sweep can archive the log again.
+        self.assertTrue(await self.store.archive(task_id, row['last_seq']))
+
+    async def test_keyed_comment_on_a_closed_task_is_refused(self) -> None:
+        """A workflow comment still needs a reopen on a closed ticket."""
+        await self.close()
+        with self.assertRaises(tickets.store.TaskClosed):
+            await self.store.reply(
+                self.org,
+                'T-1',
+                'Hello.',
+                tickets.store.Actor('human', self.email, 'web'),
+                comment_key='k',
+            )
 
     async def test_reply_and_hold_waits_for_a_cancel(self) -> None:
         await self.open_session()

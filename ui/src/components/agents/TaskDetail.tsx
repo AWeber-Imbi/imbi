@@ -367,15 +367,14 @@ export function TaskDetail({
             <ConversationTab
               events={log}
               footer={
-                t.status === 'closed' ? undefined : (
-                  <Composer
-                    body={draft}
-                    onBodyChange={setDraft}
-                    orgSlug={orgSlug}
-                    pointer={pointer}
-                    reply={reply}
-                  />
-                )
+                <Composer
+                  body={draft}
+                  closed={t.status === 'closed'}
+                  onBodyChange={setDraft}
+                  orgSlug={orgSlug}
+                  pointer={pointer}
+                  reply={reply}
+                />
               }
               onInspect={inspectInTrajectory}
               orgSlug={orgSlug}

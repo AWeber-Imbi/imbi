@@ -8616,12 +8616,15 @@ export interface paths {
          *     ``hold``, the control value also changes to ``pause``, in the same
          *     transaction (Reply and hold).
          *
+         *     A closed ticket takes the reply as a comment and stays closed: the
+         *     reply does not reopen it or start its agent.
+         *
          *     Raises:
          *         403: The caller is not a person, has no ``ticket:manage``,
          *             or is not a member of the org.
          *         404: No such task.
-         *         409: The task is closed, or ``hold`` and a cancel is not done
-         *             yet.
+         *         409: ``hold`` and the task is closed, or ``hold`` and a cancel
+         *             is not done yet.
          *         413: The reply is larger than :data:`MAX_PAYLOAD_BYTES`.
          */
         post: operations["reply_ticket_api_organizations__org_slug__tickets__short_id__reply_post"];
@@ -16056,7 +16059,7 @@ export interface components {
             body: string;
             /**
              * Hold
-             * @description Also pause the task (Reply and hold).
+             * @description Also pause the task (Reply and hold). Refused on a closed ticket.
              * @default false
              */
             hold: boolean;
