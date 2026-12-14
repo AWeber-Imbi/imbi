@@ -8,20 +8,15 @@
 import { useMemo, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, RefreshCw, Waypoints } from 'lucide-react'
+import { Waypoints } from 'lucide-react'
 
 import { getDashboardIggy } from '@/api/endpoints'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+  RefreshControl,
+  toRefetchInterval,
+} from '@/components/ui/refresh-control'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, type SortState } from '@/components/ui/sortable'
 import {
@@ -36,7 +31,6 @@ import {
   headerWithFilter,
   useTableFacets,
 } from '@/components/ui/table-controls'
-import { IconTooltip } from '@/components/ui/tooltip'
 import type { IggyTopic } from '@/types'
 
 type SortKey =
@@ -91,7 +85,7 @@ export function IggyTopicsCard() {
   const { data, isError, isFetching, isLoading, refetch } = useQuery({
     queryFn: ({ signal }) => getDashboardIggy(signal),
     queryKey: ['admin-overview', 'iggy'],
-    refetchInterval: interval ? interval * 1000 : false,
+    refetchInterval: toRefetchInterval(interval),
     staleTime: 5_000,
   })
 
@@ -150,51 +144,13 @@ export function IggyTopicsCard() {
                   : 'All topics owned'}
             </Badge>
           )}
-          <div className="border-secondary bg-primary flex h-7.5 items-stretch rounded-md border">
-            <IconTooltip label="Refresh now">
-              <Button
-                aria-label="Refresh now"
-                className="text-secondary hover:bg-secondary hover:text-primary h-auto w-8 rounded-l-[5px] rounded-r-none p-0"
-                onClick={() => void refetch()}
-                variant="ghost"
-              >
-                <RefreshCw
-                  className={`size-3.75 ${isFetching ? 'animate-spin' : ''}`}
-                />
-              </Button>
-            </IconTooltip>
-            <DropdownMenu>
-              <IconTooltip label="Auto-refresh interval">
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    aria-label="Auto-refresh interval"
-                    className="border-secondary text-secondary hover:bg-secondary hover:text-primary h-auto min-w-13 justify-between gap-1 rounded-l-none rounded-r-[5px] border-l px-2 text-xs font-normal tabular-nums"
-                    variant="ghost"
-                  >
-                    <span>
-                      {INTERVALS.find(([, sec]) => sec === interval)?.[0]}
-                    </span>
-                    <ChevronDown className="size-3" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </IconTooltip>
-              <DropdownMenuContent align="end" className="min-w-30">
-                <DropdownMenuLabel className="text-tertiary text-[11px] tracking-wider uppercase">
-                  Auto-refresh
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  onValueChange={(value) => setInterval(Number(value))}
-                  value={String(interval)}
-                >
-                  {INTERVALS.map(([label, sec]) => (
-                    <DropdownMenuRadioItem key={sec} value={String(sec)}>
-                      {label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          <RefreshControl
+            interval={interval}
+            intervals={INTERVALS}
+            isFetching={isFetching}
+            onIntervalChange={setInterval}
+            onRefresh={() => void refetch()}
+          />
         </div>
       </div>
       <div className="overflow-x-auto">

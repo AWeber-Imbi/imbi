@@ -954,6 +954,7 @@ export interface paths {
          *     ``type`` is the event *category* (e.g. 'webhook'); ``event_type``
          *     narrows further by the per-source label in
          *     ``metadata.event_type`` (e.g. 'pull_request', 'push').
+         *     ``webhook_id`` narrows to the deliveries of one webhook.
          *
          *     Per-project event access lives on the org-scoped router; this
          *     endpoint is gated on ``admin:events:read`` because the unscoped
@@ -32778,7 +32779,7 @@ export interface operations {
                 type?: string | null;
                 event_type?: string | null;
                 attributed_to?: string | null;
-                integration?: string | null;
+                webhook_id?: string | null;
                 since?: string | null;
                 until?: string | null;
             };

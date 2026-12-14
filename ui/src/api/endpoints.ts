@@ -931,7 +931,6 @@ export interface AdminEventsFilters {
    *  configured selector. Used together with `type='webhook'` to
    *  narrow within the webhook category. */
   event_type?: string
-  integration?: string
   project_id?: string
   since?: string
   /** Event *category*. `'webhook'` for inbound webhook deliveries.
@@ -939,6 +938,8 @@ export interface AdminEventsFilters {
    *  the same table later. */
   type?: string
   until?: string
+  /** Filters on `metadata.webhook_id`: the deliveries of one webhook. */
+  webhook_id?: string
 }
 
 /**

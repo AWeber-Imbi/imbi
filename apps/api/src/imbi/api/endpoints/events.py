@@ -120,7 +120,6 @@ _FILTER_FIELDS: tuple[str, ...] = (
     'project_id',
     'type',
     'attributed_to',
-    'integration',
 )
 
 
@@ -132,6 +131,7 @@ async def _list_impl(
     forced_filters: dict[str, str] | None = None,
     query_filters: dict[str, str | None] | None = None,
     event_type: str | None = None,
+    webhook_id: str | None = None,
     since: str | None = None,
     until: str | None = None,
 ) -> fastapi.Response:
@@ -165,6 +165,15 @@ async def _list_impl(
             "CAST(metadata.event_type, 'String') = {event_type:String}"
         )
         params['event_type'] = event_type
+
+    if webhook_id is not None:
+        # The gateway writes the id of the receiving webhook to
+        # ``metadata.webhook_id`` on every delivery, also for a webhook
+        # that has no integration.
+        clauses.append(
+            "CAST(metadata.webhook_id, 'String') = {webhook_id:String}"
+        )
+        params['webhook_id'] = webhook_id
 
     if since is not None:
         params['since'] = parse_iso(since, 'since')
@@ -234,7 +243,7 @@ async def list_events(
     type: str | None = None,
     event_type: str | None = None,
     attributed_to: str | None = None,
-    integration: str | None = None,
+    webhook_id: str | None = None,
     since: str | None = None,
     until: str | None = None,
 ) -> fastapi.Response:
@@ -243,6 +252,7 @@ async def list_events(
     ``type`` is the event *category* (e.g. 'webhook'); ``event_type``
     narrows further by the per-source label in
     ``metadata.event_type`` (e.g. 'pull_request', 'push').
+    ``webhook_id`` narrows to the deliveries of one webhook.
 
     Per-project event access lives on the org-scoped router; this
     endpoint is gated on ``admin:events:read`` because the unscoped
@@ -257,9 +267,9 @@ async def list_events(
             'project_id': project_id,
             'type': type,
             'attributed_to': attributed_to,
-            'integration': integration,
         },
         event_type=event_type,
+        webhook_id=webhook_id,
         since=since,
         until=until,
     )

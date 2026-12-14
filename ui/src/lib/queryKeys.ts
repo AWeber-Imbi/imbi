@@ -146,6 +146,7 @@ export const queryKeys = {
     ['ticketSubject', orgSlug, description] as const,
   ticketsWaiting: (orgSlug: string) => ['ticketsWaiting', orgSlug] as const,
   // Nested under `workflows` so a list invalidation refreshes each one.
+  webhooks: (orgSlug: string) => ['webhooks', orgSlug] as const,
   workflow: (orgSlug: string, slug: string) =>
     ['workflows', orgSlug, slug] as const,
   workflowOrgRuns: (orgSlug: string, days?: number, workflow?: string) =>

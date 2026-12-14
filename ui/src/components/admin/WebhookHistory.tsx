@@ -5,11 +5,15 @@ import { useQuery } from '@tanstack/react-query'
 import {
   type AdminEventsFilters,
   type EventRecord,
-  listIntegrations,
+  listWebhooks,
 } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
+import {
+  RefreshControl,
+  toRefetchInterval,
+} from '@/components/ui/refresh-control'
 import {
   Select,
   SelectContent,
@@ -35,6 +39,16 @@ const TIME_RANGES = [
 
 type TimeRange = (typeof TIME_RANGES)[number]['value']
 
+// Auto-refresh choices, in seconds. 0 turns it off.
+const INTERVALS = [
+  ['Off', 0],
+  ['30s', 30],
+  ['1m', 60],
+  ['5m', 300],
+  ['15m', 900],
+  ['30m', 1800],
+] as const
+
 interface WebhookHistoryProps {
   eventId?: string
 }
@@ -45,10 +59,11 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
   const orgSlug = selectedOrganization?.slug ?? ''
   const { projectsById } = useProjectsSlimMap(orgSlug)
 
-  const [integration, setIntegration] = useState('')
+  const [webhookId, setWebhookId] = useState('')
   const [eventType, setEventType] = useState('')
   const [projectId, setProjectId] = useState('')
   const [timeRange, setTimeRange] = useState<TimeRange>('7d')
+  const [interval, setInterval] = useState(0)
 
   // fallow-ignore-next-line complexity
   const filters: AdminEventsFilters = useMemo(() => {
@@ -57,13 +72,13 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
     // (e.g. `pull_request`) sits in `metadata.event_type` and the API
     // exposes that as the `event_type` query parameter.
     const f: AdminEventsFilters = { type: 'webhook' }
-    if (integration) f.integration = integration
+    if (webhookId) f.webhook_id = webhookId
     if (eventType) f.event_type = eventType
     if (projectId) f.project_id = projectId
     const since = sinceFromRange(timeRange)
     if (since) f.since = since
     return f
-  }, [integration, eventType, projectId, timeRange])
+  }, [webhookId, eventType, projectId, timeRange])
 
   const {
     data,
@@ -73,21 +88,22 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
     isFetching,
     isFetchingNextPage,
     isLoading,
-  } = useInfiniteWebhookEvents(filters)
+    refetch,
+  } = useInfiniteWebhookEvents(filters, toRefetchInterval(interval))
 
   const pinnedQuery = useWebhookEvent(eventId)
 
-  // The options come from the organization's integrations, not from
-  // the loaded rows: a busy integration fills every loaded page, so a
-  // quiet one would never show in the list.
-  const { data: integrations = [], isError: integrationsFailed } = useQuery({
+  // The options come from the organization's webhooks, not from the
+  // loaded rows: a busy webhook fills every loaded page, so a quiet one
+  // would never show in the list.
+  const { data: webhooks = [], isError: webhooksFailed } = useQuery({
     enabled: !!orgSlug,
-    queryFn: ({ signal }) => listIntegrations(orgSlug, signal),
-    queryKey: queryKeys.integrations(orgSlug),
+    queryFn: ({ signal }) => listWebhooks(orgSlug, signal),
+    queryKey: queryKeys.webhooks(orgSlug),
   })
-  const integrationOptions = useMemo(
-    () => [...integrations].sort((a, b) => a.name.localeCompare(b.name)),
-    [integrations],
+  const webhookOptions = useMemo(
+    () => [...webhooks].sort((a, b) => a.name.localeCompare(b.name)),
+    [webhooks],
   )
 
   const projectLabel = (event: EventRecord) =>
@@ -99,29 +115,29 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
         <div className="min-w-40">
           <label
             className="text-secondary mb-1 block text-xs"
-            htmlFor="wh-integration"
+            htmlFor="wh-webhook"
           >
-            Integration
+            Webhook
           </label>
           <Select
-            onValueChange={(v) => setIntegration(v === '__all' ? '' : v)}
-            value={integration || '__all'}
+            onValueChange={(v) => setWebhookId(v === '__all' ? '' : v)}
+            value={webhookId || '__all'}
           >
-            <SelectTrigger className="h-8" id="wh-integration">
-              <SelectValue placeholder="All integrations" />
+            <SelectTrigger className="h-8" id="wh-webhook">
+              <SelectValue placeholder="All webhooks" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__all">All integrations</SelectItem>
-              {integrationOptions.map((i) => (
-                <SelectItem key={i.slug} value={i.slug}>
-                  {i.name}
+              <SelectItem value="__all">All webhooks</SelectItem>
+              {webhookOptions.map((w) => (
+                <SelectItem key={w.id} value={w.id}>
+                  {w.name}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          {integrationsFailed ? (
+          {webhooksFailed ? (
             <p className="text-danger mt-1 text-xs" role="alert">
-              Could not load integrations
+              Could not load webhooks
             </p>
           ) : null}
         </div>
@@ -188,6 +204,21 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
               ))}
             </SelectContent>
           </Select>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {interval > 0 && (data?.pages.length ?? 0) > 1 ? (
+            <span className="text-tertiary text-xs">
+              Auto-refresh paused while older events are loaded. Change a filter
+              to resume.
+            </span>
+          ) : null}
+          <RefreshControl
+            interval={interval}
+            intervals={INTERVALS}
+            isFetching={isFetching}
+            onIntervalChange={setInterval}
+            onRefresh={() => void refetch()}
+          />
         </div>
       </div>
 

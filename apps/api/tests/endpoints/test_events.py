@@ -230,7 +230,6 @@ class GlobalListTests(_EventsTestBase):
                 'project_id': 'p1',
                 'type': 'project-change',
                 'attributed_to': 'alice@example.com',
-                'integration': 'github-enterprise-cloud',
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -239,9 +238,16 @@ class GlobalListTests(_EventsTestBase):
         self.assertEqual(params['project_id'], 'p1')
         self.assertEqual(params['type'], 'project-change')
         self.assertEqual(params['attributed_to'], 'alice@example.com')
-        self.assertEqual(params['integration'], 'github-enterprise-cloud')
-        sql = call.args[0]
-        self.assertIn('integration =', sql)
+
+    def test_list_filters_by_webhook_id_through_metadata(self) -> None:
+        self.mock_query.return_value = [_row()]
+        response = self.client.get(
+            '/events/', params={'type': 'webhook', 'webhook_id': 'wh-1'}
+        )
+        self.assertEqual(response.status_code, 200)
+        sql, params = self.mock_query.await_args.args
+        self.assertEqual(params['webhook_id'], 'wh-1')
+        self.assertIn('metadata.webhook_id', sql)
 
     def test_list_filters_by_event_type_through_metadata(self) -> None:
         """``event_type`` filters on ``metadata.event_type`` so the

@@ -20,7 +20,10 @@ interface SelectedWebhookEventsData {
  * coalesced `events_latest` projection on the server side, so each
  * event id appears at most once (with its highest-version metadata).
  */
-export function useInfiniteWebhookEvents(filters: AdminEventsFilters) {
+export function useInfiniteWebhookEvents(
+  filters: AdminEventsFilters,
+  refetchIntervalMs: false | number,
+) {
   return useInfiniteQuery<
     EventsPage,
     Error,
@@ -44,6 +47,11 @@ export function useInfiniteWebhookEvents(filters: AdminEventsFilters) {
         signal,
       ),
     queryKey: ['webhookEvents', 'infinite', filters],
+    // A refetch reloads every loaded page in sequence, so auto-refresh
+    // pauses once the user loads older pages; it resumes after a filter
+    // change resets the list to one page.
+    refetchInterval: (query) =>
+      (query.state.data?.pages.length ?? 0) > 1 ? false : refetchIntervalMs,
     select: (data: InfiniteData<EventsPage, string | undefined>) => {
       const seen = new Set<string>()
       const entries: EventRecord[] = []
