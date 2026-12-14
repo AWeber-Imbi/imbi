@@ -48,6 +48,7 @@ The bundled `log-config.toml` provides:
 - A readable log format with timestamps
 - One console handler that writes to stdout
 - Log levels for the Imbi access loggers, uvicorn, and httpx
+- WARNING for loggers that write a line for every request: `httpx` and `httpx2` (one line for each API call), and the MCP SDK's `mcp.server.streamable_http` and `mcp.server.streamable_http_manager` (one line when each MCP session opens and when it closes)
 - FastMCP's records in the same format and on the same handler. FastMCP installs its own colored console handler when it is imported; the config removes it.
 
 ## Development Mode
