@@ -188,13 +188,17 @@ Use the filters to narrow the list:
 
 | Filter | Values |
 |---|---|
-| Integration | All integrations, or one |
+| Webhook | All webhooks, or one webhook of the organization. A webhook with no integration is also in the list |
 | Event type | Text, for example `pull_request` |
 | Project | All projects, or one |
 | Time range | Last 24 hours, Last 7 days (default), Last 30 days, All time |
 
 The list reads the events of every organization, not only the
 organization that you select.
+
+To load the list again, click **Refresh now**. To load it again at an
+interval, select the interval in the **Auto-refresh** menu: Off (default),
+30s, 1m, 5m, 15m, or 30m.
 
 Each row shows the result of the handlers:
 

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
-import type { Integration } from '@/types'
+import type { Webhook } from '@/types'
 
 import { WebhookHistory } from '../WebhookHistory'
 
@@ -11,7 +11,7 @@ vi.mock('@/api/endpoints', () => ({
   getEvent: vi.fn(),
   getProjectsSlim: vi.fn(),
   listAdminEvents: vi.fn(),
-  listIntegrations: vi.fn(),
+  listWebhooks: vi.fn(),
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -21,6 +21,7 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 
 describe('WebhookHistory', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([])
     vi.mocked(endpoints.listAdminEvents).mockResolvedValue({
       entries: [
@@ -37,33 +38,59 @@ describe('WebhookHistory', () => {
       ],
       nextCursor: undefined,
     })
-    vi.mocked(endpoints.listIntegrations).mockResolvedValue([
-      { name: 'GitHub', slug: 'github' },
-      { name: 'Grafana', slug: 'grafana' },
-    ] as Integration[])
+    // Front has no integration: an organization webhook.
+    vi.mocked(endpoints.listWebhooks).mockResolvedValue([
+      { id: 'wh-gh', integration: { name: 'GitHub' }, name: 'GitHub' },
+      { id: 'wh-front', name: 'Front' },
+    ] as Webhook[])
   })
 
-  it('offers integrations that have no loaded rows', async () => {
+  it('filters by a webhook that has no integration', async () => {
     render(<WebhookHistory />)
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Webhook' }), {
+      key: 'ArrowDown',
+    })
+    fireEvent.click(await screen.findByRole('option', { name: 'Front' }))
     await waitFor(() =>
-      expect(endpoints.listIntegrations).toHaveBeenCalledWith(
-        'acme',
+      expect(endpoints.listAdminEvents).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          filters: expect.objectContaining({ webhook_id: 'wh-front' }),
+        }),
         expect.anything(),
       ),
     )
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Integration' }), {
-      key: 'ArrowDown',
-    })
-    expect(
-      await screen.findByRole('option', { name: 'Grafana' }),
-    ).toBeInTheDocument()
   })
 
-  it('reports an integration list failure next to the selector', async () => {
-    vi.mocked(endpoints.listIntegrations).mockRejectedValue(new Error('boom'))
+  it('reports a webhook list failure next to the selector', async () => {
+    vi.mocked(endpoints.listWebhooks).mockRejectedValue(new Error('boom'))
     render(<WebhookHistory />)
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not load integrations',
+      'Could not load webhooks',
     )
+  })
+
+  it('reloads on demand and on the chosen interval', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<WebhookHistory />)
+      await waitFor(() =>
+        expect(endpoints.listAdminEvents).toHaveBeenCalledTimes(1),
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh now' }))
+      await waitFor(() =>
+        expect(endpoints.listAdminEvents).toHaveBeenCalledTimes(2),
+      )
+      fireEvent.pointerDown(
+        screen.getByRole('button', { name: 'Auto-refresh interval' }),
+        { button: 0, ctrlKey: false },
+      )
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: '30s' }))
+      await vi.advanceTimersByTimeAsync(30_000)
+      await waitFor(() =>
+        expect(endpoints.listAdminEvents).toHaveBeenCalledTimes(3),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
