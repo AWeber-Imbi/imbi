@@ -31,6 +31,10 @@ export function useInfiniteWebhookEvents(
     readonly unknown[],
     string | undefined
   >({
+    // Remove the cache entry when no view uses it. Thus a return to a
+    // previous filter starts again from one page, and auto-refresh
+    // resumes.
+    gcTime: 0,
     getNextPageParam: (lastPage, _allPages, lastPageParam) => {
       if (!lastPage.nextCursor) return undefined
       if (lastPage.nextCursor === lastPageParam) return undefined
@@ -48,8 +52,8 @@ export function useInfiniteWebhookEvents(
       ),
     queryKey: ['webhookEvents', 'infinite', filters],
     // A refetch reloads every loaded page in sequence, so auto-refresh
-    // pauses once the user loads older pages; it resumes after a filter
-    // change resets the list to one page.
+    // pauses once the user loads older pages. A filter change starts
+    // from one page (see gcTime), so auto-refresh resumes.
     refetchInterval: (query) =>
       (query.state.data?.pages.length ?? 0) > 1 ? false : refetchIntervalMs,
     select: (data: InfiniteData<EventsPage, string | undefined>) => {
