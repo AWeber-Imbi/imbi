@@ -22,6 +22,9 @@ uvicorn = { level = "INFO" }
 "imbi.plugins.logzio" = { level = "INFO" }
 fastmcp = { handlers = [], propagate = true }
 httpx = { level = "WARNING" }
+httpx2 = { level = "WARNING" }
+"mcp.server.streamable_http" = { level = "WARNING" }
+"mcp.server.streamable_http_manager" = { level = "WARNING" }
 
 [root]
 level = "INFO"

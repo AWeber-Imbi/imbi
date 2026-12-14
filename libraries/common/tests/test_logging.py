@@ -75,6 +75,25 @@ class TestConfigureLogging(unittest.TestCase):
             r"Error calling tool 'exec_read'$",
         )
 
+    def test_per_request_library_logs_are_left_out(self):
+        self.addCleanup(logging.configure_logging)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            logging.configure_logging()
+        for name, message in (
+            ('httpx2', 'HTTP Request: GET http://api/users/me "HTTP/1.1 200"'),
+            ('mcp.server.streamable_http_manager', 'Created new transport'),
+            ('mcp.server.streamable_http', 'Terminating session: 1'),
+        ):
+            stdlib_logging.getLogger(name).info(message)
+        stdlib_logging.getLogger('mcp.server.streamable_http').warning(
+            'Session crashed'
+        )
+
+        (line,) = output.getvalue().splitlines()
+        self.assertIn('WARNING', line)
+        self.assertIn('Session crashed', line)
+
     def test_configure_logging_with_custom_config(self):
         """Test configure_logging with custom config dict."""
         custom_config = {
