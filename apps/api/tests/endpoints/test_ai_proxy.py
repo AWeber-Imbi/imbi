@@ -569,7 +569,7 @@ class DecideTestCase(ProxyTestCase):
             (ai_proxy.typesafe, 'decide', self.decide),
             (ai_proxy.spend, 'record_decision', self.record),
             (
-                ai_proxy.encryption,
+                ai_proxy.llm_resolve.encryption,
                 'decrypt_config_value',
                 lambda value: value and value.removeprefix('enc:'),
             ),

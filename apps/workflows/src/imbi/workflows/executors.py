@@ -58,9 +58,8 @@ import psycopg
 import pydantic
 
 from imbi.common import graph, models, versioning
-from imbi.common.auth import encryption
-from imbi.common.llm import drivers, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
+from imbi.common.llm import spend, typesafe
 from imbi.common.plugins import base
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import registry, runtime, script_runner, step_type
@@ -503,26 +502,22 @@ class Executors:
                 team_id=call.owner_team_id,
                 drivers=(_TYPESAFE,),
             )
+            model = typing.cast('models.AIModel', resolved.model)
+            api_key, base_url = llm_resolve.decision_endpoint(model)
         except llm_resolve.ModelUnusable as e:
+            if e.reason == 'provider_credentials_unavailable':
+                raise StepError(
+                    'model_credentials_missing', retry=False
+                ) from e
             raise StepError(
                 'model_unavailable',
                 retry=False,
                 detail={'error': e.reason, 'message': e.message},
             ) from e
-        model = typing.cast('models.AIModel', resolved.model)
-        provider = model.provider
-        if model.model_type != 'decision':
-            raise StepError('model_unavailable', retry=False)
-        api_key = encryption.decrypt_config_value(
-            provider.credentials_encrypted
-        )
-        if not api_key:
-            raise StepError('model_credentials_missing', retry=False)
         try:
             result = await typesafe.decide(
                 api_key,
-                drivers.resolve_base_url(provider.driver, provider.base_url)
-                or '',
+                base_url,
                 model.model_id,
                 params.context or params.prompt,
                 {

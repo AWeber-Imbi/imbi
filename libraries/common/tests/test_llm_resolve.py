@@ -6,7 +6,8 @@ import uuid
 
 import dotenv
 
-from imbi.common import graph
+from imbi.common import graph, models
+from imbi.common.auth import encryption
 from imbi.common.llm import resolve
 from imbi.common.prompts import system
 
@@ -304,3 +305,48 @@ class ResolveModelTestCase(unittest.IsolatedAsyncioTestCase):
         # Team B is not in organization A, so its default is not read.
         found = await self.resolve(org='org-a', team_id='team-b')
         self.assertEqual(found.source, 'org')
+
+
+class DecisionEndpointTestCase(unittest.TestCase):
+    """:func:`resolve.decision_endpoint`, with no graph."""
+
+    def model(
+        self, model_type: str = 'decision', key: str | None = 'sk'
+    ) -> models.AIModel:
+        org = models.Organization(id='o', name='O', slug='o')
+        provider = models.AIProvider(
+            name='P',
+            slug='p',
+            driver='typesafe',
+            base_url='https://typesafe.example/v1/',
+            credentials_encrypted=encryption.encrypt_config_value(key),
+            organization=org,
+        )
+        return models.AIModel.model_validate(
+            {
+                'name': 'm',
+                'slug': 'm',
+                'model_id': 'jev',
+                'model_type': model_type,
+                'provider': provider,
+                'organization': org,
+            }
+        )
+
+    def test_key_and_base_url(self) -> None:
+        self.assertEqual(
+            resolve.decision_endpoint(self.model()),
+            ('sk', 'https://typesafe.example/v1'),
+        )
+
+    def test_not_a_decision_model(self) -> None:
+        with self.assertRaises(resolve.ModelUnusable) as ctx:
+            resolve.decision_endpoint(self.model('generative'))
+        self.assertEqual(ctx.exception.reason, 'not_decision_model')
+
+    def test_no_credential(self) -> None:
+        with self.assertRaises(resolve.ModelUnusable) as ctx:
+            resolve.decision_endpoint(self.model(key=None))
+        self.assertEqual(
+            ctx.exception.reason, 'provider_credentials_unavailable'
+        )

@@ -42,7 +42,6 @@ from imbi.api.llm import generate as model_generate
 from imbi.common import graph, models
 from imbi.common import patch as json_patch
 from imbi.common.auth import permissions as common_permissions
-from imbi.common.auth.encryption import decrypt_config_value
 from imbi.common.graph import cypher as graph_cypher
 from imbi.common.llm import (
     drivers,
@@ -1903,11 +1902,13 @@ async def run_prompt(
             ``project:read``, or the model is restricted to teams that
             do not include the caller (``model_not_allowed``).
         404: No such prompt, version, label, project, or organization.
-        409: The provider has no usable credentials, a call with the key
+        409: The provider of a generative model has no usable
+            credentials (``provider_misconfigured``), a call with the key
             is still running (``call_in_progress``), or one did not
             finish (``outcome_unknown``).
         422: The prompt has no model or no questions, the model cannot
-            run it, or the render fails.
+            run it, the provider of a decision model has no stored
+            credentials, or the render fails.
         502: The model rejected or failed the call.
         503: The provider is unavailable or rate limited; try again.
 
@@ -1948,7 +1949,6 @@ async def run_prompt(
     # One model check for each kind of run, so a new kind cannot skip
     # the team check.
     model = await _run_model(db, workflow_store, auth, org_id, prompt, version)
-    provider = model.provider
     if prompt.kind == 'generative':
         return await _run_generative(
             org_slug,
@@ -1965,10 +1965,10 @@ async def run_prompt(
             ref,
             idempotency_key,
         )
-    if model.model_type != 'decision':
-        raise _unprocessable(
-            f'AI model {model.slug!r} is not a TypeSafe decision model'
-        )
+    try:
+        api_key, base_url = llm_resolve.decision_endpoint(model)
+    except llm_resolve.ModelUnusable as e:
+        raise llm_resolve.http_error(e) from e
     try:
         decision = await rendering.render_decision(
             version,
@@ -1977,24 +1977,15 @@ async def run_prompt(
         )
     except rendering.RenderError as e:
         raise _unprocessable(str(e)) from e
-    api_key = decrypt_config_value(provider.credentials_encrypted)
-    if not api_key:
-        raise fastapi.HTTPException(
-            status_code=409,
-            detail=(
-                f'AI provider {provider.slug!r} has no stored credentials'
-            ),
-        )
     model_id = model.model_id
     questions = {
         qid: _wire_question(question)
         for qid, question in decision.questions.items()
     }
-    base_url = drivers.resolve_base_url(provider.driver, provider.base_url)
     try:
         result = await typesafe.decide(
             api_key,
-            base_url or '',
+            base_url,
             model_id,
             decision.state,
             questions,
