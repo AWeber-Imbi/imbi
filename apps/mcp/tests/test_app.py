@@ -62,7 +62,9 @@ class ServeLoggingTests(helpers.TestCase):
         self.assertEqual(0, result.exit_code, result.output)
         return mock_create.return_value.run
 
+    @mock.patch.dict('os.environ', {'POSTHOG_API_KEY': ''})
     def test_installs_the_imbi_access_log(self) -> None:
+        """PostHog middleware is added when its key is set, so pin it off."""
         run = self._serve([])  # pyright: ignore[reportCallIssue]
         kwargs = run.call_args.kwargs
         self.assertEqual(
