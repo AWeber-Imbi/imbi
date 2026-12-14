@@ -4,12 +4,12 @@ import { Link, useLocation } from 'react-router-dom'
 
 import { ChevronRight, FolderKanban, Workflow } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { ItemGroup } from '@/components/ui/item'
 import { ListRow } from '@/components/ui/list'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
@@ -21,8 +21,8 @@ import { agentsPath, ticketsPath } from './agentsNav'
 import {
   assigneeOf,
   type InboxGroupId,
+  statusKind,
   statusLabel,
-  statusVariant,
   TRIGGERS,
 } from './taskEvents'
 import { type FilterAgent, PersonMark } from './TaskFilterBar'
@@ -141,9 +141,9 @@ export function TaskUnitRow({
             </span>
             <AgentActivityIcon activity={task.agent_activity} />
             {label !== GROUP_SAYS[group] && (
-              <Badge className="shrink-0 py-0" variant={statusVariant(task)}>
+              <StatusBadge className="shrink-0 py-0" status={statusKind(task)}>
                 {label}
-              </Badge>
+              </StatusBadge>
             )}
             <span className="text-secondary min-w-0 flex-1 truncate font-mono">
               {task.projects.map((p, i) => (
@@ -268,9 +268,9 @@ function UnitTree({
             {name(item)}
           </span>
         )}
-        <Badge className="shrink-0 py-0" variant={statusVariant(item)}>
+        <StatusBadge className="shrink-0 py-0" status={statusKind(item)}>
           {statusLabel(item)}
-        </Badge>
+        </StatusBadge>
       </Link>
     </ListRow>
   )

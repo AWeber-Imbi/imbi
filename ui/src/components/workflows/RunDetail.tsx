@@ -28,7 +28,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
 import { JsonBlock } from './JsonBlock'
-import { StatusBadge } from './RunPanel'
+import { RunStatusBadge } from './RunPanel'
 import {
   childRunPath,
   durationMs,
@@ -130,7 +130,7 @@ export function RunDetail({
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-h1">{workflow.data.name}</h1>
-            <StatusBadge status={detail.status} />
+            <RunStatusBadge status={detail.status} />
             <Badge variant="neutral">v{detail.version}</Badge>
           </div>
           <div className="text-secondary flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
@@ -536,7 +536,7 @@ function StepRow({
     <div className={cn('border-t border-tertiary', failed && 'bg-secondary')}>
       <div className="grid grid-cols-[96px_minmax(0,1fr)_minmax(0,1fr)_90px] items-center gap-3.5 px-5 py-3.5">
         {step ? (
-          <StatusBadge status={step.status} />
+          <RunStatusBadge status={step.status} />
         ) : (
           <Badge className="justify-self-start" variant="neutral">
             Not reached

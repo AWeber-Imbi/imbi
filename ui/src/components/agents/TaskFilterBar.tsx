@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -32,11 +31,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { cn } from '@/lib/utils'
 
-import { statusVariant } from './taskEvents'
+import { statusKind } from './taskEvents'
 import {
   activeCount,
   type FilterField,
@@ -74,7 +74,7 @@ type FieldKey = `field:${string}` | ListKey
 type ListKey = 'agent' | 'assignee' | 'label' | 'owner' | 'state' | 'team'
 
 interface Option {
-  badge?: ReturnType<typeof statusVariant>
+  badge?: StatusKind
   icon?: ReactNode
   label: string
   value: string
@@ -186,7 +186,7 @@ export function TaskFilterBar({
       label: 'State',
       options: TASK_STATES.map((s) => ({
         ...s,
-        badge: statusVariant({ status: s.value }),
+        badge: statusKind({ status: s.value }),
       })),
     },
     {
@@ -517,12 +517,12 @@ function OptionLabel({
 }) {
   if (option.badge)
     return (
-      <Badge
+      <StatusBadge
         className={cn('shrink-0', compact && 'px-1.5 py-0')}
-        variant={option.badge}
+        status={option.badge}
       >
         {option.label}
-      </Badge>
+      </StatusBadge>
     )
   return (
     <span className="flex min-w-0 items-center gap-1.5">

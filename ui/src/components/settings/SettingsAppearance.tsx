@@ -7,6 +7,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { type ThemeChoice, useTheme } from '@/contexts/ThemeContext'
 import { type UiPreferences, useUiPreferences } from '@/hooks/useUiPreferences'
 import { radioGroupKeyDown } from '@/lib/radioGroup'
@@ -126,9 +127,9 @@ export function SettingsAppearance() {
           <span className="text-tertiary mr-1.5 text-[13px] font-medium tracking-wide">
             PREVIEW
           </span>
-          <Badge variant="success">Healthy</Badge>
-          <Badge variant="warning">Degraded</Badge>
-          <Badge variant="danger">Failed</Badge>
+          <StatusBadge status="success">Healthy</StatusBadge>
+          <StatusBadge status="warning">Degraded</StatusBadge>
+          <StatusBadge status="danger">Failed</StatusBadge>
         </div>
       </SettingsCard>
     </div>

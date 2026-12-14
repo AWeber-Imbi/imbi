@@ -41,7 +41,6 @@ import {
   updateTicket,
 } from '@/api/endpoints'
 import { BlueprintFields } from '@/components/ProjectAttributesSection'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -56,6 +55,7 @@ import {
 } from '@/components/ui/popover'
 import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { IconTooltip } from '@/components/ui/tooltip'
@@ -89,8 +89,8 @@ import {
   isFailed,
   phaseTimeline,
   requestsFrom,
+  statusKind,
   statusLabel,
-  statusVariant,
   TRIGGERS,
 } from './taskEvents'
 import {
@@ -954,7 +954,7 @@ function TaskHeader({
           activity={task.agent_activity}
           className="mt-1 size-4"
         />
-        <Badge variant={statusVariant(task)}>{statusLabel(task)}</Badge>
+        <StatusBadge status={statusKind(task)}>{statusLabel(task)}</StatusBadge>
         {task.assignee_kind === 'person' ? (
           <PersonStatusControls orgSlug={orgSlug} task={task} />
         ) : (

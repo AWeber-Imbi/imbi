@@ -21,7 +21,7 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { formatCount } from '@/lib/formatCount'
 import { cn } from '@/lib/utils'
 
-import { StatusBadge } from './RunPanel'
+import { RunStatusBadge } from './RunPanel'
 import {
   durationMs,
   type FailureCause,
@@ -256,7 +256,7 @@ export function RunsTab({
               render: (r) => (
                 <div className="flex min-w-0 flex-col gap-1">
                   <span className="flex items-center gap-2">
-                    <StatusBadge status={r.status} />
+                    <RunStatusBadge status={r.status} />
                     <span className="text-secondary font-mono text-xs">
                       {r.id.slice(0, 8)}
                     </span>

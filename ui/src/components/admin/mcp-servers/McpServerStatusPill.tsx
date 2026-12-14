@@ -1,4 +1,4 @@
-import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import type { MCPServer, MCPServerStatus } from '@/types'
 
 // The list/detail pill folds `enabled` into the runtime status: a disabled
@@ -7,22 +7,22 @@ type EffectiveStatus = 'disabled' | MCPServerStatus
 
 const STATUS_META: Record<
   EffectiveStatus,
-  { label: string; variant: BadgeProps['variant'] }
+  { kind: StatusKind; label: string }
 > = {
-  degraded: { label: 'Degraded', variant: 'warning' },
-  disabled: { label: 'Disabled', variant: 'neutral' },
-  healthy: { label: 'Healthy', variant: 'success' },
-  unknown: { label: 'Not tested', variant: 'neutral' },
-  unreachable: { label: 'Unreachable', variant: 'danger' },
+  degraded: { kind: 'warning', label: 'Degraded' },
+  disabled: { kind: 'neutral', label: 'Disabled' },
+  healthy: { kind: 'success', label: 'Healthy' },
+  unknown: { kind: 'neutral', label: 'Not tested' },
+  unreachable: { kind: 'danger', label: 'Unreachable' },
 }
 
 export function McpServerStatusPill({ server }: { server: MCPServer }) {
   const meta = STATUS_META[effectiveStatus(server)]
   return (
-    <Badge className="gap-1.5" variant={meta.variant}>
-      <span className="size-1.5 rounded-full bg-current" />
+    <StatusBadge className="gap-1.5" status={meta.kind}>
+      <span className="status-dot size-1.5 rounded-full bg-current" />
       {meta.label}
-    </Badge>
+    </StatusBadge>
   )
 }
 

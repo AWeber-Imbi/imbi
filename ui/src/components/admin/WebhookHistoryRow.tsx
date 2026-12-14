@@ -7,11 +7,12 @@ import { CheckCircle2, Clipboard, ClockIcon, XCircle } from 'lucide-react'
 import type { EventHandlerOutcome, EventRecord } from '@/api/endpoints'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { formatDateTime } from '@/lib/formatDate'
 
 interface DispositionMeta {
   label: string
-  tone: 'failure' | 'pending' | 'success'
+  tone: 'danger' | 'pending' | 'success'
 }
 
 interface WebhookHistoryRowProps {
@@ -38,13 +39,6 @@ export function WebhookHistoryRow({
     getMetadataString(event.metadata, 'event_type') ||
     event.type ||
     '(unspecified)'
-
-  const dispositionVariant =
-    disposition.tone === 'success'
-      ? 'default'
-      : disposition.tone === 'failure'
-        ? 'destructive'
-        : 'secondary'
 
   const onCopyLink = () => {
     const url = `${window.location.origin}/admin/webhooks?tab=history&event=${encodeURIComponent(event.id)}`
@@ -79,7 +73,9 @@ export function WebhookHistoryRow({
           </span>
         ) : null}
         <span className="ml-auto inline-flex items-center gap-1">
-          <Badge variant={dispositionVariant}>{disposition.label}</Badge>
+          <StatusBadge status={disposition.tone}>
+            {disposition.label}
+          </StatusBadge>
         </span>
       </button>
       {open ? (
@@ -182,7 +178,7 @@ function deriveDisposition(handlers: EventHandlerOutcome[]): DispositionMeta {
   }
   return {
     label: `${succeeded} of ${handlers.length} handlers ok`,
-    tone: 'failure',
+    tone: 'danger',
   }
 }
 

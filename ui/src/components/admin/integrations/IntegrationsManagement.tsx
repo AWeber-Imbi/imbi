@@ -11,11 +11,11 @@ import {
 } from '@/api/endpoints'
 import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   headerWithFilter,
   useTableFacets,
@@ -26,7 +26,7 @@ import { useAdminNav } from '@/hooks/useAdminNav'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { capabilityMeta, orderCapabilities } from '@/lib/capabilities'
 import { queryKeys } from '@/lib/queryKeys'
-import { statusBadgeVariant } from '@/lib/status-colors'
+import { integrationStatusKind } from '@/lib/status-colors'
 import { cn } from '@/lib/utils'
 import type { Integration } from '@/types'
 
@@ -247,9 +247,11 @@ export function IntegrationsManagement() {
       cellAlign: 'center',
       render: (i) =>
         enabledPluginSlugs.has(i.plugin) ? (
-          <Badge variant={statusBadgeVariant(i.status)}>{i.status}</Badge>
+          <StatusBadge status={integrationStatusKind(i.status)}>
+            {i.status}
+          </StatusBadge>
         ) : (
-          <Badge variant="warning">{UNAVAILABLE}</Badge>
+          <StatusBadge status="warning">{UNAVAILABLE}</StatusBadge>
         ),
     },
   ]

@@ -13,6 +13,7 @@ import {
   Workflow,
 } from 'lucide-react'
 
+import type { StatusKind } from '@/components/ui/status-badge'
 import { isRecord } from '@/lib/json'
 import type { TicketEvent, TicketListItem, TicketStatus } from '@/types'
 
@@ -299,6 +300,23 @@ export function requestsFrom(
   return requests
 }
 
+/** The status kind of a task: its badge color and icon. */
+export function statusKind(task: {
+  outcome?: null | string
+  status: TicketStatus
+}): Extract<
+  StatusKind,
+  'danger' | 'neutral' | 'running' | 'success' | 'warning'
+> {
+  if (task.status === 'blocked' || task.status === 'needs_review')
+    return 'warning'
+  if (task.status === 'running') return 'running'
+  if (task.status !== 'closed') return 'neutral'
+  if (task.outcome?.startsWith('done_')) return 'success'
+  if (isFailed(task)) return 'danger'
+  return 'neutral'
+}
+
 /** The badge text of a task: its outcome when closed, else its status. */
 export function statusLabel(task: {
   outcome?: null | string
@@ -307,20 +325,6 @@ export function statusLabel(task: {
   if (task.status === 'closed' && task.outcome)
     return OUTCOME_LABELS[task.outcome] ?? task.outcome
   return STATUS_LABELS[task.status]
-}
-
-/** The badge variant of a task. */
-export function statusVariant(task: {
-  outcome?: null | string
-  status: TicketStatus
-}): 'danger' | 'info' | 'neutral' | 'success' | 'warning' {
-  if (task.status === 'blocked' || task.status === 'needs_review')
-    return 'warning'
-  if (task.status === 'running') return 'info'
-  if (task.status !== 'closed') return 'neutral'
-  if (task.outcome?.startsWith('done_')) return 'success'
-  if (isFailed(task)) return 'danger'
-  return 'neutral'
 }
 
 /** The assignee before a `handed_off`, or a `reopened` that changed it. */

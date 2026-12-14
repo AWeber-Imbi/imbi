@@ -6,8 +6,8 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import { cancelWorkflowRun } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
@@ -97,12 +97,16 @@ export function RunPanel(props: RunPanelProps) {
   )
 }
 
-export function StatusBadge({ status }: { status: RunStatus | StepRunStatus }) {
-  const { label, variant } = STATUS[status]
+export function RunStatusBadge({
+  status,
+}: {
+  status: RunStatus | StepRunStatus
+}) {
+  const { kind, label } = STATUS[status]
   return (
-    <Badge className="justify-self-start" variant={variant}>
+    <StatusBadge className="justify-self-start" status={kind}>
       {label}
-    </Badge>
+    </StatusBadge>
   )
 }
 
@@ -213,7 +217,7 @@ function RunList({ onRunId, open, orgSlug, slug, tab }: RunPanelProps) {
   }
   return runs.data.map((run) => (
     <Row key={run.id} onClick={() => onRunId(run.id)}>
-      <StatusBadge status={run.status} />
+      <RunStatusBadge status={run.status} />
       <span className="truncate font-mono text-xs">{run.id.slice(0, 8)}</span>
       <span className="text-tertiary truncate">
         <RelativeTime value={run.created_at} /> · {run.origin_id}
@@ -271,7 +275,7 @@ function RunSteps({
       )}
       {run.steps.map((step) => (
         <Row key={step.node_id} onClick={() => onSelectNode(step.node_id)}>
-          <StatusBadge status={step.status} />
+          <RunStatusBadge status={step.status} />
           <span className="truncate font-medium">{step.title}</span>
           <span className="text-tertiary truncate">
             {types[step.node_type]?.label ?? step.node_type}
@@ -362,7 +366,7 @@ function TestLog({ onSelectNode, testPending, testRun, types }: RunPanelProps) {
   }
   return testRun.steps.map((step) => (
     <Row key={step.node_id} onClick={() => onSelectNode(step.node_id)}>
-      <StatusBadge status="succeeded" />
+      <RunStatusBadge status="succeeded" />
       <span className="truncate font-medium">{step.title}</span>
       <span className="text-tertiary truncate">
         {types[step.type]?.label ?? step.type}

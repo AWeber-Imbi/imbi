@@ -21,18 +21,18 @@ import {
   updateLocalAuthConfig,
 } from '@/api/endpoints'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk, Swap } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/hooks/useAuth'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
-import { statusBadgeVariant } from '@/lib/status-colors'
+import { integrationStatusKind } from '@/lib/status-colors'
 import type { LocalAuthConfig } from '@/types'
 
 import { AddAuthProviderDialog } from './AddAuthProviderDialog'
@@ -281,9 +281,11 @@ export function AuthProvidersManagement() {
                         <span className="text-primary truncate text-sm font-medium">
                           {provider.name}
                         </span>
-                        <Badge variant={statusBadgeVariant(provider.status)}>
+                        <StatusBadge
+                          status={integrationStatusKind(provider.status)}
+                        >
                           {provider.status}
-                        </Badge>
+                        </StatusBadge>
                       </div>
                       <div className="flex shrink-0 items-center gap-2.5">
                         <span className="text-tertiary text-xs">

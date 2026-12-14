@@ -7,11 +7,12 @@ import { agentNamer } from '@/components/agents/agentUsage'
 import {
   assigneeOf,
   formatElapsed,
+  statusKind,
   statusLabel,
-  statusVariant,
 } from '@/components/agents/taskEvents'
 import { Badge } from '@/components/ui/badge'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Table, TableBody, TableHeader, TableRow } from '@/components/ui/table'
 
 import { useRecentTickets } from './queries'
@@ -27,8 +28,8 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
   // ponytail: the list has no agent-only filter; take the agent rows of
   // the newest 20.
   const runs = data.filter((t) => t.assignee_kind === 'agent').slice(0, 8)
-  const input = runs.filter((t) => statusVariant(t) === 'warning').length
-  const failed = runs.filter((t) => statusVariant(t) === 'danger').length
+  const input = runs.filter((t) => statusKind(t) === 'warning').length
+  const failed = runs.filter((t) => statusKind(t) === 'danger').length
   const cost = runs.reduce((n, t) => n + Number(t.cost_total), 0)
   const note = [
     input && `${input} needs input`,
@@ -67,7 +68,9 @@ export function RecentRuns({ orgSlug }: { orgSlug: string }) {
                 </Td>
                 <Td className="truncate">{t.title}</Td>
                 <Td>
-                  <Badge variant={statusVariant(t)}>{statusLabel(t)}</Badge>
+                  <StatusBadge status={statusKind(t)}>
+                    {statusLabel(t)}
+                  </StatusBadge>
                 </Td>
                 <Td className="text-secondary text-right tabular-nums">
                   {formatMoney(t.cost_total)}
