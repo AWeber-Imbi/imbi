@@ -17,7 +17,7 @@ serves them in code mode.
 
 ### Code mode
 
-In code mode, `tools/list` has five tools, about 4 KB:
+In code mode, `tools/list` has five tools, about 5.5 KB:
 
 | Tool | What it does |
 |---|---|
@@ -47,8 +47,9 @@ return {'projects': len(projects), 'teams': len(teams)}
   Python time or 100 MB of memory, and the whole run stops after 120
   seconds.
 - `exec_read` refuses a tool that is not read only and names
-  `exec_write` instead.
-- `asyncio` is already imported.
+  `exec_write` instead. `search` and `get_schema` mark such a tool with `changes data, exec_write only`, so the agent picks the right tool before it calls.
+- `asyncio` is already imported. Monty's `asyncio.gather` takes no keyword arguments, so there is no `return_exceptions`. The descriptions tell the agent to catch errors in an `async def` around each call instead.
+- The fields of a request body are top-level parameters of the tool, not a `body` key.
 - A tool that returns a list gives the list itself, so `projects[0]` is the first project.
 - A parameter the tool does not define fails the call and lists the valid parameters, so a misspelled filter is not silently dropped.
 - A tool name that does not exist fails the call and names the closest tool names. `search`, `get_schema`, and `tags` are tools of the server, not tools for `call_tool`, and the error says so.

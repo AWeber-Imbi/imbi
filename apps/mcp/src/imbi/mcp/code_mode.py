@@ -81,6 +81,11 @@ _AGENT_ERROR = logging.DEBUG
 
 DISCOVERY_TOOLS = frozenset({'tags', 'search', 'get_schema'})
 
+#: Marks a tool that changes data in `search` and `get_schema`, so an
+#: agent picks `exec_write` before `exec_read` refuses the call.
+_WRITE_MARK = ' (changes data, exec_write only)'
+_WRITE_NOTE = f'call it from `{WRITE_TOOL}`; `{READ_TOOL}` refuses it.'
+
 NO_RESULT = (
     'The code ran and returned nothing. End it with `return <value>` to '
     'get a result.'
@@ -88,10 +93,15 @@ NO_RESULT = (
 
 _HOW_TO = (
     'Find tools with `search` and read their parameters with '
-    '`get_schema` first. In the code, `await call_tool(name, params)` '
-    'calls one tool and returns its parsed JSON result. Run independent '
-    'calls together with `asyncio.gather`, which takes the calls as '
-    'positional arguments only. `asyncio` and `json` are already '
+    '`get_schema(tools=[name, ...])` first. `search`, `get_schema`, '
+    'and `tags` are tools of this server, so call them directly, not '
+    'with `call_tool`. In the code, `await call_tool(name, params)` '
+    'calls one tool and returns its parsed JSON result. Pass the fields '
+    'of a request body as top-level params, not inside a `body` key. '
+    'Run independent calls together with `asyncio.gather`, which takes '
+    'the calls as positional arguments only: it has no '
+    '`return_exceptions`, so catch the error of a call that may fail '
+    'in an `async def` around it. `asyncio` and `json` are already '
     'imported. A `project_id` is the id of a project, not its slug: to '
     'find a project by slug, list projects with '
     "`filter='slug:eq:<slug>'` and `include_archived=True`. End with "
@@ -239,6 +249,10 @@ def _parameter_details(tool: fastmcp_tools.Tool) -> list[str]:
     return ['**Parameter details**', *lines] if lines else []
 
 
+def _marked(tool: fastmcp_tools.Tool) -> str:
+    return tool.name if _is_read_only(tool) else tool.name + _WRITE_MARK
+
+
 def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
     blocks: list[str] = []
     for tool in tools:
@@ -252,6 +266,8 @@ def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
             )
         if details := _parameter_details(tool):
             block = '\n\n'.join([block, '\n'.join(details)])
+        if not _is_read_only(tool):
+            block += f'\n\n**Changes data**: {_WRITE_NOTE}'
         blocks.append(block)
     return '\n\n'.join(blocks)
 
@@ -278,7 +294,7 @@ def _rendered(
         return 'No tools matched the query.'
     if detail == 'brief':
         return '\n'.join(
-            f'- {tool.name}: {summary(tool.description)}' for tool in tools
+            f'- {_marked(tool)}: {summary(tool.description)}' for tool in tools
         )
     return _render_detailed(tools)
 

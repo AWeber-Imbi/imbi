@@ -356,6 +356,17 @@ class CodeModeServerTestCase(_TestCase):
                 self.assertIn('slug:eq:', description)
                 self.assertIn('include_archived=True', description)
 
+    async def test_exec_tools_say_how_to_call_tools(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+        for name in ('exec_read', 'exec_write'):
+            with self.subTest(name=name):
+                description = tools[name].description or ''
+                self.assertIn('get_schema(tools=[name, ...])', description)
+                self.assertIn('not with `call_tool`', description)
+                self.assertIn('not inside a `body` key', description)
+                self.assertIn('no `return_exceptions`', description)
+
     async def test_descriptions_point_to_each_other(self) -> None:
         async with fastmcp.Client(self.mcp) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
@@ -774,6 +785,23 @@ class CodeModeServerTestCase(_TestCase):
                 _text(result),
             )
             self.assertNotIn('Archived', _text(result))
+
+    async def test_listings_mark_a_tool_that_changes_data(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            found = await client.call_tool('search', {'query': 'projects'})
+            schema = await client.call_tool(
+                'get_schema', {'tools': ['archive_project', 'list_projects']}
+            )
+        self.assertIn(
+            '- archive_project (changes data, exec_write only): Archive',
+            _text(found),
+        )
+        self.assertIn('- list_projects: List projects', _text(found))
+        self.assertEqual(1, _text(schema).count('**Changes data**'))
+        self.assertLess(
+            _text(schema).index('**Changes data**'),
+            _text(schema).index('list_projects'),
+        )
 
     async def test_direct_call_of_an_operation_still_works(self) -> None:
         """Code mode lists only the meta tools; a client that knows an
