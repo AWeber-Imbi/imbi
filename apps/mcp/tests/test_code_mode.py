@@ -142,6 +142,8 @@ class _FakeApi:
         self.calls.append(f'{request.method} {path}')
         if 'forbidden' in path:
             return httpx2.Response(403, json={'detail': 'Forbidden'})
+        if 'broken' in path:
+            return httpx2.Response(503, json={'detail': 'Unavailable'})
         return httpx2.Response(200, json={'path': path})
 
 
@@ -618,7 +620,78 @@ class CodeModeServerTestCase(_TestCase):
             'exec_read', "return await call_tool('nope', {})"
         )
         self.assertTrue(result.is_error)
-        self.assertIn('Unknown tool', _text(result))
+        self.assertIn('Unknown tool: nope. Find tools with', _text(result))
+
+    async def test_unknown_tool_names_the_closest_tools(self) -> None:
+        result = await self.run_code(
+            'exec_read', "return await call_tool('list_project', {})"
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('Did you mean list_projects, ', _text(result))
+
+    async def test_discovery_tool_is_not_for_call_tool(self) -> None:
+        result = await self.run_code(
+            'exec_read', "return await call_tool('get_schema', {})"
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('get_schema is a tool of this server', _text(result))
+
+    async def test_error_in_the_code_is_not_logged_as_an_error(self) -> None:
+        for code in (
+            "return {}['missing']",
+            'x = 1 y = 2',
+            "return await call_tool('list_projects', {'q': 'x'})",
+            "return await call_tool('nope', {})",
+        ):
+            with (
+                self.subTest(code=code),
+                self.assertNoLogs('fastmcp.server.server', 'INFO'),
+            ):
+                result = await self.run_code('exec_read', code)
+                self.assertTrue(result.is_error)
+
+    async def test_api_refusal_is_logged_at_info(self) -> None:
+        with self.assertLogs('fastmcp.server.server', 'INFO') as logs:
+            result = await self.run_code(
+                'exec_write',
+                "return await call_tool('archive_project', "
+                "{'project_id': 'forbidden'})",
+            )
+        self.assertTrue(result.is_error)
+        self.assertEqual(
+            [
+                'INFO:fastmcp.server.server:'
+                "Error calling tool 'archive_project'"
+            ],
+            logs.output,
+        )
+
+    async def test_api_failure_is_logged_as_an_error(self) -> None:
+        with self.assertLogs('fastmcp.server.server', 'INFO') as logs:
+            result = await self.run_code(
+                'exec_write',
+                "return await call_tool('archive_project', "
+                "{'project_id': 'broken'})",
+            )
+        self.assertTrue(result.is_error)
+        self.assertEqual(
+            [
+                'ERROR:fastmcp.server.server:'
+                "Error calling tool 'archive_project'"
+            ],
+            logs.output,
+        )
+
+    async def test_wrong_argument_lists_the_valid_ones(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            result = await client.call_tool(
+                'exec_read', {'script': 'return 1'}, raise_on_error=False
+            )
+        self.assertTrue(result.is_error)
+        self.assertIn(
+            'unknown parameter(s): script\nValid parameters for exec_read',
+            _text(result),
+        )
 
     async def test_sandbox_has_no_host_access(self) -> None:
         for code in (
@@ -724,7 +797,10 @@ class LimitsTestCase(_TestCase):
         super().setUp()
 
     async def test_logs_a_result_too_big_as_a_failure(self) -> None:
-        with self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs:
+        with (
+            self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs,
+            self.assertNoLogs('fastmcp.server.server', 'INFO'),
+        ):
             result = await self.run_code('exec_read', "return 'x' * 2000")
         self.assertTrue(result.is_error)
         output = '\n'.join(logs.output)
@@ -799,6 +875,37 @@ class ToolsModeServerTestCase(_TestCase):
             names,
         )
         self.assertFalse(result.is_error)
+
+    async def test_unknown_parameter_is_refused(self) -> None:
+        cases = [
+            ('list_projects', {'q': 'billing'}, 'q'),
+            (
+                'archive_project',
+                {'project_id': 'p', 'body': {'reason': 'x'}},
+                'body',
+            ),
+            ('list_projects', {'x\nINFO forged': 1}, 'x\nINFO forged'),
+        ]
+        for name, arguments, unknown in cases:
+            with (
+                self.subTest(name=name),
+                self.assertLogs('imbi.mcp.code_mode', 'INFO') as logs,
+            ):
+                async with fastmcp.Client(self.mcp) as client:
+                    result = await client.call_tool(
+                        name, arguments, raise_on_error=False
+                    )
+                self.assertTrue(result.is_error)
+                self.assertIn(
+                    f'unknown parameter(s): {unknown}\nValid parameters',
+                    _text(result),
+                )
+                self.assertIn(
+                    f"Refused '{name}': unknown parameter(s): {[unknown]!r}",
+                    logs.output[-1],
+                )
+                self.assertNotIn('\n', logs.output[-1])
+        self.assertEqual([], self.api.calls)
 
     async def test_code_mode_tools_cannot_be_called(self) -> None:
         async with fastmcp.Client(self.mcp) as client:

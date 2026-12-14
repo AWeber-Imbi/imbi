@@ -19,6 +19,7 @@ by name) asks for the tools mode with ``?mode=tools`` or the
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
@@ -33,6 +34,7 @@ from fastmcp import tools as fastmcp_tools
 from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
 from fastmcp.server import context as fastmcp_context
 from fastmcp.server import dependencies
+from fastmcp.server import middleware as fastmcp_middleware
 from fastmcp.server.transforms.search import base as search_base
 
 from imbi.common import cache
@@ -71,6 +73,13 @@ MAX_RESULT_BYTES = 50_000
 #: by its length.
 _PRELUDE = 'import asyncio\nimport json\n'
 _PRELUDE_LINES = _PRELUDE.count('\n')
+
+#: FastMCP logs the error of a tool call at this level. An error in the
+#: agent's code is not a failure of imbi-mcp, and the `Code failed` line
+#: already records it.
+_AGENT_ERROR = logging.DEBUG
+
+DISCOVERY_TOOLS = frozenset({'tags', 'search', 'get_schema'})
 
 NO_RESULT = (
     'The code ran and returned nothing. End it with `return <value>` to '
@@ -375,7 +384,8 @@ def _bounded(result: object) -> object:
             'The code ran to the end, so any changes it made stand, but '
             f'its result is {size:,} bytes, over the '
             f'{MAX_RESULT_BYTES:,}-byte limit. Return only what you need: '
-            'filter, count, or pick fields in the code.'
+            'filter, count, or pick fields in the code.',
+            log_level=_AGENT_ERROR,
         )
     return result
 
@@ -403,6 +413,31 @@ def _unknown_parameters(tool: fastmcp_tools.Tool, params: object) -> list[str]:
         return []
     names = typing.cast('dict[str, object]', params)
     return sorted(name for name in names if name not in properties)
+
+
+def _unknown_parameters_error(
+    tool: fastmcp_tools.Tool, unknown: list[str]
+) -> str:
+    return (
+        f'unknown parameter(s): {", ".join(unknown)}\nValid parameters '
+        f'for {tool.name} (* = required): {_parameter_list(tool)}'
+    )
+
+
+def _unknown_tool_error(
+    name: str, catalog: abc.Sequence[fastmcp_tools.Tool]
+) -> str:
+    if name in DISCOVERY_TOOLS:
+        return (
+            f'Unknown tool: {name} is a tool of this server, not one for '
+            'call_tool. Call it directly.'
+        )
+    close = difflib.get_close_matches(
+        name, [tool.name for tool in catalog], n=3, cutoff=0.6
+    )
+    if close:
+        return f'Unknown tool: {name}. Did you mean {", ".join(close)}?'
+    return f'Unknown tool: {name}. Find tools with `search`.'
 
 
 def _unwrapped(tool: fastmcp_tools.Tool | None, result: object) -> object:
@@ -469,13 +504,14 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
         async def call(tool_name: str, params: typing.Any) -> typing.Any:
             catalog = await self._get_catalog(dependencies.get_context())
             tool = next((t for t in catalog if t.name == tool_name), None)
-            if tool is not None and (
-                unknown := _unknown_parameters(tool, params)
-            ):
+            if tool is None:
                 raise exceptions.ToolError(
-                    f'call_tool({tool_name!r}) failed: unknown '
-                    f'parameter(s): {", ".join(unknown)}\nValid parameters '
-                    f'for {tool_name} (* = required): {_parameter_list(tool)}'
+                    _unknown_tool_error(tool_name, catalog)
+                )
+            if unknown := _unknown_parameters(tool, params):
+                raise exceptions.ToolError(
+                    f'call_tool({tool_name!r}) failed: '
+                    + _unknown_parameters_error(tool, unknown)
                 )
             result = await call_tool(tool_name, params)
             return _unwrapped(tool, result)
@@ -514,7 +550,11 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
             )
             if isinstance(error, pydantic_monty.MontySyntaxError):
                 raise exceptions.ToolError(
-                    _syntax_error(code, error)
+                    _syntax_error(code, error), log_level=_AGENT_ERROR
+                ) from error
+            if isinstance(error, pydantic_monty.MontyRuntimeError):
+                raise exceptions.ToolError(
+                    str(error), log_level=_AGENT_ERROR
                 ) from error
             raise
         LOGGER.info(
@@ -523,6 +563,42 @@ class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
             _tool_calls(len(calls)),
         )
         return result
+
+
+class UnknownParameterMiddleware(fastmcp_middleware.Middleware):
+    """Refuse a tool call with a parameter the tool does not define.
+
+    FastMCP's OpenAPI tools drop an unknown parameter with a warning, so
+    a misspelled filter lists everything and a body wrapped in `body` is
+    sent empty. Code mode checks each `call_tool` the same way.
+    """
+
+    async def on_call_tool(
+        self,
+        context: fastmcp_middleware.MiddlewareContext[
+            mcp_types.CallToolRequestParams
+        ],
+        call_next: fastmcp_middleware.CallNext[
+            mcp_types.CallToolRequestParams, typing.Any
+        ],
+    ) -> typing.Any:
+        ctx = context.fastmcp_context
+        if ctx is not None:
+            tool = await ctx.fastmcp.get_tool(context.message.name)
+            arguments = context.message.arguments or {}
+            if tool is not None and (
+                unknown := _unknown_parameters(tool, arguments)
+            ):
+                LOGGER.info(
+                    'Refused %r: unknown parameter(s): %r',
+                    tool.name,
+                    unknown,
+                )
+                raise exceptions.ToolError(
+                    _unknown_parameters_error(tool, unknown),
+                    log_level=_AGENT_ERROR,
+                )
+        return await call_next(context)
 
 
 def _elapsed_ms(started: float) -> int:
