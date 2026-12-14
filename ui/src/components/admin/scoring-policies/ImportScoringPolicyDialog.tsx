@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import yaml from 'js-yaml'
-import { AlertCircle, FileJson, FileText } from 'lucide-react'
+import { AlertCircle, CircleCheck, FileJson, FileText } from 'lucide-react'
 
 import {
   Dialog,
@@ -300,6 +300,10 @@ export function ImportScoringPolicyDialog({
               {parsedPreview && (
                 <span className="text-success ml-2 inline-flex items-center gap-1 text-xs">
                   <span className="status-dot inline-block size-1.5 rounded-full bg-current" />
+                  <CircleCheck
+                    aria-hidden
+                    className="status-icon size-3 shrink-0"
+                  />
                   Valid
                 </span>
               )}

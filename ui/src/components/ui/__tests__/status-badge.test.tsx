@@ -41,11 +41,11 @@ describe('StatusBadge', () => {
     expect(screen.getByText('Running')).toHaveClass('bg-info')
   })
 
-  it('has no icon for a neutral status', () => {
+  it('has an icon for a neutral status', () => {
     const { container } = render(
       <StatusBadge status="neutral">Paused</StatusBadge>,
     )
-    expect(container.querySelector('.status-icon')).toBeNull()
+    expect(container.querySelector('svg.status-icon')).toBeInTheDocument()
   })
 
   it('hides the icon with no color vision mode', () => {

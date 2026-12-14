@@ -1,5 +1,6 @@
 import {
   CircleCheck,
+  CircleMinus,
   CircleX,
   Clock,
   Info,
@@ -21,14 +22,13 @@ export type StatusKind =
   | 'success'
   | 'warning'
 
-// A neutral status has no color meaning, so it has no icon.
 const KINDS: Record<
   StatusKind,
-  { icon: LucideIcon | null; variant: BadgeProps['variant'] }
+  { icon: LucideIcon; variant: BadgeProps['variant'] }
 > = {
   danger: { icon: CircleX, variant: 'danger' },
   info: { icon: Info, variant: 'info' },
-  neutral: { icon: null, variant: 'neutral' },
+  neutral: { icon: CircleMinus, variant: 'neutral' },
   pending: { icon: Clock, variant: 'neutral' },
   running: { icon: LoaderCircle, variant: 'info' },
   success: { icon: CircleCheck, variant: 'success' },
@@ -50,7 +50,7 @@ export function StatusBadge({
   const { icon: Icon, variant } = KINDS[status]
   return (
     <Badge className={cn('gap-1', className)} variant={variant} {...props}>
-      {Icon && <Icon aria-hidden className="status-icon size-3 shrink-0" />}
+      <Icon aria-hidden className="status-icon size-3 shrink-0" />
       {children}
     </Badge>
   )
