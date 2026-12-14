@@ -6538,6 +6538,8 @@ export interface paths {
          *     organization.
          *
          *     Raises:
+         *         400: The entry is not valid, or it has no ticket and the
+         *             organization requires a ticket for its entry type.
          *         403: The caller is not a member of the organization, or does
          *             not have ``operations_log:create`` in it.
          *         404: The project is not in the organization.
@@ -6597,6 +6599,10 @@ export interface paths {
          * Patch Operation Log
          * @description Apply a JSON Patch to an operations log entry of the
          *     organization.
+         *
+         *     Raises:
+         *         400: The patch changes the entry type or the ticket, and the
+         *             organization requires a ticket that the entry does not have.
          */
         patch: operations["patch_operation_log_api_organizations__org_slug__operations_log__entry_id__patch"];
         trace?: never;
@@ -22252,6 +22258,11 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            /**
+             * Opslog Ticket Required
+             * @default []
+             */
+            opslog_ticket_required: ("Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded")[];
         };
         /** Organization */
         "Organization-Output": {
@@ -22297,6 +22308,11 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            /**
+             * Opslog Ticket Required
+             * @default []
+             */
+            opslog_ticket_required: ("Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded")[];
         };
         /** OrganizationMember */
         OrganizationMember: {
@@ -30897,6 +30913,11 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            /**
+             * Opslog Ticket Required
+             * @default []
+             */
+            opslog_ticket_required: ("Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded")[];
         };
         /** OrganizationResponse */
         OrganizationBlueprintResponse: {
@@ -30954,6 +30975,11 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            /**
+             * Opslog Ticket Required
+             * @default []
+             */
+            opslog_ticket_required: ("Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded")[];
             /**
              * Relationships
              * @default null
@@ -31336,6 +31362,11 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            /**
+             * Opslog Ticket Required
+             * @default []
+             */
+            opslog_ticket_required: ("Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded")[];
         };
         /**
          * SwarmSettings

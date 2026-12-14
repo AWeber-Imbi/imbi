@@ -17,6 +17,7 @@ import {
 } from '@/lib/versionFormats'
 import type { PatchOperation, TagFormat } from '@/types'
 
+import { OpsLogTicketSettings } from './OpsLogTicketSettings'
 import { FormatEditor } from './version-formats/FormatEditor'
 import { FormatList } from './version-formats/FormatList'
 import { VersionTester } from './version-formats/VersionTester'
@@ -176,6 +177,8 @@ export function DefaultSettingsManagement() {
       />
 
       <VersionTester formats={formats} />
+
+      <OpsLogTicketSettings />
     </div>
   )
 }

@@ -601,6 +601,9 @@ def _default_settings(org_data: dict[str, typing.Any]) -> None:
     org_data['stage_targets'] = models.StageTargets.model_validate(
         org_data.get('stage_targets') or {}
     ).model_dump()
+    org_data['opslog_ticket_required'] = (
+        org_data.get('opslog_ticket_required') or []
+    )
 
 
 @organizations_router.get('/', tags=['Organizations'])
@@ -805,6 +808,7 @@ async def _persist_organization(
     keep_swarm: bool = False,
     keep_field_groups: bool = False,
     keep_stage_targets: bool = False,
+    keep_opslog_ticket_required: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -827,6 +831,8 @@ async def _persist_organization(
             ``keep_timezone`` does.
         keep_stage_targets: Keep the stored ``stage_targets``, as
             ``keep_timezone`` does.
+        keep_opslog_ticket_required: Keep the stored
+            ``opslog_ticket_required``, as ``keep_timezone`` does.
 
     Returns:
         Organization dict with relationship counts.
@@ -856,6 +862,9 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.opslog_ticket_required = CASE WHEN'
+            ' {keep_opslog_ticket_required} THEN n.opslog_ticket_required'
+            ' ELSE {opslog_ticket_required} END,'
             ' n.field_groups = CASE WHEN {keep_field_groups}'
             ' THEN n.field_groups ELSE {field_groups} END,'
             ' n.stage_targets = CASE WHEN {keep_stage_targets}'
@@ -878,6 +887,9 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.opslog_ticket_required = CASE WHEN'
+            ' {keep_opslog_ticket_required} THEN n.opslog_ticket_required'
+            ' ELSE {opslog_ticket_required} END,'
             ' n.field_groups = CASE WHEN {keep_field_groups}'
             ' THEN n.field_groups ELSE {field_groups} END,'
             ' n.stage_targets = CASE WHEN {keep_stage_targets}'
@@ -899,6 +911,7 @@ async def _persist_organization(
         'description': props.get('description'),
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
+        'opslog_ticket_required': props['opslog_ticket_required'],
         'field_groups': props['field_groups'],
         'stage_targets': props['stage_targets'],
         'swarm': props['swarm'],
@@ -908,6 +921,7 @@ async def _persist_organization(
         'keep_swarm': keep_swarm,
         'keep_field_groups': keep_field_groups,
         'keep_stage_targets': keep_stage_targets,
+        'keep_opslog_ticket_required': keep_opslog_ticket_required,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -1011,6 +1025,7 @@ async def _persist_organization(
                 'swarm': keep_swarm,
                 'field_groups': keep_field_groups,
                 'stage_targets': keep_stage_targets,
+                'opslog_ticket_required': keep_opslog_ticket_required,
             },
         )
     org_dict['relationships'] = build_relationships(
@@ -1122,6 +1137,9 @@ async def patch_organization(
         keep_swarm=keep_swarm,
         keep_field_groups=org.field_groups == existing.field_groups,
         keep_stage_targets=org.stage_targets == existing.stage_targets,
+        keep_opslog_ticket_required=(
+            org.opslog_ticket_required == existing.opslog_ticket_required
+        ),
     )
 
 

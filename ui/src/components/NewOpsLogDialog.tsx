@@ -142,12 +142,17 @@ export function NewOpsLogDialog({
     },
   })
 
+  const ticketRequired =
+    !!entryType &&
+    !!selectedOrganization?.opslog_ticket_required?.includes(entryType)
+
   const canProceed =
     projectId &&
     projectSlug &&
     environmentSlug &&
     entryType &&
-    description.trim()
+    description.trim() &&
+    (!ticketRequired || ticketSlug.trim())
 
   const handleSave = () => {
     if (!canProceed || createMutation.isPending) return
@@ -159,7 +164,7 @@ export function NewOpsLogDialog({
       notes: notes || null,
       project_id: projectId,
       project_slug: projectSlug,
-      ticket_slug: ticketSlug || null,
+      ticket_slug: ticketSlug.trim() || null,
       version: version || null,
     })
   }
@@ -316,9 +321,10 @@ export function NewOpsLogDialog({
             {/* Ticket */}
             <div className="space-y-2">
               <Label className="text-sm font-medium" htmlFor="new-ops-ticket">
-                Ticket
+                Ticket {ticketRequired && <RequiredAsterisk />}
               </Label>
               <Input
+                aria-required={ticketRequired}
                 id="new-ops-ticket"
                 onChange={(e) => setTicketSlug(e.target.value)}
                 placeholder="e.g., INC-1234"
