@@ -14,6 +14,22 @@ export const COLOR_TEXT: Record<string, string> = {
   yellow: 'text-yellow-600',
 }
 
+/** The `Badge` variant of an `x-ui` color name. */
+export const COLOR_BADGE: Record<
+  string,
+  'accent' | 'danger' | 'info' | 'neutral' | 'success' | 'warning'
+> = {
+  amber: 'warning',
+  blue: 'info',
+  gray: 'neutral',
+  green: 'success',
+  grey: 'neutral',
+  orange: 'warning',
+  purple: 'accent',
+  red: 'danger',
+  yellow: 'warning',
+}
+
 /** Format a snake_case or camelCase key as a readable label */
 const WORD_OVERRIDES: Record<string, string> = {
   aws: 'AWS',

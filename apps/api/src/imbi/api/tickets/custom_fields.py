@@ -10,6 +10,8 @@ sends. A value whose field stops matching stays in the row.
 import typing
 from collections import abc
 
+import pydantic
+
 from imbi.api import blueprint_attributes, blueprint_sections, blueprint_values
 from imbi.common import blueprints, graph, models
 
@@ -23,16 +25,32 @@ async def all_blueprints(db: graph.Graph) -> list[models.Blueprint]:
     )
 
 
+def matching(
+    candidates: abc.Iterable[models.Blueprint],
+    type: str,
+    priority: str,
+    labels: abc.Sequence[str],
+) -> list[models.Blueprint]:
+    """Return the blueprints of ``candidates`` that match a ticket, in
+    their order."""
+    context: dict[str, str | list[str]] = {
+        'ticket_type': type,
+        'priority': priority,
+        'label': list(labels),
+    }
+    return [
+        bp
+        for bp in candidates
+        if bp.kind == 'node' and blueprints.matches_filter(bp, context)
+    ]
+
+
 async def matched(
     db: graph.Graph, type: str, priority: str, labels: abc.Sequence[str]
 ) -> list[models.Blueprint]:
     """Return the enabled ``Ticket`` blueprints that match a ticket,
     by priority."""
-    return await blueprints.matching_blueprints(
-        db,
-        'Ticket',
-        {'ticket_type': type, 'priority': priority, 'label': list(labels)},
-    )
+    return matching(await all_blueprints(db), type, priority, labels)
 
 
 async def for_new(
@@ -85,3 +103,84 @@ def sections(
         for bp in matches
         if (section := blueprint_sections.build_section(bp, 'ticket'))
     ]
+
+
+class SummaryField(pydantic.BaseModel):
+    """The value of a summary field of a ticket: a custom field whose
+    property has ``"x-ui": {"summary": true}``. ``format``, ``x-ui``,
+    and ``x-display`` are those of the property, so a client colors and
+    formats the value as it does the field."""
+
+    model_config = pydantic.ConfigDict(
+        populate_by_name=True, serialize_by_alias=True
+    )
+
+    key: str
+    title: str
+    value: typing.Any
+    format: str | None = None
+    x_ui: dict[str, typing.Any] = pydantic.Field(
+        default_factory=dict, alias='x-ui', serialization_alias='x-ui'
+    )
+    x_display: dict[str, typing.Any] = pydantic.Field(
+        default_factory=dict,
+        alias='x-display',
+        serialization_alias='x-display',
+    )
+
+
+type _Definitions = dict[str, blueprint_sections.BlueprintSectionProperty]
+
+
+class Summaries:
+    """The summary fields of tickets, from one read of the ``Ticket``
+    blueprints. The fields of each distinct type, priority, and labels
+    are resolved once."""
+
+    def __init__(self, candidates: list[models.Blueprint]) -> None:
+        self._candidates = candidates
+        self._cache: dict[tuple[str, str, frozenset[str]], _Definitions] = {}
+
+    def _definitions(
+        self, type: str, priority: str, labels: abc.Sequence[str]
+    ) -> _Definitions:
+        key = (type, priority, frozenset(labels))
+        if key not in self._cache:
+            # A later blueprint overrides an earlier one for a field,
+            # which keeps the place of its first declaration.
+            found: _Definitions = {}
+            for bp in matching(self._candidates, type, priority, labels):
+                for name, prop in (bp.json_schema.properties or {}).items():
+                    found[name] = blueprint_sections.section_property(prop)
+            self._cache[key] = {
+                name: prop
+                for name, prop in found.items()
+                if prop.x_ui.get('summary') is True
+            }
+        return self._cache[key]
+
+    def of(self, ticket: abc.Mapping[str, typing.Any]) -> list[SummaryField]:
+        """Return the summary fields of a ticket row that have a value,
+        in blueprint order."""
+        values: dict[str, typing.Any] = ticket.get('custom_fields') or {}
+        return [
+            SummaryField.model_validate(
+                {
+                    'key': name,
+                    'title': prop.title or name,
+                    'value': values[name],
+                    'format': prop.format,
+                    'x-ui': prop.x_ui,
+                    'x-display': prop.x_display,
+                }
+            )
+            for name, prop in self._definitions(
+                ticket['type'], ticket['priority'], ticket['labels'] or []
+            ).items()
+            if values.get(name) not in (None, '', [])
+        ]
+
+
+async def summaries(db: graph.Graph) -> Summaries:
+    """Return the resolver of the summary fields of tickets."""
+    return Summaries(await all_blueprints(db))

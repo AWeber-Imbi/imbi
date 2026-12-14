@@ -1849,6 +1849,8 @@ export interface SchemaProperty {
   name: string
   pattern?: string
   required: boolean
+  // `x-ui.summary`: a Ticket custom field whose value shows on ticket rows.
+  summary?: boolean
   type: 'array' | 'boolean' | 'integer' | 'number' | 'object' | 'string'
   // `x-ui` keys that the editor has no control for (for example `group`,
   // `order`, `required`). Kept so that a save does not remove them.
@@ -1954,6 +1956,9 @@ export type TicketStatus = Ticket['status']
 export type TicketStatusSet = Schemas['TicketStatusSet']
 
 export type TicketSubject = Schemas['TicketSubjectResponse']
+
+// The value of a summary field of a ticket, which ticket rows show.
+export type TicketSummaryField = Schemas['SummaryField']
 
 // The To do list of the caller: the tickets that wait on them, in order.
 export type TicketTodo = Schemas['TodoResponse']

@@ -10,6 +10,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { SummaryChips } from '@/components/ui/summary-chips'
 import {
   Table,
   TableBody,
@@ -155,6 +156,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                       </TableCell>
                       <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                         <TicketTitle orgSlug={orgSlug} t={t} />
+                        <SummaryChips
+                          className="ml-1.5 align-text-bottom"
+                          fields={t.summary_fields}
+                        />
                         <Meta orgSlug={orgSlug} t={t} />
                       </TableCell>
                       <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
@@ -203,6 +208,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                 </TableCell>
                 <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                   <TicketTitle orgSlug={orgSlug} t={t} />
+                  <SummaryChips
+                    className="ml-1.5 align-text-bottom"
+                    fields={t.summary_fields}
+                  />
                   <Meta orgSlug={orgSlug} t={t} />
                 </TableCell>
                 <TableCell className="p-0 py-2.5 pr-4.5 align-[inherit]">
@@ -248,6 +257,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                   </TableCell>
                   <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
                     <TicketTitle orgSlug={orgSlug} t={t} />
+                    <SummaryChips
+                      className="ml-1.5 align-text-bottom"
+                      fields={t.summary_fields}
+                    />
                     <div className="text-tertiary text-xs">
                       <Link
                         className="font-mono hover:underline"
@@ -335,6 +348,7 @@ function DoNext({
           <h2 className="text-[21px] leading-snug font-medium">
             <TicketTitle orgSlug={orgSlug} t={t} />
           </h2>
+          <SummaryChips fields={t.summary_fields} />
           <Meta orgSlug={orgSlug} t={t} />
           <div className="mt-1.5 text-[15px]">
             <WhatToDo me={me} orgSlug={orgSlug} t={t} />

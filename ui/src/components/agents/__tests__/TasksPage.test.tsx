@@ -236,6 +236,32 @@ describe('Tasks', () => {
     )
   })
 
+  it('shows the summary fields of a row as chips', async () => {
+    serve([
+      task({
+        short_id: 'T-4',
+        status: 'running',
+        summary_fields: [
+          {
+            key: 'stage',
+            title: 'Stage',
+            value: 'review',
+            'x-ui': { 'color-map': { review: 'amber' }, summary: true },
+          },
+        ],
+        title: 'Busy',
+      }),
+      task({ short_id: 'T-5', status: 'running', title: 'Plain' }),
+    ])
+    renderAt('/tickets')
+    const busy = (await screen.findByText('Busy')).closest('a')!
+    const chip = within(busy).getByTitle('Stage: review')
+    expect(chip).toHaveTextContent('Stage: review')
+    expect(chip).toHaveClass('bg-warning')
+    const plain = screen.getByText('Plain').closest('a')!
+    expect(within(plain).queryByText('Stage:')).not.toBeInTheDocument()
+  })
+
   it('redirects an old Agents > Tasks link to the ticket', async () => {
     renderAt('/agents/tasks/acme/T-3/trajectory#e6')
     await waitFor(() =>

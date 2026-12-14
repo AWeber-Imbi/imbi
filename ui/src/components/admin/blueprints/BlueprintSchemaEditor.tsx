@@ -32,6 +32,8 @@ interface BlueprintSchemaEditorProps {
   uiMapEntries: Record<string, [string, string][]>
   updateProperty: (id: string, updates: Partial<SchemaProperty>) => void
   validationErrors: Record<string, string>
+  /** Offer "Show on ticket rows" (`x-ui.summary`): Ticket blueprints. */
+  withSummary?: boolean
 }
 
 export function BlueprintSchemaEditor({
@@ -53,6 +55,7 @@ export function BlueprintSchemaEditor({
   uiMapEntries,
   updateProperty,
   validationErrors,
+  withSummary = false,
 }: BlueprintSchemaEditorProps) {
   const [enumRawText, setEnumRawText] = useState<Record<string, string>>({})
 
@@ -124,6 +127,7 @@ export function BlueprintSchemaEditor({
                   totalCount={schemaProperties.length}
                   uiMapEntries={uiMapEntries}
                   updateProperty={updateProperty}
+                  withSummary={withSummary}
                 />
               )
             })

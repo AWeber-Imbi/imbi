@@ -7745,7 +7745,8 @@ export interface paths {
          *     them, each in one To do stage (``answer``, ``review``, ``verify``,
          *     ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
          *     started, the open tickets that depend on it, its pull requests, and
-         *     the releases of its project. ``targets`` are the stage targets of
+         *     the releases of its project, and the values of its summary fields
+         *     (``summary_fields``). ``targets`` are the stage targets of
          *     the organization, in hours. A caller that is not a person has none.
          *
          *     Raises:
@@ -7790,6 +7791,10 @@ export interface paths {
          *
          *     The tickets of swarm runs (origin kind ``swarm_run``) are left out
          *     unless ``swarm_runs``.
+         *
+         *     ``summary_fields`` has the values of the custom fields that the
+         *     matching ``Ticket`` blueprints mark as summary fields
+         *     (``"x-ui": {"summary": true}``).
          *
          *     ``group_by=run`` lists units of work instead of tickets: the
          *     tickets of one workflow run and their descendants, or a ticket
@@ -15954,6 +15959,8 @@ export interface components {
                 [key: string]: string;
             };
             unit?: components["schemas"]["TicketUnit"] | null;
+            /** Summary Fields */
+            summary_fields?: components["schemas"]["SummaryField"][];
             /**
              * Can Reopen
              * @description ``False``: the ticket never reopens (a swarm run ticket).
@@ -27699,6 +27706,31 @@ export interface components {
              */
             icon?: string | null;
         };
+        /**
+         * SummaryField
+         * @description The value of a summary field of a ticket: a custom field whose
+         *     property has ``"x-ui": {"summary": true}``. ``format``, ``x-ui``,
+         *     and ``x-display`` are those of the property, so a client colors and
+         *     formats the value as it does the field.
+         */
+        SummaryField: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Value */
+            value: unknown;
+            /** Format */
+            format?: string | null;
+            /** X-Ui */
+            "x-ui"?: {
+                [key: string]: unknown;
+            };
+            /** X-Display */
+            "x-display"?: {
+                [key: string]: unknown;
+            };
+        };
         /** SurfaceCount */
         SurfaceCount: {
             /** Surface */
@@ -29286,6 +29318,11 @@ export interface components {
             pull_requests: components["schemas"]["TodoPullRequest"][];
             /** Track */
             track: components["schemas"]["TodoEnvironment"][];
+            /**
+             * Summary Fields
+             * @default []
+             */
+            summary_fields: components["schemas"]["SummaryField"][];
         };
         /** TokenExchangerType */
         TokenExchangerType: {

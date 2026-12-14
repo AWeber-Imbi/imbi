@@ -229,6 +229,34 @@ describe('TodoTab', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('shows the summary fields of a row as chips', async () => {
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      tickets: TICKETS.map((t) =>
+        t.short_id === 'T-12'
+          ? {
+              ...t,
+              summary_fields: [
+                {
+                  key: 'stage',
+                  title: 'Stage',
+                  value: 'review',
+                  'x-ui': { 'color-map': { review: 'amber' }, summary: true },
+                },
+              ],
+            }
+          : t,
+      ),
+    })
+    render(<TodoTab orgSlug="acme" />)
+    const row = (await screen.findByText('Decide on it')).closest('tr')!
+    const chip = within(row).getByTitle('Stage: review')
+    expect(chip).toHaveTextContent('Stage: review')
+    expect(chip).toHaveClass('bg-warning')
+    const other = screen.getByText('Ship it').closest('tr')!
+    expect(within(other).queryByText('Stage:')).not.toBeInTheDocument()
+  })
+
   it('filters the Then rows by stage', async () => {
     render(<TodoTab orgSlug="acme" />)
     fireEvent.click(await screen.findByRole('radio', { name: 'Ship 1' }))

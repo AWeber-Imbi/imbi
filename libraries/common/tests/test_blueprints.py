@@ -801,7 +801,7 @@ class MakeResponseModelTests(unittest.TestCase):
         )
 
 
-# -- _matches_filter tests ------------------------------------------------
+# -- matches_filter tests ------------------------------------------------
 
 
 class MatchesFilterTests(unittest.TestCase):
@@ -817,9 +817,9 @@ class MatchesFilterTests(unittest.TestCase):
 
     def test_no_filter_matches_everything(self) -> None:
         bp = self._bp()
-        self.assertTrue(blueprints._matches_filter(bp, None))
+        self.assertTrue(blueprints.matches_filter(bp, None))
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'apis'},
             ),
@@ -827,18 +827,18 @@ class MatchesFilterTests(unittest.TestCase):
 
     def test_filter_with_no_context_rejects(self) -> None:
         bp = self._bp({'project_type': ['apis']})
-        self.assertFalse(blueprints._matches_filter(bp, None))
+        self.assertFalse(blueprints.matches_filter(bp, None))
 
     def test_filter_matches_context(self) -> None:
         bp = self._bp({'project_type': ['apis']})
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'apis'},
             ),
         )
         self.assertFalse(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'consumers'},
             ),
@@ -849,19 +849,19 @@ class MatchesFilterTests(unittest.TestCase):
             {'project_type': ['apis', 'consumers', 'daemons']},
         )
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'apis'},
             ),
         )
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'daemons'},
             ),
         )
         self.assertFalse(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'database'},
             ),
@@ -875,7 +875,7 @@ class MatchesFilterTests(unittest.TestCase):
             }
         )
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {
                     'project_type': 'apis',
@@ -884,7 +884,7 @@ class MatchesFilterTests(unittest.TestCase):
             ),
         )
         self.assertFalse(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {
                     'project_type': 'apis',
@@ -893,7 +893,7 @@ class MatchesFilterTests(unittest.TestCase):
             ),
         )
         self.assertFalse(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'apis'},
             ),
@@ -902,7 +902,7 @@ class MatchesFilterTests(unittest.TestCase):
     def test_list_context_value_matches(self) -> None:
         bp = self._bp({'project_type': ['apis']})
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': ['apis', 'consumers']},
             ),
@@ -911,7 +911,7 @@ class MatchesFilterTests(unittest.TestCase):
     def test_list_context_value_no_match(self) -> None:
         bp = self._bp({'project_type': ['apis']})
         self.assertFalse(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': ['consumers', 'daemons']},
             ),
@@ -924,9 +924,9 @@ class MatchesFilterTests(unittest.TestCase):
                 'environment': [],
             }
         )
-        self.assertTrue(blueprints._matches_filter(bp, None))
+        self.assertTrue(blueprints.matches_filter(bp, None))
         self.assertTrue(
-            blueprints._matches_filter(
+            blueprints.matches_filter(
                 bp,
                 {'project_type': 'apis'},
             ),
@@ -947,7 +947,7 @@ class MatchesFilterTests(unittest.TestCase):
             'priority': 'high',
             'label': ['docs', 'web'],
         }
-        self.assertTrue(blueprints._matches_filter(bp, ticket))
+        self.assertTrue(blueprints.matches_filter(bp, ticket))
         for change in (
             {'ticket_type': 'task'},
             {'priority': 'low'},
@@ -956,9 +956,9 @@ class MatchesFilterTests(unittest.TestCase):
         ):
             with self.subTest(change=change):
                 self.assertFalse(
-                    blueprints._matches_filter(bp, {**ticket, **change})
+                    blueprints.matches_filter(bp, {**ticket, **change})
                 )
-        self.assertFalse(blueprints._matches_filter(bp, None))
+        self.assertFalse(blueprints.matches_filter(bp, None))
 
 
 # -- RelationshipEdge unit tests ------------------------------------------
