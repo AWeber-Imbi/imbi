@@ -205,7 +205,13 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
             </SelectContent>
           </Select>
         </div>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {interval > 0 && (data?.pages.length ?? 0) > 1 ? (
+            <span className="text-tertiary text-xs">
+              Auto-refresh paused while older events are loaded. Change a filter
+              to resume.
+            </span>
+          ) : null}
           <RefreshControl
             interval={interval}
             intervals={INTERVALS}

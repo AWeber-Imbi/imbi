@@ -93,4 +93,20 @@ describe('WebhookHistory', () => {
       vi.useRealTimers()
     }
   })
+
+  it('shows that auto-refresh is paused after loading more', async () => {
+    vi.mocked(endpoints.listAdminEvents).mockResolvedValueOnce({
+      entries: [],
+      nextCursor: 'c1',
+    })
+    render(<WebhookHistory />)
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'Auto-refresh interval' }),
+      { button: 0, ctrlKey: false },
+    )
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '30s' }))
+    expect(screen.queryByText(/Auto-refresh paused/)).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText(/Auto-refresh paused/)).toBeInTheDocument()
+  })
 })

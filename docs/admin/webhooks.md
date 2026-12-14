@@ -198,7 +198,9 @@ organization that you select.
 
 To load the list again, click **Refresh now**. To load it again at an
 interval, select the interval in the **Auto-refresh** menu: Off (default),
-30s, 1m, 5m, 15m, or 30m.
+30s, 1m, 5m, 15m, or 30m. When you click **Load more**, auto-refresh
+pauses and the page shows a note. The selected interval stays. To resume
+auto-refresh, change a filter.
 
 Each row shows the result of the handlers:
 
