@@ -559,6 +559,8 @@ export interface ProjectSchemaSectionProperty {
     'icon-range'?: Record<string, string>
     /** The position of the field in its group; A to Z after these. */
     order?: number
+    /** A ticket custom field whose value shows on ticket rows. */
+    summary?: boolean
   }
 }
 

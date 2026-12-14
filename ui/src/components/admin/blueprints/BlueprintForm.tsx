@@ -906,6 +906,7 @@ export function BlueprintForm({
         uiMapEntries={uiMapEntries}
         updateProperty={updateProperty}
         validationErrors={validationErrors}
+        withSummary={kind === 'node' && type === 'Ticket'}
       />
     </div>
   )

@@ -152,6 +152,36 @@ makes the create fail with `422`. See
     and child tickets of agents) that does not send it, until you change
     that caller. Give a required field a default when you can.
 
+### Summary fields
+
+Give a field of a `Ticket` blueprint `"x-ui": {"summary": true}` to show
+its value as a chip on ticket rows: the rows of the **Tickets** page and
+of the **To do** list on the home page. In the blueprint editor, check
+**Show on ticket rows**. The chip reads `<title>: <value>` and takes its
+color and icon from the `color-map` and `icon-map` of the field, as the
+value does on the ticket. A value with no color is a grey chip.
+
+```json
+{
+  "title": "Stage",
+  "type": "string",
+  "enum": ["analysis", "implementing", "review", "merged"],
+  "x-ui": {
+    "summary": true,
+    "color-map": {"review": "amber", "merged": "green"}
+  }
+}
+```
+
+- A ticket shows a chip only for a field with a value, from a blueprint
+  that matches it now. Chips are in blueprint order.
+- The colors are `green`, `red`, `amber`, `yellow`, `orange`, `blue`,
+  `purple`, and `grey`.
+- The ticket list (`GET /organizations/{org}/tickets/`) and the To do
+  list (`GET /organizations/{org}/tickets/todo`) return the values in
+  `summary_fields`: each has the `key`, the `title`, the `value`, and
+  the `format`, `x-ui`, and `x-display` of the field.
+
 ## Deployment blueprints
 
 A blueprint of type `Deployment` adds properties to deployments. Agents

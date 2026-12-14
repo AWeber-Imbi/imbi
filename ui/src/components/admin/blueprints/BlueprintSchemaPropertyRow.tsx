@@ -41,6 +41,7 @@ interface BlueprintSchemaPropertyRowProps {
   totalCount: number
   uiMapEntries: Record<string, [string, string][]>
   updateProperty: (id: string, updates: Partial<SchemaProperty>) => void
+  withSummary?: boolean
 }
 
 // fallow-ignore-next-line complexity
@@ -57,6 +58,7 @@ export function BlueprintSchemaPropertyRow({
   totalCount,
   uiMapEntries,
   updateProperty,
+  withSummary = false,
 }: BlueprintSchemaPropertyRowProps) {
   // Property names must be lowercase, underscore-delimited (snake_case).
   // Save is also blocked in BlueprintForm.validateForm; this is the inline cue.
@@ -187,6 +189,26 @@ export function BlueprintSchemaPropertyRow({
             Editable
           </Label>
         </div>
+
+        {withSummary && (
+          <div className="flex items-center gap-1.5">
+            <Checkbox
+              checked={prop.summary === true}
+              id={`summary-${prop.id}`}
+              onCheckedChange={(checked) =>
+                updateProperty(prop.id, {
+                  summary: checked === true ? true : undefined,
+                })
+              }
+            />
+            <Label
+              className={'text-secondary cursor-pointer text-xs select-none'}
+              htmlFor={`summary-${prop.id}`}
+            >
+              Show on ticket rows
+            </Label>
+          </div>
+        )}
 
         <TooltipProvider delayDuration={200}>
           <Tooltip>

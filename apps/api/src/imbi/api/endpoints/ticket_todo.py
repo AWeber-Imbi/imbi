@@ -45,6 +45,7 @@ import pydantic
 from imbi.api import tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects, pull_requests
+from imbi.api.tickets import custom_fields
 from imbi.common import clickhouse, graph, models
 
 ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
@@ -128,6 +129,9 @@ class TodoTicket(pydantic.BaseModel):
     #: The releases of the project by environment, in pipeline order;
     #: empty unless the ticket has exactly one project.
     track: list[TodoEnvironment]
+    #: The values of the summary fields of the ticket, in blueprint
+    #: order; only the fields that have a value.
+    summary_fields: list[custom_fields.SummaryField] = []
 
 
 class TodoResponse(pydantic.BaseModel):
@@ -345,18 +349,20 @@ async def list_ticket_todo(
     them, each in one To do stage (``answer``, ``review``, ``verify``,
     ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
     started, the open tickets that depend on it, its pull requests, and
-    the releases of its project. ``targets`` are the stage targets of
+    the releases of its project, and the values of its summary fields
+    (``summary_fields``). ``targets`` are the stage targets of
     the organization, in hours. A caller that is not a person has none.
 
     Raises:
         403: The caller is not a member of the org.
 
     """
-    (targets, envs), rows = await asyncio.gather(
+    (targets, envs), rows, summaries = await asyncio.gather(
         _org_settings(db, org_id),
         store.todo(org_id, auth.user.email)
         if auth.user is not None
         else asyncio.sleep(0, []),
+        custom_fields.summaries(db),
     )
     urls = sorted({url for row in rows for url in row['pr_urls']})
     single = sorted(
@@ -490,6 +496,7 @@ async def list_ticket_todo(
                     for env in envs
                     if (release := current.get(env['slug'])) is not None
                 ],
+                summary_fields=summaries.of(row),
             )
         )
     found.sort(key=_order)

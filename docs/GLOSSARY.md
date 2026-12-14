@@ -299,6 +299,9 @@ The person accountable for a ticket. They answer its requests, and it appears on
 **Ticket Role**:
 A named role on a ticket, such as product owner, held by one person in the organization.
 
+**Summary Field**:
+A custom field that a Ticket blueprint marks to show on ticket rows, such as the delivery stage, so people see it without opening the ticket.
+
 **Stage**:
 Where a ticket is in delivery, such as building, in review or released. It is separate from the ticket's status, and workflows move it forward.
 _Avoid_: phase, delivery status

@@ -261,7 +261,7 @@ def apply_blueprints[ModelType: pydantic.BaseModel](
     return pydantic.create_model(model.__name__, __base__=model, **kwargs)
 
 
-def _matches_filter(
+def matches_filter(
     blueprint: models.Blueprint,
     context: dict[str, str | list[str]] | None,
 ) -> bool:
@@ -311,9 +311,7 @@ async def matching_blueprints(
         order_by='priority',
     )
     return [
-        bp
-        for bp in found
-        if bp.kind == 'node' and _matches_filter(bp, context)
+        bp for bp in found if bp.kind == 'node' and matches_filter(bp, context)
     ]
 
 
@@ -374,7 +372,7 @@ async def get_edge_model(
         },
         order_by='priority',
     )
-    matched = [bp for bp in all_blueprints if _matches_filter(bp, context)]
+    matched = [bp for bp in all_blueprints if matches_filter(bp, context)]
     edge_base = pydantic.create_model(
         f'{source}{edge.title().replace("_", "")}{target}Edge',
         __base__=models.RelationshipEdge,

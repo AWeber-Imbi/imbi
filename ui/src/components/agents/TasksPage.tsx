@@ -61,6 +61,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
+import { SummaryChips } from '@/components/ui/summary-chips'
 import { IconTooltip, MaybeTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -1162,6 +1163,10 @@ function TaskRow({
           )}
           <TypeIcon type={task.type} />
           <PriorityBadge priority={task.priority} />
+          <SummaryChips
+            className="min-w-0 shrink flex-nowrap overflow-hidden"
+            fields={task.summary_fields}
+          />
           <DueDate due={task.due_date} />
           {agentMatch && (
             <span className="text-secondary max-w-1/2 shrink-0 truncate">
