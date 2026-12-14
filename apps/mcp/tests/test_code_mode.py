@@ -884,6 +884,7 @@ class ToolsModeServerTestCase(_TestCase):
                 {'project_id': 'p', 'body': {'reason': 'x'}},
                 'body',
             ),
+            ('list_projects', {'x\nINFO forged': 1}, 'x\nINFO forged'),
         ]
         for name, arguments, unknown in cases:
             with (
@@ -899,7 +900,11 @@ class ToolsModeServerTestCase(_TestCase):
                     f'unknown parameter(s): {unknown}\nValid parameters',
                     _text(result),
                 )
-                self.assertIn(f"Refused '{name}'", '\n'.join(logs.output))
+                self.assertIn(
+                    f"Refused '{name}': unknown parameter(s): {[unknown]!r}",
+                    logs.output[-1],
+                )
+                self.assertNotIn('\n', logs.output[-1])
         self.assertEqual([], self.api.calls)
 
     async def test_code_mode_tools_cannot_be_called(self) -> None:

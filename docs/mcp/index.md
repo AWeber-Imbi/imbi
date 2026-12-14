@@ -55,7 +55,7 @@ return {'projects': len(projects), 'teams': len(teams)}
 - A result over 50 KB, measured as JSON, is refused with its size: the agent filters or counts in the code instead. Changes an `exec_write` run made before the end stand.
 - A run that returns nothing says so, and a syntax error names its line and column.
 - imbi-mcp logs each `search` query, each `call_tool` with its time and outcome, and how each run ended, under `imbi.mcp.code_mode`.
-- A run that fails because of its code (a syntax error, an exception, an unknown tool or parameter, a result over the limit) is the agent's mistake: the agent gets the error, and the log has only the `Code failed` line at INFO, with no traceback.
+- A run that fails because of its code (a syntax error, an exception, an unknown tool or parameter, a result over the limit) is the agent's mistake: the agent gets the error, and imbi-mcp logs it under `imbi.mcp.code_mode` at INFO, with no traceback.
 
 ### Tools mode
 

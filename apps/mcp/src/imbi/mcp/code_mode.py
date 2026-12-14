@@ -590,9 +590,9 @@ class UnknownParameterMiddleware(fastmcp_middleware.Middleware):
                 unknown := _unknown_parameters(tool, arguments)
             ):
                 LOGGER.info(
-                    'Refused %r: unknown parameter(s): %s',
+                    'Refused %r: unknown parameter(s): %r',
                     tool.name,
-                    ', '.join(unknown),
+                    unknown,
                 )
                 raise exceptions.ToolError(
                     _unknown_parameters_error(tool, unknown),
