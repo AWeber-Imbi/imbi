@@ -1024,7 +1024,9 @@ rule.
 ## Attachments
 
 A ticket has a list of attached files. Imbi keeps the content in the S3
-bucket and serves it through the API.
+bucket and serves it through the API. The key of a file is
+`organizations/{org_id}/tickets/{id}/attachments/{attachment}/{filename}`,
+where `{id}` is the ticket number, such as `T-1000`.
 
 - The owner, the assignee, and a person with `ticket:manage` attach and
   remove files on the **Attachments** tab, or with the API.
