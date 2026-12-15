@@ -10,8 +10,6 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
-import { Switch } from '@/components/ui/switch'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import type { MfaSetup } from '@/types'
 
@@ -24,63 +22,10 @@ export function SettingsSecurity() {
         Security settings
       </h2>
 
-      <div className="space-y-6">
-        {/* Authentication */}
-        <div>
-          <h3 className="text-primary mb-4 text-[16px] font-medium">
-            Authentication
-          </h3>
-          <TwoFactorSection />
-        </div>
-
-        <Separator />
-
-        {/* Session management */}
-        <div>
-          <h3 className="text-primary mb-4 text-[16px] font-medium">
-            Session management
-          </h3>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-primary text-[13.5px]">
-                  Auto-logout on inactivity
-                </p>
-                <p className="text-tertiary text-[12px]">
-                  Automatically sign out after 30 minutes of inactivity
-                </p>
-              </div>
-              <Switch defaultChecked />
-            </div>
-            <Button
-              className=""
-              style={{ borderWidth: '0.5px' }}
-              variant="outline"
-            >
-              View active sessions
-            </Button>
-          </div>
-        </div>
-
-        <Separator />
-
-        {/* Access logs */}
-        <div>
-          <h3 className="text-primary mb-4 text-[16px] font-medium">
-            Access logs
-          </h3>
-          <p className="text-tertiary mb-4 text-[12px]">
-            View a history of access to your account
-          </p>
-          <Button
-            className=""
-            style={{ borderWidth: '0.5px' }}
-            variant="outline"
-          >
-            View access logs
-          </Button>
-        </div>
-      </div>
+      <h3 className="text-primary mb-4 text-[16px] font-medium">
+        Authentication
+      </h3>
+      <TwoFactorSection />
     </Card>
   )
 }
