@@ -80,6 +80,25 @@ describe('TicketAttachmentsTab', () => {
     )
   })
 
+  it('shows a failed removal after a failed upload', async () => {
+    vi.mocked(endpoints.addTicketAttachment).mockRejectedValueOnce(
+      new Error('upload failed'),
+    )
+    vi.mocked(endpoints.removeTicketAttachment).mockRejectedValueOnce(
+      new Error('removal failed'),
+    )
+    render(<TicketAttachmentsTab orgSlug="acme" task={task()} />)
+    fireEvent.change(await screen.findByLabelText('Files to attach'), {
+      target: { files: [new File(['a'], 'a.txt')] },
+    })
+    await screen.findByText(/upload failed/)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove app.log' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }))
+    expect(await screen.findByText(/removal failed/)).toBeInTheDocument()
+  })
+
   it('lets the owner change files, and nobody when archived', async () => {
     auth.permissions = []
     const owned = task({ owner: 'X@example.com' })

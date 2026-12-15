@@ -47,7 +47,6 @@ export function TicketAttachmentsTab({
   const remove = useTicketMutation(orgSlug, task.short_id, (id: string) =>
     removeTicketAttachment(orgSlug, task.short_id, id),
   )
-  const error = files.error ?? add.error ?? remove.error
   return (
     <div>
       <PanelHeader
@@ -85,10 +84,13 @@ export function TicketAttachmentsTab({
       >
         Files attached to this ticket
       </PanelHeader>
-      {error && (
-        <p className="text-danger px-6 py-3 text-sm" role="alert">
-          {errorMessage(error)}
-        </p>
+      {[files.error, add.error, remove.error].map(
+        (error, i) =>
+          error && (
+            <p className="text-danger px-6 py-3 text-sm" key={i} role="alert">
+              {errorMessage(error)}
+            </p>
+          ),
       )}
       <ul aria-label="Attachments">
         {(files.data ?? []).map((f) => (

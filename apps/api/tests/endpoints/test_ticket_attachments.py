@@ -216,6 +216,19 @@ class AttachmentTests(test_agent_task_relations.RelationTestCase):
         self.assertEqual(self.storage.objects, {})
         self.assertEqual(await self.names(), [])
 
+    async def test_archive_during_a_removal_keeps_the_file(self) -> None:
+        async def archived(*args: typing.Any) -> None:
+            await self.archive('T-1')
+            await real(*args)
+
+        path = self.url(f'T-1/attachments/{await self.attached()}')
+        real = self.store.attachment_event
+        with mock.patch.object(self.store, 'attachment_event', archived):
+            response = await self.client.delete(path)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(len(self.storage.objects), 1)
+        self.assertEqual(await self.names(), ['app.log'])
+
     async def test_orphan_purge_finds_files_of_a_deleted_ticket(self) -> None:
         gone = await self.attached()
         kept = await self.attached(short_id='T-2')

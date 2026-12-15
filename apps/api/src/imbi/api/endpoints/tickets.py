@@ -4087,7 +4087,8 @@ async def remove_ticket_attachment(
     upload = await uploads.find_upload(
         db, task['organization_id'], attachment_id, str(task['id'])
     )
-    await upload_orgs.delete_uploads(db, storage_client, [upload])
+    # The event is first: it fails if the ticket was archived after the
+    # check, and the file then stays. A failed delete can be tried again.
     with relation_errors():
         await store.attachment_event(
             task['organization_id'],
@@ -4096,6 +4097,7 @@ async def remove_ticket_attachment(
             _attachment_payload(upload),
             _actor(auth),
         )
+    await upload_orgs.delete_uploads(db, storage_client, [upload])
 
 
 #: Serves the attached files. It is not in ``org_router``, because a
