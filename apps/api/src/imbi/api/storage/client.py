@@ -136,7 +136,10 @@ class StorageClient:
             Bucket=self._settings.bucket,
             Key=key,
         )
-        async with response['Body'] as body:
+        # ``async with`` gives the raw aiohttp response, whose ``read``
+        # takes no size, so read from the botocore body itself.
+        body = response['Body']
+        async with body:
             while chunk := await body.read(chunk_size):
                 yield chunk
 

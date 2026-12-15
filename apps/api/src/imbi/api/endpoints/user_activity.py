@@ -4,7 +4,8 @@ Aggregates per-user activity from ClickHouse (`operations_log`,
 `events`) and the AGE graph (`Document`, `Release`, `Upload`,
 `Conversation`) into a small set of read-only endpoints that power the
 v2 UI's user profile page. Each read returns only rows of the caller's
-organizations. An `Upload` without an organization (made before uploads
+organizations. A ticket attachment is left out, because its name needs
+`ticket:read`. An `Upload` without an organization (made before uploads
 had one, not yet linked by `upload-org-backfill`) is not returned.
 
 All endpoints are mounted on the existing :data:`users_router` so they
@@ -309,7 +310,7 @@ _GRAPH_BUCKET_QUERIES: dict[str, str] = {
     """,
     'upload': """
         MATCH (u:Upload {{uploaded_by: {email}}})
-        WHERE u.org_id IN {org_ids}
+        WHERE u.org_id IN {org_ids} AND u.ticket_id IS NULL
           AND u.created_at >= {since}
           AND u.created_at <  {until}
         RETURN u.created_at AS ts
@@ -889,7 +890,7 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
     """,
     'upload': """
         MATCH (u:Upload {{uploaded_by: {email}}})
-        WHERE u.org_id IN {org_ids}
+        WHERE u.org_id IN {org_ids} AND u.ticket_id IS NULL
           AND (u.created_at < {before}
                OR (u.created_at = {before} AND u.id < {cursor_id}))
         RETURN u.id AS id,

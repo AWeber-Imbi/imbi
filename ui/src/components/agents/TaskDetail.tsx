@@ -97,6 +97,7 @@ import {
   errorMessage,
   useTaskReply,
   useTicket,
+  useTicketAttachments,
   useTicketEvents,
   useTicketLinks,
   useTicketMutation,
@@ -107,6 +108,7 @@ import { TaskSearchProvider } from './taskSearch'
 import { ChecksTab, Composer, InputRequiredTab } from './TaskTabs'
 import { ToolbarLead } from './TaskToolbar'
 import { TaskActivityCard, TaskUsageCard } from './TaskUsageCards'
+import { TicketAttachmentsTab } from './TicketAttachments'
 import {
   DueDate,
   LabelInput,
@@ -138,10 +140,17 @@ import { useStoredState } from './useStoredState'
 /** A tab, or one view of the Activity tab: what the URL names. */
 type RouteKey = ActivityView | TabKey
 
-type TabKey = 'activity' | 'checks' | 'input' | 'links' | 'overview'
+type TabKey =
+  | 'activity'
+  | 'attachments'
+  | 'checks'
+  | 'input'
+  | 'links'
+  | 'overview'
 
 const TAB_KEYS: readonly TabKey[] = [
   'activity',
+  'attachments',
   'checks',
   'input',
   'links',
@@ -186,6 +195,7 @@ export function TaskDetail({
   )
   const relations = useTicketRelations(orgSlug, shortId)
   const links = useTicketLinks(orgSlug, shortId)
+  const attachments = useTicketAttachments(orgSlug, shortId)
   const now = useNow(live)
   const [lastTab, setLastTab] = useStoredState<RouteKey>(
     'imbi.task.tab',
@@ -282,6 +292,11 @@ export function TaskDetail({
       count: linked || undefined,
       key: 'links',
       label: 'Links',
+    },
+    {
+      count: attachments.data?.length || undefined,
+      key: 'attachments',
+      label: 'Attachments',
     },
   ]
   const route: RouteKey =
@@ -408,6 +423,9 @@ export function TaskDetail({
               {current === 'checks' && <ChecksTab events={log} />}
               {current === 'links' && (
                 <TicketLinksTab orgSlug={orgSlug} task={t} />
+              )}
+              {current === 'attachments' && (
+                <TicketAttachmentsTab orgSlug={orgSlug} task={t} />
               )}
             </div>
           )}
@@ -889,7 +907,7 @@ function TaskDelete({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
       </IconTooltip>
       <ConfirmDialog
         confirmLabel="Delete ticket"
-        description="Imbi removes the ticket, its events, and its relations. The secret audit and the usage records stay. You cannot undo this."
+        description="Imbi removes the ticket, its events, its relations, and its attachments. The secret audit and the usage records stay. You cannot undo this."
         onCancel={() => setConfirm(false)}
         onConfirm={() => {
           setConfirm(false)

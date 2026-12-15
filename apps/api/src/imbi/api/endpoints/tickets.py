@@ -42,11 +42,14 @@ from imbi.api import (
     blueprint_attributes,
     blueprint_sections,
     blueprint_values,
+    storage,
     teams,
     tickets,
+    upload_orgs,
 )
+from imbi.api import models as api_models
 from imbi.api.auth import autonomous, organizations, permissions
-from imbi.api.endpoints import agents
+from imbi.api.endpoints import agents, uploads
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -507,6 +510,17 @@ class TicketLink(pydantic.BaseModel):
     #: ``None`` for the ticket's own link. Only an own link can be
     #: removed.
     via: str | None = None
+
+
+class TicketAttachment(pydantic.BaseModel):
+    """A file that is attached to a ticket."""
+
+    id: str
+    filename: str
+    content_type: str
+    size: int
+    uploaded_by: str
+    created_at: datetime.datetime
 
 
 class TaskProject(pydantic.BaseModel):
@@ -3950,6 +3964,184 @@ async def remove_ticket_link(
     _ = auth.require_user  # raises 403 for a caller that is not a person
     with relation_errors():
         await store.remove_link(org_id, short_id.upper(), url, _actor(auth))
+
+
+@tickets_router.get(
+    '/{short_id}/attachments', response_model=list[TicketAttachment]
+)
+async def list_ticket_attachments(
+    task: ReadableTask, db: graph.Pool, _auth: TaskReader
+) -> list[dict[str, typing.Any]]:
+    """List the files that are attached to a ticket, oldest first."""
+    found = await db.match(
+        api_models.Upload,
+        {'org_id': task['organization_id'], 'ticket_id': str(task['id'])},
+        order_by='created_at',
+    )
+    return [upload.model_dump() for upload in found]
+
+
+async def _attachable_task(
+    org_id: OrgId,
+    short_id: str,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> dict[str, typing.Any]:
+    """Return the task when the caller can change its attachments.
+
+    Raises:
+        403: The caller is not the owner or the assignee, and has no
+            ``ticket:manage``.
+        404: No such task.
+        409: ``task_archived``.
+
+    """
+    task = await _get_task(store, org_id, short_id)
+    await _require_party_or_manage(auth, task)
+    if task['log_archived_at'] is not None:
+        with relation_errors():
+            raise tickets.TaskArchived(task['short_id'])
+    return task
+
+
+#: The task in the path, when the caller can change its attachments.
+AttachableTask = typing.Annotated[
+    dict[str, typing.Any], fastapi.Depends(_attachable_task)
+]
+
+
+def _attachment_payload(upload: api_models.Upload) -> dict[str, typing.Any]:
+    return upload.model_dump(
+        include={'id', 'filename', 'content_type', 'size'}
+    )
+
+
+@tickets_router.post(
+    '/{short_id}/attachments',
+    response_model=TicketAttachment,
+    status_code=201,
+)
+async def add_ticket_attachment(
+    task: AttachableTask,
+    file: fastapi.UploadFile,
+    store: tickets.Store,
+    db: graph.Pool,
+    storage_client: storage.InjectStorageClient,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> dict[str, typing.Any]:
+    """Attach a file to a ticket; it gets an ``attachment.added`` event.
+
+    The file can be of any type, up to ``S3_MAX_FILE_SIZE`` bytes.
+
+    Raises:
+        400: The file is too large.
+        403: The caller is not the owner or the assignee and has no
+            ``ticket:manage``, or is not a member of the org.
+        404: No such task.
+        409: ``task_archived``.
+
+    """
+    upload = await uploads.store_attachment(
+        file,
+        storage_client,
+        db,
+        task['organization_id'],
+        str(task['id']),
+        auth.principal_name,
+    )
+    try:
+        with relation_errors():
+            await store.attachment_event(
+                task['organization_id'],
+                task['short_id'],
+                'attachment.added',
+                _attachment_payload(upload),
+                _actor(auth),
+            )
+    except Exception:
+        # The ticket was archived or deleted during the upload.
+        await upload_orgs.delete_uploads(db, storage_client, [upload])
+        raise
+    return upload.model_dump()
+
+
+@tickets_router.delete(
+    '/{short_id}/attachments/{attachment_id}', status_code=204
+)
+async def remove_ticket_attachment(
+    task: AttachableTask,
+    attachment_id: str,
+    store: tickets.Store,
+    db: graph.Pool,
+    storage_client: storage.InjectStorageClient,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> None:
+    """Delete an attached file; the ticket gets an ``attachment.removed``
+    event.
+
+    Raises:
+        403: The caller is not the owner or the assignee and has no
+            ``ticket:manage``, or is not a member of the org.
+        404: No such task or attachment.
+        409: ``task_archived``.
+
+    """
+    upload = await uploads.find_upload(
+        db, task['organization_id'], attachment_id, str(task['id'])
+    )
+    # The event is first: it fails if the ticket was archived after the
+    # check, and the file then stays. A failed delete can be tried again.
+    with relation_errors():
+        await store.attachment_event(
+            task['organization_id'],
+            task['short_id'],
+            'attachment.removed',
+            _attachment_payload(upload),
+            _actor(auth),
+        )
+    await upload_orgs.delete_uploads(db, storage_client, [upload])
+
+
+#: Serves the attached files. It is not in ``org_router``, because a
+#: browser link sends the access cookie and no ``Authorization`` header.
+ticket_files_router = fastapi.APIRouter(tags=['Agent Tasks'])
+
+
+@ticket_files_router.get('/{short_id}/attachments/{attachment_id}')
+async def get_ticket_attachment(
+    org_id: uploads.CookieMemberOrgId,
+    short_id: str,
+    attachment_id: str,
+    store: tickets.Store,
+    db: graph.Pool,
+    storage_client: storage.InjectStorageClient,
+    _auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('ticket:read', allow_cookie=True)
+        ),
+    ],
+) -> fastapi.responses.Response:
+    """Serve an attached file. An image or a PDF opens in the browser;
+    every other type downloads.
+
+    Raises:
+        403: The caller has no ``ticket:read``, or is not a member of
+            the org.
+        404: No such task or attachment.
+
+    """
+    task = await _get_task(store, org_id, short_id)
+    upload = await uploads.find_upload(
+        db, org_id, attachment_id, str(task['id'])
+    )
+    return await uploads.serve_attachment(storage_client, upload)
 
 
 @tickets_router.put('/{short_id}/requires/{prerequisite}', status_code=204)

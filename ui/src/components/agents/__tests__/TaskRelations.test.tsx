@@ -18,6 +18,7 @@ vi.mock('@/api/endpoints', () => ({
   getTicket: vi.fn(),
   getTicketRelations: vi.fn(),
   listAgents: vi.fn(),
+  listTicketAttachments: vi.fn().mockResolvedValue([]),
   listTicketEvents: vi.fn(),
   listTicketLinks: vi.fn().mockResolvedValue([]),
   listTicketProjects: vi.fn(),

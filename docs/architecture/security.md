@@ -55,8 +55,8 @@ A user signs in with one of these:
 
 Both return an access token and a refresh token. The UI sends the access
 token as a Bearer header. It also sets the cookie `imbi_access_token`.
-Only the upload routes accept this cookie, because an `<img src>` request
-cannot send a header.
+Only the routes that serve an upload or a ticket attachment accept this
+cookie, because an `<img src>` request or a link cannot send a header.
 
 A user can make API keys. An API key can have scopes. A scope is a
 permission name. The key then has only the permissions that are in its

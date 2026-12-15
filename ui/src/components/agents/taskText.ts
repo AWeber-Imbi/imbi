@@ -42,6 +42,10 @@ export function systemText(
   switch (e.type) {
     case 'assignee.changed':
       return p.to ? `Assigned to ${nameOf(String(p.to))}` : 'Unassigned'
+    case 'attachment.added':
+      return `File attached: ${String(p.filename)}`
+    case 'attachment.removed':
+      return `File removed: ${String(p.filename)}`
     case 'check.reported':
       return `Check ${p.name}: ${p.verdict ?? 'reported'}${p.value != null ? ` (${typeof p.value === 'string' ? p.value : JSON.stringify(p.value)})` : ''}`
     case 'child.created':
