@@ -9,9 +9,10 @@ export type ReferenceKind = 'advisory' | 'other' | 'repository'
 
 const ADVISORY = /\/advisories\/|\b(CVE-\d{4}-\d+|GHSA-\w{4})/i
 
-/** GitHub, GitLab, and Bitbucket pull request pages. */
+/** Pull request pages: `owner/name/pull/1` (GitHub), `pull-requests`
+ * (Bitbucket), and `group/…/name/-/merge_requests/1` (GitLab). */
 const PULL_REQUEST =
-  /^\/(.+?)\/(?:pull|pull-requests|-\/merge_requests)\/\d+(?:\/|$)/
+  /^\/(?:([^/]+\/[^/]+)\/pull(?:-requests)?|((?:(?!\/-\/).)+)\/-\/merge_requests)\/\d+(?:\/|$)/
 
 const CODE_HOST = /(^|\.)(github|gitlab|bitbucket)\./i
 
@@ -40,8 +41,8 @@ export function linkTarget(text: string): LinkTarget | null {
 
 /** The `owner/name` of a pull request URL, or its host. */
 export function pullRequestRepo(link: string): string {
-  const url = parseUrl(link)
-  return (url && PULL_REQUEST.exec(url.pathname)?.[1]) ?? linkHost(link)
+  const match = PULL_REQUEST.exec(parseUrl(link)?.pathname ?? '')
+  return match?.[1] ?? match?.[2] ?? linkHost(link)
 }
 
 export function referenceKind(link: string): ReferenceKind {

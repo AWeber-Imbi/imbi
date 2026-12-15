@@ -371,7 +371,7 @@ function AddLinkBar({
     retry: (count, error) =>
       !(error instanceof ApiError && error.status === 404) && count < 2,
   })
-  const { isFetching, projectsById } = useProjectsSlimMap(
+  const { isError, isFetching, projectsById, refetch } = useProjectsSlimMap(
     editable && target?.kind === 'project' ? orgSlug : '',
   )
   const retarget = (value: string) => {
@@ -390,8 +390,11 @@ function AddLinkBar({
   const pending = addUrl.isPending || relate.isPending
   const error = addUrl.error ?? relate.error
 
+  // The cache has this ticket, so the disabled query can return it.
   const other =
-    ticketId && found.data?.short_id === ticketId ? found.data : null
+    ticketId && ticketId !== shortId && found.data?.short_id === ticketId
+      ? found.data
+      : null
   const linkedAs = tickets.filter((t) => t.task.short_id === ticketId)
   const blocked = (k: Relation) =>
     !other ||
@@ -605,13 +608,26 @@ function AddLinkBar({
               </li>
             ))}
           </ul>
-          <p className="text-secondary text-xs">
-            {isFetching && !matches.length
-              ? 'Loading projects…'
-              : matches.length
-                ? 'Matches search project names and slugs.'
-                : 'No project name or slug matches.'}
-          </p>
+          {isError && !isFetching && !projectsById.size ? (
+            <p className="text-danger text-xs" role="alert">
+              Could not load the projects.{' '}
+              <button
+                className="underline"
+                onClick={() => void refetch()}
+                type="button"
+              >
+                Try again
+              </button>
+            </p>
+          ) : (
+            <p className="text-secondary text-xs">
+              {isFetching && !matches.length
+                ? 'Loading projects…'
+                : matches.length
+                  ? 'Matches search project names and slugs.'
+                  : 'No project name or slug matches.'}
+            </p>
+          )}
         </>
       )}
       {error && (

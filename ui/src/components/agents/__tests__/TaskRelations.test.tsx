@@ -313,7 +313,7 @@ describe('Ticket links', () => {
   it.each([
     ['https://github.com/acme/app/pull/8', 'pull_request'],
     ['https://gitlab.example.com/a/b/app/-/merge_requests/3', 'pull_request'],
-    ['https://github.com/acme/app/blob/main/pull/README', 'reference'],
+    ['https://github.com/acme/app/blob/main/pull/7', 'reference'],
     ['https://wiki.example.com/runbook', 'reference'],
   ] as const)('adds %s as a %s', async (url, kind) => {
     await renderTab()
@@ -374,6 +374,40 @@ describe('Ticket links', () => {
     expect(
       screen.getByText('A ticket cannot link to itself.'),
     ).toBeInTheDocument()
+  })
+
+  it('does not link this ticket when the page has it in the cache', async () => {
+    vi.mocked(endpoints.listTicketEvents).mockResolvedValue([])
+    render(<TaskDetail orgSlug="acme" shortId="T-1" tab="links" />)
+    await screen.findByLabelText('Link to add')
+    type('T-1')
+    expect(
+      screen.getByText('A ticket cannot link to itself.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'Parent' })).toBeNull()
+  })
+
+  it('reads the links again after a child is unlinked', async () => {
+    await renderTab()
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([ADVISORY])
+    click('Unlink child T-6')
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull(),
+    )
+  })
+
+  it('offers a retry when the projects do not load', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockRejectedValueOnce(
+      new ApiError(500, 'Server Error'),
+    )
+    await renderTab()
+    type('rundeck')
+    expect(
+      await screen.findByText(/Could not load the projects/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/No project name/)).toBeNull()
+    click('Try again')
+    expect(await screen.findByText('Rundeck')).toBeInTheDocument()
   })
 
   it('links a project that is not linked yet', async () => {
