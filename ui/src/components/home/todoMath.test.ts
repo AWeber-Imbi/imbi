@@ -7,12 +7,15 @@ import {
   defaultSlot,
   formatWait,
   handedOff,
+  handoffBy,
+  handoffLine,
   logWidth,
   nudgeMessage,
   overLabel,
   promoteLabel,
   promoteStep,
   targetsLine,
+  todoLine,
 } from './todoMath'
 
 const todo = (over: Partial<TicketTodoItem>): TicketTodoItem => ({
@@ -173,5 +176,52 @@ describe('nudgeMessage', () => {
       'Nudged; you can nudge again in 2 h',
     )
     expect(nudgeMessage(tooMany(new Headers()))).toBe('Nudged recently')
+  })
+})
+
+describe('handoff', () => {
+  const by = (by: string, by_kind: string) =>
+    todo({ handoff: { at: null, by, by_kind, note: null } })
+
+  it('names who handed the ticket over', () => {
+    const names = new Map([['jenn@x.com', 'Jenn F']])
+    expect(handoffBy(by('jenn@x.com', 'human'), 'me@x.com', names)).toBe(
+      'Jenn F',
+    )
+    expect(handoffBy(by('tom@x.com', 'human'), 'me@x.com')).toBe('tom')
+    expect(handoffBy(by('Me@x.com', 'human'), 'me@x.com')).toBe('you')
+    expect(handoffBy(by('imbi-workflows', 'system'), 'me@x.com')).toBe('Imbi')
+    expect(handoffBy(by('pr-review', 'agent'), 'me@x.com')).toBe('pr-review')
+    expect(handoffBy(todo({}), 'me@x.com')).toBeNull()
+  })
+
+  it('dates the from line', () => {
+    const t = todo({
+      handoff: {
+        at: new Date(2026, 11, 14, 12).toISOString(),
+        by: 'jenn@x.com',
+        by_kind: 'human',
+      },
+    })
+    expect(handoffLine(t, 'me@x.com')).toBe('from jenn · Dec 14')
+    expect(handoffLine(todo({}), 'me@x.com')).toBeNull()
+  })
+
+  it('uses the note as the line, else the stage text', () => {
+    const note = 'It needs review, merge and a www release.'
+    expect(
+      todoLine(
+        todo({
+          handoff: { at: null, by: 'jenn@x.com', by_kind: 'human', note },
+        }),
+      ),
+    ).toBe(note)
+    expect(
+      todoLine(
+        todo({
+          handoff: { at: null, by: 'jenn@x.com', by_kind: 'human', note: ' ' },
+        }),
+      ),
+    ).toBe('The work is back with you. Review the result.')
   })
 })

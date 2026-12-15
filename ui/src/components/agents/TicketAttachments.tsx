@@ -20,7 +20,6 @@ import {
   useTicketAttachments,
   useTicketMutation,
 } from './taskQueries'
-import { PanelHeader } from './TaskRelations'
 
 /** The files of a ticket: attach, open or download, and remove. */
 export function TicketAttachmentsTab({
@@ -49,9 +48,12 @@ export function TicketAttachmentsTab({
   )
   return (
     <div>
-      <PanelHeader
-        action={
-          editable && (
+      <div className="border-tertiary flex items-center gap-3 border-b px-6 py-3">
+        <span className="text-tertiary text-xs">
+          Files attached to this ticket
+        </span>
+        <span className="ml-auto">
+          {editable && (
             <>
               <input
                 aria-label="Files to attach"
@@ -79,11 +81,9 @@ export function TicketAttachmentsTab({
                 {add.isPending ? 'Uploading' : 'Attach files'}
               </Button>
             </>
-          )
-        }
-      >
-        Files attached to this ticket
-      </PanelHeader>
+          )}
+        </span>
+      </div>
       {[files.error, add.error, remove.error].map(
         (error, i) =>
           error && (

@@ -92,7 +92,7 @@ describe('systemText', () => {
     ).toEqual([
       'Ticket created',
       'Reopened',
-      'Assignee changed',
+      'Unassigned',
       'Parent changed',
       'Handed off',
     ])

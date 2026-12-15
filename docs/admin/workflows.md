@@ -1757,7 +1757,7 @@ tickets. A step timeout does not cancel the task.
 #### Parent ticket
 
 With `parent_ticket`, the task is made under that ticket, as its parent.
-It shows in **Related tickets** of both tickets. The history of the task
+It shows on the **Links** tab of both tickets. The history of the task
 starts with "Ticket created under T-12", and the parent gets a
 `child.created` event. A parent whose log is archived gets no event, but
 the task is still made under it. The task is still a task of the run: it keeps the

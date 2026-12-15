@@ -272,6 +272,114 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         await self.act_as_service_account(member=True)
         self.assertEqual((await self.todo())['tickets'], [])
 
+    async def person_ticket(self, assignee: str) -> str:
+        """Create a person ticket that the caller owns, and give it to
+        ``assignee`` with no note; its short id."""
+        response = await self.client.post(
+            self.url(),
+            json={
+                'assignee_kind': 'person',
+                'assignee': self.email,
+                'title': 'Ship it',
+                'description': 'Review, merge and release.',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        short_id = str(response.json()['short_id'])
+        await self.to_person(short_id, assignee, self.email, None)
+        return short_id
+
+    async def to_person(
+        self, short_id: str, assignee: str, by: str, note: str | None
+    ) -> None:
+        await self.store.hand_off(
+            self.org,
+            short_id,
+            tickets.HandOff('person', assignee, note=note),
+            tickets.Actor('human', by, 'web'),
+        )
+
+    async def test_handoff_note_of_an_assignee_change(self) -> None:
+        short_id = await self.person_ticket('jenn@example.com')
+        before = datetime.datetime.now(datetime.UTC)
+        await self.to_person(
+            short_id,
+            self.email,
+            'jenn@example.com',
+            'It needs review, merge and a www release.',
+        )
+        [row] = (await self.todo())['tickets']
+        handoff = row['handoff']
+        self.assertEqual(
+            handoff['note'], 'It needs review, merge and a www release.'
+        )
+        self.assertEqual(handoff['by'], 'jenn@example.com')
+        self.assertEqual(handoff['by_kind'], 'human')
+        at = datetime.datetime.fromisoformat(handoff['at'])
+        self.assertGreaterEqual(at, before - datetime.timedelta(seconds=5))
+        # The go / no-go clock starts at the same event.
+        self.assertEqual(row['since'], handoff['at'])
+
+    async def test_handoff_note_of_a_workflow(self) -> None:
+        await self.create_task()  # T-1: an agent ticket
+        await self.store.hand_off(
+            self.org,
+            'T-1',
+            tickets.HandOff('person', self.email, note='Approve the plan.'),
+            tickets.Actor('system', 'imbi-workflows', 'api'),
+        )
+        [row] = (await self.todo())['tickets']
+        self.assertEqual(row['handoff']['note'], 'Approve the plan.')
+        self.assertEqual(row['handoff']['by'], 'imbi-workflows')
+        self.assertEqual(row['handoff']['by_kind'], 'system')
+
+    async def test_no_handoff_is_null(self) -> None:
+        await self.create_task()
+        [row] = (await self.todo())['tickets']
+        self.assertIn('handoff', row)
+        self.assertIsNone(row['handoff'])
+
+    async def test_a_handoff_away_is_null(self) -> None:
+        """A hand-off to the caller before the ticket went to someone
+        else is not why the ticket is on their list."""
+        short_id = await self.person_ticket('jenn@example.com')
+        await self.to_person(
+            short_id, self.email, 'jenn@example.com', 'Yours.'
+        )
+        await self.to_person(short_id, 'bob@example.com', self.email, None)
+        [row] = (await self.todo())['tickets']
+        self.assertIsNone(row['handoff'])
+
+    async def test_newest_handoff_wins(self) -> None:
+        short_id = await self.person_ticket('jenn@example.com')
+        await self.to_person(
+            short_id, self.email, 'jenn@example.com', 'First.'
+        )
+        await self.to_person(short_id, 'bob@example.com', self.email, None)
+        await self.to_person(
+            short_id, self.email, 'bob@example.com', 'Second.'
+        )
+        [row] = (await self.todo())['tickets']
+        self.assertEqual(row['handoff']['note'], 'Second.')
+        self.assertEqual(row['handoff']['by'], 'bob@example.com')
+        self.assertEqual(row['since'], row['handoff']['at'])
+
+    async def test_note_to_the_holder_keeps_the_clock(self) -> None:
+        """A note to the holder is the newest hand-off note, but the
+        go / no-go clock stays at the hand-off that gave it to them."""
+        short_id = await self.person_ticket('jenn@example.com')
+        await self.to_person(
+            short_id, self.email, 'jenn@example.com', 'Yours.'
+        )
+        [given] = (await self.todo())['tickets']
+        await self.to_person(
+            short_id, self.email, 'jenn@example.com', 'Reminder: www.'
+        )
+        [row] = (await self.todo())['tickets']
+        self.assertEqual(row['handoff']['note'], 'Reminder: www.')
+        self.assertNotEqual(row['handoff']['at'], given['handoff']['at'])
+        self.assertEqual(row['since'], given['since'])
+
     async def test_release_version_and_track(self) -> None:
         await self.create_task()  # T-1: ship
         await self.store.associate_project(

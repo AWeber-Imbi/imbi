@@ -1,7 +1,11 @@
+import { useCallback } from 'react'
+
+import { isRecord } from '@/lib/json'
 import type { TicketEvent, TicketStatus } from '@/types'
 
 import { useAgentList } from './agentQueries'
 import { formatTokens, statusLabel, type TaskRequestView } from './taskEvents'
+import { usePeople } from './ticketAttributes'
 
 // Text for task log events, shared by the Conversation and Input
 // required tabs.
@@ -15,10 +19,29 @@ export const RESOLVED: Record<TaskRequestView['status'], string> = {
   withdrawn: 'Withdrawn',
 }
 
-/** One line for an event that is not a turn. */
-export function systemText(e: TicketEvent): string {
+/** The event types that move a ticket to another person or agent. */
+const HAND_OFFS = new Set(['assignee.changed', 'handed_off', 'owner.changed'])
+
+/** The note a person or agent left with a hand-off, if any. */
+export function noteOf(e: TicketEvent): null | string {
+  const note = e.payload.note
+  return HAND_OFFS.has(e.type) && typeof note === 'string' && note.trim()
+    ? note.trim()
+    : null
+}
+
+/**
+ * One line for an event that is not a turn. `nameOf` names a person or
+ * an agent by email or id; without it the id shows.
+ */
+export function systemText(
+  e: TicketEvent,
+  nameOf: (id: string) => string = (id) => id,
+): string {
   const p = e.payload
   switch (e.type) {
+    case 'assignee.changed':
+      return p.to ? `Assigned to ${nameOf(String(p.to))}` : 'Unassigned'
     case 'attachment.added':
       return `File attached: ${String(p.filename)}`
     case 'attachment.removed':
@@ -41,6 +64,8 @@ export function systemText(e: TicketEvent): string {
       return p.to ? `Due ${p.to}` : 'Due date removed'
     case 'egress.destination_pending':
       return `Network access pending: ${String(p.slug ?? p.name ?? p.hostname ?? 'a destination')}`
+    case 'handed_off':
+      return handOffText(p.from, p.to, nameOf)
     case 'labels.changed':
       return `Labels: ${listText(p.to as string[] | undefined)}`
     case 'link.added':
@@ -50,7 +75,7 @@ export function systemText(e: TicketEvent): string {
     case 'outcome.set':
       return `Closed as ${statusLabel({ outcome: String(p.outcome), status: 'closed' }).toLowerCase()}${p.reason ? `: ${String(p.reason).replace(/_/g, ' ')}` : ''}`
     case 'owner.changed':
-      return `Owner ${p.from} → ${p.to}`
+      return p.to ? `Owner changed to ${nameOf(String(p.to))}` : 'Owner removed'
     case 'parent.changed':
       return p.to
         ? `Moved under ${p.to}`
@@ -103,11 +128,22 @@ export function systemText(e: TicketEvent): string {
   }
 }
 
-/** The agent name for an agent actor id; other ids as they are. */
+/**
+ * The name of an actor: an agent's name for an agent id, a person's
+ * display name for an org member's email, other ids as they are.
+ */
 export function useActorName(orgSlug: string) {
   const { data: agents } = useAgentList(orgSlug)
-  return (id: null | string | undefined) =>
-    agents?.find((a) => a.id === id)?.name ?? id ?? 'Unknown'
+  const { people } = usePeople(orgSlug)
+  return useCallback(
+    (id: null | string | undefined) => {
+      if (!id) return 'Unknown'
+      const agent = agents?.find((a) => a.id === id)
+      const person = people.find((p) => p.email === id)
+      return agent?.name || person?.display_name || id
+    },
+    [agents, people],
+  )
 }
 
 const ROUTINE = new Set([
@@ -125,6 +161,31 @@ function changedKeys(from: unknown, to: unknown): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
     .sort()
+}
+
+/** A hand-off to the one who holds the ticket only tells them its note. */
+function handOffText(
+  from: unknown,
+  to: unknown,
+  nameOf: (id: string) => string,
+): string {
+  const id = holderId(to)
+  if (!id) return 'Handed off'
+  const verb =
+    holderId(from) === id &&
+    isRecord(from) &&
+    isRecord(to) &&
+    from.kind === to.kind
+      ? 'Reminded'
+      : 'Handed to'
+  return `${verb} ${nameOf(id)}`
+}
+
+/** One side of a `handed_off`: a person or an agent. */
+function holderId(side: unknown): null | string {
+  if (!isRecord(side)) return null
+  const id = side.kind === 'agent' ? side.agent_id : side.assignee
+  return typeof id === 'string' && id ? id : null
 }
 
 function listText(values: string[] | undefined): string {

@@ -15,6 +15,7 @@ import type { Ticket, TicketEvent } from '@/types'
 
 import { ActivityEmpty, NoMatches } from './ActivityEmpty'
 import { useSearchHighlight, useTaskSearch } from './taskSearch'
+import { useActorName } from './taskText'
 import { TaskCopyMenu } from './TaskToolbar'
 import { type InspectorTab, TrajectoryInspector } from './TrajectoryInspector'
 import {
@@ -61,19 +62,22 @@ const FOLD_BUTTONS: readonly FoldButton[] = ['turns', 'calls', 'subcalls']
 export function TrajectoryTab({
   events,
   onShowInConversation,
+  orgSlug,
   task,
 }: {
   events: TicketEvent[]
   /** Opens the conversation at the turn that holds this event. */
   onShowInConversation?: (seq: number) => void
+  orgSlug: string
   task: Ticket
 }) {
   const navigate = useNavigate()
   const { hash, pathname } = useLocation()
   const live = task.status !== 'closed'
+  const actorName = useActorName(orgSlug)
   const trajectory = useMemo(
-    () => buildTrajectory(events, live),
-    [events, live],
+    () => buildTrajectory(events, live, actorName),
+    [actorName, events, live],
   )
   const [folds, setFolds] = useState<Folds>(emptyFolds)
   const [foldPrefs, setFoldPrefs] = useStoredState<FoldButton[]>(

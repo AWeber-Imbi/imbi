@@ -685,7 +685,7 @@ export function TypePicker({
  */
 export function usePeople(orgSlug: string) {
   const {
-    data: members = [],
+    data: members,
     isError,
     isLoading,
   } = useQuery({
@@ -694,9 +694,10 @@ export function usePeople(orgSlug: string) {
     queryKey: queryKeys.organizationMembers(orgSlug),
     staleTime: 5 * 60_000,
   })
+  // Keyed on the query data, so the list holds still while it loads.
   const people = useMemo(
     () =>
-      members
+      (members ?? [])
         .filter((m) => m.is_active && !!m.email)
         .sort((a, b) =>
           (a.display_name || a.email).localeCompare(b.display_name || b.email),

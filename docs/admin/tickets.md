@@ -228,6 +228,22 @@ ticket does not get an outcome. Use it when a person must do the rest of
 the work, or must decide something that can take days. A new session of
 an agent reads the handoffs and their notes in the ticket history.
 
+### Handoff notes on the To do list
+
+The **What to do** column of the To do list on Home, and the **Do next**
+card, show why a ticket is with you: the note of the newest handoff that
+gave it to you, with who sent it and when, for example "from Jenn F ·
+Dec 14". A workflow shows as Imbi. A handoff with no note keeps the text
+of the stage and adds who sent it. Only a handoff that still holds
+counts: a ticket that you handed on to someone else shows no note. A
+note to the person who already has the ticket shows as the newest note,
+but does not restart the wait clock of the row.
+
+`GET /organizations/{org}/tickets/todo` returns it as `handoff`: `note`,
+`by` (an email, `imbi-workflows`, or an agent id), `by_kind` (`human`,
+`system`, `agent`, or `subagent`), and `at`. It is `null` when no
+handoff gave you the ticket.
+
 ### Handoff messages in Slack
 
 When a ticket goes to a person, the Imbi Slack bot sends them a direct
@@ -680,8 +696,7 @@ of the ticket.
 | Input required | The requests of the agent. See [Answer a request](#answer-a-request) |
 | Activity | The events of the ticket, as a conversation, as a trajectory of every event, or as statistics for each turn. See [Read the activity](#read-the-activity) |
 | Signals and checks | The latest report of each check, with its value, baseline, and verdict. The tab count shows the failing checks |
-| Related tasks | Dependencies, the parent ticket, and child tickets |
-| Associated projects | The projects of the ticket |
+| Links | The projects, the related tickets, the pull requests, and the reference URLs of the ticket. The tab count is the total. See [Relations and associated projects](#relations-and-associated-projects) and [Links](#links) |
 
 ### Read the activity
 
@@ -702,6 +717,7 @@ The **Conversation** view shows the ticket as turns. A turn starts with a person
 - Subagents that ran at the same time show under one **Ran N subagents in parallel** line, with their summed work time, tokens, and cost, and the time they took together.
 - The line under a finished turn adds the subagents' share of its uncached tokens, such as **(18k in 7 subagents)**.
 - An open request shows where the agent asked it, with its buttons.
+- A change to the ticket, such as a new status, title, or assignee, shows as a short line. A change a person made shows who made it. A hand-off names its target, such as **Assigned to Tom K** or **Owner changed to Juan B**, with the note left with it. A hand-off that only sends the holder a note reads **Reminded** and the holder's name.
 - **Compact**, **Standard**, and **Verbose** set how much work shows open. The browser remembers the choice.
 - **Narrow** and **Wide** set the reading width. The browser remembers the choice.
 - When another view shows an event in the conversation, the turn that holds it opens, scrolls into view, and flashes for a moment. A subagent's event shows in the turn of the call that started it.
@@ -710,6 +726,7 @@ The **Conversation** view shows the ticket as turns. A turn starts with a person
 
 The **Trajectory** view shows every event of the ticket as one row: a person's input, a model turn, a tool call, a subagent's call, or a system event.
 
+- A change a person made, such as a reassignment, shows as **User** with the person's name, and a hand-off shows its target and its note. Changes by workflows and the system show as **System**.
 - The strip at the top shows the Input, Model, and Tools lanes over time. A failed call is red. Click a block to select its row. The clock button switches between actual duration and equal widths, and the browser remembers the choice.
 - A tinted box on the strip marks the rows that the table shows, and moves as you scroll or fold. A thin line marks the selected event.
 - The fold buttons fold or unfold the turns, the tool calls, and the subagent calls. A greyed-out button has nothing to fold, and its tooltip says why. The browser remembers which fold buttons are on, and folds the new rows of a running ticket the same way.
@@ -883,21 +900,28 @@ A reply or an answer can be up to 64 KiB.
 You need `ticket:manage` to change them. The owner of a ticket can also
 move it under a parent.
 
-**Related tickets**: click **Link ticket**. Find a ticket, then select the
-relation:
+The **Links** tab shows them in groups, with a filter for each type. One
+field adds each type. The text that you enter decides the type:
+
+| Text | Type |
+|---|---|
+| `https://…` | A pull request or a reference. See [Links](#links) |
+| `T-…` | A ticket |
+| Other text | A project, by name or slug |
+
+**Related tickets**: enter the ID of the ticket, select the relation, then
+click **Link ticket**:
 
 | Relation | Means |
 |---|---|
 | Requires | This ticket needs the other ticket first |
-| Blocked by | The same as Requires |
 | Required by | The other ticket needs this ticket first |
-| Blocks | The same as Required by |
 | Parent | Move this ticket, with its descendants, under the other ticket |
 
 A ticket cannot require itself.
 
 **Gating dependencies**: a dependency is a link only, unless you select
-**Gating** in **Link ticket**. A gating prerequisite holds the dependent
+**Gating** when you link the ticket. A gating prerequisite holds the dependent
 ticket until the prerequisite closes with `done_acted` or
 `done_nothing_to_act_on`.
 
@@ -932,8 +956,9 @@ its parent. A root ticket and its descendants are one piece of work, and
 the owner of the root is accountable for it. The tab shows the parent, the
 children, and the tree: its root and how many of its tickets are open.
 
-- To move a ticket, select **Parent** in **Link ticket**. To make it a
-  root, remove its **Parent** row.
+- To move a ticket, enter the ID of the new parent and select **Parent**.
+  To make it a root, unlink its **Parent** row. With `ticket:manage`, you
+  can also unlink a **Child** row, which makes the child a root.
 - Holders of `ticket:manage` can move a ticket. The owner of the ticket
   can also move it in the UI or with the API.
 - A move that makes a ticket its own ancestor gets `409` with
@@ -948,8 +973,8 @@ children, and the tree: its root and how many of its tickets are open.
 With the API: `PUT /organizations/{org}/tickets/{short_id}/parent` with
 `{"parent": "T-5"}`, or `{"parent": null}` to make the ticket a root.
 
-**Associated projects**: click **Link project** to add a project. The
-oldest project is first. You can remove each project, also a project that
+**Associated projects**: enter the name or the slug of a project, select
+the project, then click **Link project**. The oldest project is first. You can remove each project, also a project that
 you set when you made the ticket. A deleted project shows its slug and "No
 longer available". You can still remove it.
 
@@ -985,8 +1010,9 @@ A ticket also lists the links of its descendants: a child ticket works
 for its parent, so a pull request that an agent opens on a child is the
 parent's too. Each URL is listed once, from the closest ticket that has
 it. A descendant's link has `via`, the short id of the descendant, and
-the ticket page shows it as "via T-n". Only the ticket's own links can be
-removed; remove a descendant's link on the descendant. The pull requests
+the ticket page shows the child ticket it comes from. The API removes only
+the ticket's own links; the ticket page removes a descendant's link from the
+descendant. The pull requests
 of `Get ticket` and of the To do list, and the ticket keys of the
 `Deployment recorded` and `Release recorded` triggers, follow the same
 rule.

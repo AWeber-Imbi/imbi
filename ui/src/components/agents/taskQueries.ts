@@ -315,6 +315,8 @@ export function useTicketProjects(orgSlug: string, shortId: string) {
 /**
  * A change to the relations of tasks. It writes events on each task in
  * it, so the relations, the events, and the tasks of the org read again.
+ * A ticket lists the links of its descendants, so a move changes the
+ * links too.
  */
 export function useTicketRelationMutation<T>(
   orgSlug: string,
@@ -327,6 +329,7 @@ export function useTicketRelationMutation<T>(
       Promise.all(
         [
           queryKeys.ticketRelations(orgSlug),
+          queryKeys.ticketLinks(orgSlug),
           queryKeys.ticketProjects(orgSlug),
           queryKeys.ticketEvents(orgSlug),
           queryKeys.ticket(orgSlug),

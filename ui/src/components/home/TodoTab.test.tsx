@@ -13,6 +13,9 @@ vi.mock('@/api/endpoints', () => ({
   controlTicket: vi.fn(() => Promise.resolve({})),
   getTicket: vi.fn(() => Promise.resolve({ labels: ['bug'] })),
   handOffTicket: vi.fn(() => Promise.resolve({})),
+  listAdminUsers: vi.fn(() =>
+    Promise.resolve([{ display_name: 'Jenn F', email: 'jenn@x.com' }]),
+  ),
   listAllTickets: vi.fn(),
   listTicketTodo: vi.fn(),
   nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
@@ -227,6 +230,45 @@ describe('TodoTab', () => {
     expect(
       screen.queryByRole('radio', { name: /^Merge/ }),
     ).not.toBeInTheDocument()
+  })
+
+  it('shows the hand-off note and who sent it as what to do', async () => {
+    const note = 'It needs review, merge and a www release.'
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      tickets: [
+        todo({
+          handoff: { at: null, by: 'imbi-workflows', by_kind: 'system' },
+          short_id: 'T-10',
+          stage: 'review',
+          status: 'needs_review',
+          target_hours: 24,
+          title: 'No note',
+        }),
+        todo({
+          handoff: {
+            at: new Date(2026, 11, 14, 12).toISOString(),
+            by: 'jenn@x.com',
+            by_kind: 'human',
+            note,
+          },
+          short_id: 'T-39',
+          title: 'With a note',
+        }),
+      ],
+    })
+    render(<TodoTab orgSlug="acme" />)
+    const next = await screen.findByRole('region', { name: 'Do next' })
+    // No note: the stage text stays, with who handed it over.
+    expect(
+      within(next).getByText('The work is back with you. Review the result.'),
+    ).toBeInTheDocument()
+    expect(within(next).getByText('from Imbi')).toBeInTheDocument()
+    const shown = await screen.findByText(note)
+    expect(shown).toHaveAttribute('title', note)
+    expect(shown).toHaveClass('line-clamp-3')
+    expect(await screen.findByText('from Jenn F · Dec 14')).toBeInTheDocument()
+    expect(screen.queryByText(/never ranked/)).not.toBeInTheDocument()
   })
 
   it('shows the summary fields of a row as chips', async () => {
