@@ -2235,6 +2235,43 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         # The list and the caller's stars; no subagent query.
         self.assertEqual(self.mock_db.execute.await_count, 2)
 
+    def test_list_filters_by_subagent(self) -> None:
+        writer = [{'agent_id': 'agent-3'}]
+        rows = [
+            self._row(subagents=json.dumps(writer)),
+            self._row(
+                id='agent-2',
+                name='Coder',
+                slug='coder',
+                subagents=json.dumps([{'agent_id': 'agent-1'}, *writer]),
+            ),
+            self._row(id='agent-3', name='Writer', slug='writer'),
+        ]
+        for ref, expected in (
+            ('writer', ['coder', 'triage']),
+            ('agent-3', ['coder', 'triage']),
+            ('triage', ['coder']),
+            ('coder', []),
+            ('missing', []),
+        ):
+            self.mock_db.execute.reset_mock()
+            self.mock_db.execute.side_effect = [rows, []]
+            response = self.client.get(BASE + '/', params={'subagent': ref})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+                [a['slug'] for a in response.json()], expected, ref
+            )
+            # The list and the caller's stars, as without the filter.
+            self.assertEqual(self.mock_db.execute.await_count, 2)
+        # A kept agent still resolves its subagents from the whole list.
+        self.mock_db.execute.side_effect = [rows, []]
+        (coder,) = self.client.get(
+            BASE + '/', params={'subagent': 'triage'}
+        ).json()
+        self.assertEqual(
+            [s['slug'] for s in coder['subagents']], ['triage', 'writer']
+        )
+
     def test_create_with_subagents(self) -> None:
         # team, subagents, slug check, SA slug check, create, version, fetch
         self.mock_db.execute.side_effect = [

@@ -4141,6 +4141,20 @@ export const listAgents = async (
   return Array.isArray(response) ? response : []
 }
 
+/** The agents that list the agent (by id or slug) as a subagent. */
+export const listAgentDelegators = async (
+  orgSlug: string,
+  agent: string,
+  signal?: AbortSignal,
+): Promise<Agent[]> => {
+  const response = await apiClient.get<Agent[]>(
+    `${agentsPath(orgSlug)}/`,
+    { subagent: agent },
+    signal,
+  )
+  return Array.isArray(response) ? response : []
+}
+
 export const createAgent = (orgSlug: string, agent: AgentCreate) =>
   apiClient.post<Agent>(`${agentsPath(orgSlug)}/`, agent)
 
@@ -4734,6 +4748,20 @@ export const listWorkflows = async (
   const response = await apiClient.get<WorkflowSummary[]>(
     `${workflowsPath(orgSlug)}/`,
     undefined,
+    signal,
+  )
+  return Array.isArray(response) ? response : []
+}
+
+/** The workflows whose active version uses the agent (by id or slug). */
+export const listWorkflowsUsingAgent = async (
+  orgSlug: string,
+  agent: string,
+  signal?: AbortSignal,
+): Promise<WorkflowSummary[]> => {
+  const response = await apiClient.get<WorkflowSummary[]>(
+    `${workflowsPath(orgSlug)}/`,
+    { agent },
     signal,
   )
   return Array.isArray(response) ? response : []

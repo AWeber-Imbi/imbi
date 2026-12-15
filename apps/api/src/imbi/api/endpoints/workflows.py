@@ -1114,21 +1114,63 @@ async def list_step_types(
     return [step.describe() for step in registry.all_types().values()]
 
 
+_AGENT_ID_QUERY: typing.LiteralString = """
+MATCH (a:Agent)-[:BELONGS_TO]->(:Organization {{id: {org}}})
+WHERE a.id = {ref} OR a.slug = {ref}
+RETURN a.id AS id
+"""
+
+
+async def _agent_id(
+    db: graph.Graph, org_id: str, ref: str | None
+) -> str | None:
+    """Return the id of the org's agent with the id or slug ``ref``."""
+    if ref is None:
+        return None
+    records = await db.execute(
+        _AGENT_ID_QUERY, {'org': org_id, 'ref': ref}, ['id']
+    )
+    if not records:
+        return None
+    return str(graph.parse_agtype(records[0]['id']))
+
+
 @workflows_router.get('/', response_model=list[WorkflowSummary])
 async def list_workflows(
     org_id: OrgId,
     db: graph.Pool,
     store: workflows.Store,
     auth: ReadAuth,
+    agent: typing.Annotated[
+        str | None,
+        fastapi.Query(
+            min_length=1,
+            description='An agent id or slug. Returns only the workflows '
+            'whose active version has an agent step that uses the agent. '
+            'Paused workflows are included.',
+        ),
+    ] = None,
 ) -> list[dict[str, typing.Any]]:
     """Return the workflows with their runs in 30 days and last run.
 
     The run figures read ClickHouse. When it is not available, they are
     ``None`` and the list still loads (ADR 0021).
     """
-    rows, starred = await asyncio.gather(
-        store.list_all(org_id), store.starred(org_id, auth.principal_name)
+    rows, starred, agent_id = await asyncio.gather(
+        store.list_all(org_id),
+        store.starred(org_id, auth.principal_name),
+        _agent_id(db, org_id, agent),
     )
+    if agent is not None:
+        if agent_id is None:
+            return []
+        rows = [
+            row
+            for row in rows
+            if agent_id in workflows.agent_ids(row['active_graph'] or {})
+        ]
+        if not rows:
+            return []
     team_map, tag_map = await asyncio.gather(
         _teams(db, org_id, rows), _tags(db, org_id, rows)
     )

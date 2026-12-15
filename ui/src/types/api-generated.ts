@@ -43164,7 +43164,10 @@ export interface operations {
     };
     list_agents_api_organizations__org_slug__agents__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An agent id or slug. Returns only the agents that list the agent as a subagent. */
+                subagent?: string | null;
+            };
             header?: never;
             path: {
                 org_slug: string;
@@ -45633,7 +45636,10 @@ export interface operations {
     };
     list_workflows_api_organizations__org_slug__workflows__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An agent id or slug. Returns only the workflows whose active version has an agent step that uses the agent. Paused workflows are included. */
+                agent?: string | null;
+            };
             header?: never;
             path: {
                 org_slug: string;

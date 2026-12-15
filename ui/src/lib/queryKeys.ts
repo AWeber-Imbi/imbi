@@ -9,6 +9,9 @@ export const queryKeys = {
   adminLocalAuth: () => ['admin', 'local-auth'] as const,
   adminPlugin: (slug: string) => ['admin-plugin', slug] as const,
   adminPlugins: () => ['admin-plugins'] as const,
+  // Nested under `agents` so a list invalidation refreshes it.
+  agentDelegators: (orgSlug: string, agentId: string) =>
+    ['agents', orgSlug, { subagent: agentId }] as const,
   agentMarketplaces: (orgSlug: string) =>
     ['agentMarketplaces', orgSlug] as const,
   agentPlatformConfig: (orgSlug: string) =>
@@ -172,6 +175,9 @@ export const queryKeys = {
     ['workflowStepChoices', orgSlug, integration, step, field, params] as const,
   workflowStepTypes: (orgSlug: string) =>
     ['workflowStepTypes', orgSlug] as const,
+  // Nested under `workflows` so a list invalidation refreshes it.
+  workflowsUsingAgent: (orgSlug: string, agentId: string) =>
+    ['workflows', orgSlug, { agent: agentId }] as const,
 } as const
 
 /**

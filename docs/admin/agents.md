@@ -457,6 +457,12 @@ Open an agent from the list. The detail page shows:
 - **Runs (30 days)** and the monthly cost cap, with a badge at 80% and
   100%.
 - **Cost over time**: daily cost and runs for the last 30 days.
+- **Used by**: the workflows whose active version has an agent step
+  that uses this agent, with their status (Active or Paused) and owner
+  team, and the agents that list this agent as a subagent. A draft
+  workflow or an older version does not count. The API lists the same
+  with `GET /organizations/{org}/workflows/?agent={id or slug}` and
+  `GET /organizations/{org}/agents/?subagent={id or slug}`.
 - **Tools and MCP access**, **Subagents**, and the **System prompt**.
 - **Run**, **Duplicate**, and **Edit**. **Run** opens the
   [New ticket](tickets.md#create-a-ticket) dialog with this agent.
