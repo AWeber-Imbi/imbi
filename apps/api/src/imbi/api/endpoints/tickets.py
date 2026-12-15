@@ -834,7 +834,9 @@ class AgentTaskReply(pydantic.BaseModel):
     body: str = pydantic.Field(min_length=1, max_length=MAX_TEXT_LENGTH)
     hold: bool = pydantic.Field(
         default=False,
-        description='Also pause the task (Reply and hold).',
+        description=(
+            'Also pause the task (Reply and hold). Refused on a closed ticket.'
+        ),
     )
     slack_channel_id: str | None = pydantic.Field(
         default=None,
@@ -3704,12 +3706,17 @@ async def reply_agent_task(
     ``hold``, the control value also changes to ``pause``, in the same
     transaction (Reply and hold).
 
+    A closed ticket takes the reply as a comment and stays closed: the
+    reply does not reopen it or start its agent.
+
     Raises:
         403: The caller is not a person, has no ``ticket:manage``,
             or is not a member of the org.
         404: No such task.
-        409: The task is closed, or ``hold`` and a cancel is not done
-            yet.
+        409: ``hold`` and the task is closed, ``hold`` and a cancel is
+            not done yet, or ``slack_channel_id`` is not the code channel
+            of the ticket (``slack_channel_not_connected``), also on a
+            closed ticket.
         413: The reply is larger than :data:`MAX_PAYLOAD_BYTES`.
 
     """
@@ -3723,6 +3730,7 @@ async def reply_agent_task(
             _actor(auth),
             hold=data.hold,
             slack_channel_id=data.slack_channel_id,
+            on_closed=True,
         )
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(

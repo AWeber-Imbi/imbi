@@ -60,4 +60,20 @@ describe('useTicketEvents', () => {
       expect(result.current.data?.map((e) => e.seq)).toEqual([1, 2, 3]),
     )
   })
+
+  it.each([
+    [true, false, 3000],
+    [false, true, 15_000],
+    [false, false, false],
+  ])('polls with live %s and slow %s every %s ms', (live, slow, interval) => {
+    renderHook(() => useTicketEvents('o', 'T-1', live, slow), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      ),
+    })
+    const query = qc
+      .getQueryCache()
+      .find({ queryKey: queryKeys.ticketEvents('o', 'T-1') })
+    expect(query?.observers[0].options.refetchInterval).toBe(interval)
+  })
 })

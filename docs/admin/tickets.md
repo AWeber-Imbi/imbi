@@ -877,9 +877,8 @@ changes:
 
 ## Reply
 
-While a ticket is open, the reply field shows at the bottom of every tab.
-Write in the reply field. You need
-`ticket:manage`.
+The reply field shows at the bottom of the **Conversation** view of the
+**Activity** tab. Write in the reply field. You need `ticket:manage`.
 
 - **Reply** sends the text to the agent. The agent reads it at its next
   turn:
@@ -892,6 +891,11 @@ Write in the reply field. You need
       later session of the ticket reads it in the ticket history.
 - **Reply and hold** sends the text and pauses the ticket. Resume the ticket
   when the agent can go on.
+
+On a closed ticket, **Reply** adds a comment to the ticket history, for
+example a release or a verification note. The ticket stays closed and no
+agent starts. If the ticket is reopened, its next session reads the comment
+in the ticket history. A closed ticket has no **Reply and hold**.
 
 A reply or an answer can be up to 64 KiB.
 

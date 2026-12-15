@@ -133,6 +133,19 @@ describe('turns', () => {
     ).toBe('failed')
   })
 
+  it('keeps a failure on the turn that the ticket closed in', () => {
+    const list = turns(
+      timeline([
+        human(1, 'Go.'),
+        reply(2, 'I could not finish.'),
+        event(3, 'outcome.set', { outcome: 'failed' }),
+        human(4, 'A note after the close.'),
+      ]),
+      { failed: true, live: false },
+    )
+    expect(list.map((t) => t.status)).toEqual(['failed', 'done'])
+  })
+
   it('is not running once the agent waits on a reply or a request', () => {
     const replied = turns(timeline([human(1, 'Go.'), reply(2, 'Done.')]), {
       live: true,

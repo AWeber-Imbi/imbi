@@ -178,7 +178,12 @@ export function TaskDetail({
       : null,
   )
   const live = !!task.data && task.data.status !== 'closed'
-  const events = useTicketEvents(orgSlug, shortId, live)
+  const events = useTicketEvents(
+    orgSlug,
+    shortId,
+    live,
+    task.data?.status === 'closed',
+  )
   const relations = useTicketRelations(orgSlug, shortId)
   const links = useTicketLinks(orgSlug, shortId)
   const now = useNow(live)
@@ -351,15 +356,14 @@ export function TaskDetail({
             <ConversationTab
               events={log}
               footer={
-                t.status === 'closed' ? undefined : (
-                  <Composer
-                    body={draft}
-                    onBodyChange={setDraft}
-                    orgSlug={orgSlug}
-                    pointer={pointer}
-                    reply={reply}
-                  />
-                )
+                <Composer
+                  body={draft}
+                  closed={t.status === 'closed'}
+                  onBodyChange={setDraft}
+                  orgSlug={orgSlug}
+                  pointer={pointer}
+                  reply={reply}
+                />
               }
               onInspect={inspectInTrajectory}
               orgSlug={orgSlug}
