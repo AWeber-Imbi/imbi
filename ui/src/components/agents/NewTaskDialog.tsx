@@ -80,6 +80,7 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
 import { apiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Agent, TicketListItem, TicketType } from '@/types'
@@ -338,7 +339,10 @@ export function NewTaskDialog({
     [
       parent && `Parent ${parent.short_id}`,
       requires.length > 0 &&
-        `${requires.length} ${requires.length === 1 ? 'prerequisite' : 'prerequisites'}`,
+        plural(requires.length, {
+          one: '# prerequisite',
+          other: '# prerequisites',
+        }),
       heldOn.length > 0 && 'starts held',
     ]
       .filter(Boolean)

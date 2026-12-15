@@ -10,6 +10,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useClipboard } from '@/hooks/useClipboard'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 export interface JsonViewProps {
@@ -268,7 +269,7 @@ function Node({
 
 function preview(value: Container): string {
   if (Array.isArray(value))
-    return `${value.length} ${value.length === 1 ? 'item' : 'items'}`
+    return plural(value.length, { one: '# item', other: '# items' })
   const keys = Object.keys(value).join(', ')
   return keys.length > PREVIEW_CHARS ? `${keys.slice(0, PREVIEW_CHARS)}…` : keys
 }
@@ -312,7 +313,8 @@ function StringValue({
         >
           {open
             ? 'Show less'
-            : total > 1
+            : // oxlint-disable-next-line plural/no-inline-plural -- picks a unit, not a plural
+              total > 1
               ? `Show all ${total.toLocaleString('en-US')} lines`
               : `Show all ${value.length.toLocaleString('en-US')} characters`}
         </button>

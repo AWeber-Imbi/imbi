@@ -172,7 +172,7 @@ describe('useProjectDeploymentResync', () => {
     })
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
-        'Resync complete: 3 event(s) recorded, 1 release(s) created',
+        'Resync complete: 3 events recorded, 1 release created',
       ),
     )
     expect(onComplete).toHaveBeenCalled()
@@ -207,7 +207,7 @@ describe('useProjectDeploymentResync', () => {
     })
     await waitFor(() =>
       expect(toast.warning).toHaveBeenCalledWith(
-        'Resync finished with 2 error(s): 1 event(s) recorded',
+        'Resync finished with 2 errors: 1 event recorded',
       ),
     )
   })

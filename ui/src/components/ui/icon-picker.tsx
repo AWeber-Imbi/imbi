@@ -48,6 +48,7 @@ import {
   isUploadPath,
   useIconRegistryVersion,
 } from '@/lib/icons'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 const COLUMNS = 8
@@ -609,7 +610,7 @@ function IconBrowser() {
           {matches.length.toLocaleString()} icons
           {loading && sets.length > 0 ? ', loading more' : ''}
           {failures > 0
-            ? `, ${failures} ${failures === 1 ? 'set' : 'sets'} did not load`
+            ? `, ${plural(failures, { one: '# set', other: '# sets' })} did not load`
             : ''}
         </span>
       </div>

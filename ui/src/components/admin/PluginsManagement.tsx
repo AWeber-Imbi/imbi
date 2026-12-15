@@ -29,6 +29,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { capabilityMeta } from '@/lib/capabilities'
 import { settingsPath } from '@/lib/nav'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { PluginPackage } from '@/types'
 
@@ -261,9 +262,7 @@ export function PluginsManagement() {
         confirmLabel="Disable"
         description={
           toDisable
-            ? `Disable ${toDisable.name}? ${
-                countByPlugin[toDisable.slug] ?? 0
-              } integration(s) in this organization will go inactive. Configuration is preserved and the plugin can be re-enabled at any time.`
+            ? `Disable ${toDisable.name}? ${plural(countByPlugin[toDisable.slug] ?? 0, { one: '# integration', other: '# integrations' })} in this organization will go inactive. Configuration is preserved and the plugin can be re-enabled at any time.`
             : ''
         }
         onCancel={() => {

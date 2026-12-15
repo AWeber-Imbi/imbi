@@ -1,5 +1,6 @@
 import { Bot } from 'lucide-react'
 
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 import type { StatsRanked, TaskStatistics } from './statsModel'
@@ -150,7 +151,7 @@ function ContextFigure({ points }: { points: number[] }) {
       </svg>
       <span className="text-secondary text-xs tabular-nums">
         {formatTokens(first)} → {formatTokens(last)} over{' '}
-        {points.length === 1 ? '1 step' : `${points.length} steps`}
+        {plural(points.length, { one: '# step', other: '# steps' })}
       </span>
     </div>
   )

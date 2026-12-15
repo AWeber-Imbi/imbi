@@ -1,4 +1,5 @@
 import type { JsonSchema } from '@/components/workflows/types'
+import { plural } from '@/lib/plural'
 
 // The editor state of a swarm and the pure helpers of the editor
 // (design 2). The definition is the parsed workflow.toml, as JSON.
@@ -113,7 +114,7 @@ export function actionBadges(action: Action): string[] {
     : 0
   return [
     conditions
-      ? `${conditions} ${conditions === 1 ? 'condition' : 'conditions'}`
+      ? plural(conditions, { one: '# condition', other: '# conditions' })
       : '',
     action.filter ? 'filter' : '',
     action.committable === false ? 'no commit' : '',

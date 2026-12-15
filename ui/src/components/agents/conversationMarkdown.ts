@@ -1,3 +1,4 @@
+import { plural } from '@/lib/plural'
 import type { TicketEvent } from '@/types'
 
 import { elapsed } from './conversationMode'
@@ -84,7 +85,7 @@ export function turnFooter(turn: Turn): null | string {
   const { durationMs, errors, tokens, tools } = turn.stats
   const parts: string[] = []
   if (durationMs !== null) parts.push(elapsed(durationMs))
-  if (tools) parts.push(`${tools} ${tools === 1 ? 'tool' : 'tools'}`)
+  if (tools) parts.push(plural(tools, { one: '# tool', other: '# tools' }))
   if (errors) parts.push(`${errors} failed`)
   if (tokens) parts.push(`${formatTokens(tokens)} uncached tokens`)
   return parts.length ? parts.join(' · ') : null

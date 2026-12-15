@@ -143,9 +143,7 @@ describe('useCommitSync', () => {
       })
     })
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Synced 5 commit(s) and 2 tag(s)',
-      ),
+      expect(toast.success).toHaveBeenCalledWith('Synced 5 commits and 2 tags'),
     )
     expect(onComplete).toHaveBeenCalled()
   })
@@ -179,9 +177,7 @@ describe('useCommitSync', () => {
     })
     // The onSuccess invalidation refetches straight to 'success'.
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Synced 5 commit(s) and 2 tag(s)',
-      ),
+      expect(toast.success).toHaveBeenCalledWith('Synced 5 commits and 2 tags'),
     )
     expect(onComplete).toHaveBeenCalledTimes(1)
     // Foreign run: running → success. onComplete fires but no toast,
@@ -203,7 +199,7 @@ describe('useCommitSync', () => {
     // Only the "started" toast and the fast job's result toast.
     expect(toast.success).toHaveBeenCalledTimes(2)
     expect(toast.success).not.toHaveBeenCalledWith(
-      'Synced 9 commit(s) and 9 tag(s)',
+      'Synced 9 commits and 9 tags',
     )
   })
 
@@ -237,9 +233,7 @@ describe('useCommitSync', () => {
       })
     })
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Synced 4 commit(s) and 1 tag(s)',
-      ),
+      expect(toast.success).toHaveBeenCalledWith('Synced 4 commits and 1 tag'),
     )
   })
 

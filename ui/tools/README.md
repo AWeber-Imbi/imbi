@@ -38,20 +38,20 @@ In `.oxlintrc.json`:
   "jsPlugins": ["./tools/oxlint-plugin-css-vars.ts"],
   "settings": {
     "cssVars": {
-      "cssFile": "src/index.css",           // path to CSS file with custom property definitions
-      "ignorePrefixes": ["--radix-", "--tw-"] // prefixes to skip (third-party/framework vars)
-    }
+      "cssFile": "src/index.css", // path to CSS file with custom property definitions
+      "ignorePrefixes": ["--radix-", "--tw-"], // prefixes to skip (third-party/framework vars)
+    },
   },
   "rules": {
-    "css-vars/no-unknown-css-var": "error"
-  }
+    "css-vars/no-unknown-css-var": "error",
+  },
 }
 ```
 
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `cssFile` | `src/index.css` | CSS file to parse for `--custom-property: value` definitions |
-| `ignorePrefixes` | `["--radix-", "--assistant-", "--tw-"]` | Variable prefixes to ignore (not defined in our CSS) |
+| Setting          | Default                                 | Description                                                  |
+| ---------------- | --------------------------------------- | ------------------------------------------------------------ |
+| `cssFile`        | `src/index.css`                         | CSS file to parse for `--custom-property: value` definitions |
+| `ignorePrefixes` | `["--radix-", "--assistant-", "--tw-"]` | Variable prefixes to ignore (not defined in our CSS)         |
 
 ### Requirements
 
@@ -61,4 +61,32 @@ Node 22.6+ (native TypeScript type stripping) so oxlint can load the `.ts` plugi
 
 ```sh
 npx vitest run tools/
+```
+
+## plural/no-inline-plural
+
+Flags hand-written pluralization: a conditional that compares a value with 1 (`===`, `!==`, `==`, `!=`, `>`, `<=`) and picks between two strings.
+
+```tsx
+;`${n} item${n === 1 ? '' : 's'}` // flagged
+{
+  n === 1 ? 'reply' : 'replies'
+} // flagged
+{
+  n > 1 ? 'are' : 'is'
+} // flagged
+```
+
+Use `plural()` from `@/lib/plural` instead. It picks the pattern and puts the count, formatted with thousands separators, in place of `#`:
+
+```tsx
+plural(n, { one: '# item', other: '# items' }) // "32,873 items"
+plural(n, { one: 'is', other: 'are' }) // no count
+plural(n, { one: '# day', other: '# days', zero: 'today' })
+```
+
+A conditional that compares with 1 but is not a plural (a wizard step, a sort direction) takes a disable comment that says why:
+
+```tsx
+// oxlint-disable-next-line plural/no-inline-plural -- a wizard step, not a count
 ```

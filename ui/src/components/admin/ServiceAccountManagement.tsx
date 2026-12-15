@@ -19,8 +19,10 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { formatCount } from '@/lib/formatCount'
 import { formatDateTime } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { plural } from '@/lib/plural'
 import type {
   PatchOperation,
   ServiceAccount,
@@ -265,8 +267,11 @@ export function ServiceAccountManagement() {
       {/* Summary */}
       {filteredAccounts.length > 0 && (
         <div className="text-secondary text-sm">
-          Showing {filteredAccounts.length} of {serviceAccounts.length} service
-          account(s)
+          Showing {formatCount(filteredAccounts.length)} of{' '}
+          {plural(serviceAccounts.length, {
+            one: '# service account',
+            other: '# service accounts',
+          })}
         </div>
       )}
     </AdminSection>

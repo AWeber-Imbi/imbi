@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { UserIdentity } from '@/components/ui/user-identity'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { ReleaseBlocker, ReleaseHistoryEntry } from '@/types'
 
@@ -141,7 +142,10 @@ function BlockedNote({
         <Ban className="mt-0.5 size-3.5 shrink-0" />
         <p className="min-w-0 flex-1 text-xs leading-relaxed">
           Blocked from deploying and promoting until
-          {blockers.length === 1 ? ' this is resolved' : ' these are resolved'}
+          {plural(blockers.length, {
+            one: ' this is resolved',
+            other: ' these are resolved',
+          })}
         </p>
         <Button
           className="h-auto shrink-0 px-2 py-1 text-xs"
@@ -150,7 +154,7 @@ function BlockedNote({
           type="button"
           variant="outline"
         >
-          {blockers.length === 1 ? 'Unblock' : 'Resolve all'}
+          {plural(blockers.length, { one: 'Unblock', other: 'Resolve all' })}
         </Button>
       </div>
       <ul className="mt-2 flex flex-col gap-1.5">

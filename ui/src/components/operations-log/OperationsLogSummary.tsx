@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import type { OperationsLogMetrics } from '@/api/endpoints'
 import { Skeleton } from '@/components/ui/skeleton'
 import { chainTerminals } from '@/lib/environment-chains'
+import { plural } from '@/lib/plural'
 import type { Environment, OperationsLogRecord } from '@/types'
 
 import { type TimeRange, toMs } from './opsLogHelpers'
@@ -219,8 +220,11 @@ export function OperationsLogSummary({
               {projects.toLocaleString()}
             </span>
             <span className="text-secondary text-[11.5px]">
-              across {envCount.toLocaleString()}{' '}
-              {envCount === 1 ? 'environment' : 'environments'}
+              across{' '}
+              {plural(envCount, {
+                one: '# environment',
+                other: '# environments',
+              })}
             </span>
           </>
         )}

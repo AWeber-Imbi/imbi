@@ -23,6 +23,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { plural } from '@/lib/plural'
 import type { PendingDeployPullRequest, PendingDeployResponse } from '@/types'
 
 const MINE = '@me'
@@ -314,7 +315,7 @@ function WaitingBadge({ mergedAt }: { mergedAt: string }) {
   const days = daysSince(mergedAt)
   return (
     <Badge variant="warning">
-      {days === 0 ? 'Merged today' : `${days} day${days === 1 ? '' : 's'}`}
+      {plural(days, { one: '# day', other: '# days', zero: 'Merged today' })}
     </Badge>
   )
 }

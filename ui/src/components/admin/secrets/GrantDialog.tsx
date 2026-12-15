@@ -268,9 +268,10 @@ export function GrantDialog({
                 ))}
                 {blocked.length > 0 && (
                   <p className="text-tertiary w-full text-xs">
-                    {titleList(blocked)} {blocked.length > 1 ? 'are' : 'is'}{' '}
-                    off: a chosen binding does not allow{' '}
-                    {blocked.length > 1 ? 'them' : 'it'}.
+                    {titleList(blocked)}{' '}
+                    {plural(blocked.length, { one: 'is', other: 'are' })} off: a
+                    chosen binding does not allow{' '}
+                    {plural(blocked.length, { one: 'it', other: 'them' })}.
                   </p>
                 )}
               </ChipGroup>

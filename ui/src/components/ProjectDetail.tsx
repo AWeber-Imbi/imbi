@@ -1382,7 +1382,10 @@ export function ProjectDetail({
 
       {/* Tabs */}
       <Tabs onValueChange={handleTabChange} value={activeTab}>
-        <TabsList className={activeGroup.length > 1 ? 'mb-3' : 'mb-6'}>
+        <TabsList
+          // oxlint-disable-next-line plural/no-inline-plural -- spacing, not text
+          className={activeGroup.length > 1 ? 'mb-3' : 'mb-6'}
+        >
           {tabGroups.map((group) => (
             <TabsTrigger
               disabled={group.disabled}

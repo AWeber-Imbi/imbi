@@ -31,6 +31,7 @@ import { useAIModels, useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import { settingsPath } from '@/lib/nav'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type {
   AIModel,
@@ -596,7 +597,7 @@ export function AIModelsManagement() {
         <PriceSyncDialog
           onApplied={(result) => {
             toast.success(
-              `Updated prices for ${result.updated.length} model${result.updated.length === 1 ? '' : 's'}`,
+              `Updated prices for ${plural(result.updated.length, { one: '# model', other: '# models' })}`,
             )
             setPriceSyncOpen(false)
             invalidate()
@@ -688,7 +689,7 @@ function currentProviderState(
 }
 
 function importSummary(created: number, skipped: number): string {
-  const head = `Imported ${created} model${created === 1 ? '' : 's'}`
+  const head = `Imported ${plural(created, { one: '# model', other: '# models' })}`
   return skipped === 0 ? head : `${head}; ${skipped} already configured`
 }
 

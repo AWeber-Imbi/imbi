@@ -41,6 +41,7 @@ import {
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { LABEL_SWATCHES } from '@/lib/chip-colors'
+import { plural } from '@/lib/plural'
 import type { Agent, AgentUsage, AgentUsageTotals } from '@/types'
 
 const ALL = 'all'
@@ -164,9 +165,11 @@ export function AgentUsageReport() {
           <UsageTotals usage={usage.data} />
           {usage.data.unpriced_reports > 0 && (
             <p className="text-tertiary text-xs">
-              {formatCount(usage.data.unpriced_reports)} usage report
-              {usage.data.unpriced_reports === 1 ? '' : 's'} had no price and
-              count as $0.
+              {plural(usage.data.unpriced_reports, {
+                one: '# usage report',
+                other: '# usage reports',
+              })}{' '}
+              had no price and count as $0.
             </p>
           )}
           <UsageChart
@@ -502,7 +505,7 @@ function UsageTotals({ usage }: { usage: AgentUsage }) {
     },
     {
       label: 'Spend',
-      note: `${formatCount(total.tasks)} task${total.tasks === 1 ? '' : 's'}`,
+      note: plural(total.tasks, { one: '# task', other: '# tasks' }),
       value: formatMoney(total.cost),
     },
   ]

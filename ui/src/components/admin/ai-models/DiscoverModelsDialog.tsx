@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { AIDiscoveredModel, AIModelImport, AIProvider } from '@/types'
 
@@ -215,7 +216,8 @@ export function DiscoverModelsDialog({
             onClick={handleImport}
             size="sm"
           >
-            Import {selected.size} model{selected.size === 1 ? '' : 's'}
+            Import{' '}
+            {plural(selected.size, { one: '# model', other: '# models' })}
           </Button>
         </DialogFooter>
       </DialogContent>

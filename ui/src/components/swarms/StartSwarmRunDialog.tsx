@@ -28,6 +28,7 @@ import {
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useProjectTypes } from '@/hooks/useOrgResources'
 import { apiErrorCode, extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { SELECT } from './parts'
@@ -130,7 +131,7 @@ export function StartSwarmRunDialog({
         : target === 'repository'
           ? 'Start for repository'
           : projectIds.length > 0
-            ? `Start for ${projectIds.length} ${projectIds.length === 1 ? 'project' : 'projects'}`
+            ? `Start for ${plural(projectIds.length, { one: '# project', other: '# projects' })}`
             : 'Select projects'
 
   const start = useMutation({

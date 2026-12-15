@@ -203,7 +203,8 @@ export function PendingReleasesCard({
                 {rolledUp.length > 0 ? (
                   <>
                     {' '}
-                    {rolledUp.join(', ')} {rolledUp.length > 1 ? 'are' : 'is'}{' '}
+                    {rolledUp.join(', ')}{' '}
+                    {plural(rolledUp.length, { one: 'is', other: 'are' })}{' '}
                     rolled up — {stage.env.name.toLowerCase()} skips straight to{' '}
                     {active.tag}.
                   </>

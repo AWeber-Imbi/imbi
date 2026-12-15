@@ -22,6 +22,7 @@ import {
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { TicketTodoItem } from '@/types'
 
@@ -96,8 +97,11 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
         ) : (
           <>
             <strong className="text-primary font-medium">
-              {active.length}{' '}
-              {active.length === 1 ? 'ticket waits' : 'tickets wait'} on you,
+              {plural(active.length, {
+                one: '# ticket waits',
+                other: '# tickets wait',
+              })}{' '}
+              on you,
             </strong>{' '}
             in the order to do them: urgent first, then by how far each is past
             its target time.

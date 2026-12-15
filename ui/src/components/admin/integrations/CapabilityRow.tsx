@@ -31,6 +31,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { capabilityMeta } from '@/lib/capabilities'
 import { settingsPath } from '@/lib/nav'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { PluginOption } from '@/types'
 
@@ -422,7 +423,10 @@ export function CapabilityRow({
           {webhookUrls && (
             <div>
               <div className="text-tertiary mb-2 text-xs font-semibold tracking-wide uppercase">
-                Delivery URL{webhookUrls.length > 1 ? 's' : ''}
+                {plural(webhookUrls.length, {
+                  one: 'Delivery URL',
+                  other: 'Delivery URLs',
+                })}
               </div>
               {webhookUrls.length === 0 ? (
                 <div className="text-tertiary text-xs">

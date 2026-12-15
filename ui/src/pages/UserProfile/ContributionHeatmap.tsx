@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 
 import { Sk } from '@/components/ui/skeleton'
+import { plural } from '@/lib/plural'
 
 import type { ContributionsResponse } from './api'
 
@@ -99,8 +100,11 @@ export function ContributionHeatmap({ data, isLoading }: HeatmapProps) {
               y={cell.y * (CELL_SIZE + CELL_GAP)}
             >
               <title>
-                {cell.count} contribution{cell.count === 1 ? '' : 's'} on{' '}
-                {cell.date}
+                {plural(cell.count, {
+                  one: '# contribution',
+                  other: '# contributions',
+                })}{' '}
+                on {cell.date}
               </title>
             </rect>
           ))}

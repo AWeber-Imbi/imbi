@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { patchProject } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { applyJsonPatch, buildDiffPatch } from '@/lib/json-patch'
+import { plural } from '@/lib/plural'
 import type {
   LifecycleInvocation,
   PatchOperation,
@@ -265,7 +266,7 @@ function reportLifecycleFailures(
     return
   }
   toast.error(
-    `${failed.length} integration${failed.length > 1 ? 's' : ''} failed`,
+    `${plural(failed.length, { one: '# integration', other: '# integrations' })} failed`,
     {
       description: failed
         .map((r) => `${r.plugin_slug}: ${r.message ?? 'unknown error'}`)

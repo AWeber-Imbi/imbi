@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import { Trash2 } from 'lucide-react'
 
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 import {
@@ -260,13 +261,17 @@ export function AdminTable<T>({
                           }}
                           variant="link"
                         >
-                          {b.count.toLocaleString()} {b.label}
-                          {b.count !== 1 ? 's' : ''}
+                          {plural(b.count, {
+                            one: `# ${b.label}`,
+                            other: `# ${b.label}s`,
+                          })}
                         </Button>
                       ) : (
                         <span className="font-medium">
-                          {b.count.toLocaleString()} {b.label}
-                          {b.count !== 1 ? 's' : ''}
+                          {plural(b.count, {
+                            one: `# ${b.label}`,
+                            other: `# ${b.label}s`,
+                          })}
                         </span>
                       )}
                     </span>
@@ -282,9 +287,10 @@ export function AdminTable<T>({
                       deleted because it is referenced by {joined}. Remove or
                       reassign
                       {blockedBy.length === 1
-                        ? blockedBy[0].count === 1
-                          ? ` that ${blockedBy[0].label}`
-                          : ` those ${blockedBy[0].label}s`
+                        ? plural(blockedBy[0].count, {
+                            one: ` that ${blockedBy[0].label}`,
+                            other: ` those ${blockedBy[0].label}s`,
+                          })
                         : 'them'}{' '}
                       before deleting this item.
                     </p>

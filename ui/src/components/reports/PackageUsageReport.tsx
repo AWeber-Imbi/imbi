@@ -299,7 +299,9 @@ function CatalogSummary({
     facets.project_type.size +
     facets.team.size
   if (selected > 0) {
-    return <>{`${selected} filter${selected === 1 ? '' : 's'} applied`}</>
+    return (
+      <>{`${plural(selected, { one: '# filter', other: '# filters' })} applied`}</>
+    )
   }
   const entries = Object.entries(totals).sort(([a], [b]) => a.localeCompare(b))
   const indexed = entries.reduce((sum, [, count]) => sum + count, 0)
@@ -711,8 +713,8 @@ function PackageSearch({
           )}
           {hidden > 0 && (
             <p className="border-tertiary text-tertiary mt-1 border-t px-4 pt-2 text-xs">
-              {hidden} more match{hidden === 1 ? '' : 'es'} — keep typing to
-              narrow
+              {plural(hidden, { one: '# more match', other: '# more matches' })}{' '}
+              — keep typing to narrow
             </p>
           )}
         </div>

@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 
 import {
   type AccessRow,
@@ -367,11 +368,11 @@ function GrantTable({
                   disabled={isPending}
                   onClick={() => onRemove(grant)}
                   size="sm"
-                  title={
-                    grant.binding_ids.length > 1
-                      ? 'Remove the agent from this grant, for all of its secrets'
-                      : 'Remove the agent from this grant'
-                  }
+                  title={plural(grant.binding_ids.length, {
+                    one: 'Remove the agent from this grant',
+                    other:
+                      'Remove the agent from this grant, for all of its secrets',
+                  })}
                   variant="ghost"
                 >
                   <X className="size-4" />

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ScoreBadge } from '@/components/ui/score-badge'
 import { Sk } from '@/components/ui/skeleton'
+import { plural } from '@/lib/plural'
 import { formatFieldKey } from '@/lib/project-field-formatting'
 import type { ScoringPolicy } from '@/types'
 
@@ -80,8 +81,8 @@ export function HealthCard({
             ) : toImprove.length > 0 ? (
               <p className="text-primary text-sm font-medium">
                 <span className="text-danger">{fmtPts(available)} pts</span>{' '}
-                available from {toImprove.length}{' '}
-                {toImprove.length === 1 ? 'fix' : 'fixes'}
+                available from{' '}
+                {plural(toImprove.length, { one: '# fix', other: '# fixes' })}
               </p>
             ) : (
               <p className="text-primary text-sm font-medium">
@@ -90,9 +91,12 @@ export function HealthCard({
             )}
             {contributions.length > 0 && (
               <p className="text-tertiary text-xs">
-                {scored.filter((s) => s.atMax).length} of {contributions.length}{' '}
-                scored {contributions.length === 1 ? 'policy' : 'policies'} at
-                maximum
+                {scored.filter((s) => s.atMax).length} of{' '}
+                {plural(contributions.length, {
+                  one: '# scored policy',
+                  other: '# scored policies',
+                })}{' '}
+                at maximum
               </p>
             )}
             <div className="text-secondary text-sm">{trend}</div>
