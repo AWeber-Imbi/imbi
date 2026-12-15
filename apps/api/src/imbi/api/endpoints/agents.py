@@ -692,6 +692,25 @@ async def _find_subagents(
     return found
 
 
+def _delegators_of(
+    agents: list[dict[str, typing.Any]], ref: str
+) -> list[dict[str, typing.Any]]:
+    """Return the agents that list the agent with id or slug ``ref``
+    as a subagent. An unknown agent has none."""
+    target = next(
+        (str(a['id']) for a in agents if ref in (str(a['id']), a['slug'])),
+        None,
+    )
+    if target is None:
+        return []
+    found: list[dict[str, typing.Any]] = []
+    for agent in agents:
+        stored: list[models.AgentSubagent] = agent['_subagents']
+        if any(item.agent_id == target for item in stored):
+            found.append(agent)
+    return found
+
+
 def _parse_row(record: dict[str, typing.Any]) -> dict[str, typing.Any]:
     """Build an :class:`AgentResponse` payload from one graph row."""
     agent = _props(record['a']) or {}
@@ -1783,6 +1802,14 @@ async def list_agents(
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('agent:read')),
     ],
+    subagent: typing.Annotated[
+        str | None,
+        fastapi.Query(
+            min_length=1,
+            description='An agent id or slug. Returns only the agents '
+            'that list the agent as a subagent.',
+        ),
+    ] = None,
 ) -> list[dict[str, typing.Any]]:
     """List the agents in an organization, by name."""
     records, starred = await asyncio.gather(
@@ -1799,6 +1826,8 @@ async def list_agents(
         agent['starred'] = str(agent['id']) in starred_ids
     # The org's agents are all here, so no other query is necessary.
     targets = {str(a['id']): a for a in agents}
+    if subagent is not None:
+        agents = _delegators_of(agents, subagent)
     for agent in agents:
         _resolve_subagents(agent, targets)
     agents.sort(key=lambda a: str(a.get('name', '')).lower())

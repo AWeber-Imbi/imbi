@@ -588,6 +588,112 @@ class WorkflowTestCase(support.InternalServiceTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'paused')
 
+    async def test_list_filters_by_agent_of_active_version(self) -> None:
+        suffix = uuid.uuid4().hex[:8]
+        fixer, writer = f'fixer-id-{suffix}', f'writer-id-{suffix}'
+        # Activating an agent step needs it.
+        self.permissions.add('ticket:create')
+        await self.graph.execute(
+            """
+            MATCH (o:Organization {{id: {org}}})
+            CREATE (a:Agent {{id: {fixer}, slug: {fixer_slug},
+                              name: 'Fixer'}})
+            CREATE (a)-[:BELONGS_TO]->(o)
+            CREATE (b:Agent {{id: {writer}, slug: {writer_slug},
+                              name: 'Writer'}})
+            CREATE (b)-[:BELONGS_TO]->(o)
+            RETURN a.id AS id
+            """,
+            {
+                'org': self.org,
+                'fixer': fixer,
+                'fixer_slug': f'fixer-{suffix}',
+                'writer': writer,
+                'writer_slug': f'writer-{suffix}',
+            },
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (a:Agent) WHERE a.id IN {ids} DETACH DELETE a'
+            ' RETURN 1 AS ok',
+            {'ids': [fixer, writer]},
+            ['ok'],
+        )
+
+        def uses(agent_id: str) -> dict[str, typing.Any]:
+            return {
+                'nodes': [
+                    _node('start', 'manual'),
+                    _node(
+                        'fix',
+                        'agent',
+                        {'agent_id': agent_id, 'instruction': 'Fix it.'},
+                    ),
+                ],
+                'edges': [{'source': 'start', 'port': 0, 'target': 'fix'}],
+            }
+
+        async def make(name: str, agent_id: str, activate: bool) -> str:
+            response = await self._create(name=name, graph=uses(agent_id))
+            self.assertEqual(response.status_code, 201, response.text)
+            slug = str(response.json()['slug'])
+            if activate:
+                response = await self.client.post(
+                    f'{self.base}/{slug}/activate'
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+            return slug
+
+        active = await make('Active fixer', fixer, True)
+        paused = await make('Paused fixer', fixer, True)
+        response = await self.client.post(f'{self.base}/{paused}/pause')
+        self.assertEqual(response.status_code, 200, response.text)
+        # A draft has no active version.
+        await make('Draft fixer', fixer, False)
+        # Version 1 used Fixer; the active version 2 uses Writer.
+        moved = await make('Moved', fixer, True)
+        response = await self.client.put(
+            f'{self.base}/{moved}',
+            json={
+                'name': 'Moved',
+                'owner_team_slug': self.team,
+                'graph': uses(writer),
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.client.post(
+            f'{self.base}/{moved}/activate', json={'version': 2}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        # The latest version, not the active one, uses Writer here.
+        response = await self.client.put(
+            f'{self.base}/{active}',
+            json={
+                'name': 'Active fixer',
+                'owner_team_slug': self.team,
+                'graph': uses(writer),
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+        async def listed(ref: str) -> dict[str, str]:
+            response = await self.client.get(
+                self.base + '/', params={'agent': ref}
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return {w['slug']: w['status'] for w in response.json()}
+
+        for ref in (fixer, f'fixer-{suffix}'):
+            self.assertEqual(
+                await listed(ref), {active: 'active', paused: 'paused'}
+            )
+        self.assertEqual(await listed(writer), {moved: 'active'})
+        self.assertEqual(await listed('missing'), {})
+        self.assertEqual(
+            len((await self.client.get(self.base + '/')).json()), 4
+        )
+
     async def test_activate_allows_a_condition_type_mismatch(self) -> None:
         check = _node(
             'check',

@@ -56,6 +56,7 @@ import {
   formatShare,
   sumTotals,
 } from './agentUsage'
+import { AgentUsedByCard } from './AgentUsedByCard'
 import { RunTaskButton } from './RunTaskButton'
 import {
   formatCost,
@@ -292,6 +293,7 @@ export function AgentDetail({
               ))}
             </dl>
           </div>
+          <AgentUsedByCard agent={agent} />
         </TabsContent>
 
         <TabsContent value="cost">
