@@ -102,11 +102,7 @@ import {
   useTicketMutation,
   useTicketRelations,
 } from './taskQueries'
-import {
-  AssociatedProjectsTab,
-  RelatedTasksTab,
-  TicketLinksTab,
-} from './TaskRelations'
+import { TicketLinksTab } from './TaskRelations'
 import { TaskSearchProvider } from './taskSearch'
 import { ChecksTab, Composer, InputRequiredTab } from './TaskTabs'
 import { ToolbarLead } from './TaskToolbar'
@@ -142,14 +138,7 @@ import { useStoredState } from './useStoredState'
 /** A tab, or one view of the Activity tab: what the URL names. */
 type RouteKey = ActivityView | TabKey
 
-type TabKey =
-  | 'activity'
-  | 'checks'
-  | 'input'
-  | 'links'
-  | 'overview'
-  | 'projects'
-  | 'related'
+type TabKey = 'activity' | 'checks' | 'input' | 'links' | 'overview'
 
 const TAB_KEYS: readonly TabKey[] = [
   'activity',
@@ -157,9 +146,15 @@ const TAB_KEYS: readonly TabKey[] = [
   'input',
   'links',
   'overview',
-  'projects',
-  'related',
 ]
+
+/** The tabs that are gone, and where they went. */
+const LEGACY_ROUTES = new Map<string, RouteKey>([
+  ['actions', 'conversation'],
+  ['log', 'trajectory'],
+  ['projects', 'links'],
+  ['related', 'links'],
+])
 
 /** No custom field has a save in flight. */
 const NO_PENDING: ReadonlySet<string> = new Set()
@@ -190,7 +185,7 @@ export function TaskDetail({
   const [lastTab, setLastTab] = useStoredState<RouteKey>(
     'imbi.task.tab',
     'overview',
-    (raw) => (isRouteKey(raw) ? raw : undefined),
+    parseRoute,
   )
   const [lastView, setLastView] = useStoredState<ActivityView>(
     'imbi.task.view',
@@ -201,8 +196,8 @@ export function TaskDetail({
   const pointer = useRef<null | string>(null)
   const reply = useTaskReply(orgSlug, shortId)
   useEffect(() => {
-    const shown = legacyRoute(tab)
-    if (isRouteKey(shown)) setLastTab(shown)
+    const shown = parseRoute(tab)
+    if (shown) setLastTab(shown)
     if (isActivityView(shown)) setLastView(shown)
   }, [setLastTab, setLastView, tab])
   const trajectoryCount = useMemo(
@@ -252,12 +247,15 @@ export function TaskDetail({
     (e) => e.payload.verdict === 'fail',
   ).length
   const r = relations.data
-  const related = r
-    ? r.requires.length +
-      r.required_by.length +
-      r.children.length +
-      (r.parent ? 1 : 0)
-    : 0
+  const linked =
+    t.projects.length +
+    (links.data?.length ?? 0) +
+    (r
+      ? r.requires.length +
+        r.required_by.length +
+        r.children.length +
+        (r.parent ? 1 : 0)
+      : 0)
   const tabs: { count?: number | string; key: TabKey; label: string }[] = [
     { key: 'overview', label: 'Overview' },
     {
@@ -276,27 +274,13 @@ export function TaskDetail({
       label: 'Signals and checks',
     },
     {
-      count: related || undefined,
-      key: 'related',
-      label: 'Related tickets',
-    },
-    {
-      count: t.projects.length || undefined,
-      key: 'projects',
-      label: 'Associated projects',
-    },
-    {
-      count: links.data?.length || undefined,
+      count: linked || undefined,
       key: 'links',
       label: 'Links',
     },
   ]
-  const wanted = legacyRoute(tab)
-  const route: RouteKey = isRouteKey(wanted)
-    ? wanted
-    : tab === undefined
-      ? lastTab
-      : 'overview'
+  const route: RouteKey =
+    parseRoute(tab) ?? (tab === undefined ? lastTab : 'overview')
   const view: ActivityView | null = isActivityView(route)
     ? route
     : route === 'activity'
@@ -417,12 +401,6 @@ export function TaskDetail({
                 />
               )}
               {current === 'checks' && <ChecksTab events={log} />}
-              {current === 'related' && (
-                <RelatedTasksTab orgSlug={orgSlug} task={t} />
-              )}
-              {current === 'projects' && (
-                <AssociatedProjectsTab orgSlug={orgSlug} task={t} />
-              )}
               {current === 'links' && (
                 <TicketLinksTab orgSlug={orgSlug} task={t} />
               )}
@@ -476,11 +454,6 @@ function Fact({ children, icon }: { children: ReactNode; icon?: ReactNode }) {
 
 function isRouteKey(value: unknown): value is RouteKey {
   return TAB_KEYS.includes(value as TabKey) || isActivityView(value)
-}
-
-/** The route an old tab name now opens. */
-function legacyRoute(tab: string | undefined): string | undefined {
-  return tab === 'actions' ? 'conversation' : tab === 'log' ? 'trajectory' : tab
 }
 
 /** Rows shaped like log entries, shown while the task log loads. */
@@ -865,6 +838,13 @@ export function TaskControls({
       )}
     </div>
   )
+}
+
+/** The route that a URL or the stored value names; an old name opens its
+ * new tab. */
+function parseRoute(raw: unknown): RouteKey | undefined {
+  const name = LEGACY_ROUTES.get(raw as string) ?? raw
+  return isRouteKey(name) ? name : undefined
 }
 
 /** Delete a closed task. Hidden without `ticket:delete`. */

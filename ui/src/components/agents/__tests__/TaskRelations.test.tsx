@@ -1,18 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
-import type { TicketProject, TicketRelated } from '@/types'
+import type { TicketLink, TicketProject, TicketRelated } from '@/types'
 
 import { TaskDetail } from '../TaskDetail'
 import { EVENT_POLL_MS } from '../taskQueries'
-import {
-  AssociatedProjectsTab,
-  LinkProjectDialog,
-  LinkTaskDialog,
-  RelatedTasksTab,
-  TicketLinksTab,
-} from '../TaskRelations'
+import { TicketLinksTab } from '../TaskRelations'
 import { agent } from './fixtures'
 import { event, task } from './taskFixtures'
 
@@ -26,7 +21,6 @@ vi.mock('@/api/endpoints', () => ({
   listTicketEvents: vi.fn(),
   listTicketLinks: vi.fn().mockResolvedValue([]),
   listTicketProjects: vi.fn(),
-  listTickets: vi.fn(),
   removeTicketLink: vi.fn(),
   setTicketDependency: vi.fn(),
   setTicketParent: vi.fn(),
@@ -118,75 +112,141 @@ function slimProject(id: string, name: string, team: string) {
   } as unknown as endpoints.ProjectListItem
 }
 
-describe('Related tasks', () => {
+const PR: TicketLink = {
+  added_at: '2026-10-08T12:00:00Z',
+  added_by: 'agt-1',
+  added_by_kind: 'agent',
+  kind: 'pull_request',
+  title: 'Fix the build',
+  url: 'https://github.com/acme/app/pull/7',
+}
+
+const ADVISORY: TicketLink = {
+  ...PR,
+  kind: 'reference',
+  title: 'Squid advisory (CVE-2026-47729)',
+  url: 'https://github.com/squid/squid/security/advisories/GHSA-aaaa',
+}
+
+describe('Ticket links', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     auth.email = undefined
     auth.permissions = ['agent:read', 'ticket:manage']
     vi.mocked(endpoints.listAgents).mockResolvedValue([agent()])
     vi.mocked(endpoints.getTicketRelations).mockResolvedValue(RELATIONS)
+    vi.mocked(endpoints.listTicketProjects).mockResolvedValue(PROJECTS)
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([PR, ADVISORY])
     vi.mocked(endpoints.setTicketDependency).mockResolvedValue(undefined)
     vi.mocked(endpoints.setTicketParent).mockResolvedValue(undefined)
-  })
-
-  it('reads each dependency both ways, and the tree', async () => {
-    render(<RelatedTasksTab orgSlug="acme" task={task()} />)
-    const list = await screen.findByRole('list', { name: 'Related tickets' })
-    const rows = await within(list).findAllByRole('listitem')
-    expect(rows.map((r) => r.textContent)).toEqual([
-      expect.stringMatching(/^Requiresblocked byT-2Task T-2MenderCompleted/),
-      expect.stringMatching(/^Required byblocksT-3Task T-3MenderRunning/),
-      expect.stringMatching(/^ParenttreeT-4/),
-      expect.stringMatching(/^ChildtreeT-6/),
+    vi.mocked(endpoints.setTicketProject).mockResolvedValue(undefined)
+    vi.mocked(endpoints.removeTicketLink).mockResolvedValue(undefined)
+    vi.mocked(endpoints.addTicketLink).mockResolvedValue(PR)
+    vi.mocked(endpoints.getTicket).mockImplementation(async (_org, id) =>
+      task({ short_id: id, title: `Found ${id}` }),
+    )
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      slimProject('proj-1', 'Billing', 'Payments'),
+      slimProject('p-3', 'Billing API', 'Platform'),
+      slimProject('p-4', 'Rundeck', 'SRE'),
     ])
-    expect(screen.getByText(/: 3 of 4 tickets open$/).textContent).toBe(
-      'Tree of T-4 Task T-4: 3 of 4 tickets open',
-    )
-    expect(within(rows[0]).getByRole('link')).toHaveAttribute(
-      'href',
-      '/tickets/acme/T-2',
-    )
-    // A child moves from its own ticket only.
-    expect(within(rows[3]).queryByRole('button')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove parent T-4' }))
-    await waitFor(() =>
-      expect(endpoints.setTicketParent).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        null,
-      ),
-    )
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove requires T-2' }))
-    await waitFor(() =>
-      expect(endpoints.setTicketDependency).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'T-2',
-        false,
-      ),
-    )
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Remove required by T-3' }),
-    )
-    await waitFor(() =>
-      expect(endpoints.setTicketDependency).toHaveBeenCalledWith(
-        'acme',
-        'T-3',
-        'T-1',
-        false,
-      ),
+  async function renderTab(overrides: Parameters<typeof task>[0] = {}) {
+    render(<TicketLinksTab orgSlug="acme" task={task(overrides)} />)
+    await screen.findByRole('list', { name: 'Tickets' })
+    await screen.findByRole('list', { name: 'Projects' })
+    await screen.findByRole('list', { name: 'References' })
+  }
+
+  function type(value: string) {
+    fireEvent.change(screen.getByLabelText('Link to add'), {
+      target: { value },
+    })
+  }
+
+  function click(name: RegExp | string, role = 'button') {
+    fireEvent.click(screen.getByRole(role, { name }))
+  }
+
+  it('groups the links by type and filters them', async () => {
+    await renderTab()
+    const filter = screen.getByRole('radiogroup', {
+      name: 'Filter links by type',
+    })
+    expect(
+      within(filter)
+        .getAllByRole('radio')
+        .map((r) => r.textContent),
+    ).toEqual([
+      'All 9',
+      'Projects 3',
+      'Tickets 4',
+      'Pull requests 1',
+      'References 1',
+    ])
+    click(/^Pull requests/, 'radio')
+    expect(screen.queryByRole('list', { name: 'Tickets' })).toBeNull()
+    expect(
+      screen.getByRole('list', { name: 'Pull requests' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the relation, state, and tree of each ticket', async () => {
+    await renderTab()
+    const rows = within(
+      screen.getByRole('list', { name: 'Tickets' }),
+    ).getAllByRole('listitem')
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^Task T-2T-2 · MenderRequiresCompleted/),
+      expect.stringMatching(/^Task T-3T-3 · MenderRequired byRunning/),
+      expect.stringMatching(/^Task T-4T-4 · MenderParent/),
+      expect.stringMatching(/^Task T-6T-6 · MenderChild/),
+    ])
+    expect(
+      screen.getByRole('link', { name: 'Tree: 3 of 4 tickets open' }),
+    ).toHaveAttribute('href', '/tickets/acme/T-4')
+  })
+
+  it.each([
+    ['requires T-2', 'setTicketDependency', ['acme', 'T-1', 'T-2', false]],
+    ['required by T-3', 'setTicketDependency', ['acme', 'T-3', 'T-1', false]],
+    ['parent T-4', 'setTicketParent', ['acme', 'T-1', null]],
+    ['child T-6', 'setTicketParent', ['acme', 'T-6', null]],
+    ['old-slug', 'setTicketProject', ['acme', 'T-1', 'p-gone', false]],
+  ] as const)('unlinks %s', async (name, call, args) => {
+    await renderTab()
+    click(`Unlink ${name}`)
+    await waitFor(() => expect(endpoints[call]).toHaveBeenCalledWith(...args))
+  })
+
+  it('shows a project that is gone without a link', async () => {
+    await renderTab()
+    expect(screen.getByText('No longer available')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'old-slug' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Feed Proxy' })).toHaveAttribute(
+      'href',
+      '/projects/feedproxy/p-2',
     )
   })
 
-  it('shows the full title of a truncated row on hover', async () => {
-    const title = 'A long ticket title that the row cuts off at its width'
-    vi.mocked(endpoints.getTicketRelations).mockResolvedValue({
-      ...RELATIONS,
-      requires: [related('T-2', { title })],
-    })
-    render(<RelatedTasksTab orgSlug="acme" task={task()} />)
-    expect(await screen.findByText(title)).toHaveAttribute('title', title)
+  it("removes a child ticket's link from the child", async () => {
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
+      { ...PR, via: 'T-9' },
+      ADVISORY,
+    ])
+    await renderTab()
+    expect(screen.getByRole('link', { name: 'T-9' })).toBeInTheDocument()
+    expect(screen.getByText(/^acme\/app/)).toBeInTheDocument()
+    expect(screen.getByText('Security advisory')).toBeInTheDocument()
+    click('Remove Fix the build')
+    await waitFor(() =>
+      expect(endpoints.removeTicketLink).toHaveBeenCalledWith(
+        'acme',
+        'T-9',
+        PR.url,
+      ),
+    )
   })
 
   it('shows the open gates of a held ticket', async () => {
@@ -202,42 +262,143 @@ describe('Related tasks', () => {
         related('T-7'),
       ],
     })
-    render(<RelatedTasksTab orgSlug="acme" task={task({ status: 'held' })} />)
-    expect((await screen.findByText(/^Held: waiting on/)).textContent).toBe(
+    await renderTab({ status: 'held' })
+    expect(screen.getByText(/^Held: waiting on/).textContent).toBe(
       'Held: waiting on T-5',
     )
-    expect(screen.getAllByText('gated by')).toHaveLength(2)
+    expect(screen.getAllByText('Gating')).toHaveLength(2)
   })
 
   it('hides changes without ticket:manage', async () => {
     auth.permissions = ['agent:read']
-    render(<RelatedTasksTab orgSlug="acme" task={task()} />)
-    await screen.findByText('Task T-2')
+    await renderTab()
     expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByLabelText('Link to add')).toBeNull()
   })
 
-  it('lets the owner move the task without ticket:manage', async () => {
+  it('seals the projects and URLs of an archived ticket', async () => {
+    await renderTab({ log_archived_at: '2026-10-09T00:00:00Z' })
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Unlink billing' })).toBeNull()
+    type('https://example.com')
+    expect(screen.getByRole('button', { name: 'Add link' })).toBeDisabled()
+  })
+
+  it('lets the owner only move the ticket without ticket:manage', async () => {
     auth.email = 'dev@example.com'
     auth.permissions = ['agent:read']
-    vi.mocked(endpoints.listTickets).mockResolvedValue([])
-    render(<RelatedTasksTab orgSlug="acme" task={task()} />)
-    await screen.findByText('Task T-2')
+    await renderTab()
     expect(
-      screen.getByRole('button', { name: 'Remove parent T-4' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Remove requires/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Link ticket' }))
-    const relationship = screen.getByRole('radiogroup', {
-      name: 'Relationship',
-    })
+      screen
+        .getAllByRole('button', { name: /^(Unlink|Remove)/ })
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Unlink parent T-4'])
+    type('T-50')
+    await screen.findByText('Found T-50')
     expect(
-      within(relationship)
+      within(screen.getByRole('radiogroup', { name: 'Ticket relationship' }))
         .getAllByRole('radio')
         .map((r) => r.textContent),
     ).toEqual(['Parent'])
+    click('Link ticket')
+    await waitFor(() =>
+      expect(endpoints.setTicketParent).toHaveBeenCalledWith(
+        'acme',
+        'T-1',
+        'T-50',
+      ),
+    )
+  })
+
+  it.each([
+    ['https://github.com/acme/app/pull/8', 'pull_request'],
+    ['https://gitlab.example.com/a/b/app/-/merge_requests/3', 'pull_request'],
+    ['https://github.com/acme/app/blob/main/pull/README', 'reference'],
+    ['https://wiki.example.com/runbook', 'reference'],
+  ] as const)('adds %s as a %s', async (url, kind) => {
+    await renderTab()
+    type(url)
+    click('Add link')
+    await waitFor(() =>
+      expect(endpoints.addTicketLink).toHaveBeenCalledWith('acme', 'T-1', {
+        kind,
+        title: null,
+        url,
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText('Link to add')).toHaveValue(''),
+    )
+  })
+
+  it('links a ticket after a relation is chosen', async () => {
+    await renderTab()
+    type('t-50')
+    await screen.findByText('Found T-50')
+    expect(screen.getByRole('button', { name: 'Link ticket' })).toBeDisabled()
+    click('Required by', 'radio')
+    expect(screen.getByText('T-50 requires T-1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox'))
+    click('Link ticket')
+    await waitFor(() =>
+      expect(endpoints.setTicketDependency).toHaveBeenCalledWith(
+        'acme',
+        'T-50',
+        'T-1',
+        true,
+        true,
+      ),
+    )
+  })
+
+  it('offers a linked ticket only for another relation', async () => {
+    await renderTab()
+    type('T-2')
+    expect(
+      await screen.findByText('Already linked as Requires'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Requires' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Parent' })).toBeEnabled()
+  })
+
+  it('says when the ticket does not exist, or is this ticket', async () => {
+    vi.mocked(endpoints.getTicket).mockRejectedValue(
+      new ApiError(404, 'Not Found'),
+    )
+    await renderTab()
+    type('T-404')
+    expect(
+      await screen.findByText('No ticket T-404 in this organization.'),
+    ).toBeInTheDocument()
+    type('T-1')
+    expect(
+      screen.getByText('A ticket cannot link to itself.'),
+    ).toBeInTheDocument()
+  })
+
+  it('links a project that is not linked yet', async () => {
+    await renderTab()
+    type('billing')
+    const list = await screen.findByRole('list', { name: 'Matching projects' })
+    const [billing, api] = await within(list).findAllByRole('button')
+    // The exact slug is first, and it is linked.
+    expect(billing).toHaveTextContent('Already linked')
+    expect(screen.getByRole('button', { name: 'Link project' })).toBeDisabled()
+    fireEvent.click(api)
+    click('Link project')
+    await waitFor(() =>
+      expect(endpoints.setTicketProject).toHaveBeenCalledWith(
+        'acme',
+        'T-1',
+        'p-3',
+        true,
+      ),
+    )
   })
 
   it('shows an empty state', async () => {
+    vi.mocked(endpoints.listTicketProjects).mockResolvedValue([])
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([])
     vi.mocked(endpoints.getTicketRelations).mockResolvedValue({
       children: [],
       parent: null,
@@ -245,10 +406,21 @@ describe('Related tasks', () => {
       requires: [],
       tree: { open: 1, root_short_id: 'T-1', root_title: 'T', tickets: 1 },
     })
-    render(<RelatedTasksTab orgSlug="acme" task={task()} />)
-    expect(await screen.findByText('No related tickets.')).toBeInTheDocument()
-    expect(screen.queryByText(/Tree of/)).toBeNull()
+    render(<TicketLinksTab orgSlug="acme" task={task()} />)
+    expect(await screen.findByText('No links.')).toBeInTheDocument()
   })
+
+  it.each(['links', 'related', 'projects'])(
+    'opens on /%s, with the count of every type',
+    async (tab) => {
+      vi.mocked(endpoints.listTicketEvents).mockResolvedValue([])
+      render(<TaskDetail orgSlug="acme" shortId="T-1" tab={tab} />)
+      const links = await screen.findByRole('tab', { name: /^Links/ })
+      expect(links).toHaveAttribute('aria-selected', 'true')
+      // One project on the ticket, four tickets, and two URLs.
+      await waitFor(() => expect(links).toHaveTextContent('Links7'))
+    },
+  )
 
   it(
     'updates live from a relation event',
@@ -262,7 +434,7 @@ describe('Related tasks', () => {
         ...RELATIONS,
         required_by: [],
       })
-      render(<TaskDetail orgSlug="acme" shortId="T-1" tab="related" />)
+      render(<TaskDetail orgSlug="acme" shortId="T-1" tab="links" />)
       await screen.findByText('Task T-2')
       expect(screen.queryByText('Task T-3')).toBeNull()
 
@@ -301,321 +473,7 @@ describe('Related tasks', () => {
         return { ...RELATIONS, required_by: [] }
       })
       .mockResolvedValue(RELATIONS)
-    render(<TaskDetail orgSlug="acme" shortId="T-1" tab="related" />)
-    expect(await screen.findByText('Task T-3')).toBeInTheDocument()
-  })
-})
-
-describe('Link task dialog', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(endpoints.listAgents).mockResolvedValue([agent()])
-    vi.mocked(endpoints.setTicketDependency).mockResolvedValue(undefined)
-    vi.mocked(endpoints.listTickets).mockResolvedValue([
-      task(),
-      task({ id: 'id-2', short_id: 'T-2', title: 'Linked already' }),
-      task({ id: 'id-5', short_id: 'T-5', title: 'Ship the fix' }),
-    ])
-  })
-
-  function renderDialog(onClose = vi.fn()) {
-    render(
-      <LinkTaskDialog
-        exclude={new Set(['T-1', 'T-2'])}
-        onClose={onClose}
-        orgSlug="acme"
-        shortId="T-1"
-      />,
-    )
-    return onClose
-  }
-
-  it('links the chosen task in the chosen direction', async () => {
-    const onClose = renderDialog()
-    const list = await screen.findByRole('list', { name: 'Tickets' })
-    // This task is not offered.
-    expect(await within(list).findAllByRole('button')).toHaveLength(2)
-    const link = screen.getByRole('button', { name: /^Link$/ })
-    expect(link).toBeDisabled()
-
-    fireEvent.click(within(list).getByRole('button', { name: /T-5/ }))
-    expect(
-      screen.getByText('T-1 requires T-5 · T-5 blocks T-1'),
-    ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'Blocks' }))
-    expect(
-      screen.getByText('T-5 requires T-1 · T-1 blocks T-5'),
-    ).toBeInTheDocument()
-    fireEvent.click(link)
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(endpoints.setTicketDependency).toHaveBeenCalledWith(
-      'acme',
-      'T-5',
-      'T-1',
-      true,
-      false,
-    )
-  })
-
-  it('links a gating prerequisite', async () => {
-    renderDialog()
-    fireEvent.click(await screen.findByRole('button', { name: /T-5/ }))
-    fireEvent.click(screen.getByRole('checkbox'))
-    fireEvent.click(screen.getByRole('button', { name: /^Link$/ }))
-    await waitFor(() =>
-      expect(endpoints.setTicketDependency).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'T-5',
-        true,
-        true,
-      ),
-    )
-  })
-
-  it('moves the task under the chosen parent', async () => {
-    vi.mocked(endpoints.setTicketParent).mockResolvedValue(undefined)
-    renderDialog()
-    fireEvent.click(await screen.findByRole('button', { name: /T-5/ }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Parent' }))
-    expect(screen.getByText('T-1 moves under T-5')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Link$/ }))
-    await waitFor(() =>
-      expect(endpoints.setTicketParent).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'T-5',
-      ),
-    )
-  })
-
-  it('offers a linked task only as the parent', async () => {
-    vi.mocked(endpoints.setTicketParent).mockResolvedValue(undefined)
-    renderDialog()
-    fireEvent.click(await screen.findByRole('button', { name: /T-2/ }))
-    expect(screen.getByRole('radio', { name: 'Requires' })).toBeDisabled()
-    expect(screen.getByText('T-1 moves under T-2')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Link$/ }))
-    await waitFor(() =>
-      expect(endpoints.setTicketParent).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'T-2',
-      ),
-    )
-  })
-
-  it('blocked by is the requires direction', async () => {
-    renderDialog()
-    fireEvent.click(await screen.findByRole('button', { name: /T-5/ }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Blocked by' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Link$/ }))
-    await waitFor(() =>
-      expect(endpoints.setTicketDependency).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'T-5',
-        true,
-        false,
-      ),
-    )
-  })
-
-  it('searches by text', async () => {
-    renderDialog()
-    await screen.findByRole('button', { name: /T-5/ })
-    fireEvent.change(screen.getByLabelText('Search tickets'), {
-      target: { value: 'ship' },
-    })
-    await waitFor(() =>
-      expect(endpoints.listTickets).toHaveBeenCalledWith(
-        'acme',
-        { limit: 20, q: 'ship' },
-        expect.anything(),
-      ),
-    )
-  })
-})
-
-describe('Associated projects', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    auth.permissions = ['agent:read', 'ticket:manage']
-    vi.mocked(endpoints.listTicketProjects).mockResolvedValue(PROJECTS)
-    vi.mocked(endpoints.setTicketProject).mockResolvedValue(undefined)
-  })
-
-  it('shows every project as removable, and removes one', async () => {
-    render(<AssociatedProjectsTab orgSlug="acme" task={task()} />)
-    const list = await screen.findByRole('list', {
-      name: 'Associated projects',
-    })
-    const [first, second, gone] = await within(list).findAllByRole('listitem')
-    expect(within(first).queryByText('Primary')).toBeNull()
-    expect(
-      within(first).getByRole('button', { name: 'Remove project billing' }),
-    ).toBeInTheDocument()
-    expect(within(second).getByRole('link')).toHaveAttribute(
-      'href',
-      '/projects/feedproxy/p-2',
-    )
-    // A deleted project: its slug snapshot, no link.
-    expect(within(gone).getByText('No longer available')).toBeInTheDocument()
-    expect(within(gone).getAllByText('old-slug')).not.toHaveLength(0)
-    expect(within(gone).queryByRole('link')).toBeNull()
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Remove project old-slug' }),
-    )
-    await waitFor(() =>
-      expect(endpoints.setTicketProject).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'p-gone',
-        false,
-      ),
-    )
-  })
-
-  it('cannot change an archived task', async () => {
-    render(
-      <AssociatedProjectsTab
-        orgSlug="acme"
-        task={task({ log_archived_at: '2026-10-09T00:00:00Z' })}
-      />,
-    )
-    await screen.findByText('Feed Proxy')
-    expect(screen.queryByRole('button')).toBeNull()
-  })
-})
-
-describe('Links', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    auth.permissions = ['agent:read', 'ticket:manage']
-    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
-      {
-        added_at: '2026-10-08T12:00:00Z',
-        added_by: 'agt-1',
-        added_by_kind: 'agent',
-        kind: 'pull_request',
-        title: 'Fix the build',
-        url: 'https://github.com/acme/app/pull/7',
-      },
-    ])
-    vi.mocked(endpoints.addTicketLink).mockResolvedValue(
-      {} as Awaited<ReturnType<typeof endpoints.addTicketLink>>,
-    )
-    vi.mocked(endpoints.removeTicketLink).mockResolvedValue(undefined)
-  })
-
-  it('shows the link count on the Links tab', async () => {
-    vi.mocked(endpoints.getTicket).mockResolvedValue(task())
-    vi.mocked(endpoints.listTicketEvents).mockResolvedValue([])
-    vi.mocked(endpoints.getTicketRelations).mockResolvedValue(RELATIONS)
-    vi.mocked(endpoints.listAgents).mockResolvedValue([agent()])
     render(<TaskDetail orgSlug="acme" shortId="T-1" tab="links" />)
-    const tab = await screen.findByRole('tab', { name: /^Links/ })
-    await waitFor(() => expect(tab).toHaveTextContent('Links1'))
-  })
-
-  it('lists, adds, and removes links', async () => {
-    render(<TicketLinksTab orgSlug="acme" task={task()} />)
-    const link = await screen.findByRole('link', { name: 'Fix the build' })
-    expect(link).toHaveAttribute('href', 'https://github.com/acme/app/pull/7')
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-
-    fireEvent.change(screen.getByLabelText('URL'), {
-      target: { value: 'https://wiki.example.com/runbook' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Add link' }))
-    await waitFor(() =>
-      expect(endpoints.addTicketLink).toHaveBeenCalledWith('acme', 'T-1', {
-        kind: 'reference',
-        title: null,
-        url: 'https://wiki.example.com/runbook',
-      }),
-    )
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Remove link Fix the build' }),
-    )
-    await waitFor(() =>
-      expect(endpoints.removeTicketLink).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'https://github.com/acme/app/pull/7',
-      ),
-    )
-  })
-
-  it("marks a child ticket's link and does not remove it here", async () => {
-    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
-      {
-        added_at: '2026-10-08T12:00:00Z',
-        added_by: 'agt-1',
-        added_by_kind: 'agent',
-        kind: 'pull_request',
-        title: 'Fix the build',
-        url: 'https://github.com/acme/app/pull/7',
-        via: 'T-9',
-      },
-    ])
-    render(<TicketLinksTab orgSlug="acme" task={task()} />)
-    await screen.findByRole('link', { name: 'Fix the build' })
-    expect(screen.getByRole('link', { name: 'T-9' })).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Remove link Fix the build' }),
-    ).toBeNull()
-  })
-
-  it('cannot change links without ticket:manage', async () => {
-    auth.permissions = ['agent:read']
-    render(<TicketLinksTab orgSlug="acme" task={task()} />)
-    await screen.findByRole('link', { name: 'Fix the build' })
-    expect(screen.queryByRole('button')).toBeNull()
-  })
-})
-
-describe('Link project dialog', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(endpoints.setTicketProject).mockResolvedValue(undefined)
-    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
-      slimProject('proj-1', 'Billing', 'Payments'),
-      slimProject('p-3', 'Subscriber API', 'Platform'),
-      slimProject('p-4', 'Rundeck', 'SRE'),
-    ])
-  })
-
-  it('links a project that is not linked yet', async () => {
-    const onClose = vi.fn()
-    render(
-      <LinkProjectDialog
-        exclude={new Set(['proj-1'])}
-        onClose={onClose}
-        orgSlug="acme"
-        shortId="T-1"
-      />,
-    )
-    const list = await screen.findByRole('list', { name: 'Projects' })
-    await within(list).findByText('Rundeck')
-    expect(within(list).queryByText('Billing')).toBeNull()
-    fireEvent.change(screen.getByLabelText('Search projects'), {
-      target: { value: 'platform' },
-    })
-    expect(within(list).queryByText('Rundeck')).toBeNull()
-    const link = screen.getByRole('button', { name: /^Link project$/ })
-    expect(link).toBeDisabled()
-    fireEvent.click(within(list).getByRole('button', { name: /Subscriber/ }))
-    expect(screen.getByText('Linking Subscriber API')).toBeInTheDocument()
-    fireEvent.click(link)
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(endpoints.setTicketProject).toHaveBeenCalledWith(
-      'acme',
-      'T-1',
-      'p-3',
-      true,
-    )
+    expect(await screen.findByText('Task T-3')).toBeInTheDocument()
   })
 })
