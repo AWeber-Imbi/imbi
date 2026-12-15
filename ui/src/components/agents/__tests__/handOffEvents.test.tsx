@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { cleanup, render, screen, within } from '@/test/utils'
+import type { Ticket } from '@/types'
+
+import { ConversationTab } from '../ConversationTab'
+import { systemText } from '../taskText'
+import { TrajectoryTab } from '../TrajectoryTab'
+import { event, task } from './taskFixtures'
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ isDarkMode: false }),
+}))
+
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: () => false,
+}))
+
+vi.mock('@/api/endpoints', async (original) => ({
+  ...(await original<typeof import('@/api/endpoints')>()),
+  listOrganizationMembers: vi.fn(() =>
+    Promise.resolve([
+      { display_name: 'Jenn F', email: 'jenn@example.com', is_active: true },
+      { display_name: 'Tom K', email: 'tom@example.com', is_active: true },
+      { display_name: 'Juan B', email: 'juan@example.com', is_active: true },
+    ]),
+  ),
+}))
+
+const names: Record<string, string> = {
+  'jenn@example.com': 'Jenn F',
+  'juan@example.com': 'Juan B',
+  'tom@example.com': 'Tom K',
+}
+const nameOf = (id: string) => names[id] ?? id
+
+const NOTE = 'PR #397 needs review, merge and a release.'
+
+const LOG = [
+  event(
+    1,
+    'turn',
+    { body: 'fix it' },
+    { actor_id: 'dev', actor_kind: 'human' },
+  ),
+  event(2, 'turn', { body: 'fixed' }),
+  event(
+    3,
+    'assignee.changed',
+    { from: 'jenn@example.com', note: NOTE, to: 'tom@example.com' },
+    { actor_id: 'jenn@example.com', actor_kind: 'human', channel: 'web' },
+  ),
+]
+
+function trajectoryRow(text: string): HTMLElement {
+  const grid = screen.getByRole('grid', { name: 'Trajectory' })
+  const row = within(grid)
+    .getAllByRole('row')
+    .find((r) => r.textContent?.includes(text))
+  if (!row) throw new Error(`no row with ${text}`)
+  return row
+}
+
+describe('hand-off events', () => {
+  beforeEach(() => {
+    vi.mocked(window.localStorage.getItem).mockReturnValue(null)
+  })
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('names the target of a hand-off', () => {
+    expect(
+      systemText(
+        event(1, 'assignee.changed', {
+          from: 'jenn@example.com',
+          to: 'tom@example.com',
+        }),
+        nameOf,
+      ),
+    ).toBe('Assigned to Tom K')
+    expect(
+      systemText(
+        event(2, 'assignee.changed', { from: 'x@example.com', to: 'y@x.io' }),
+        nameOf,
+      ),
+    ).toBe('Assigned to y@x.io')
+    expect(
+      systemText(
+        event(3, 'handed_off', {
+          from: { agent_id: 'agt-1', kind: 'agent' },
+          to: { assignee: 'jenn@example.com', kind: 'person' },
+        }),
+        nameOf,
+      ),
+    ).toBe('Handed to Jenn F')
+  })
+
+  it('reads a hand-off to the holder as a reminder', () => {
+    const side = { assignee: 'tom@example.com', kind: 'person' }
+    expect(
+      systemText(
+        event(1, 'handed_off', { from: side, note: 'ping', to: side }),
+        nameOf,
+      ),
+    ).toBe('Reminded Tom K')
+  })
+
+  it('names the new owner', () => {
+    expect(
+      systemText(
+        event(1, 'owner.changed', {
+          from: 'jenn@example.com',
+          to: 'juan@example.com',
+        }),
+        nameOf,
+      ),
+    ).toBe('Owner changed to Juan B')
+  })
+
+  it('shows the person, the target and the note in the trajectory', async () => {
+    const t = task({ status: 'needs_review' }) as unknown as Ticket
+    render(
+      <div className="flex h-150 flex-col">
+        <TrajectoryTab events={LOG} orgSlug="acme" task={t} />
+      </div>,
+    )
+    await screen.findByText('Assigned to Tom K')
+    const row = trajectoryRow('Assigned to Tom K')
+    expect(row).toHaveAttribute('data-kind', 'system')
+    expect(row).not.toHaveTextContent('SYSTEM')
+    expect(row).toHaveTextContent('USER')
+    expect(row).toHaveTextContent('Jenn F')
+    expect(row).toHaveTextContent(NOTE)
+  })
+
+  it('keeps a workflow hand-off as the system, with its target', async () => {
+    const t = task({ status: 'needs_review' }) as unknown as Ticket
+    const events = [
+      ...LOG.slice(0, 2),
+      event(
+        3,
+        'handed_off',
+        {
+          from: { agent_id: 'agt-1', kind: 'agent' },
+          to: { assignee: 'tom@example.com', kind: 'person' },
+        },
+        { actor_id: 'imbi-workflows', actor_kind: 'system' },
+      ),
+    ]
+    render(
+      <div className="flex h-150 flex-col">
+        <TrajectoryTab events={events} orgSlug="acme" task={t} />
+      </div>,
+    )
+    await screen.findByText('Handed to Tom K')
+    const row = trajectoryRow('Handed to Tom K')
+    expect(row).toHaveTextContent('SYSTEM')
+    expect(row).not.toHaveTextContent('imbi-workflows')
+  })
+
+  it('shows the reassignment in the conversation', async () => {
+    const t = task({ status: 'needs_review' }) as unknown as Ticket
+    render(
+      <div className="flex h-150 flex-col">
+        <ConversationTab events={LOG} orgSlug="acme" requests={[]} task={t} />
+      </div>,
+    )
+    expect(await screen.findByText('Assigned to Tom K')).toBeInTheDocument()
+    expect(screen.getByText('Jenn F')).toBeInTheDocument()
+    expect(screen.getByText(NOTE)).toBeInTheDocument()
+  })
+})

@@ -28,6 +28,7 @@ import { isCreated } from './taskEvents'
 import { KindTag } from './TrajectoryLedger'
 import {
   formatDuration,
+  kindOf,
   type Trajectory,
   type TrajectoryRecord,
   type TrajectoryRequest,
@@ -208,7 +209,7 @@ export function TrajectoryInspector({
           </>
         ) : (
           <KindTag
-            kind={inspected.record.kind}
+            kind={kindOf(inspected.record)}
             subagent={!!inspected.record.subagent}
           />
         )}

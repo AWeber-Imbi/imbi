@@ -702,6 +702,7 @@ The **Conversation** view shows the ticket as turns. A turn starts with a person
 - Subagents that ran at the same time show under one **Ran N subagents in parallel** line, with their summed work time, tokens, and cost, and the time they took together.
 - The line under a finished turn adds the subagents' share of its uncached tokens, such as **(18k in 7 subagents)**.
 - An open request shows where the agent asked it, with its buttons.
+- A change to the ticket, such as a new status, title, or assignee, shows as a short line. A change a person made shows who made it. A hand-off names its target, such as **Assigned to Tom K** or **Owner changed to Juan B**, with the note left with it. A hand-off that only sends the holder a note reads **Reminded** and the holder's name.
 - **Compact**, **Standard**, and **Verbose** set how much work shows open. The browser remembers the choice.
 - **Narrow** and **Wide** set the reading width. The browser remembers the choice.
 - When another view shows an event in the conversation, the turn that holds it opens, scrolls into view, and flashes for a moment. A subagent's event shows in the turn of the call that started it.
@@ -710,6 +711,7 @@ The **Conversation** view shows the ticket as turns. A turn starts with a person
 
 The **Trajectory** view shows every event of the ticket as one row: a person's input, a model turn, a tool call, a subagent's call, or a system event.
 
+- A change a person made, such as a reassignment, shows as **User** with the person's name, and a hand-off shows its target and its note. Changes by workflows and the system show as **System**.
 - The strip at the top shows the Input, Model, and Tools lanes over time. A failed call is red. Click a block to select its row. The clock button switches between actual duration and equal widths, and the browser remembers the choice.
 - A tinted box on the strip marks the rows that the table shows, and moves as you scroll or fold. A thin line marks the selected event.
 - The fold buttons fold or unfold the turns, the tool calls, and the subagent calls. A greyed-out button has nothing to fold, and its tooltip says why. The browser remembers which fold buttons are on, and folds the new rows of a running ticket the same way.

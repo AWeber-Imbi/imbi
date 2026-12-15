@@ -22,11 +22,13 @@ export interface TimelineEntry {
 
 /** The event types that the timeline shows. */
 const SHOWN = new Set([
+  'assignee.changed',
   'check.reported',
   'control.changed',
   'custom_fields.changed',
   'description.changed',
   'due_date.changed',
+  'handed_off',
   'labels.changed',
   'outcome.set',
   'owner.changed',

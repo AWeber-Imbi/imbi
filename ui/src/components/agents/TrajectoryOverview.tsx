@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 
 import {
   KIND_LABEL,
+  kindOf,
   type TrajectoryKind,
   type TrajectoryMode,
   type TrajectoryRecord,
@@ -316,7 +317,7 @@ export function TrajectoryOverview({
                 style={{ left: `${pct(b)}%` }}
               />
             ))}
-            <div className="pointer-events-none absolute inset-x-0 top-1.75 bottom-1.75">
+            <div className="pointer-events-none absolute inset-x-0 inset-y-1.75">
               {spans.map((span) => {
                 const record = records.get(span.id)
                 if (!record) return null
@@ -447,7 +448,7 @@ function SpanBar({
         className="font-tj-code rounded-[4px] px-2 py-1 text-[11px] leading-[14px]"
         side="bottom"
       >
-        <div className="font-semibold">{KIND_LABEL[record.kind]}</div>
+        <div className="font-semibold">{KIND_LABEL[kindOf(record)]}</div>
         {startedAt !== null && endedAt !== null ? (
           <>
             <div>

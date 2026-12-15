@@ -386,6 +386,7 @@ export function TaskDetail({
             <TrajectoryTab
               events={log}
               onShowInConversation={showInConversation}
+              orgSlug={orgSlug}
               task={t}
             />
           ) : view === 'statistics' ? (

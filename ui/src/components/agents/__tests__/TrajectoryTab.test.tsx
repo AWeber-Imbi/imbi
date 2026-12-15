@@ -68,7 +68,7 @@ function renderTab(status: Ticket['status'] = 'closed', events = LOG) {
   const t = task({ status }) as unknown as Ticket
   return render(
     <div className="flex h-150 flex-col">
-      <TrajectoryTab events={events} task={t} />
+      <TrajectoryTab events={events} orgSlug="acme" task={t} />
     </div>,
   )
 }
@@ -236,7 +236,7 @@ describe('TrajectoryTab links and live tasks', () => {
     const t = task({ status: 'running' }) as unknown as Ticket
     const view = render(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={LOG} task={t} />
+        <TrajectoryTab events={LOG} orgSlug="acme" task={t} />
       </div>,
     )
     expect(rows()[rows().length - 1]).toHaveAttribute('aria-selected', 'true')
@@ -244,6 +244,7 @@ describe('TrajectoryTab links and live tasks', () => {
       <div className="flex h-150 flex-col">
         <TrajectoryTab
           events={[...LOG, event(12, 'session.closed', {})]}
+          orgSlug="acme"
           task={t}
         />
       </div>,
@@ -271,7 +272,7 @@ describe('TrajectoryTab links and live tasks', () => {
     const t = task({ status: 'running' }) as unknown as Ticket
     const ui = (list: typeof early) => (
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={list} task={t} />
+        <TrajectoryTab events={list} orgSlug="acme" task={t} />
       </div>
     )
     const view = render(ui(events))
@@ -334,7 +335,11 @@ describe('TrajectoryTab links and live tasks', () => {
       task({ status }) as unknown as Ticket
     const view = render(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={[...LOG, sub]} task={t('running')} />
+        <TrajectoryTab
+          events={[...LOG, sub]}
+          orgSlug="acme"
+          task={t('running')}
+        />
       </div>,
     )
     await userEvent.click(
@@ -353,6 +358,7 @@ describe('TrajectoryTab links and live tasks', () => {
               tool: 'Agent',
             }),
           ]}
+          orgSlug="acme"
           task={t('running')}
         />
       </div>,
@@ -708,7 +714,7 @@ describe('TrajectoryTab overview', () => {
     const t = task({ status: 'running' }) as unknown as Ticket
     const ui = (events: typeof LOG) => (
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={events} task={t} />
+        <TrajectoryTab events={events} orgSlug="acme" task={t} />
       </div>
     )
     try {
@@ -736,7 +742,7 @@ describe('TrajectoryTab overview', () => {
     const t = task({ status: 'running' }) as unknown as Ticket
     const ui = (events: typeof LOG) => (
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={events} task={t} />
+        <TrajectoryTab events={events} orgSlug="acme" task={t} />
       </div>
     )
     try {
@@ -793,7 +799,7 @@ describe('TrajectoryTab overview', () => {
     ]
     const ui = (events: typeof LOG) => (
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={events} task={t} />
+        <TrajectoryTab events={events} orgSlug="acme" task={t} />
       </div>
     )
     const view = render(ui(base))
@@ -853,7 +859,7 @@ describe('TrajectoryTab overview', () => {
       )
     const ui = (events: typeof LOG) => (
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={events} task={t} />
+        <TrajectoryTab events={events} orgSlug="acme" task={t} />
       </div>
     )
     const view = render(ui(base))
@@ -1370,7 +1376,12 @@ describe('TrajectoryTab selection and the conversation', () => {
     const t = task({ status: 'closed' }) as unknown as Ticket
     render(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={events} onShowInConversation={onShow} task={t} />
+        <TrajectoryTab
+          events={events}
+          onShowInConversation={onShow}
+          orgSlug="acme"
+          task={t}
+        />
       </div>,
     )
     return onShow
@@ -1560,13 +1571,13 @@ describe('TrajectoryTab with many rows', () => {
     const t = task({ status: 'running' }) as unknown as Ticket
     const view = render(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={LONG.slice(0, 20)} task={t} />
+        <TrajectoryTab events={LONG.slice(0, 20)} orgSlug="acme" task={t} />
       </div>,
     )
     ledger().scrollTo = scrollTo
     view.rerender(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={LONG} task={t} />
+        <TrajectoryTab events={LONG} orgSlug="acme" task={t} />
       </div>,
     )
     const selected = document.querySelector<HTMLElement>('[data-selected]')
@@ -1662,6 +1673,7 @@ describe('TrajectoryTab with many rows', () => {
               tool: 'Bash',
             }),
           ]}
+          orgSlug="acme"
           task={t}
         />
       </div>,
@@ -1910,7 +1922,7 @@ describe('TrajectoryTab folds across tasks', () => {
     const t = task({ status: 'running' }) as unknown as Ticket
     const view = render(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={LOG.slice(0, 2)} task={t} />
+        <TrajectoryTab events={LOG.slice(0, 2)} orgSlug="acme" task={t} />
       </div>,
     )
     const selected = () =>
@@ -1918,7 +1930,7 @@ describe('TrajectoryTab folds across tasks', () => {
     expect(selected()).toHaveLength(1)
     view.rerender(
       <div className="flex h-150 flex-col">
-        <TrajectoryTab events={LOG.slice(0, 4)} task={t} />
+        <TrajectoryTab events={LOG.slice(0, 4)} orgSlug="acme" task={t} />
       </div>,
     )
     expect(selected()).toHaveLength(1)
