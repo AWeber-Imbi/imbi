@@ -159,9 +159,7 @@ For keys that are not personal, use a service account. See
 
 ## Security
 
-The **Security** tab has the two-factor authentication controls. It also
-shows an auto-logout switch and buttons for sessions and access logs. These
-do nothing in this release.
+The **Security** tab has the two-factor authentication controls.
 
 ### Multi-factor authentication
 

@@ -580,7 +580,10 @@ export function RelatedTasksTab({
               <span className="text-tertiary shrink-0 font-mono text-xs tabular-nums">
                 {row.task.short_id}
               </span>
-              <span className="min-w-0 flex-1 truncate text-sm">
+              <span
+                className="min-w-0 flex-1 truncate text-sm"
+                title={row.task.title}
+              >
                 {row.task.title}
               </span>
               <span className="text-tertiary text-xs whitespace-nowrap">

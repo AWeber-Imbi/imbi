@@ -179,6 +179,16 @@ describe('Related tasks', () => {
     )
   })
 
+  it('shows the full title of a truncated row on hover', async () => {
+    const title = 'A long ticket title that the row cuts off at its width'
+    vi.mocked(endpoints.getTicketRelations).mockResolvedValue({
+      ...RELATIONS,
+      requires: [related('T-2', { title })],
+    })
+    render(<RelatedTasksTab orgSlug="acme" task={task()} />)
+    expect(await screen.findByText(title)).toHaveAttribute('title', title)
+  })
+
   it('shows the open gates of a held ticket', async () => {
     vi.mocked(endpoints.getTicketRelations).mockResolvedValue({
       ...RELATIONS,

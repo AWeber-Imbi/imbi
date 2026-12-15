@@ -32,6 +32,22 @@ describe('SettingsSecurity two-factor authentication', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows only controls that do something', async () => {
+    vi.mocked(getMfaStatus).mockResolvedValue({
+      backup_codes_remaining: 0,
+      enabled: false,
+      has_password: true,
+    })
+    render(<SettingsSecurity />)
+
+    expect(
+      await screen.findByRole('button', { name: /set up/i }),
+    ).toBeInTheDocument()
+    // Sessions, access logs and auto-logout have no API behind them.
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    expect(screen.queryByRole('switch')).toBeNull()
+  })
+
   it('enrolls: shows the secret and backup codes, then verifies', async () => {
     vi.mocked(getMfaStatus).mockResolvedValue({
       backup_codes_remaining: 0,
