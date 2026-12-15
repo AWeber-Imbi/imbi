@@ -247,7 +247,7 @@ describe('TodoTab', () => {
         }),
         todo({
           handoff: {
-            at: '2026-12-14T12:00:00Z',
+            at: new Date(2026, 11, 14, 12).toISOString(),
             by: 'jenn@x.com',
             by_kind: 'human',
             note,
