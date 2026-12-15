@@ -45,6 +45,7 @@ import {
   TraceLine,
   TraceTitle,
 } from '@/components/ui/trace'
+import { UserIdentity } from '@/components/ui/user-identity'
 import { markdownText } from '@/lib/markdown-text'
 import { cn } from '@/lib/utils'
 import type { Ticket, TicketEvent } from '@/types'
@@ -107,7 +108,7 @@ import {
   useTaskSearch,
 } from './taskSearch'
 import { RequestCard } from './TaskTabs'
-import { systemText, useActorName } from './taskText'
+import { noteOf, systemText, useActorName } from './taskText'
 import { isDenied, isError, timeline, type TimelineEntry } from './taskTimeline'
 import {
   TaskCopyMenu,
@@ -131,6 +132,8 @@ interface Ctx {
   isOpen: (id: string, byDefault: boolean) => boolean
   isWhole: (id: string) => boolean
   mode: ConversationMode
+  /** The name of a person or agent, by email or id. */
+  nameOf: (id: null | string | undefined) => string
   onInspect?: (seq: number) => void
   orgSlug: string
   requests: TaskRequestView[]
@@ -248,12 +251,14 @@ export function ConversationTab({
     () => agentVersions(events, task),
     [events, task],
   )
+  const nameOf = useActorName(orgSlug)
   const ctx: Ctx = useMemo(
     () => ({
       agentVersion,
       isOpen: searching ? () => true : isOpen,
       isWhole: (id: string) => whole.has(id),
       mode: searching ? 'verbose' : mode,
+      nameOf,
       onInspect,
       orgSlug,
       requests,
@@ -274,6 +279,7 @@ export function ConversationTab({
       agentVersion,
       isOpen,
       mode,
+      nameOf,
       onInspect,
       orgSlug,
       requests,
@@ -446,7 +452,7 @@ export function ConversationTab({
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
               aria-label="Conversation"
-              className="scroll-fade supports-[animation-timeline:scroll()]:scroll-fade-b-[20rem] scroll-fade-b-[0px] size-full min-h-0 min-w-0 scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content"
+              className="scroll-fade scroll-fade-b-[0px] supports-[animation-timeline:scroll()]:scroll-fade-b-[20rem] size-full min-h-0 min-w-0 scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content"
               onFocus={(e) => {
                 const index = (e.target as HTMLElement).closest<HTMLElement>(
                   '[data-index]',
@@ -720,6 +726,45 @@ function holdsRequest(turn: Turn, open: Set<string>): boolean {
   return turn.items.some((item) =>
     (item.kind === 'group' ? item.entries : [item.entry]).some(holds),
   )
+}
+
+/**
+ * A change to the ticket: who made it when a person did, what changed,
+ * and the note left with a hand-off.
+ */
+function NoteRow({ ctx, entry }: { ctx: Ctx; entry: TimelineEntry }) {
+  const e = entry.event
+  if (!e) return null
+  const person = e.actor_kind === 'human' ? e.actor_id : null
+  const note = noteOf(e)
+  return (
+    <Trace className="gap-1">
+      <TraceLine>
+        {person && (
+          <UserIdentity
+            actor={person}
+            displayName={ctx.nameOf(person)}
+            email={person.includes('@') ? person : null}
+            size="small"
+          />
+        )}
+        <TraceTitle>{systemText(e, ctx.nameOf)}</TraceTitle>
+      </TraceLine>
+      {note && (
+        <p className="text-muted-foreground text-sm wrap-break-word whitespace-pre-wrap">
+          {note}
+        </p>
+      )}
+    </Trace>
+  )
+}
+
+/** A note row as text: the person, what changed, and the note. */
+function noteText(e: TicketEvent, nameOf: Ctx['nameOf']): string[] {
+  const person = e.actor_kind === 'human' ? nameOf(e.actor_id) : null
+  const line = systemText(e, nameOf)
+  const note = noteOf(e)
+  return [person ? `${person} ${line}` : line, ...(note ? [note] : [])]
 }
 
 function OpenInTrajectory({
@@ -1100,7 +1145,9 @@ function turnFindText(turn: Turn, ctx: Ctx, query: string): string {
           : [],
       )
     : []
-  return [...turnShownText(turn), ...calls].filter(Boolean).join('\n')
+  return [...turnShownText(turn, ctx.nameOf), ...calls]
+    .filter(Boolean)
+    .join('\n')
 }
 
 function TurnHeader({
@@ -1153,7 +1200,7 @@ function turnMarkdown(turn: Turn): string {
 }
 
 /** What a turn shows outside its work groups, as plain text. */
-function turnShownText(turn: Turn): string[] {
+function turnShownText(turn: Turn, nameOf: Ctx['nameOf']): string[] {
   const said = (entry: TimelineEntry): string[] => {
     const e = entry.event
     if (!e) return []
@@ -1180,7 +1227,7 @@ function turnShownText(turn: Turn): string[] {
       if (!e) return []
       if (item.kind === 'reply')
         return [markdownText(String(e.payload.body ?? ''))]
-      if (item.kind === 'note') return quiet(e) ? [] : [systemText(e)]
+      if (item.kind === 'note') return quiet(e) ? [] : noteText(e, nameOf)
       return said(item.entry)
     }),
     turnFooter(turn) ?? '',
@@ -1239,13 +1286,7 @@ function TurnView({
               )
             case 'note':
               return quiet(item.entry.event) ? null : (
-                <Trace key={item.id}>
-                  <TraceLine>
-                    <TraceTitle>
-                      {item.entry.event ? systemText(item.entry.event) : ''}
-                    </TraceTitle>
-                  </TraceLine>
-                </Trace>
+                <NoteRow ctx={ctx} entry={item.entry} key={item.id} />
               )
             case 'reply': {
               const e = item.entry.event

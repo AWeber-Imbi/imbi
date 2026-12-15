@@ -18,6 +18,7 @@ import {
   Wrench,
 } from 'lucide-react'
 
+import { UserIdentity } from '@/components/ui/user-identity'
 import { clockTime, fullTime } from '@/lib/formatDate'
 import { cn } from '@/lib/utils'
 
@@ -27,6 +28,7 @@ import { formatCost, formatElapsed, formatTokens } from './taskEvents'
 import {
   type Fold,
   KIND_LABEL,
+  kindOf,
   pausesOf,
   preview,
   type TrajectoryKind,
@@ -493,6 +495,31 @@ function Content({ record }: { record: TrajectoryRecord }) {
         (tool call only)
       </span>
     )
+  if (record.person || record.note)
+    return (
+      <span
+        className="flex min-w-0 items-center gap-2"
+        title={[record.text, record.note].filter(Boolean).join('\n\n')}
+      >
+        {record.person && (
+          <UserIdentity
+            actor={record.person.id}
+            className="shrink-0"
+            displayName={record.person.name}
+            email={record.person.id.includes('@') ? record.person.id : null}
+            linkToProfile={false}
+            size="small"
+            title=""
+          />
+        )}
+        <span className="shrink-0">{record.text}</span>
+        {record.note && (
+          <span className="min-w-0 truncate text-(--tj-label-3)">
+            {record.note}
+          </span>
+        )}
+      </span>
+    )
   return (
     <span className="block truncate" title={record.text}>
       {record.text}
@@ -510,7 +537,9 @@ function contentText(record: TrajectoryRecord): string {
     return `${name} ${args} → ${result || 'No output'}`
   }
   if (record.kind === 'assistant' && !record.text) return '(tool call only)'
-  return record.text
+  return [record.person?.name, record.text, record.note]
+    .filter(Boolean)
+    .join(' ')
 }
 
 /** The text of a row as it renders, for the browser's find. */
@@ -524,7 +553,7 @@ function findText(
   const turn = turnStarts.get(record.id)
   return [
     turn === undefined ? null : `Turn ${turn}`,
-    KIND_LABEL[record.kind],
+    KIND_LABEL[kindOf(record)],
     contentText(record),
   ]
     .filter(Boolean)
@@ -581,8 +610,10 @@ function RecordRow({
       ? clockTime(record.startedAt, true)
       : null,
     record.request ? `Request ${record.request}` : null,
-    KIND_LABEL[record.kind],
+    KIND_LABEL[kindOf(record)],
+    record.person?.name,
     record.text,
+    record.note,
   ]
     .filter(Boolean)
     .join(', ')
@@ -662,7 +693,7 @@ function RecordRow({
             <StartTime at={record.startedAt} pause={pause} />
           )}
           <span className="flex w-19 justify-end @max-[620px]/tj:w-auto">
-            <KindTag kind={record.kind} subagent={!!record.subagent} />
+            <KindTag kind={kindOf(record)} subagent={!!record.subagent} />
           </span>
         </span>
       </td>

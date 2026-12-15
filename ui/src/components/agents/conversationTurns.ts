@@ -54,11 +54,13 @@ export interface TurnStats {
 export type TurnStatus = 'done' | 'failed' | 'running'
 
 const NOTE_TYPES = new Set([
+  'assignee.changed',
   'check.reported',
   'control.changed',
   'custom_fields.changed',
   'description.changed',
   'due_date.changed',
+  'handed_off',
   'labels.changed',
   'outcome.set',
   'owner.changed',

@@ -10,7 +10,7 @@ import {
   usageOf,
 } from './subagentRuns'
 import { isCreated } from './taskEvents'
-import { systemText } from './taskText'
+import { noteOf, systemText } from './taskText'
 import { isError, timeline, type TimelineEntry } from './taskTimeline'
 import { isRecord, toolLabel, toolSummary } from './toolCalls'
 
@@ -53,8 +53,12 @@ export interface TrajectoryRecord {
   events: TicketEvent[]
   id: string
   kind: TrajectoryKind
+  /** For a change: the note left with a hand-off. */
+  note?: string
   /** The tool record a subtool ran under. */
   parent: null | string
+  /** For a change a person made: who, by email and name. */
+  person?: { id: string; name: string }
   /** The number of the model request that produced it. */
   request: null | number
   seqs: number[]
@@ -155,6 +159,7 @@ const LANE: Record<TrajectoryKind, 0 | 1 | 2> = {
 export function buildTrajectory(
   events: TicketEvent[],
   live: boolean,
+  nameOf: (id: string) => string = (id) => id,
 ): Trajectory {
   const records: TrajectoryRecord[] = []
   const requests: TrajectoryRequest[] = []
@@ -272,7 +277,7 @@ export function buildTrajectory(
       e.type === 'request.opened' || e.type === 'request.resolved'
         ? 'context'
         : 'system'
-    push(instant(e, kind, lineFor(e), state.turn))
+    push(changeRecord(e, kind, nameOf, state.turn))
   }
 
   for (const request of requests)
@@ -341,6 +346,11 @@ export function formatDuration(ms: number): string {
 
 export function isAgentCall(record: TrajectoryRecord): boolean {
   return record.kind === 'tool' && isAgentTool(record.tool?.tool)
+}
+
+/** The tag a record shows: a change a person made is theirs, not the system's. */
+export function kindOf(record: TrajectoryRecord): TrajectoryKind {
+  return record.person && record.kind === 'system' ? 'user' : record.kind
 }
 
 /** How long after the record row above each record started, in ms; none for the first row, a row after a fold, or a row next to one with no start. */
@@ -550,6 +560,21 @@ function calls(n: number): string {
   return plural(n, { one: '# tool call', other: '# tool calls' })
 }
 
+/** A change to the ticket, with the person who made it and its note. */
+function changeRecord(
+  e: TicketEvent,
+  kind: TrajectoryKind,
+  nameOf: (id: string) => string,
+  turn: number,
+): TrajectoryRecord {
+  const record = instant(e, kind, systemText(e, nameOf), turn)
+  const note = noteOf(e)
+  if (note) record.note = note
+  if (e.actor_kind === 'human' && e.actor_id)
+    record.person = { id: e.actor_id, name: nameOf(e.actor_id) }
+  return record
+}
+
 /**
  * The model of a request runs from the end of the work before it until
  * its first tool call starts, or until its usage report.
@@ -620,10 +645,6 @@ function join(a: string, b: string): string {
   return a ? `${a}\n\n${b}` : b
 }
 
-function lineFor(e: TicketEvent): string {
-  return systemText(e)
-}
-
 function resultText(value: unknown): string {
   if (value == null) return ''
   if (typeof value === 'string') return value
@@ -633,8 +654,10 @@ function resultText(value: unknown): string {
 /** The text that search matches in a record. */
 function searchText(record: TrajectoryRecord): string {
   const parts = [
-    KIND_LABEL[record.kind],
+    KIND_LABEL[kindOf(record)],
+    record.person?.name ?? '',
     record.text,
+    record.note ?? '',
     record.body.thinking,
     record.body.reply,
   ]
