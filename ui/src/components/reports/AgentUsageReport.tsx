@@ -166,10 +166,9 @@ export function AgentUsageReport() {
           {usage.data.unpriced_reports > 0 && (
             <p className="text-tertiary text-xs">
               {plural(usage.data.unpriced_reports, {
-                one: '# usage report',
-                other: '# usage reports',
-              })}{' '}
-              had no price and count as $0.
+                one: '# usage report had no price and counts as $0.',
+                other: '# usage reports had no price and count as $0.',
+              })}
             </p>
           )}
           <UsageChart
