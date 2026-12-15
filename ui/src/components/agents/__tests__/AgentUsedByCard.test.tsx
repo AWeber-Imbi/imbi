@@ -13,6 +13,11 @@ vi.mock('@/api/endpoints', () => ({
   listWorkflowsUsingAgent: vi.fn(),
 }))
 
+const permission = vi.hoisted(() => ({ workflowRead: true }))
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: () => permission.workflowRead,
+}))
+
 function workflow(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
   return {
     active_trigger_types: ['manual'],
@@ -39,6 +44,23 @@ function workflow(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
 describe('AgentUsedByCard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    permission.workflowRead = true
+  })
+
+  it('shows the agents and hides workflows without workflow:read', async () => {
+    permission.workflowRead = false
+    vi.mocked(endpoints.listAgentDelegators).mockResolvedValue([
+      agent({ id: 'agt-2', name: 'Dispatcher', slug: 'dispatcher' }),
+    ])
+    render(<AgentUsedByCard agent={agent()} />)
+    expect(await screen.findByText('Dispatcher')).toBeInTheDocument()
+    expect(endpoints.listWorkflowsUsingAgent).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/Workflows that use this agent are hidden/),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Could not load what uses this agent.'),
+    ).not.toBeInTheDocument()
   })
 
   it('lists the workflows with their status and the parent agents', async () => {

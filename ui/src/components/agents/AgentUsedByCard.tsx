@@ -7,6 +7,7 @@ import { Bot, Workflow } from 'lucide-react'
 
 import { listAgentDelegators, listWorkflowsUsingAgent } from '@/api/endpoints'
 import { WorkflowStatusBadge } from '@/components/workflows/WorkflowStatusBadge'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Agent } from '@/types'
 
@@ -18,7 +19,11 @@ import { agentsPath } from './agentsNav'
  */
 export function AgentUsedByCard({ agent }: { agent: Agent }) {
   const orgSlug = agent.organization.slug
+  // Workflows need their own permission; without it the card shows the
+  // agents only and says the workflows are hidden.
+  const canReadWorkflows = useHasPermission('workflow:read', orgSlug)
   const workflows = useQuery({
+    enabled: canReadWorkflows,
     queryFn: ({ signal }) => listWorkflowsUsingAgent(orgSlug, agent.id, signal),
     queryKey: queryKeys.workflowsUsingAgent(orgSlug, agent.id),
   })
@@ -28,14 +33,16 @@ export function AgentUsedByCard({ agent }: { agent: Agent }) {
   })
   // An agent can be its own subagent; that is not a use by another.
   const parents = (delegators.data ?? []).filter((a) => a.id !== agent.id)
-  const flows = workflows.data ?? []
+  const flows = canReadWorkflows ? (workflows.data ?? []) : []
   const message =
-    workflows.isLoading || delegators.isLoading
+    (canReadWorkflows && workflows.isLoading) || delegators.isLoading
       ? 'Loading…'
-      : workflows.isError || delegators.isError
+      : (canReadWorkflows && workflows.isError) || delegators.isError
         ? 'Could not load what uses this agent.'
         : flows.length + parents.length === 0
-          ? 'Not used by any workflow or agent.'
+          ? canReadWorkflows
+            ? 'Not used by any workflow or agent.'
+            : 'Not used by any agent.'
           : null
   return (
     <div className="border-border bg-card rounded-lg border">
@@ -85,6 +92,11 @@ export function AgentUsedByCard({ agent }: { agent: Agent }) {
             </UsedBySection>
           )}
         </div>
+      )}
+      {!canReadWorkflows && !delegators.isLoading && (
+        <p className="text-tertiary border-border border-t px-6 py-3 text-xs">
+          Workflows that use this agent are hidden: you can't read workflows.
+        </p>
       )}
     </div>
   )
