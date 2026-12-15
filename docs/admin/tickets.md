@@ -228,6 +228,22 @@ ticket does not get an outcome. Use it when a person must do the rest of
 the work, or must decide something that can take days. A new session of
 an agent reads the handoffs and their notes in the ticket history.
 
+### Handoff notes on the To do list
+
+The **What to do** column of the To do list on Home, and the **Do next**
+card, show why a ticket is with you: the note of the newest handoff that
+gave it to you, with who sent it and when, for example "from Jenn F ·
+Dec 14". A workflow shows as Imbi. A handoff with no note keeps the text
+of the stage and adds who sent it. Only a handoff that still holds
+counts: a ticket that you handed on to someone else shows no note. A
+note to the person who already has the ticket shows as the newest note,
+but does not restart the wait clock of the row.
+
+`GET /organizations/{org}/tickets/todo` returns it as `handoff`: `note`,
+`by` (an email, `imbi-workflows`, or an agent id), `by_kind` (`human`,
+`system`, `agent`, or `subagent`), and `at`. It is `null` when no
+handoff gave you the ticket.
+
 ### Handoff messages in Slack
 
 When a ticket goes to a person, the Imbi Slack bot sends them a direct

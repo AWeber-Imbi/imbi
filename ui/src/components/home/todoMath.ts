@@ -66,6 +66,44 @@ export function handedOff(
     .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
 }
 
+/**
+ * Who handed the ticket to the user: "you", the display name or the email
+ * local part of a person, "Imbi" for a workflow or Imbi itself, else the
+ * actor id (an agent or a service account). Null without a hand-off.
+ */
+export function handoffBy(
+  t: TicketTodoItem,
+  me: string,
+  displayNames?: Map<string, string>,
+): null | string {
+  const by = t.handoff?.by
+  if (!by) return null
+  if (t.handoff?.by_kind === 'human') {
+    if (by.toLowerCase() === me) return 'you'
+    return displayNames?.get(by) ?? by.split('@')[0]
+  }
+  if (by === 'imbi-workflows' || by === 'imbi') return 'Imbi'
+  return by
+}
+
+/** "from Jenn F · Dec 14", or null without a hand-off. */
+export function handoffLine(
+  t: TicketTodoItem,
+  me: string,
+  displayNames?: Map<string, string>,
+): null | string {
+  const who = handoffBy(t, me, displayNames)
+  if (!who) return null
+  const at = t.handoff?.at
+  const day = at
+    ? new Date(at).toLocaleDateString('en-US', {
+        day: 'numeric',
+        month: 'short',
+      })
+    : null
+  return day ? `from ${who} · ${day}` : `from ${who}`
+}
+
 /** Waited at or past the target of its stage. */
 export function isLate(t: TicketTodoItem): boolean {
   return t.target_hours != null && t.waited_hours >= t.target_hours
@@ -137,8 +175,13 @@ export function targetsLine(targets: TicketTodo['targets']): string {
   ].join(' · ')
 }
 
-/** The "what to do" sentence of a row. */
+/**
+ * The "what to do" sentence of a row: the note of the hand-off that gave
+ * the ticket to the user, else a sentence for its stage.
+ */
 export function todoLine(t: TicketTodoItem): string {
+  const note = t.handoff?.note?.trim()
+  if (note) return note
   const days = Math.round(t.waited_hours / 24)
   const waits =
     t.dependents > 0

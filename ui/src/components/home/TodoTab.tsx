@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/table'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { cn } from '@/lib/utils'
 import type { TicketTodoItem } from '@/types'
 
@@ -30,6 +31,7 @@ import { HandedOffActions, TodoActions } from './TodoActions'
 import {
   formatWait,
   handedOff,
+  handoffLine,
   isLate,
   isUrgent,
   logWidth,
@@ -524,7 +526,10 @@ function Waited({ t }: { t: TicketTodoItem }) {
   )
 }
 
-/** The sentence, the PR line and the env track of a row. */
+/**
+ * The sentence (the hand-off note when there is one) and who handed it
+ * over, the PR line and the env track of a row.
+ */
 function WhatToDo({
   me,
   orgSlug,
@@ -534,10 +539,22 @@ function WhatToDo({
   orgSlug: string
   t: TicketTodoItem
 }) {
+  const { displayNames } = useUserDisplayNames()
   const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
+  const note = t.handoff?.note?.trim()
+  const from = handoffLine(t, me, displayNames)
   return (
     <>
-      <div className="text-secondary">{todoLine(t)}</div>
+      <div
+        className={cn(
+          'text-secondary',
+          note && 'line-clamp-3 whitespace-pre-line',
+        )}
+        title={note || undefined}
+      >
+        {todoLine(t)}
+      </div>
+      {from && <div className="text-tertiary mt-0.5 text-xs">{from}</div>}
       {t.assignee?.toLowerCase() === me && (
         <div className="mt-0.5">
           <ProgressNote orgSlug={orgSlug} task={t} />

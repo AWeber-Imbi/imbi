@@ -360,6 +360,8 @@ _TODO: typing.LiteralString = (
     ' r.id AS request_id,'
     ' r.title AS request_title,'
     ' r.opened_at AS answer_since,'
+    ' h.note AS handoff_note, h.actor_kind AS handoff_actor_kind,'
+    ' h.actor_id AS handoff_by, h.at AS handoff_at,'
     " CASE WHEN t.status = 'needs_review' THEN COALESCE("
     ' (SELECT max(e.at) FROM tickets.events AS e'
     " WHERE e.ticket_id = t.id AND e.type = 'state.changed'"
@@ -413,6 +415,22 @@ _TODO: typing.LiteralString = (
     ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
     ' AND lower(t.owner) = %(email)s'
     ' ORDER BY r.opened_at, r.id LIMIT 1) AS r ON TRUE'
+    # The newest event that gave the ticket to the caller, for its note:
+    # a change of owner while they own it, or of assignee while it is
+    # with them. A note to the holder (the same from and to) counts
+    # here, unlike for assigned_since: it is the newest word on why the
+    # ticket is with them.
+    " LEFT JOIN LATERAL (SELECT e.payload->>'note' AS note,"
+    ' e.actor_kind, e.actor_id, e.at FROM tickets.events AS e'
+    ' WHERE e.ticket_id = t.id AND ('
+    " (e.type = 'owner.changed' AND lower(e.payload->>'to') = %(email)s"
+    ' AND lower(t.owner) = %(email)s)'
+    " OR (t.assignee_kind = 'person' AND lower(t.assignee) = %(email)s"
+    " AND ((e.type = 'assignee.changed'"
+    " AND lower(e.payload->>'to') = %(email)s)"
+    " OR (e.type = 'handed_off'"
+    " AND lower(e.payload->'to'->>'assignee') = %(email)s))))"
+    ' ORDER BY e.seq DESC LIMIT 1) AS h ON TRUE'
     ' WHERE t.organization_id = %(org)s'
     " AND t.status <> 'closed'"
     ' AND (lower(t.owner) = %(email)s'

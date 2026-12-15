@@ -99,6 +99,20 @@ class TodoEnvironment(pydantic.BaseModel):
     has_change: bool = False
 
 
+class TodoHandoff(pydantic.BaseModel):
+    """The newest event that gave the ticket to the caller.
+
+    ``by`` is the actor: an email for a person (``human``), the service
+    account (``imbi-workflows`` for a workflow) for ``system``, or the
+    agent id. ``note`` is ``None`` when the hand-off had none.
+    """
+
+    note: str | None = None
+    by: str | None = None
+    by_kind: str | None = None
+    at: datetime.datetime | None = None
+
+
 class TodoTicket(pydantic.BaseModel):
     short_id: str
     title: str
@@ -132,6 +146,9 @@ class TodoTicket(pydantic.BaseModel):
     #: The values of the summary fields of the ticket, in blueprint
     #: order; only the fields that have a value.
     summary_fields: list[custom_fields.SummaryField] = []
+    #: Why the ticket is with the caller; ``None`` when no event gave
+    #: it to them.
+    handoff: TodoHandoff | None = None
 
 
 class TodoResponse(pydantic.BaseModel):
@@ -350,7 +367,9 @@ async def list_ticket_todo(
     ``merge``, ``ship``, ``go_no_go``, or ``held``) with when its clock
     started, the open tickets that depend on it, its pull requests, and
     the releases of its project, and the values of its summary fields
-    (``summary_fields``). ``targets`` are the stage targets of
+    (``summary_fields``), and the newest hand-off that gave it to the
+    caller, with its note, who made it and when (``handoff``; ``None``
+    when none did). ``targets`` are the stage targets of
     the organization, in hours. A caller that is not a person has none.
 
     Raises:
@@ -497,6 +516,14 @@ async def list_ticket_todo(
                     if (release := current.get(env['slug'])) is not None
                 ],
                 summary_fields=summaries.of(row),
+                handoff=TodoHandoff(
+                    note=row['handoff_note'],
+                    by=row['handoff_by'],
+                    by_kind=row['handoff_actor_kind'],
+                    at=row['handoff_at'],
+                )
+                if row['handoff_at'] is not None
+                else None,
             )
         )
     found.sort(key=_order)
