@@ -991,6 +991,35 @@ of `Get ticket` and of the To do list, and the ticket keys of the
 `Deployment recorded` and `Release recorded` triggers, follow the same
 rule.
 
+## Attachments
+
+A ticket has a list of attached files. Imbi keeps the content in the S3
+bucket and serves it through the API.
+
+- The owner, the assignee, and a person with `ticket:manage` attach and
+  remove files on the **Attachments** tab, or with the API.
+- A person with `ticket:read` opens and downloads them.
+- An agent with `ticket:read` lists and reads the files. An agent cannot
+  attach a file.
+
+```text
+GET    /organizations/{org}/tickets/{id}/attachments
+POST   /organizations/{org}/tickets/{id}/attachments   (multipart form, field "file")
+GET    /organizations/{org}/tickets/{id}/attachments/{attachment}
+DELETE /organizations/{org}/tickets/{id}/attachments/{attachment}
+```
+
+A file can be of any type, up to `S3_MAX_FILE_SIZE` (50 MiB by default).
+`S3_ALLOWED_CONTENT_TYPES` does not apply to attachments. A JPEG, PNG, GIF,
+WebP, or PDF file opens in the browser. Every other type downloads, so a
+file cannot run script in Imbi.
+
+A new file writes `attachment.added`, and a removal writes
+`attachment.removed`. When the log of a closed ticket moves to the archive,
+its files cannot change. When a ticket is deleted, its files cannot be read,
+and the `orphan-purge` maintenance operation deletes them after
+`IMBI_PURGE_GRACE_DAYS`.
+
 ## Budgets
 
 The budget of a ticket is a hard limit in USD.

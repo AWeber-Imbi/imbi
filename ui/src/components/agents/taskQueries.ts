@@ -15,6 +15,7 @@ import {
   countWaitingTickets,
   getTicket,
   getTicketRelations,
+  listTicketAttachments,
   listTicketEvents,
   listTicketLinks,
   listTicketProjects,
@@ -81,7 +82,8 @@ export function ticketPageQuery(
 }
 
 /**
- * Whether the caller may change who works the ticket (hand off, reopen):
+ * Whether the caller may change who works the ticket (hand off, reopen)
+ * and its attachments:
  * its owner, its assignee, or a holder of `ticket:manage`.
  */
 export function useCanChangeTicket(
@@ -122,6 +124,15 @@ export function useTicket(orgSlug: string, shortId: string) {
       )
         ? LIST_POLL_MS
         : false,
+  })
+}
+
+export function useTicketAttachments(orgSlug: string, shortId: string) {
+  return useQuery({
+    queryFn: ({ signal }) => listTicketAttachments(orgSlug, shortId, signal),
+    queryKey: queryKeys.ticketAttachments(orgSlug, shortId),
+    // The events of a closed ticket do not poll.
+    refetchInterval: LIST_POLL_MS,
   })
 }
 
@@ -209,6 +220,8 @@ export function useTicketEvents(
       )
     if (fresh.some((e) => e.type === 'link.added' || e.type === 'link.removed'))
       keys.push(queryKeys.ticketLinks(orgSlug, shortId))
+    if (fresh.some((e) => e.type.startsWith('attachment.')))
+      keys.push(queryKeys.ticketAttachments(orgSlug, shortId))
     for (const key of keys)
       void queryClient.invalidateQueries({ queryKey: key })
     seenSeq.current = lastSeq

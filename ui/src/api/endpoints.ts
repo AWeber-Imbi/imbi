@@ -223,6 +223,7 @@ import type {
   TeamCreate,
   TeamMember,
   Ticket,
+  TicketAttachment,
   TicketCounts,
   TicketCreate,
   TicketDetail,
@@ -4709,6 +4710,47 @@ export const removeTicketLink = (
   apiClient.delete<void>(
     `${ticketPath(orgSlug, shortId)}/links?url=${encodeURIComponent(url)}`,
   )
+
+const attachmentPath = (orgSlug: string, shortId: string, id: string) =>
+  `${ticketPath(orgSlug, shortId)}/attachments/${encodeURIComponent(id)}`
+
+/** The files that are attached to a ticket, oldest first. */
+export const listTicketAttachments = (
+  orgSlug: string,
+  shortId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<TicketAttachment[]>(
+    `${ticketPath(orgSlug, shortId)}/attachments`,
+    undefined,
+    signal,
+  )
+
+export const addTicketAttachment = (
+  orgSlug: string,
+  shortId: string,
+  file: File,
+) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  return apiClient.postFormData<TicketAttachment>(
+    `${ticketPath(orgSlug, shortId)}/attachments`,
+    formData,
+  )
+}
+
+export const removeTicketAttachment = (
+  orgSlug: string,
+  shortId: string,
+  id: string,
+) => apiClient.delete<void>(attachmentPath(orgSlug, shortId, id))
+
+/** The URL of an attached file, for a link: the access cookie opens it. */
+export const getTicketAttachmentUrl = (
+  orgSlug: string,
+  shortId: string,
+  id: string,
+): string => apiUrl(attachmentPath(orgSlug, shortId, id))
 
 /** The projects of a task, oldest association first. */
 export const listTicketProjects = (

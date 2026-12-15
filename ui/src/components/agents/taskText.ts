@@ -19,6 +19,10 @@ export const RESOLVED: Record<TaskRequestView['status'], string> = {
 export function systemText(e: TicketEvent): string {
   const p = e.payload
   switch (e.type) {
+    case 'attachment.added':
+      return `File attached: ${String(p.filename)}`
+    case 'attachment.removed':
+      return `File removed: ${String(p.filename)}`
     case 'check.reported':
       return `Check ${p.name}: ${p.verdict ?? 'reported'}${p.value != null ? ` (${typeof p.value === 'string' ? p.value : JSON.stringify(p.value)})` : ''}`
     case 'child.created':

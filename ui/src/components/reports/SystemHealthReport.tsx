@@ -23,6 +23,7 @@ import { getDashboardStatus } from '@/api/endpoints'
 import { IggyTopicsCard } from '@/components/admin/IggyTopicsCard'
 import { Card } from '@/components/ui/card'
 import { Sk } from '@/components/ui/skeleton'
+import { formatBytes } from '@/lib/formatBytes'
 import type { DatastoreStatus, ServiceStatus } from '@/types'
 
 // Icons keyed by the name the dashboard status endpoint returns.
@@ -128,18 +129,6 @@ function DatastoreRow({ ds }: { ds: DatastoreStatus }) {
       </div>
     </div>
   )
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  const units = ['KiB', 'MiB', 'GiB', 'TiB']
-  let value = bytes / 1024
-  let i = 0
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024
-    i++
-  }
-  return `${value.toFixed(1)} ${units[i]}`
 }
 
 function relativeTime(iso: string): string {

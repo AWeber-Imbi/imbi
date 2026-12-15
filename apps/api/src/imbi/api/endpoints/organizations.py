@@ -125,7 +125,11 @@ from .tags import tags_router
 from .teams import teams_router
 from .ticket_harness import ticket_harness_router
 from .ticket_todo import ticket_todo_router
-from .tickets import ticket_operation_id, tickets_router
+from .tickets import (
+    ticket_files_router,
+    ticket_operation_id,
+    tickets_router,
+)
 from .uploads import upload_files_router, uploads_router
 from .webhooks import project_services_router, webhooks_router
 from .workflow_runs import workflow_attention_router, workflow_runs_router
@@ -482,6 +486,11 @@ organizations_router.include_router(org_router)
 organizations_router.include_router(
     upload_files_router,
     prefix='/{org_slug}/uploads',
+    dependencies=[fastapi.Depends(org_auth.cookie_member_org_id)],
+)
+organizations_router.include_router(
+    ticket_files_router,
+    prefix='/{org_slug}/tickets',
     dependencies=[fastapi.Depends(org_auth.cookie_member_org_id)],
 )
 # The document presence router and all of the document analytics

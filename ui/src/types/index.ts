@@ -1916,6 +1916,8 @@ export interface TeamMembership {
 // requests that wait on a person.
 export type Ticket = Schemas['AgentTaskResponse']
 
+export type TicketAttachment = Schemas['TicketAttachment']
+
 export type TicketCounts = Schemas['AgentTaskCounts']
 
 export type TicketCreate = Schemas['AgentTaskCreate']

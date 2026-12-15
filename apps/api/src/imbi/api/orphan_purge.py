@@ -17,8 +17,9 @@ but belong to a ticket or an organization, so they stay.
 
 The operation also deletes the orphan uploads, with the same grace
 period: an ``Upload`` node that has no organization (``org_id``) and
-that no object value names (see :mod:`imbi.api.upload_orgs`). It
-deletes the S3 objects of the upload, then the node.
+that no object value names (see :mod:`imbi.api.upload_orgs`), or an
+attachment whose ticket is deleted. It deletes the S3 objects of the
+upload, then the node.
 """
 
 import typing
@@ -134,8 +135,24 @@ async def _delete(db: graph.Graph, kind: Kind, ids: list[str]) -> int:
 
 
 async def _unlinked_uploads(db: graph.Graph) -> dict[str, models.Upload]:
-    # ponytail: reads every upload; there are few (icons and avatars).
-    return {u.id: u for u in await db.match(models.Upload) if not u.org_id}
+    # ponytail: reads every upload, with the ticket attachments; page it
+    # when the count gets large.
+    uploads = await db.match(models.Upload)
+    live: set[str] = set()
+    ticket_ids = sorted({u.ticket_id for u in uploads if u.ticket_id})
+    if ticket_ids:
+        async with db.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT id::text FROM tickets.tickets'
+                ' WHERE id = ANY(%s::uuid[])',
+                (ticket_ids,),
+            )
+            live = {str(row[0]) for row in await cursor.fetchall()}
+    return {
+        u.id: u
+        for u in uploads
+        if not u.org_id or (u.ticket_id and u.ticket_id not in live)
+    }
 
 
 async def _purge_uploads(db: graph.Graph, grace_days: int) -> int:

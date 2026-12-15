@@ -398,9 +398,13 @@ class Upload(models.GraphModel):
     upload-org-backfill maintenance operation links it. It is a
     property, not an edge, so that the org-purge operation finds
     the uploads of an organization after the organization is deleted.
+
+    ticket_id is the id of the ticket that the file is attached to. Only
+    the attachment routes of the ticket show such an upload.
     """
 
     org_id: str | None = None
+    ticket_id: str | None = None
     filename: str
     content_type: str
     size: int

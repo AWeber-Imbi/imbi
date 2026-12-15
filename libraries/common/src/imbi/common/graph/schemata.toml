@@ -28,6 +28,7 @@ vlabel_gin_indexes = [
   "Project",
   "Release",
   "TokenMetadata",
+  "Upload",
 ]
 
 [[extensions]]

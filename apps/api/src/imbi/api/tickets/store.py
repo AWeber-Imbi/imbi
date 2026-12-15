@@ -3491,6 +3491,25 @@ class TicketStore:
                 )
         return row is not None
 
+    async def attachment_event(
+        self,
+        organization_id: str,
+        short_id: str,
+        event_type: typing.Literal['attachment.added', 'attachment.removed'],
+        payload: Row,
+        actor: Actor,
+    ) -> None:
+        """Write that a file was attached to a ticket, or removed. The
+        file is an ``Upload`` node of the graph.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskArchived: The task is archived.
+
+        """
+        async with self._relate(organization_id, [short_id]) as relate:
+            await relate.event(event_type, lambda _: payload, actor)
+
     async def relations(self, task: Row) -> dict[str, typing.Any]:
         """Return the tasks related to ``task``.
 

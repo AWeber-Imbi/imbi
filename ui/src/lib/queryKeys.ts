@@ -130,6 +130,8 @@ export const queryKeys = {
   // Without a short id: the prefix for every task of the org.
   ticket: (orgSlug: string, ...shortId: string[]) =>
     ['ticket', orgSlug, ...shortId] as const,
+  ticketAttachments: (orgSlug: string, ...shortId: string[]) =>
+    ['ticketAttachments', orgSlug, ...shortId] as const,
   ticketEvents: (orgSlug: string, ...shortId: string[]) =>
     ['ticketEvents', orgSlug, ...shortId] as const,
   ticketLabels: (orgSlug: string, q: string) =>

@@ -8767,6 +8767,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/{short_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ticket Attachments
+         * @description List the files that are attached to a ticket, oldest first.
+         */
+        get: operations["list_ticket_attachments_api_organizations__org_slug__tickets__short_id__attachments_get"];
+        put?: never;
+        /**
+         * Add Ticket Attachment
+         * @description Attach a file to a ticket; it gets an ``attachment.added`` event.
+         *
+         *     The file can be of any type, up to ``S3_MAX_FILE_SIZE`` bytes.
+         *
+         *     Raises:
+         *         400: The file is too large.
+         *         403: The caller is not the owner or the assignee and has no
+         *             ``ticket:manage``, or is not a member of the org.
+         *         404: No such task.
+         *         409: ``task_archived``.
+         */
+        post: operations["add_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ticket Attachment
+         * @description Serve an attached file. An image or a PDF opens in the browser;
+         *     every other type downloads.
+         *
+         *     Raises:
+         *         403: The caller has no ``ticket:read``, or is not a member of
+         *             the org.
+         *         404: No such task or attachment.
+         */
+        get: operations["get_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove Ticket Attachment
+         * @description Delete an attached file; the ticket gets an ``attachment.removed``
+         *     event.
+         *
+         *     Raises:
+         *         403: The caller is not the owner or the assignee and has no
+         *             ``ticket:manage``, or is not a member of the org.
+         *         404: No such task or attachment.
+         *         409: ``task_archived``.
+         */
+        delete: operations["remove_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments__attachment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/{short_id}/requires/{prerequisite}": {
         parameters: {
             query?: never;
@@ -17072,6 +17142,11 @@ export interface components {
             "x-display"?: {
                 [key: string]: unknown;
             };
+        };
+        /** Body_add_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments_post */
+        Body_add_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments_post: {
+            /** File */
+            file: string;
         };
         /** Body_authorize_consent_api_auth_authorize_post */
         Body_authorize_consent_api_auth_authorize_post: {
@@ -28838,6 +28913,27 @@ export interface components {
             port: number;
             /** Port Name */
             port_name: string;
+        };
+        /**
+         * TicketAttachment
+         * @description A file that is attached to a ticket.
+         */
+        TicketAttachment: {
+            /** Id */
+            id: string;
+            /** Filename */
+            filename: string;
+            /** Content Type */
+            content_type: string;
+            /** Size */
+            size: number;
+            /** Uploaded By */
+            uploaded_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * TicketDependencySet
@@ -45150,6 +45246,138 @@ export interface operations {
             path: {
                 short_id: string;
                 org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_ticket_attachments_api_organizations__org_slug__tickets__short_id__attachments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketAttachment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    add_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketAttachment"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                attachment_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    remove_ticket_attachment_api_organizations__org_slug__tickets__short_id__attachments__attachment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attachment_id: string;
+                org_slug: string;
+                short_id: string;
             };
             cookie?: never;
         };

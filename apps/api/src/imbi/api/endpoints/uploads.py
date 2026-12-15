@@ -6,13 +6,20 @@ in ``org_router``, and :data:`upload_files_router`, which serves the
 file and the thumbnail, has its own membership check that also accepts
 the access cookie (``<img>`` requests send no ``Authorization``
 header). An upload of another organization is not found (404).
+
+A ticket attachment is an upload too (``Upload.ticket_id``), but these
+routes do not find it: the attachment routes of the ticket, with the
+``ticket:*`` permissions, serve it.
 """
 
+import contextlib
 import datetime
 import logging
 import re
 import typing
+import urllib.parse
 import uuid
+from collections import abc
 
 import fastapi
 from botocore import (  # pyright: ignore[reportMissingTypeStubs]
@@ -59,10 +66,170 @@ _SVG_CSP = (
 )
 
 
+#: The types of an attachment that the browser can show.
+_INLINE_TYPES = frozenset(
+    {
+        'application/pdf',
+        'image/gif',
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+    }
+)
+
+
 def _serve_headers(content_type: str) -> dict[str, str]:
     if content_type.split(';')[0].strip().lower() == 'image/svg+xml':
         return {**_SERVE_HEADERS, 'Content-Security-Policy': _SVG_CSP}
     return dict(_SERVE_HEADERS)
+
+
+@contextlib.contextmanager
+def _object_errors(name: str) -> abc.Generator[None]:
+    """Map a missing S3 object to a 404 that names it."""
+    try:
+        yield
+    except botocore_exceptions.ClientError as err:  # pyright: ignore[reportMissingTypeStubs]
+        resp = typing.cast(
+            dict[str, typing.Any],
+            err.response,  # pyright: ignore[reportUnknownMemberType]
+        )
+        if resp.get('Error', {}).get('Code') == 'NoSuchKey':
+            raise fastapi.HTTPException(
+                status_code=404, detail=f'{name} not found'
+            ) from err
+        raise
+
+
+async def find_upload(
+    db: graph.Graph, org_id: str, upload_id: str, ticket_id: str | None = None
+) -> models.Upload:
+    """Return the upload of the organization: an attachment of the ticket
+    ``ticket_id``, or, without it, an upload that no ticket has.
+
+    Raises:
+        404: No such upload.
+
+    """
+    for upload in await db.match(
+        models.Upload, {'id': upload_id, 'org_id': org_id}
+    ):
+        if upload.ticket_id == ticket_id:
+            return upload
+    raise fastapi.HTTPException(
+        status_code=404, detail=f'Upload {upload_id!r} not found'
+    )
+
+
+async def _save_upload(
+    db: graph.Graph,
+    storage_client: storage.StorageClient,
+    upload: models.Upload,
+) -> None:
+    """Make the node of an upload; delete its S3 objects on a failure."""
+    try:
+        await db.merge(upload, match_on=['id'])
+    except Exception:
+        LOGGER.exception(
+            'Failed to save upload metadata for %s, rolling back S3 objects',
+            upload.id,
+        )
+        await storage_client.delete_many(
+            [key for key in (upload.s3_key, upload.thumbnail_s3_key) if key]
+        )
+        raise
+    LOGGER.info(
+        'Upload %s created by %s (%s, %d bytes)',
+        upload.id,
+        upload.uploaded_by,
+        upload.content_type,
+        upload.size,
+    )
+
+
+async def store_attachment(
+    file: fastapi.UploadFile,
+    storage_client: storage.StorageClient,
+    db: graph.Graph,
+    org_id: str,
+    ticket_id: str,
+    uploaded_by: str,
+) -> models.Upload:
+    """Put a file of any type in S3 and make its ``Upload`` node.
+
+    The type is not checked: :func:`serve_attachment` keeps the browser
+    from running the file.
+
+    Raises:
+        400: The file is too large.
+
+    """
+    size = file.size or 0
+    limit = settings.get_storage_settings().max_file_size
+    if size > limit:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=f'File size {size} bytes exceeds maximum of {limit} bytes',
+        )
+    upload_id = str(uuid.uuid4())
+    filename = file.filename or 'unnamed'
+    upload = models.Upload(
+        id=upload_id,
+        org_id=org_id,
+        ticket_id=ticket_id,
+        filename=filename,
+        content_type=file.content_type or 'application/octet-stream',
+        size=size,
+        s3_key=(
+            f'organizations/{org_id}/uploads/{upload_id}/'
+            f'{_safe_s3_basename(filename)}'
+        ),
+        uploaded_by=uploaded_by,
+        created_at=datetime.datetime.now(datetime.UTC),
+    )
+    await storage_client.upload(upload.s3_key, file.file, upload.content_type)
+    await _save_upload(db, storage_client, upload)
+    return upload
+
+
+async def serve_attachment(
+    storage_client: storage.StorageClient, upload: models.Upload
+) -> fastapi.responses.StreamingResponse:
+    """Stream an attachment, which can be of any type.
+
+    Only a raster image or a PDF opens in the browser. Every other type
+    downloads, and the sandbox keeps it inert, so that an HTML or SVG
+    file cannot run script in the app's origin.
+
+    Raises:
+        404: S3 does not have the file.
+
+    """
+    chunks = storage_client.stream(upload.s3_key)
+    # The first read opens the object, so a missing one is still a 404.
+    with _object_errors(f'Attachment {upload.id!r} content'):
+        first = await anext(chunks, b'')
+
+    async def content() -> abc.AsyncGenerator[bytes]:
+        yield first
+        async for chunk in chunks:
+            yield chunk
+
+    inline = upload.content_type in _INLINE_TYPES
+    name = urllib.parse.quote(upload.filename, safe='')
+    return fastapi.responses.StreamingResponse(
+        content(),
+        media_type=upload.content_type,
+        headers={
+            **_SERVE_HEADERS,
+            **({} if inline else {'Content-Security-Policy': _SVG_CSP}),
+            'Content-Disposition': (
+                f'{"inline" if inline else "attachment"};'
+                f" filename*=UTF-8''{name}"
+            ),
+            'Content-Length': str(upload.size),
+        },
+    )
 
 
 class UploadResponse(typing.TypedDict):
@@ -177,26 +344,7 @@ async def create_upload(
         created_at=datetime.datetime.now(datetime.UTC),
     )
 
-    try:
-        await db.merge(upload_model, match_on=['id'])
-    except Exception:
-        LOGGER.exception(
-            'Failed to save upload metadata for %s, rolling back S3 objects',
-            upload_id,
-        )
-        await storage_client.delete_many(
-            [key for key in (s3_key, thumbnail_s3_key) if key]
-        )
-        raise
-
-    LOGGER.info(
-        'Upload %s created by %s (%s, %d bytes)',
-        upload_id,
-        auth.principal_name,
-        content_type,
-        len(data),
-    )
-
+    await _save_upload(db, storage_client, upload_model)
     return _upload_response(upload_model)
 
 
@@ -232,7 +380,7 @@ async def list_uploads(
         parameters,
         order_by='created_at',
     )
-    return [_upload_response(u) for u in uploads]
+    return [_upload_response(u) for u in uploads if u.ticket_id is None]
 
 
 @upload_files_router.get('/{upload_id}')
@@ -259,31 +407,10 @@ async def get_upload(
         404: If the upload does not exist.
 
     """
-    results = await db.match(
-        models.Upload,
-        {'id': upload_id, 'org_id': org_id},
-    )
-    upload = results[0] if results else None
-    if upload is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Upload {upload_id!r} not found',
-        )
+    upload = await find_upload(db, org_id, upload_id)
 
-    try:
+    with _object_errors(f'Upload {upload_id!r} content'):
         data = await storage_client.download(upload.s3_key)
-    except botocore_exceptions.ClientError as err:  # pyright: ignore[reportMissingTypeStubs]
-        resp = typing.cast(
-            dict[str, typing.Any],
-            err.response,  # pyright: ignore[reportUnknownMemberType]
-        )
-        error_code = resp.get('Error', {}).get('Code')
-        if error_code == 'NoSuchKey':
-            raise fastapi.HTTPException(
-                status_code=404,
-                detail=(f'Upload {upload_id!r} content not found'),
-            ) from err
-        raise
     return fastapi.responses.Response(
         content=data,
         media_type=upload.content_type,
@@ -307,16 +434,7 @@ async def get_upload_meta(
         404: If the upload does not exist.
 
     """
-    results = await db.match(
-        models.Upload,
-        {'id': upload_id, 'org_id': org_id},
-    )
-    upload = results[0] if results else None
-    if upload is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Upload {upload_id!r} not found',
-        )
+    upload = await find_upload(db, org_id, upload_id)
     return _upload_response(upload)
 
 
@@ -344,36 +462,15 @@ async def get_upload_thumbnail(
         404: If the upload does not exist or has no thumbnail.
 
     """
-    results = await db.match(
-        models.Upload,
-        {'id': upload_id, 'org_id': org_id},
-    )
-    upload = results[0] if results else None
-    if upload is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Upload {upload_id!r} not found',
-        )
+    upload = await find_upload(db, org_id, upload_id)
     if not upload.has_thumbnail or not upload.thumbnail_s3_key:
         raise fastapi.HTTPException(
             status_code=404,
             detail=f'Upload {upload_id!r} has no thumbnail',
         )
 
-    try:
+    with _object_errors(f'Upload {upload_id!r} thumbnail'):
         data = await storage_client.download(upload.thumbnail_s3_key)
-    except botocore_exceptions.ClientError as err:  # pyright: ignore[reportMissingTypeStubs]
-        resp = typing.cast(
-            dict[str, typing.Any],
-            err.response,  # pyright: ignore[reportUnknownMemberType]
-        )
-        error_code = resp.get('Error', {}).get('Code')
-        if error_code == 'NoSuchKey':
-            raise fastapi.HTTPException(
-                status_code=404,
-                detail=(f'Upload {upload_id!r} thumbnail not found'),
-            ) from err
-        raise
     return fastapi.responses.Response(
         content=data,
         media_type='image/webp',
@@ -401,16 +498,7 @@ async def delete_upload(
         404: If the upload does not exist.
 
     """
-    results = await db.match(
-        models.Upload,
-        {'id': upload_id, 'org_id': org_id},
-    )
-    upload = results[0] if results else None
-    if upload is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Upload {upload_id!r} not found',
-        )
+    upload = await find_upload(db, org_id, upload_id)
 
     # The S3 objects first: when that fails, the node stays and a
     # second delete tries again.

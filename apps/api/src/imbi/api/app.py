@@ -166,7 +166,7 @@ def create_app() -> fastapi.FastAPI:
         limit=server_config.max_request_body_bytes,
         path_limits={
             re.escape(server_config.api_prefix)
-            + '/organizations/[^/]+/uploads': (
+            + '/organizations/[^/]+/(uploads|tickets/[^/]+/attachments)': (
                 settings.get_storage_settings().max_file_size + 1024 * 1024
             )
         },

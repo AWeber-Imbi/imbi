@@ -446,6 +446,21 @@ export function LinkTaskDialog({
   )
 }
 
+export function PanelHeader({
+  action,
+  children,
+}: {
+  action: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="border-tertiary flex items-center gap-3 border-b px-6 py-3">
+      <span className="text-tertiary text-xs">{children}</span>
+      <span className="ml-auto">{action}</span>
+    </div>
+  )
+}
+
 /** Requires, required by, parent, children, and tree of the task. */
 export function RelatedTasksTab({
   orgSlug,
@@ -790,19 +805,4 @@ function linkHint(shortId: string, other: string, kind: LinkKind): string {
     ? [shortId, other]
     : [other, shortId]
   return `${dependent} requires ${prerequisite} · ${prerequisite} blocks ${dependent}`
-}
-
-function PanelHeader({
-  action,
-  children,
-}: {
-  action: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <div className="border-tertiary flex items-center gap-3 border-b px-6 py-3">
-      <span className="text-tertiary text-xs">{children}</span>
-      <span className="ml-auto">{action}</span>
-    </div>
-  )
 }
