@@ -696,8 +696,7 @@ of the ticket.
 | Input required | The requests of the agent. See [Answer a request](#answer-a-request) |
 | Activity | The events of the ticket, as a conversation, as a trajectory of every event, or as statistics for each turn. See [Read the activity](#read-the-activity) |
 | Signals and checks | The latest report of each check, with its value, baseline, and verdict. The tab count shows the failing checks |
-| Related tasks | Dependencies, the parent ticket, and child tickets |
-| Associated projects | The projects of the ticket |
+| Links | The projects, the related tickets, the pull requests, and the reference URLs of the ticket. The tab count is the total. See [Relations and associated projects](#relations-and-associated-projects) and [Links](#links) |
 
 ### Read the activity
 
@@ -901,21 +900,28 @@ A reply or an answer can be up to 64 KiB.
 You need `ticket:manage` to change them. The owner of a ticket can also
 move it under a parent.
 
-**Related tickets**: click **Link ticket**. Find a ticket, then select the
-relation:
+The **Links** tab shows them in groups, with a filter for each type. One
+field adds each type. The text that you enter decides the type:
+
+| Text | Type |
+|---|---|
+| `https://…` | A pull request or a reference. See [Links](#links) |
+| `T-…` | A ticket |
+| Other text | A project, by name or slug |
+
+**Related tickets**: enter the ID of the ticket, select the relation, then
+click **Link ticket**:
 
 | Relation | Means |
 |---|---|
 | Requires | This ticket needs the other ticket first |
-| Blocked by | The same as Requires |
 | Required by | The other ticket needs this ticket first |
-| Blocks | The same as Required by |
 | Parent | Move this ticket, with its descendants, under the other ticket |
 
 A ticket cannot require itself.
 
 **Gating dependencies**: a dependency is a link only, unless you select
-**Gating** in **Link ticket**. A gating prerequisite holds the dependent
+**Gating** when you link the ticket. A gating prerequisite holds the dependent
 ticket until the prerequisite closes with `done_acted` or
 `done_nothing_to_act_on`.
 
@@ -950,8 +956,9 @@ its parent. A root ticket and its descendants are one piece of work, and
 the owner of the root is accountable for it. The tab shows the parent, the
 children, and the tree: its root and how many of its tickets are open.
 
-- To move a ticket, select **Parent** in **Link ticket**. To make it a
-  root, remove its **Parent** row.
+- To move a ticket, enter the ID of the new parent and select **Parent**.
+  To make it a root, unlink its **Parent** row. With `ticket:manage`, you
+  can also unlink a **Child** row, which makes the child a root.
 - Holders of `ticket:manage` can move a ticket. The owner of the ticket
   can also move it in the UI or with the API.
 - A move that makes a ticket its own ancestor gets `409` with
@@ -966,8 +973,8 @@ children, and the tree: its root and how many of its tickets are open.
 With the API: `PUT /organizations/{org}/tickets/{short_id}/parent` with
 `{"parent": "T-5"}`, or `{"parent": null}` to make the ticket a root.
 
-**Associated projects**: click **Link project** to add a project. The
-oldest project is first. You can remove each project, also a project that
+**Associated projects**: enter the name or the slug of a project, select
+the project, then click **Link project**. The oldest project is first. You can remove each project, also a project that
 you set when you made the ticket. A deleted project shows its slug and "No
 longer available". You can still remove it.
 
@@ -1003,8 +1010,9 @@ A ticket also lists the links of its descendants: a child ticket works
 for its parent, so a pull request that an agent opens on a child is the
 parent's too. Each URL is listed once, from the closest ticket that has
 it. A descendant's link has `via`, the short id of the descendant, and
-the ticket page shows it as "via T-n". Only the ticket's own links can be
-removed; remove a descendant's link on the descendant. The pull requests
+the ticket page shows the child ticket it comes from. The API removes only
+the ticket's own links; the ticket page removes a descendant's link from the
+descendant. The pull requests
 of `Get ticket` and of the To do list, and the ticket keys of the
 `Deployment recorded` and `Release recorded` triggers, follow the same
 rule.
