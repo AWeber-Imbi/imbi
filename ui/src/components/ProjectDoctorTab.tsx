@@ -38,6 +38,7 @@ import { useProjectPatch } from '@/hooks/useProjectPatch'
 import { usePRSync } from '@/hooks/usePRSync'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { resolveDelivery } from '@/lib/delivery'
+import { plural } from '@/lib/plural'
 import { treatNotFoundAsNull } from '@/lib/queryHelpers'
 import type { Project } from '@/types'
 
@@ -183,7 +184,7 @@ export function ProjectDoctorTab({ project }: { project: Project }) {
       toast.success(
         failed > 0
           ? `Fixed ${fixed}, ${failed} could not be fixed`
-          : `Fixed ${fixed} finding(s)`,
+          : `Fixed ${plural(fixed, { one: '# finding', other: '# findings' })}`,
       )
     },
   })

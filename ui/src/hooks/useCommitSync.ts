@@ -9,6 +9,7 @@ import {
   syncProjectCommitsAndTags,
 } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 
 const POLL_MS = 3000
 
@@ -93,7 +94,7 @@ export function useCommitSync(
 function announceTerminal(data: CommitSyncStatus): void {
   if (data.status === 'success') {
     toast.success(
-      `Synced ${data.commits_synced ?? 0} commit(s) and ${data.tags_synced ?? 0} tag(s)`,
+      `Synced ${plural(data.commits_synced ?? 0, { one: '# commit', other: '# commits' })} and ${plural(data.tags_synced ?? 0, { one: '# tag', other: '# tags' })}`,
     )
   } else if (data.status === 'failed') {
     toast.error(`Commit & tag sync failed: ${data.error ?? 'unknown error'}`)

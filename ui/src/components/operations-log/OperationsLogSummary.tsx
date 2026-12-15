@@ -3,6 +3,8 @@ import { useMemo } from 'react'
 import type { OperationsLogMetrics } from '@/api/endpoints'
 import { Skeleton } from '@/components/ui/skeleton'
 import { chainTerminals } from '@/lib/environment-chains'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import type { Environment, OperationsLogRecord } from '@/types'
 
 import { type TimeRange, toMs } from './opsLogHelpers'
@@ -141,9 +143,7 @@ export function OperationsLogSummary({
           />
         ) : (
           <span className="text-primary flex items-baseline gap-1.5 font-medium tabular-nums">
-            <span className="text-xl leading-none">
-              {events.toLocaleString()}
-            </span>
+            <span className="text-xl leading-none">{formatCount(events)}</span>
             <span className="text-tertiary text-[11px] tracking-wide uppercase">
               in {rangeLabel}
             </span>
@@ -186,14 +186,14 @@ export function OperationsLogSummary({
         ) : (
           <>
             <span className="text-primary text-xl leading-none font-medium tabular-nums">
-              {deploys.toLocaleString()}
+              {formatCount(deploys)}
             </span>
             <span className="text-secondary text-[11.5px]">
               {terminalEnvs.length > 0
-                ? `${terminalDeploys.toLocaleString()} to ${terminalEnvs
+                ? `${formatCount(terminalDeploys)} to ${terminalEnvs
                     .map((env) => env.name)
                     .join(' & ')}`
-                : `${deploys.toLocaleString()} total`}
+                : `${formatCount(deploys)} total`}
             </span>
           </>
         )}
@@ -216,11 +216,14 @@ export function OperationsLogSummary({
         ) : (
           <>
             <span className="text-primary text-xl leading-none font-medium tabular-nums">
-              {projects.toLocaleString()}
+              {formatCount(projects)}
             </span>
             <span className="text-secondary text-[11.5px]">
-              across {envCount.toLocaleString()}{' '}
-              {envCount === 1 ? 'environment' : 'environments'}
+              across{' '}
+              {plural(envCount, {
+                one: '# environment',
+                other: '# environments',
+              })}
             </span>
           </>
         )}
@@ -243,7 +246,7 @@ export function OperationsLogSummary({
         ) : (
           <>
             <span className="text-primary text-xl leading-none font-medium tabular-nums">
-              {people.toLocaleString()}
+              {formatCount(people)}
             </span>
             <span className="text-secondary text-[11.5px]">
               active in {rangeLabel}

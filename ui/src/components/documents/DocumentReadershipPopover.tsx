@@ -17,6 +17,8 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { UserIdentity } from '@/components/ui/user-identity'
+import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { DocumentAnalytics, DocumentReader } from '@/types'
@@ -103,8 +105,8 @@ export function DocumentReadershipPopover({
           type="button"
         >
           <TrendingUp className="size-3.5" />
-          <span className="tabular-nums">{analytics.readers}</span>
-          {analytics.readers === 1 ? 'reader' : 'readers'}
+          <span className="tabular-nums">{formatCount(analytics.readers)}</span>
+          {plural(analytics.readers, { one: 'reader', other: 'readers' })}
         </PopoverTrigger>
         <PopoverContent
           align="start"
@@ -402,8 +404,10 @@ function ViewsTab({
 
       {agentViews > 0 && (
         <div className="text-tertiary mt-1.5 text-[11.5px]">
-          Plus <span className="tabular-nums">{agentViews}</span> agent
-          {agentViews === 1 ? ' fetch' : ' fetches'}, not counted above.
+          Plus <span className="tabular-nums">{formatCount(agentViews)}</span>{' '}
+          agent
+          {plural(agentViews, { one: ' fetch', other: ' fetches' })}, not
+          counted above.
         </div>
       )}
 

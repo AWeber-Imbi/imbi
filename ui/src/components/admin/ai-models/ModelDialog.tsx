@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type {
   AIModel,
@@ -221,6 +222,7 @@ export function ModelDialog({
           </span>
           <DialogTitle>{model ? 'Edit model' : 'Add model'}</DialogTitle>
           <DialogDescription>
+            {/* oxlint-disable-next-line plural/no-inline-plural -- a wizard step, not a count */}
             {step === 1
               ? 'Identify the model and the provider that serves it.'
               : 'Limits, cost and which teams may use it.'}
@@ -450,7 +452,7 @@ export function ModelDialog({
                 description={
                   values.access_scope === 'organization'
                     ? 'Available to all teams.'
-                    : `${values.allowed_team_ids.length} team(s) selected.`
+                    : `${plural(values.allowed_team_ids.length, { one: '# team', other: '# teams' })} selected.`
                 }
                 label="Allowed teams"
               >

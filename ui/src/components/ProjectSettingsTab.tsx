@@ -45,6 +45,7 @@ import {
   DELIVERY_MODE_OPTIONS,
   type DeliveryMode,
 } from '@/lib/delivery'
+import { plural } from '@/lib/plural'
 import type { Project } from '@/types'
 
 // fallow-ignore-next-line complexity
@@ -99,9 +100,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
       )
       if (failed.length > 0) {
         toast.warning(
-          `Project deleted, but ${failed.length} integration${
-            failed.length > 1 ? 's' : ''
-          } failed`,
+          `Project deleted, but ${plural(failed.length, { one: '# integration', other: '# integrations' })} failed`,
           {
             description: (
               <ul className="mt-1 space-y-0.5">
@@ -143,9 +142,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
       )
       if (failed.length > 0) {
         toast.error(
-          `${base}, but ${failed.length} integration${
-            failed.length > 1 ? 's' : ''
-          } failed`,
+          `${base}, but ${plural(failed.length, { one: '# integration', other: '# integrations' })} failed`,
           {
             description: (
               <ul className="mt-1 space-y-0.5">

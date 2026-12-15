@@ -26,6 +26,7 @@ import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { starredFirst } from '@/lib/stars'
 import { cn } from '@/lib/utils'
@@ -423,7 +424,7 @@ function FailedCell({
       <span className="text-secondary text-xs">
         <span className="font-mono">{top}</span> ×{topCount}
         {others > 0 &&
-          `, +${others} other ${others === 1 ? 'reason' : 'reasons'}`}
+          `, +${plural(others, { one: '# other reason', other: '# other reasons' })}`}
       </span>
     </Link>
   )

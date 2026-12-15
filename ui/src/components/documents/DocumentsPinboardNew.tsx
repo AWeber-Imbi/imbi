@@ -11,6 +11,7 @@ import { FrontmatterTable } from '@/components/ui/frontmatter-table'
 import { MarkdownToolbar } from '@/components/ui/markdown-editor/MarkdownToolbar'
 import { useMarkdownFormatting } from '@/components/ui/markdown-editor/useMarkdownFormatting'
 import { splitFrontmatter } from '@/lib/frontmatter'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { Document, DocumentTemplate, TagRef } from '@/types'
 
@@ -184,8 +185,8 @@ export function DocumentsPinboardNew({
         {otherEditors.length > 0 && (
           <Alert className="mb-3.5" variant="warning">
             {editorList(otherEditors, displayNames)}{' '}
-            {otherEditors.length === 1 ? 'is' : 'are'} also editing this
-            document — the last save wins.
+            {plural(otherEditors.length, { one: 'is', other: 'are' })} also
+            editing this document — the last save wins.
           </Alert>
         )}
 

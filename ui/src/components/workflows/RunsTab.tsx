@@ -19,6 +19,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { formatCount } from '@/lib/formatCount'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 import { RunStatusBadge } from './RunPanel'
@@ -362,9 +363,9 @@ function CauseTable({
         <div className="flex flex-wrap items-baseline gap-2.5">
           <h2 className="text-card-title">Failure causes</h2>
           <span className="text-secondary text-sm">
-            {failed} failed {failed === 1 ? 'run' : 'runs'}, {causes.length}{' '}
-            {causes.length === 1 ? 'cause' : 'causes'}. The reason comes from
-            the failed step.
+            {plural(failed, { one: '# failed run', other: '# failed runs' })},{' '}
+            {plural(causes.length, { one: '# cause', other: '# causes' })}. The
+            reason comes from the failed step.
           </span>
         </div>
         {selected && (
@@ -475,7 +476,8 @@ function Why({ run }: { run: OrgRun }) {
   )
 }
 
-const windowLabel = (days: number) => (days === 1 ? '24 hours' : `${days} days`)
+const windowLabel = (days: number) =>
+  plural(days, { one: '24 hours', other: '# days' })
 
 /** A listed run as a count of one. */
 function asCount(run: OrgRun): OrgRunCount {

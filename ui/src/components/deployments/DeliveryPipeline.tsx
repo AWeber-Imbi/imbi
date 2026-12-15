@@ -29,6 +29,7 @@ import {
   type PipelineProject,
 } from '@/lib/delivery-status'
 import { settingsPath } from '@/lib/nav'
+import { plural } from '@/lib/plural'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { formatDay } from '@/lib/releasePeriodDates'
@@ -324,7 +325,8 @@ function HoldBanner({ held, orgSlug }: { held: number; orgSlug: string }) {
               `${p.environments.join(', ')} deploys are held until ${formatDay(p.end_date)}.`,
           )
           .join(' ')}{' '}
-        {held === 1 ? '1 project is' : `${held} projects are`} waiting.{' '}
+        {plural(held, { one: '# project is', other: '# projects are' })}{' '}
+        waiting.{' '}
         <Link
           className="underline"
           to={settingsPath('release-periods', 'periods')}

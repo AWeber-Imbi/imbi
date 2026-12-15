@@ -12,6 +12,7 @@ import {
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { plural } from '@/lib/plural'
 
 /**
  * Asks for the reason that every approval needs. One change can also name
@@ -35,7 +36,10 @@ export function ApproveDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {count === 1 ? 'Approve this change' : `Approve ${count} changes`}
+            {plural(count, {
+              one: 'Approve this change',
+              other: 'Approve # changes',
+            })}
           </DialogTitle>
           <DialogDescription>
             An approval covers the exact commit only. A new commit needs a new

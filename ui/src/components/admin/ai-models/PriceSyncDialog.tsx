@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import type {
   AIPriceSyncApplyRequest,
   AIPriceSyncApplyResult,
@@ -154,8 +155,8 @@ export function PriceSyncDialog({
               })
             }
           >
-            Apply to {applicable.length} model
-            {applicable.length === 1 ? '' : 's'}
+            Apply to{' '}
+            {plural(applicable.length, { one: '# model', other: '# models' })}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -33,6 +33,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Switch } from '@/components/ui/switch'
 import { useHasPermission, useInTeam } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 
@@ -499,9 +500,10 @@ export function WorkflowEditor({
         {needConfig > 0 && (
           <span className="text-amber-text flex items-center gap-1 text-xs whitespace-nowrap">
             <AlertTriangle className="size-3.25" />
-            {needConfig === 1
-              ? '1 step needs configuration'
-              : `${needConfig} steps need configuration`}
+            {plural(needConfig, {
+              one: '# step needs configuration',
+              other: '# steps need configuration',
+            })}
           </span>
         )}
         <div className="flex-1" />

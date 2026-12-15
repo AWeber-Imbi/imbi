@@ -443,6 +443,7 @@ function triggerOf(
   if (turn === 1 && kind && kind !== 'human')
     return { badge: true, text: TRIGGERS[kind]?.label ?? 'Automation' }
   if (user?.text) return { badge: false, text: user.text }
+  // oxlint-disable-next-line plural/no-inline-plural -- the first turn, not a count
   return { badge: true, text: turn === 1 ? 'Manual' : 'Resumed' }
 }
 

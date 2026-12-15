@@ -20,6 +20,7 @@ import { durationMs, formatDuration } from '@/components/workflows/runs'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
@@ -140,12 +141,12 @@ export function SwarmRunDetail({
   > = {
     cancel: {
       confirm: 'Cancel run',
-      text: `${inProgress} project ${inProgress === 1 ? 'run is' : 'runs are'} in progress. Each one can still finish its current action.`,
+      text: `${plural(inProgress, { one: '# project run is', other: '# project runs are' })} in progress. Each one can still finish its current action.`,
       title: 'Cancel the run?',
     },
     'retry-failed': {
       confirm: 'Retry',
-      text: `Starts a new attempt for ${failed} failed ${failed === 1 ? 'project' : 'projects'}. Each one starts again from a clean clone.`,
+      text: `Starts a new attempt for ${plural(failed, { one: '# failed project', other: '# failed projects' })}. Each one starts again from a clean clone.`,
       title: 'Retry the failed projects?',
     },
   }

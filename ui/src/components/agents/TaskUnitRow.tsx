@@ -136,7 +136,7 @@ export function TaskUnitRow({
               ))}
             </span>
             <span className="shrink-0">
-              {top} {top === 1 ? 'task' : 'tasks'}
+              {plural(top, { one: '# task', other: '# tasks' })}
               {unit.children > 0 && ` · +${unit.children} child`}
             </span>
             <AgentActivityIcon activity={task.agent_activity} />

@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Project, ProjectRelationship } from '@/types'
 
@@ -292,7 +293,7 @@ export function EditRelationshipsDialog({
               {mutation.isPending
                 ? 'Saving...'
                 : changeCount > 0
-                  ? `Save ${changeCount} change${changeCount !== 1 ? 's' : ''}`
+                  ? `Save ${plural(changeCount, { one: '# change', other: '# changes' })}`
                   : 'Done'}
             </Button>
           </div>

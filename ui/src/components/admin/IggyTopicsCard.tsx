@@ -31,6 +31,7 @@ import {
   headerWithFilter,
   useTableFacets,
 } from '@/components/ui/table-controls'
+import { plural } from '@/lib/plural'
 import type { IggyTopic } from '@/types'
 
 type SortKey =
@@ -126,7 +127,7 @@ export function IggyTopicsCard() {
           <span className="text-[15px] font-semibold">Iggy topics</span>
           <span className="text-secondary font-mono text-xs">
             {data
-              ? `${streams} ${streams === 1 ? 'stream' : 'streams'} · ${topics.length} ${topics.length === 1 ? 'topic' : 'topics'} · ${total.toLocaleString('en-US')} messages`
+              ? `${plural(streams, { one: '# stream', other: '# streams' })} · ${plural(topics.length, { one: '# topic', other: '# topics' })} · ${plural(total, { one: '# message', other: '# messages' })}`
               : isError
                 ? 'unavailable'
                 : 'checking…'}

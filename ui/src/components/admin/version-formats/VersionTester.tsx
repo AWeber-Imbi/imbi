@@ -4,6 +4,7 @@ import { CircleCheck, CircleX } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import { plural } from '@/lib/plural'
 import { fullMatch } from '@/lib/versionFormats'
 import type { TagFormat } from '@/types'
 
@@ -76,7 +77,8 @@ function VersionTesterResults({
       {matchCount > 0 ? (
         <div className="text-success mt-4 inline-flex items-center gap-1.5 text-sm">
           <CircleCheck className="size-4" />
-          Accepted — {matchCount} {matchCount === 1 ? 'format' : 'formats'}.
+          Accepted —{' '}
+          {plural(matchCount, { one: '# format', other: '# formats' })}.
         </div>
       ) : (
         <div className="text-danger mt-4 inline-flex items-center gap-1.5 text-sm">

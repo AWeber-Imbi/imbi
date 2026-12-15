@@ -9,6 +9,7 @@ import {
   resyncProjectDeployments,
 } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { plural } from '@/lib/plural'
 import { DEEP_RESYNC_LIMIT } from '@/lib/resync'
 
 const POLL_MS = 3000
@@ -107,7 +108,9 @@ function announceTerminal(data: DeploymentSyncStatus): void {
   if (data.status === 'success') {
     const headline = summarize(data)
     if ((data.errors ?? 0) > 0) {
-      toast.warning(`Resync finished with ${data.errors} error(s): ${headline}`)
+      toast.warning(
+        `Resync finished with ${plural(data.errors ?? 0, { one: '# error', other: '# errors' })}: ${headline}`,
+      )
     } else {
       toast.success(`Resync complete: ${headline}`)
     }
@@ -120,17 +123,23 @@ function isActive(state: DeploymentSyncState | undefined): boolean {
   return state === 'queued' || state === 'running'
 }
 
-// Build the "X event(s) recorded • Y release(s) created" headline shown
+// Build the "X events recorded, Y releases created" headline shown
 // on the terminal toast. Skips counters that are zero so the summary
 // stays short on idle remotes.
 // fallow-ignore-next-line complexity
 function summarize(s: DeploymentSyncStatus): string {
   const parts: string[] = []
   if ((s.events_recorded ?? 0) > 0)
-    parts.push(`${s.events_recorded} event(s) recorded`)
+    parts.push(
+      `${plural(s.events_recorded ?? 0, { one: '# event', other: '# events' })} recorded`,
+    )
   if ((s.releases_created ?? 0) > 0)
-    parts.push(`${s.releases_created} release(s) created`)
+    parts.push(
+      `${plural(s.releases_created ?? 0, { one: '# release', other: '# releases' })} created`,
+    )
   if ((s.releases_updated ?? 0) > 0)
-    parts.push(`${s.releases_updated} release(s) updated`)
+    parts.push(
+      `${plural(s.releases_updated ?? 0, { one: '# release', other: '# releases' })} updated`,
+    )
   return parts.length > 0 ? parts.join(', ') : 'Nothing to update'
 }

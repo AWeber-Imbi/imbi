@@ -1,6 +1,7 @@
 /** Pure helpers of the Home › To do tab. */
 import { ApiError } from '@/api/client'
 import { errorMessage } from '@/components/agents/taskQueries'
+import { plural } from '@/lib/plural'
 import type { TicketListItem, TicketTodo, TicketTodoItem } from '@/types'
 
 export type Stage = TicketTodoItem['stage']
@@ -165,8 +166,8 @@ export function returnLabel(step?: null | string): null | string {
 export function targetsLine(targets: TicketTodo['targets']): string {
   const span = (h: number) =>
     h % 24 === 0
-      ? `${h / 24} ${h === 24 ? 'day' : 'days'}`
-      : `${h} ${h === 1 ? 'hour' : 'hours'}`
+      ? plural(h / 24, { one: '# day', other: '# days' })
+      : plural(h, { one: '# hour', other: '# hours' })
   return [
     `answer ${span(targets.answer)}`,
     `review ${span(targets.review)}`,
@@ -185,7 +186,7 @@ export function todoLine(t: TicketTodoItem): string {
   const days = Math.round(t.waited_hours / 24)
   const waits =
     t.dependents > 0
-      ? ` ${t.dependents} ${t.dependents === 1 ? 'ticket waits' : 'tickets wait'} on it.`
+      ? ` ${plural(t.dependents, { one: '# ticket waits', other: '# tickets wait' })} on it.`
       : ''
   switch (t.stage) {
     case 'answer':
@@ -201,7 +202,7 @@ export function todoLine(t: TicketTodoItem): string {
     case 'ship': {
       const step = promoteStep(t)
       return (
-        `Merged ${days} ${days === 1 ? 'day' : 'days'} ago and not in production.` +
+        `Merged ${plural(days, { one: '# day', other: '# days' })} ago and not in production.` +
         (step ? ` ${promoteLabel(step)}.` : '') +
         waits
       )

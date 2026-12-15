@@ -4,6 +4,7 @@ import { CheckCircle2, MessageSquare, ThumbsUp } from 'lucide-react'
 
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { UserIdentity } from '@/components/ui/user-identity'
+import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 import type { CommentThread } from '@/types/comments'
 
@@ -155,7 +156,7 @@ function CollapsedCard({
         {replyCount > 0 && (
           <span className="inline-flex items-center gap-1">
             <MessageSquare className="size-3" />
-            {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+            {plural(replyCount, { one: '# reply', other: '# replies' })}
           </span>
         )}
         {root.acknowledged_by.length > 0 && (

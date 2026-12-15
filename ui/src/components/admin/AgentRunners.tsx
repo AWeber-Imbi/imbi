@@ -24,6 +24,7 @@ import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { formatRelativeDate } from '@/lib/formatDate'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { HarnessPool, HarnessRunner } from '@/types'
 
@@ -314,7 +315,7 @@ function PoolCard({
         <div className="flex flex-col gap-0.5">
           <span className="text-[15px] font-semibold">{pool.name}</span>
           <span className="text-secondary font-mono text-xs">
-            {runners.length} {runners.length === 1 ? 'runner' : 'runners'} ·{' '}
+            {plural(runners.length, { one: '# runner', other: '# runners' })} ·{' '}
             {pool.organizations.length
               ? pool.organizations.join(', ')
               : 'all organizations'}

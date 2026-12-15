@@ -24,6 +24,7 @@ import { Label } from '@/components/ui/label'
 import { MarkdownEditor } from '@/components/ui/markdown-editor/MarkdownEditor'
 import { SkText } from '@/components/ui/skeleton'
 import type { ChipColors } from '@/lib/chip-colors'
+import { plural } from '@/lib/plural'
 import { isTagAllowed, tagFormatHint } from '@/lib/versionFormats'
 import type { DraftReleaseNotesResponse } from '@/types'
 
@@ -181,7 +182,7 @@ export function PendingPromoteCard({
       }
       title={
         commits.length > 0
-          ? `${commits.length} commit${commits.length === 1 ? '' : 's'} waiting to promote from ${upstreamName}`
+          ? `${plural(commits.length, { one: '# commit', other: '# commits' })} waiting to promote from ${upstreamName}`
           : `Promote from ${upstreamName}`
       }
     >

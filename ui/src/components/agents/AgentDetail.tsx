@@ -566,7 +566,7 @@ function pluginServers(
 
 function SubagentItem({ subagent }: { subagent: AgentSubagentRef }) {
   const Icon = useIcon(subagent.icon, Bot)
-  const tools = `${subagent.tool_count} tool${subagent.tool_count === 1 ? '' : 's'}`
+  const tools = plural(subagent.tool_count, { one: '# tool', other: '# tools' })
   return (
     <div className="border-border flex items-center gap-3 border-b px-6 py-3 last:border-b-0">
       <Icon className="text-secondary size-4 shrink-0" />

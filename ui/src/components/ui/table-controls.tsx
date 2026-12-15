@@ -117,6 +117,7 @@ export function useTableSort<K extends string, T>(
         {text}
         {active && (
           <span className="sr-only">
+            {/* oxlint-disable-next-line plural/no-inline-plural -- a sort direction, not a count */}
             , sorted {sort.dir === 1 ? 'ascending' : 'descending'}
           </span>
         )}

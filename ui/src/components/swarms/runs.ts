@@ -1,4 +1,5 @@
 import type { BadgeProps } from '@/components/ui/badge'
+import { plural } from '@/lib/plural'
 
 import type { ProjectRun, SwarmRun, SwarmRunState } from './types'
 
@@ -117,7 +118,9 @@ export function capabilities(
   if (count('callable')) lines.push('Runs Python callables')
   const prompts = count('claude')
   if (prompts)
-    lines.push(`Runs ${prompts} Claude ${prompts === 1 ? 'prompt' : 'prompts'}`)
+    lines.push(
+      `Runs ${plural(prompts, { one: '# Claude prompt', other: '# Claude prompts' })}`,
+    )
   if (pushesDefaultBranch)
     lines.push('Pushes to the default branch with no review')
   else if (git.clone !== false) lines.push('Opens pull requests')
@@ -204,5 +207,5 @@ export function targetLabel(target: SwarmRun['target']): string {
     return `Type: ${target.project_type}`
   if (typeof target.repository_url === 'string') return target.repository_url
   const ids = Array.isArray(target.project_ids) ? target.project_ids : []
-  return ids.length === 1 ? '1 project' : `${ids.length} projects`
+  return plural(ids.length, { one: '# project', other: '# projects' })
 }

@@ -1,3 +1,4 @@
+import { plural } from '@/lib/plural'
 import type { Agent, Environment, Project } from '@/types'
 
 import { OperationsLogReleaseCard } from './OperationsLogReleaseCard'
@@ -42,7 +43,7 @@ export function OperationsLogFeedItem({
         </span>
         <span className="flex-1" />
         <span className="text-tertiary font-mono text-[11px]">
-          {vi.count.toLocaleString()} {vi.count === 1 ? 'event' : 'events'}
+          {plural(vi.count, { one: '# event', other: '# events' })}
         </span>
       </div>
     )

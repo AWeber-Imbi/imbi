@@ -18,6 +18,7 @@ import { Sk } from '@/components/ui/skeleton'
 import { useHasPermission, useInTeam } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Agent, AgentVersion } from '@/types'
 
@@ -145,7 +146,7 @@ export function VersionHistoryTab({ agent, orgSlug }: VersionHistoryTabProps) {
           <div className="mt-2 flex items-center gap-6">
             <p className="text-secondary flex-1 text-sm text-pretty">
               {locked
-                ? `${agent.name} is a subagent of ${delegators.length} agent${delegators.length === 1 ? '' : 's'}. Remove it from each agent below before it can be deleted.`
+                ? `${agent.name} is a subagent of ${plural(delegators.length, { one: '# agent', other: '# agents' })}. Remove it from each agent below before it can be deleted.`
                 : 'Deletes the agent and its version history. Its prompt stays in the prompt CMS.'}
             </p>
             <Button

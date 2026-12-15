@@ -112,7 +112,9 @@ export function useMaintenanceOperations() {
 function announceTerminal(op: MaintenanceOperation): void {
   const failed = op.progress?.failed ?? 0
   if (op.state === 'completed' && failed > 0) {
-    toast.warning(`${op.label} completed with ${failed} failure(s)`)
+    toast.warning(
+      `${op.label} completed with ${plural(failed, { one: '# failure', other: '# failures' })}`,
+    )
   } else if (op.state === 'completed') {
     toast.success(`${op.label} completed`)
   } else if (op.state === 'cancelled') {

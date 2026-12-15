@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { type DetectedFormat, detectFormat } from '@/lib/import-format'
+import { plural } from '@/lib/plural'
 import type {
   AgeScoringPolicyCreate,
   AnalysisResultScoringPolicyCreate,
@@ -614,7 +615,7 @@ function validateAnalysisResultPolicy(
     )
     if (missing.length > 0) {
       return {
-        error: `"status_score_map" is missing required key(s): ${missing.join(', ')}.`,
+        error: `"status_score_map" is missing required ${plural(missing.length, { one: 'key', other: 'keys' })}: ${missing.join(', ')}.`,
         valid: false,
       }
     }
