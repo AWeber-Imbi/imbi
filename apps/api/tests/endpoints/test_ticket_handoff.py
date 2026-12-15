@@ -1302,3 +1302,81 @@ class NudgeTests(HandOffMessageTests):
         retry = int(response.headers['Retry-After'])
         self.assertGreater(retry, handoffs.NUDGE_SECONDS - 60)
         self.assertEqual(len(await self.sent()), 1)
+
+
+class WorkedByTests(HandOffTestCase):
+    """``worked_by`` keeps a ticket in the history of the agent that
+    worked it after a handoff takes it from that agent."""
+
+    async def worked_by(self, agent_id: str) -> list[str]:
+        response = await self.as_user(
+            'GET', '', params={'worked_by': agent_id}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return [t['short_id'] for t in response.json()]
+
+    async def assigned_to(self, agent_id: str) -> list[str]:
+        response = await self.as_user('GET', '', params={'agent_id': agent_id})
+        self.assertEqual(response.status_code, 200, response.text)
+        return [t['short_id'] for t in response.json()]
+
+    async def session_agents(self) -> list[str | None]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT agent_id FROM tickets.sessions'
+                ' WHERE ticket_id = %s ORDER BY opened_at',
+                (uuid.UUID(self.task['id']),),
+            )
+            return [row[0] for row in await cursor.fetchall()]
+
+    async def test_a_handed_off_ticket_stays_in_the_history(self) -> None:
+        self.assertEqual(await self.worked_by(self.agent_id), ['T-1'])
+        await self.open_session()
+        self.assertEqual(await self.session_agents(), [self.agent_id])
+        await self.close_sessions()
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await self.assigned_to(self.agent_id), [])
+        self.assertEqual(await self.worked_by(self.agent_id), ['T-1'])
+        self.assertEqual(
+            await self.worked_by(test_agent_task_harness.new_id()), []
+        )
+
+    async def test_a_ticket_not_worked_yet_is_not_in_it(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await self.worked_by(self.agent_id), [])
+
+    async def test_backfill_takes_the_agent_of_the_opened_event(
+        self,
+    ) -> None:
+        await self.open_session()
+        await self.close_sessions()
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.sessions SET agent_id = NULL'
+                ' WHERE ticket_id = %s',
+                (uuid.UUID(self.task['id']),),
+            )
+        self.assertEqual(await self.worked_by(self.agent_id), [])
+        await tickets.initialize()
+        self.assertEqual(await self.session_agents(), [self.agent_id])
+        self.assertEqual(await self.worked_by(self.agent_id), ['T-1'])
+
+    async def test_backfill_falls_back_to_the_ticket_agent(self) -> None:
+        await self.open_session()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.sessions SET agent_id = NULL'
+                ' WHERE ticket_id = %s',
+                (uuid.UUID(self.task['id']),),
+            )
+            await conn.execute(
+                "DELETE FROM tickets.events WHERE type = 'session.opened'"
+                ' AND ticket_id = %s',
+                (uuid.UUID(self.task['id']),),
+            )
+        await tickets.initialize()
+        self.assertEqual(await self.session_agents(), [self.agent_id])

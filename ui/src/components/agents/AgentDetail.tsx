@@ -436,7 +436,7 @@ function CostOverTime({ usage }: { usage: AgentUsage }) {
 /** The tickets that this agent worked on, newest first. */
 function HistoryCard({ agent }: { agent: Agent }) {
   const orgSlug = agent.organization.slug
-  const params = { agent_id: [agent.id], limit: HISTORY_LIMIT }
+  const params = { limit: HISTORY_LIMIT, worked_by: [agent.id] }
   const tickets = useTickets(orgSlug, params)
   const rows = tickets.data ?? []
   const now = useNow(rows.some((t) => t.run_started_at && !t.closed_at))

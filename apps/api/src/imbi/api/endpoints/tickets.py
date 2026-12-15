@@ -2147,6 +2147,7 @@ async def list_agent_tasks(
     ],
     status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
     agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
@@ -2167,7 +2168,10 @@ async def list_agent_tasks(
 
     ``q`` matches the title, the short id, the agent name, or the
     project slug, and ``highlights`` says where. ``agent_id``,
-    ``owner`` and ``assignee`` repeat to match any of their values.
+    ``worked_by``, ``owner`` and ``assignee`` repeat to match any of
+    their values. ``agent_id`` matches the agent a ticket is assigned
+    to now; ``worked_by`` also matches the tickets an agent worked in a
+    ticket session and then handed off.
     ``assignee`` matches the person who has the ticket: its assignee
     when that is a person, else its owner. ``mine`` adds the caller to
     the assignees. ``involved`` keeps the tickets that the caller owns
@@ -2234,6 +2238,7 @@ async def list_agent_tasks(
         org_id,
         statuses=status,
         agent_ids=agent_id,
+        worked_by=worked_by,
         owners=owner,
         assignees=assignees,
         involved=auth.principal_name if involved else None,
@@ -2295,6 +2300,7 @@ async def count_agent_tasks(
     ],
     status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
     agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
@@ -2328,6 +2334,7 @@ async def count_agent_tasks(
         org_id,
         statuses=status,
         agent_ids=agent_id,
+        worked_by=worked_by,
         owners=owner,
         assignees=assignees,
         involved=auth.principal_name if involved else None,
@@ -2356,6 +2363,7 @@ async def get_agent_task_position(
     ],
     status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
     agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
@@ -2390,6 +2398,7 @@ async def get_agent_task_position(
         short_id,
         statuses=status,
         agent_ids=agent_id,
+        worked_by=worked_by,
         owners=owner,
         assignees=assignees,
         involved=auth.principal_name if involved else None,

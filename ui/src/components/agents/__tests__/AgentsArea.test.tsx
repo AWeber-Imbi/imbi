@@ -268,7 +268,7 @@ describe('AgentsArea', () => {
     expect(link).toHaveAttribute('href', '/tickets/acme/TKT-42')
     expect(endpoints.listTickets).toHaveBeenCalledWith(
       'acme',
-      { agent_id: ['agt-1'], limit: 100 },
+      { limit: 100, worked_by: ['agt-1'] },
       expect.anything(),
     )
     const row = link.closest('tr') as HTMLElement

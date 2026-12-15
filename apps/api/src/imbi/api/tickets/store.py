@@ -1266,6 +1266,14 @@ def _person_filters(
             params += [email.lower()] * 2
 
 
+#: A ticket ``t`` that an agent of the parameter is assigned to, or
+#: worked in a ticket session. Takes the agent ids two times.
+_WORKED_BY = (
+    '(agent_id = ANY(%s) OR EXISTS (SELECT 1 FROM tickets.sessions AS s'
+    ' WHERE s.ticket_id = t.id AND s.agent_id = ANY(%s)))'
+)
+
+
 def _search_filters(
     organization_id: str,
     statuses: list[Status] | None,
@@ -1281,6 +1289,7 @@ def _search_filters(
     assignees: list[str] | None = None,
     involved: str | None = None,
     handed_off_by: str | None = None,
+    worked_by: list[str] | None = None,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
@@ -1289,6 +1298,9 @@ def _search_filters(
     ``involved`` matches the tickets that this person owns or is the
     person assignee of. ``handed_off_by`` matches the tickets that this
     person owns and gave to an agent or to a different person.
+    ``worked_by`` matches the tickets that one of these agents is
+    assigned to or worked in a ticket session, so a ticket that an
+    agent handed off stays in that agent's history.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
@@ -1309,6 +1321,9 @@ def _search_filters(
     if agent_ids:
         conditions.append(sql.SQL('agent_id = ANY(%s)'))
         params.append(list(agent_ids))
+    if worked_by:
+        conditions.append(sql.SQL(_WORKED_BY))
+        params += [list(worked_by)] * 2
     if owners:
         conditions.append(sql.SQL('owner = ANY(%s)'))
         params.append(list(owners))
@@ -1781,6 +1796,7 @@ class TicketStore:
         assignees: list[str] | None = None,
         involved: str | None = None,
         handed_off_by: str | None = None,
+        worked_by: list[str] | None = None,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -1816,6 +1832,7 @@ class TicketStore:
             assignees,
             involved,
             handed_off_by,
+            worked_by,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -1876,6 +1893,7 @@ class TicketStore:
         assignees: list[str] | None = None,
         involved: str | None = None,
         handed_off_by: str | None = None,
+        worked_by: list[str] | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -1897,6 +1915,7 @@ class TicketStore:
             assignees,
             involved,
             handed_off_by,
+            worked_by,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -1945,6 +1964,7 @@ class TicketStore:
         assignees: list[str] | None = None,
         involved: str | None = None,
         handed_off_by: str | None = None,
+        worked_by: list[str] | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -1967,6 +1987,7 @@ class TicketStore:
             assignees,
             involved,
             handed_off_by,
+            worked_by,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)
@@ -3835,9 +3856,15 @@ class TicketStore:
             session = await _fetch_one(
                 write.conn,
                 'INSERT INTO tickets.sessions'
-                ' (id, ticket_id, session_key, harness_instance)'
-                ' VALUES (%s, %s, %s, %s) RETURNING *',
-                (uuid.uuid4(), task['id'], key, harness_instance),
+                ' (id, ticket_id, agent_id, session_key, harness_instance)'
+                ' VALUES (%s, %s, %s, %s, %s) RETURNING *',
+                (
+                    uuid.uuid4(),
+                    task['id'],
+                    task['agent_id'],
+                    key,
+                    harness_instance,
+                ),
             )
             if session is None:  # pragma: no cover - RETURNING yields a row
                 raise RuntimeError('session insert returned no row')
