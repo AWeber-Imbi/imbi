@@ -4051,6 +4051,7 @@ async def add_ticket_attachment(
         db,
         task['organization_id'],
         str(task['id']),
+        task['short_id'],
         auth.principal_name,
     )
     try:

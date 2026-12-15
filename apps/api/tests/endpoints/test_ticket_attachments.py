@@ -92,6 +92,10 @@ class AttachmentTests(test_agent_task_relations.RelationTestCase):
         first = await self.attached()
         await self.attached(name='b.txt')
         self.assertEqual(await self.names(), ['app.log', 'b.txt'])
+        self.assertIn(
+            f'organizations/{self.org}/tickets/T-1/attachments/{first}/app.log',
+            self.storage.objects,
+        )
         self.assertEqual(await self.names('T-2'), [])
         response = await self.client.get(self.url(f'T-1/attachments/{first}'))
         self.assertEqual(response.status_code, 200, response.text)

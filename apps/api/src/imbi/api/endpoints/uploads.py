@@ -153,6 +153,7 @@ async def store_attachment(
     db: graph.Graph,
     org_id: str,
     ticket_id: str,
+    short_id: str,
     uploaded_by: str,
 ) -> models.Upload:
     """Put a file of any type in S3 and make its ``Upload`` node.
@@ -181,8 +182,8 @@ async def store_attachment(
         content_type=file.content_type or 'application/octet-stream',
         size=size,
         s3_key=(
-            f'organizations/{org_id}/uploads/{upload_id}/'
-            f'{_safe_s3_basename(filename)}'
+            f'organizations/{org_id}/tickets/{short_id}/attachments/'
+            f'{upload_id}/{_safe_s3_basename(filename)}'
         ),
         uploaded_by=uploaded_by,
         created_at=datetime.datetime.now(datetime.UTC),
