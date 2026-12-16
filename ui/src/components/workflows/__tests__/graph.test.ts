@@ -1,20 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  addNode,
   canConnect,
   createNode,
+  currentIssues,
   duplicateNode,
-  fitView,
+  insertNode,
   keyFromTitle,
-  outPoint,
-  placeNew,
   portsOf,
   removeNode,
   replacePorts,
-  toCanvas,
+  spliceNode,
   uniqueKey,
-  zoomAt,
+  updateNode,
 } from '../graph'
 import type { WorkflowGraph } from '../types'
 import { CONDITION, node, SCRIPT, STEP_TYPES, TYPES } from './fixtures'
@@ -23,7 +21,7 @@ const [manual, wait, decision] = STEP_TYPES
 
 describe('createNode', () => {
   it('takes defaults from the schema and a key from the label', () => {
-    const n = createNode({ edges: [], nodes: [] }, wait, { x: 33, y: 9 })
+    const n = createNode({ edges: [], nodes: [] }, wait, { x: 40, y: 0 })
     expect(n.params).toEqual({ duration: '10m' })
     expect(n.key).toBe('wait')
     expect(n.position).toEqual({ x: 40, y: 0 })
@@ -92,14 +90,14 @@ describe('connections', () => {
 
   it('connects a new node to the output it was dropped from', () => {
     const n = createNode(graph, wait, { x: 0, y: 0 })
-    const next = addNode(graph, n, TYPES, { port: 1, source: 'd' })
+    const next = insertNode(graph, n, TYPES, { port: 1, source: 'd' })
     expect(next.edges).toContainEqual({ port: 1, source: 'd', target: n.id })
   })
 
   it('does not connect into a new trigger', () => {
     const n = createNode(graph, manual, { x: 0, y: 0 })
     expect(
-      addNode(graph, n, TYPES, { port: 0, source: 'w' }).edges,
+      insertNode(graph, n, TYPES, { port: 0, source: 'w' }).edges,
     ).toHaveLength(1)
   })
 
@@ -166,53 +164,71 @@ describe('replacePorts', () => {
   })
 })
 
-describe('canvas math', () => {
-  it('keeps the point under the cursor still when it zooms', () => {
-    const view = { x: 100, y: 50, zoom: 1 }
-    const at = { x: 400, y: 300 }
-    const before = toCanvas(at, { x: 0, y: 0 }, view)
-    const after = toCanvas(at, { x: 0, y: 0 }, zoomAt(view, at, 1.5))
-    expect(after.x).toBeCloseTo(before.x)
-    expect(after.y).toBeCloseTo(before.y)
-  })
-
-  it('clamps the zoom', () => {
-    expect(zoomAt({ x: 0, y: 0, zoom: 1 }, { x: 0, y: 0 }, 10).zoom).toBe(2)
-    expect(zoomAt({ x: 0, y: 0, zoom: 1 }, { x: 0, y: 0 }, 0.01).zoom).toBe(
-      0.25,
+describe('currentIssues', () => {
+  it('drops the issues of connections that changed', () => {
+    const issue = { code: 'x', message: 'x', severity: 'error' as const }
+    const issues = [
+      { ...issue, edge_index: 0, node_id: null },
+      { ...issue, edge_index: null, node_id: 'a' },
+      { ...issue, edge_index: null, node_id: null },
+    ]
+    const graph: WorkflowGraph = {
+      edges: [{ port: 0, source: 'a', target: 'b' }],
+      nodes: [node({ id: 'a' }), node({ id: 'b' })],
+    }
+    const validated = { edges: graph.edges, issues }
+    const renamed = updateNode(graph, 'a', { title: 'New' })
+    expect(currentIssues(renamed, validated)).toEqual(issues)
+    expect(currentIssues(removeNode(graph, 'b'), validated)).toEqual(
+      issues.slice(1),
     )
   })
+})
 
-  it('fits the graph without zooming past 100%', () => {
-    const graph = { edges: [], nodes: [node({ position: { x: 200, y: 100 } })] }
-    const view = fitView(graph, TYPES, 1000, 600)
-    expect(view.zoom).toBe(1)
-    // The node's centre lands on the viewport's centre.
-    expect(view.x + (200 + 124)).toBe(500)
+describe('insertNode', () => {
+  const graph: WorkflowGraph = {
+    edges: [{ port: 1, source: 'd', target: 'w' }],
+    nodes: [node({ id: 'd', type: 'deploy' }), node({ id: 'w' })],
+  }
+  const added = node({ id: 'new' })
+
+  it('goes into a connection and keeps what comes after it', () => {
+    const after = { edgeIndex: 0, port: 1, source: 'd' }
+    expect(insertNode(graph, added, TYPES, after).edges).toEqual([
+      { port: 1, source: 'd', target: 'new' },
+      { port: 0, source: 'new', target: 'w' },
+    ])
   })
 
-  it('puts labelled ports in rows under the summary', () => {
-    const d = node({ type: 'deploy' })
-    expect(outPoint(d, ['Succeeded', 'Failed'], 1)).toEqual({ x: 248, y: 135 })
-    expect(outPoint(node(), [''], 0)).toEqual({ x: 248, y: 28 })
+  it('goes after an output that leads nowhere', () => {
+    const after = { port: 0, source: 'd' }
+    expect(insertNode(graph, added, TYPES, after).edges).toEqual([
+      ...graph.edges,
+      { port: 0, source: 'd', target: 'new' },
+    ])
+  })
+})
+
+describe('spliceNode', () => {
+  const nodes = ['a', 'b', 'c', 'd'].map((id) => node({ id }))
+
+  it('connects what came before to the one step after', () => {
+    const edges = [
+      { port: 1, source: 'a', target: 'b' },
+      { port: 0, source: 'b', target: 'c' },
+    ]
+    const next = spliceNode({ edges, nodes }, 'b', TYPES)
+    expect(next.edges).toEqual([{ port: 1, source: 'a', target: 'c' }])
+    expect(next.nodes.map((n) => n.id)).toEqual(['a', 'c', 'd'])
   })
 
-  it('makes room for the agent line of an agent step', () => {
-    const step = node({ params: { agent_id: 'agt-1' }, type: 'agent' })
-    expect(outPoint(step, ['Succeeded', 'Failed'], 1)).toEqual({
-      x: 248,
-      y: 153,
-    })
-  })
-
-  it('places a palette step after the first free port of the selection', () => {
-    const graph: WorkflowGraph = {
-      edges: [{ port: 0, source: 'd', target: 'x' }],
-      nodes: [node({ id: 'd', type: 'deploy' })],
-    }
-    const spot = placeNew(graph, TYPES, { x: 0, y: 0 }, graph.nodes[0], false)
-    expect(spot.from).toEqual({ port: 1, source: 'd' })
-    expect(spot.position.x).toBe(320)
+  it('does not choose between two ways out', () => {
+    const edges = [
+      { port: 0, source: 'a', target: 'b' },
+      { port: 0, source: 'b', target: 'c' },
+      { port: 1, source: 'b', target: 'd' },
+    ]
+    expect(spliceNode({ edges, nodes }, 'b', TYPES).edges).toEqual([])
   })
 })
 

@@ -4820,6 +4820,18 @@ export const getWorkflow = (
   signal?: AbortSignal,
 ) => apiClient.get<Workflow>(workflowPath(orgSlug, slug), undefined, signal)
 
+/** Every version of a workflow, newest first. */
+export const listWorkflowVersions = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<WorkflowVersion[]>(
+    `${workflowPath(orgSlug, slug)}/versions`,
+    undefined,
+    signal,
+  )
+
 export const getWorkflowVersion = (
   orgSlug: string,
   slug: string,

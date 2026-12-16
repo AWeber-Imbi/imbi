@@ -224,7 +224,7 @@ export function paramFields(
   })
 }
 
-/** One line about a node's params for its canvas card. */
+/** One line about a node's params for its row. */
 export function paramSummary(
   params: Record<string, unknown>,
   stepType = '',
