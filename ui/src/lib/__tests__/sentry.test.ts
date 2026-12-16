@@ -60,6 +60,8 @@ it.each([
   ],
   ["GET '/cb?code=s3cret' failed", "GET '/cb failed"],
   ['url=https://imbi/cb?code=s3cret', 'url=https://imbi/cb'],
+  ['url=/cb?code=s3cret', 'url=/cb'],
+  ['url:/cb/#access_token=s3cret', 'url:/cb/'],
 ])('strips a URL after punctuation: %s', (message, expected) => {
   expect(stripUrls({ message })).toEqual({ message: expected })
 })
