@@ -55,13 +55,14 @@ all the initiatives that have ready work there. A start is a ticket that a
 worker takes. Work is ready when a worker in the pool can take it.
 
 Each initiative has a counter in each pool. A start adds `1 / weight` to
-the counter, and the initiative with the lowest counter goes next.
+the counter, and the initiative with the lowest counter goes next. When
+counters are equal, the initiative that has waited longest goes next.
 
-Only the time with ready work counts. Each time that an initiative gets
-ready work, it joins level with the others: it has no credit for starts that
-it missed, and it does not wait for starts that it had before. This applies
-to a new initiative, to one that returns, to several that return together,
-and to a pool that had no ready work at all.
+An initiative gets no credit for the time that it had no ready work. When it
+gets ready work, also for the first time, it joins no lower than the
+initiatives that are waiting. The starts that it took while others waited
+still count, so it cannot lose them when it has no ready work for a moment.
+When nothing waits in the pool, all initiatives start level again.
 
 A Critical ticket goes before all others, whatever its initiative. Its
 start does not change a counter, so it does not use the initiative's share.
