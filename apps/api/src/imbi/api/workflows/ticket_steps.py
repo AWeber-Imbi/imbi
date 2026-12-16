@@ -198,12 +198,15 @@ async def pull_requests(
         try:
             rows = await clickhouse.query(
                 'SELECT project_id, pr_number, url, state, draft, merged,'
-                ' merged_at, merge_commit_sha,'
+                ' merged_at,'
                 # Projects that share a repository each have a row of
                 # its pull requests: keep every project of the URL for
                 # the environments.
                 ' groupUniqArray(project_id)'
-                ' OVER (PARTITION BY lower(url)) AS project_ids'
+                ' OVER (PARTITION BY lower(url)) AS project_ids,'
+                # One of those rows can be from before the column.
+                ' max(merge_commit_sha)'
+                ' OVER (PARTITION BY lower(url)) AS merge_sha'
                 ' FROM pull_requests FINAL'
                 ' WHERE project_id IN (SELECT project_id FROM project_ids)'
                 ' AND (match(title, {pattern:String})'
@@ -253,7 +256,7 @@ async def pull_requests(
             'number': int(row['pr_number']),
             'state': _state(row),
             'merged_at': merged_at.isoformat() if merged_at else None,
-            'merge_sha': row.get('merge_commit_sha') or None,
+            'merge_sha': row.get('merge_sha') or None,
             'environments': reached.get(key, []),
             'project_environments': chains.get(key, []),
         }

@@ -345,7 +345,7 @@ class GetTicketTestCase(TicketStepTestCase):
                 merged=True,
                 state='closed',
                 merged_at=MERGED_AT,
-                merge_commit_sha='a' * 40,
+                merge_sha='a' * 40,
             ),
             _pr(2, draft=True),
             _pr(3, state='closed'),
@@ -553,6 +553,8 @@ class GetTicketClickhouseTestCase(TicketStepTestCase):
                 # The rows of pull request 1 sort first.
                 created_at=start + datetime.timedelta(days=n),
                 updated_at=start + datetime.timedelta(days=n),
+                # Not on the row that the query keeps.
+                merge_commit_sha='a' * 40 if project == other else '',
             )
             for n, project in (
                 (1, self.project),
@@ -579,6 +581,10 @@ class GetTicketClickhouseTestCase(TicketStepTestCase):
                 for pr in response.json()['pull_requests']
             ],
             [(f'{repo}/pull/1', 'open'), (f'{repo}/pull/2', 'open')],
+        )
+        self.assertEqual(
+            [pr['merge_sha'] for pr in response.json()['pull_requests']],
+            ['a' * 40, None],
         )
         # The environments read every project of each pull request.
         _, rows = environments.await_args.args
