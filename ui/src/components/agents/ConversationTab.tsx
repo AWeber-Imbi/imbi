@@ -1081,7 +1081,9 @@ function TaskAsk({
             : source}
         </MessageHeader>
         <div className="bg-secondary flex max-w-[85%] flex-col items-start gap-1 self-end rounded-xl px-3.5 py-2.5">
-          <Prose>{askShown(body, all, reveal)}</Prose>
+          <div className="max-w-full">
+            <Prose>{askShown(body, all, reveal)}</Prose>
+          </div>
           {long && (
             <Button onClick={() => onAll(!all)} size="sm" variant="link">
               {all ? 'Show less' : 'Show all'}

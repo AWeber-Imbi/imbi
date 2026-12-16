@@ -120,6 +120,25 @@ describe('ConversationTab', () => {
     expect(title).toHaveClass('whitespace-pre-wrap')
   })
 
+  it('keeps a wide code block inside the bubble of a long ask', async () => {
+    const user = userEvent.setup()
+    const line = `run ${'--flag '.repeat(60)}done`
+    const description = `${'word '.repeat(150)}\n\n\`\`\`\n${line}\n\`\`\``
+    const t = task({ description, status: 'closed' }) as unknown as Ticket
+    render(
+      <div className="flex h-150 flex-col">
+        <ConversationTab events={LOG} orgSlug="acme" requests={[]} task={t} />
+      </div>,
+    )
+    expect(screen.queryByText(line)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show all' }))
+    const code = screen.getByText(line)
+    expect(code.closest('pre')).toBeInTheDocument()
+    expect(code.closest('.document-markdown')?.parentElement).toHaveClass(
+      'max-w-full',
+    )
+  })
+
   it('opens the turn, then a call, one click at a time', async () => {
     const user = userEvent.setup()
     renderTab('closed')
