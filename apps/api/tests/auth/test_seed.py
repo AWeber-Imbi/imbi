@@ -247,6 +247,15 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
                     & roles[slug]
                 )
 
+    def test_ticket_permission_grants(self) -> None:
+        """A new user can work with tickets, but not delete them."""
+        roles = {r[0]: set(r[4]) for r in seed.DEFAULT_ROLES}
+        work = {'ticket:create', 'ticket:manage', 'ticket:resolve'}
+        for slug in ('default', 'developer'):
+            with self.subTest(role=slug):
+                self.assertLessEqual(work | {'ticket:read'}, roles[slug])
+                self.assertNotIn('ticket:delete', roles[slug])
+
     def test_developer_can_grant_agent_secrets(self) -> None:
         """The agent Access tab needs these grants to show and add grants."""
         roles = {r[0]: set(r[4]) for r in seed.DEFAULT_ROLES}

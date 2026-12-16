@@ -31,9 +31,9 @@ A runner pod runs the ticket. See
 | Permission | Lets you | Roles that have it |
 |---|---|---|
 | `ticket:read` | See tickets, their events, usage, and the dashboard | `admin`, `developer`, `default`, `readonly`, `imbi-scheduler` |
-| `ticket:create` | Create tickets | `admin`, `developer`, `imbi-scheduler`, `imbi-gateway` |
-| `ticket:manage` | Pause, resume, cancel, reassign, and hand off tickets. Reply. Change relations and associated projects | `admin`, `developer` |
-| `ticket:resolve` | Answer feedback requests and resolve approvals | `admin`, `developer` |
+| `ticket:create` | Create tickets | `admin`, `developer`, `default`, `imbi-scheduler`, `imbi-gateway` |
+| `ticket:manage` | Pause, resume, cancel, reassign, and hand off tickets. Reply. Change relations and associated projects | `admin`, `developer`, `default` |
+| `ticket:resolve` | Answer feedback requests and resolve approvals | `admin`, `developer`, `default` |
 | `ticket:delete` | Delete closed tickets | `admin` |
 
 Before ADR 0028 these permissions were `agent_task:*`. `imbi-api

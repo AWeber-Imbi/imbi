@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## 2.85.0
+## Next release
 
 1. **Before you deploy**, run `imbi-api setup-clickhouse` in a one-off
    container of the new release with the imbi-api environment. It adds
@@ -84,7 +84,13 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    **Get ticket** step read. Without the column, a run starts with an
    empty `pull_requests` list, and keeps it, and the **Get ticket** step
    fails.
-2. Optional: resync the pull request history of the projects whose
+1. Run `imbi-api setup-permissions`. It gives `ticket:create`,
+   `ticket:manage`, and `ticket:resolve` to the Default role.
+1. Behavior change: Imbi gives the Default role to each new user, so each
+   user with that role can now start an agent, and can reassign, cancel,
+   and approve the requests of every ticket in the organization. Give the
+   Read Only role to the people who must not do this.
+1. Optional: resync the pull request history of the projects whose
    workflows read `pull_requests`. Until a pull request syncs again, the
    triggers find it by its merge time, which can put it in the next
    deployment.
