@@ -75,6 +75,35 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.84.0
+
+No step is required. Read the behavior changes before you deploy.
+
+1. Behavior change: in tools mode, the MCP server now refuses a tool call
+   that has an argument the tool does not define (#1532). Before, it
+   dropped the argument and sent the call. Correct a client that sends
+   extra arguments, such as fields inside `body`.
+1. Behavior change: `GET /events/` takes `webhook_id`, not `integration`
+   (#1535). A client that still sends `integration` gets an unfiltered
+   list.
+1. Behavior change: the MCP server no longer logs mistakes of an agent,
+   or 4xx answers from imbi-api other than 429, at ERROR (#1532). It also
+   no longer logs a line for each API request and each MCP session
+   (#1528). Change an alert or a dashboard that counts these lines.
+1. Behavior change: a run of a decision prompt returns 422, not 409, when
+   the provider has no stored key (#1524).
+1. Behavior change: `POST /tickets/{id}/reply` on a closed ticket now adds
+   a comment and returns no 409 (#1539). The comment starts workflows that
+   use the `ticket_commented` trigger. Check these workflows if they must
+   not run for a closed ticket.
+1. Optional: to show a blueprint field on the To do and Tickets rows
+   (#1531), turn on **Show on ticket rows** for the field, for example
+   `stage` in the Delivery Stage blueprint, and give it a `color-map`.
+1. Optional: to require a ticket for some operations log entry types
+   (#1525), select them in **Settings > Defaults**. The API then refuses
+   an entry of those types with no ticket. First check the scripts and
+   agents that write entries.
+
 ## 2.83.0
 
 Check the model settings before you deploy. Read the behavior changes.
