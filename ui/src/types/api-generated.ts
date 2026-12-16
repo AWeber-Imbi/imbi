@@ -6568,7 +6568,8 @@ export interface paths {
          *     Give ``cursor`` as ``after`` to read the writes that come later.
          *     ``since`` is the earliest write to read. An entry that changes, such
          *     as a deployment that completes, is in the feed again with a new
-         *     ``revision``. A write is in the feed about 10 seconds after it
+         *     ``revision``. An entry that changes two times between two reads is in
+         *     it one time, as it is now. A write is in the feed about 10 seconds after it
          *     happens. A write more than 7 days after ``occurred_at`` is not.
          *
          *     Raises:
@@ -22159,8 +22160,8 @@ export interface components {
         };
         /**
          * OperationLogFeedEntry
-         * @description An entry as it was after one write. It has no text that a person
-         *     wrote; read the entry for that.
+         * @description The latest state of an entry. It has no text that a person wrote;
+         *     read the entry for that.
          */
         OperationLogFeedEntry: {
             /** Id */
@@ -22181,7 +22182,7 @@ export interface components {
             /** Version */
             version?: string | null;
             /** Status */
-            status?: string | null;
+            status?: ("pending" | "in_progress" | "success" | "failed" | "rolled_back") | null;
             /** Completed At */
             completed_at?: string | null;
         };

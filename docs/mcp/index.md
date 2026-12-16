@@ -225,6 +225,10 @@ clients are in beta, so events are off by default. To turn them on, set
 | `operation.logged` | An operations log entry was added or changed, such as a deployment that started or completed. A write more than 7 days after the operation, such as a backfill, sends no event | `organization`, and optionally `project`, `environment` (slugs), and `entry_type` (such as `Deployed`) |
 
 - An event arrives about 10 to 30 seconds after the change.
+- Delivery is best effort. A change that reaches ClickHouse late, after the
+  subscription moved past its time, sends no event, and an operations log
+  entry that changes two times in a few seconds can send one event. When a
+  change matters, also read the ticket or the entry with the tools.
 - An event has the ids, the type, and the status, but no text that a person
   wrote. The agent reads the rest with the tools.
 - imbi-api checks your permissions on each read. The events need

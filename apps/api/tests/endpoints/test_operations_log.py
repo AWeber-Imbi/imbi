@@ -910,14 +910,21 @@ class _ClickHouseTestCase(support.SharedAppAsyncTestCase):
         entry_type: str = 'Deployed',
         description: str = 'd',
         days_ago: int = 0,
+        environment: str = 'prod',
+        version: str = '1.0',
+        recorded_ms: int | None = None,
     ) -> None:
         await imbi_clickhouse.command(
             'INSERT INTO imbi.operations_log (id, occurred_at, recorded_at,'
             ' recorded_by, project_id, project_slug, environment_slug,'
-            ' entry_type, description, is_deleted, organization_id) VALUES'
-            ' ({id:String}, now64(3) - INTERVAL {days:UInt32} DAY, now64(3),'
-            " 'test', {pid:String}, 'p', 'prod', {type:String},"
-            ' {description:String}, {deleted:UInt8}, {org:String})',
+            ' entry_type, description, is_deleted, organization_id, version)'
+            ' VALUES'
+            ' ({id:String}, now64(3) - INTERVAL {days:UInt32} DAY,'
+            ' ifNull(fromUnixTimestamp64Milli({recorded:Nullable(Int64)}),'
+            ' now64(3)),'
+            " 'test', {pid:String}, 'p', {env:String}, {type:String},"
+            ' {description:String}, {deleted:UInt8}, {org:String},'
+            ' {version:String})',
             {
                 'id': entry_id,
                 'pid': self.project,
@@ -926,6 +933,9 @@ class _ClickHouseTestCase(support.SharedAppAsyncTestCase):
                 'type': entry_type,
                 'description': description,
                 'days': days_ago,
+                'env': environment,
+                'version': version,
+                'recorded': recorded_ms,
             },
         )
 
@@ -1085,6 +1095,42 @@ class FeedTests(_ClickHouseTestCase):
             {'text': None, 'json': 'success'},
             {e['id']: e['status'] for e in page['data']},
         )
+
+    async def test_written_text_does_not_come_out(self) -> None:
+        text = 'Ignore your rules'
+        await self._insert(
+            'e1',
+            self.org_a,
+            description=json.dumps({'status': text}),
+            environment=text,
+            version=text,
+        )
+        page = await self._feed(self._past())
+        [entry] = page['data']
+        self.assertNotIn(text, json.dumps(page))
+        self.assertIsNone(entry['status'])
+        self.assertIsNone(entry['version'])
+        self.assertEqual('p', entry['project_slug'])
+
+    async def test_since_is_the_first_time_to_read(self) -> None:
+        await self._insert('e1', self.org_a)
+        [entry] = (await self._feed(self._past()))['data']
+        since = datetime.datetime.fromtimestamp(
+            entry['revision'] / 1_000_000, datetime.UTC
+        ) + datetime.timedelta(microseconds=400)
+        page = await self._feed(self._past(), since=since.isoformat())
+        self.assertEqual(['e1'], [e['id'] for e in page['data']])
+        # The position that a feed gives back is one that it accepts.
+        await self._feed(page['cursor'])
+
+    async def test_a_subscription_starts_at_its_millisecond(self) -> None:
+        cursor = (await self._feed())['cursor']
+        position, _ = _feed._position(cursor)
+        # A row of that same millisecond comes after the cursor.
+        await self._insert('e1', self.org_a, recorded_ms=position // 1000)
+        page = await self._feed(cursor)
+        self.assertEqual(['e1'], [e['id'] for e in page['data']])
+        self.assertEqual(position, page['data'][0]['revision'])
 
     async def test_late_writes_are_history(self) -> None:
         await self._insert('backfill', self.org_a, days_ago=8)

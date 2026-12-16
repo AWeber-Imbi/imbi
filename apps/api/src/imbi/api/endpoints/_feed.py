@@ -34,7 +34,8 @@ SETTLE = datetime.timedelta(seconds=10)
 #: so that a quiet feed does not read more on each poll.
 LATE = datetime.timedelta(minutes=5)
 
-#: Sorts after each tie: the position after a whole microsecond.
+#: Sort before and after each tie.
+_START = '!'
 _END = '~'
 
 Limit = typing.Annotated[int, fastapi.Query(ge=1, le=500)]
@@ -52,8 +53,13 @@ class FeedPage[T](pydantic.BaseModel):
 
 
 def _micros(value: datetime.datetime) -> int:
+    """Return the start of the millisecond of ``value``, in microseconds.
+
+    Some logs record a time in milliseconds. A row written just after
+    ``value`` can have an earlier time than it, but not than this.
+    """
     epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
-    return (value - epoch) // datetime.timedelta(microseconds=1)
+    return (value - epoch) // datetime.timedelta(milliseconds=1) * 1000
 
 
 def _position(after: str) -> tuple[int, str]:
@@ -89,14 +95,14 @@ async def read(
     if after is None:
         return {
             'data': [],
-            'cursor': encode_keyset(str(_micros(now)), _END),
+            'cursor': encode_keyset(str(_micros(now)), _START),
             'has_more': False,
             'truncated': False,
         }
     position, tie = _position(after)
     truncated = oldest is not None and oldest > position
     if oldest is not None and truncated:
-        position, tie = oldest, _END
+        position, tie = oldest, _START
     rows = await clickhouse.query(
         sql,
         {
