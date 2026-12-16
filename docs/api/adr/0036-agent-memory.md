@@ -175,8 +175,10 @@ permissions.
 
 ### Secrets
 
-An edit that adds text that looks like a credential (a token, a key, a
-password) is refused. Memory does not redact the text, so that the author
+An edit is refused when the file that results contains text that looks like
+a credential (a token, a key, a password). Imbi checks the full file and not
+only the new text, because an edit can complete a credential that is already
+there in part. Memory does not redact the text, so that the author
 knows that the secret was not stored.
 
 The check lives in `imbi.common.redact`, beside the patterns that scrub log
