@@ -718,7 +718,8 @@ name, change the trigger, or use the channel ID.
     A person can change their name in Slack, and two people can have the
     same name. When only a certain person must start the workflow, use
     their email address or Slack ID. An email address or an ID never
-    matches a name.
+    matches a name. Enter an ID in capital letters, as Slack shows it:
+    Imbi reads lower case text as a name.
 
 Before you use the trigger:
 
@@ -736,7 +737,10 @@ These messages start no run:
   channel does not start itself. Another bot can start a run. Do not make
   a workflow and another bot answer each other;
 - a direct message, also a group direct message;
-- a message in a private channel that is not in `channels`;
+- a message in a private channel that is not in `channels`, or that the
+  person who activated the workflow is not a member of. Imbi finds the
+  person in Slack by their email address, and checks again after 15
+  minutes;
 - an edit, a deletion, or a notice such as a person who joins.
 
 !!! warning

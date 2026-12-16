@@ -28,6 +28,7 @@ def rule(**params: typing.Any) -> workflow_triggers.Rule:
         'said',
         'triage',
         slack_message.Params.model_validate(params),
+        'owner@example.com',
     )
 
 
@@ -49,6 +50,9 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             }
         }
         self.slack.bots_info.return_value = {'bot': {'name': 'PagerDuty'}}
+        self.slack.users_lookupByEmail.return_value = {'user': {'id': 'UOWN'}}
+        self.members = ['UOWN']
+        self.slack.conversations_members.side_effect = self._members
         workflow_triggers.clear_cache()
         self.addCleanup(workflow_triggers.clear_cache)
 
@@ -76,6 +80,13 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    async def _members(self, **_kwargs: typing.Any) -> typing.Any:
+        async def pages() -> typing.Any:
+            yield {'members': ['UOTHER']}
+            yield {'members': self.members}
+
+        return pages()
 
     async def _r(self) -> list[workflow_triggers.Rule]:
         return self.rules
@@ -218,6 +229,21 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             1,
         )
 
+    async def test_the_activator_must_be_in_the_private_channel(self) -> None:
+        params = {'channels': [PRIVATE]}
+        private = {'channel': PRIVATE, 'channel_type': 'group'}
+        self.members = []
+        self.assertEqual(await self.started(params, **private), 0)
+        self.members = ['UOWN']
+        workflow_triggers.clear_cache()
+        self.slack.users_lookupByEmail.side_effect = TimeoutError
+        self.assertEqual(await self.started(params, **private), 0)
+        self.slack.users_lookupByEmail.side_effect = None
+        self.slack.conversations_members.side_effect = TimeoutError
+        self.assertEqual(await self.started(params, **private), 0)
+        # A public channel needs no membership.
+        self.assertEqual(await self.started({'channels': [CHANNEL]}), 1)
+
     async def test_the_attachment_of_another_bot(self) -> None:
         self.assertEqual(
             await self.started(
@@ -307,7 +333,12 @@ class RulesTests(unittest.IsolatedAsyncioTestCase):
 
 class LoadTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_rule_that_is_not_valid_is_skipped(self) -> None:
-        row = {'binding': 'b', 'node_id': 'n', 'slug': 's'}
+        row = {
+            'binding': 'b',
+            'node_id': 'n',
+            'slug': 's',
+            'activated_by': 'owner@example.com',
+        }
         cursor = mock.AsyncMock()
         cursor.fetchall.return_value = [
             {**row, 'params': {}},

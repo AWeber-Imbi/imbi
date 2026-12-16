@@ -11,7 +11,8 @@ These messages start no run:
 - A message of this bot, so that a workflow that posts to the channel
   cannot start itself. Other bots can start a run.
 - A direct message, also a group one.
-- A message in a private channel that the trigger does not name.
+- A message in a private channel that the trigger does not name, or that
+  the person who activated the workflow is not a member of.
 - An edit, a deletion, or a notice such as a join.
 """
 
@@ -56,7 +57,7 @@ _POSTED = frozenset(
 _SLACK_ID = re.compile(r'(?=[A-Z]*[0-9])[CGUWB][A-Z0-9]{8,}')
 
 _RULES_QUERY = """
-SELECT b.id::text AS binding, b.node_id, b.params, w.slug
+SELECT b.id::text AS binding, b.node_id, b.params, w.slug, w.activated_by
   FROM workflows.trigger_bindings AS b
   JOIN workflows.workflows AS w ON w.id = b.workflow_id
  WHERE b.organization_id = %s AND b.type = %s AND b.enabled
@@ -72,12 +73,14 @@ class Rule:
     node_id: str
     slug: str
     params: slack_message.Params
+    #: The email of the person who activated the workflow.
+    activated_by: str | None
 
 
 _rules: list[Rule] = []
 _expires_at = 0.0
-#: The names of each channel, person, and bot, and when to look again.
-_names: dict[str, tuple[list[str], float]] = {}
+#: What :func:`_lookup` found in Slack by key, and when to look again.
+_found: dict[str, tuple[list[str], float]] = {}
 _lock = asyncio.Lock()
 
 
@@ -86,7 +89,7 @@ def clear_cache() -> None:
     global _rules, _expires_at
     _rules = []
     _expires_at = 0.0
-    _names.clear()
+    _found.clear()
 
 
 async def rules() -> list[Rule]:
@@ -127,7 +130,13 @@ async def _load() -> list[Rule]:
             )
             continue
         loaded.append(
-            Rule(row['binding'], row['node_id'], row['slug'], params)
+            Rule(
+                row['binding'],
+                row['node_id'],
+                row['slug'],
+                params,
+                row['activated_by'],
+            )
         )
     return loaded
 
@@ -183,19 +192,20 @@ def _named(
 async def _lookup(
     key: str, call: abc.Callable[[], abc.Awaitable[list[str | None]]]
 ) -> list[str]:
-    """Return the names of a Slack channel or sender, the best first.
-    They are kept for the identity cache TTL. A failed lookup gives none,
-    and the next message tries again."""
-    names, expires_at = _names.get(key, ([], 0.0))
+    """Return what ``call`` reads from Slack, without empty values: the
+    names of a channel or a sender, the best first, or ids. They are kept
+    for the identity cache TTL. A failed lookup gives none, and the next
+    message tries again."""
+    names, expires_at = _found.get(key, ([], 0.0))
     if time.monotonic() < expires_at:
         return names
     try:
         names = [name for name in await call() if name]
     except (errors.SlackApiError, OSError, TimeoutError):
-        LOGGER.warning('Could not look up the name of %s', key, exc_info=True)
+        LOGGER.warning('Could not look up %s in Slack', key, exc_info=True)
         return []
     ttl = settings.get_slackbot_settings().identity_cache_ttl
-    _names[key] = names, time.monotonic() + ttl
+    _found[key] = names, time.monotonic() + ttl
     return names
 
 
@@ -205,6 +215,26 @@ async def _channel_names(slack: SlackClient, channel: str) -> list[str]:
         return [found['channel'].get('name')]
 
     return await _lookup(channel, call)
+
+
+async def _is_member(
+    slack: SlackClient, email: str | None, channel: str
+) -> bool:
+    """Whether the Slack user of ``email`` is a member of ``channel``.
+    ``False`` when Slack does not tell."""
+    if not email:
+        return False
+
+    async def user() -> list[str | None]:
+        found = await slack.users_lookupByEmail(email=email)
+        return [found['user']['id']]
+
+    async def members() -> list[str | None]:
+        pages = await slack.conversations_members(channel=channel, limit=1000)
+        return [member async for page in pages for member in page['members']]
+
+    ids = await _lookup(f'email:{email}', user)
+    return bool(ids) and ids[0] in await _lookup(f'members:{channel}', members)
 
 
 async def _sender_names(
@@ -285,6 +315,14 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
         if _named(r.params.channels, [channel], channel_names)
         or (not r.params.channels and event['channel_type'] == 'channel')
     ]
+    if event['channel_type'] != 'channel':
+        # The run shows the message to the person who activated the
+        # workflow, so they must be able to read it in Slack.
+        found = [
+            r
+            for r in found
+            if await _is_member(slack, r.activated_by, channel)
+        ]
     if not found:
         return
     sender_names, email = await asyncio.gather(

@@ -59,7 +59,8 @@ class Params(pydantic.BaseModel):
         description='Start a run only for a message in one of these '
         'channels: names, for example #deploys, or channel IDs. Invite '
         'the Imbi bot to each channel. Empty means every public channel '
-        'that the bot is in; a private channel must be in the list.',
+        'that the bot is in; a private channel must be in the list, and the '
+        'person who activates the workflow must be a member of it.',
     )
     sender: Sender = pydantic.Field(
         default='anyone',
