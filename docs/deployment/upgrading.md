@@ -75,33 +75,45 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.85.0
 
 1. **Before you deploy**, run `imbi-api setup-clickhouse` in a one-off
    container of the new release with the imbi-api environment. It adds
-   the `merge_commit_sha` column to `pull_requests`, which the
+   the `merge_commit_sha` column to `pull_requests` (#1560), which the
    `deployment_recorded` and `release_recorded` workflow triggers and the
    **Get ticket** step read. Without the column, a run starts with an
    empty `pull_requests` list, and keeps it, and the **Get ticket** step
    fails.
-1. Run `imbi-api setup-permissions`. It gives `ticket:create`,
-   `ticket:manage`, and `ticket:resolve` to the Default role.
+1. After you deploy, run `imbi-api setup-permissions`. It gives
+   `ticket:create`, `ticket:manage`, and `ticket:resolve` to the Default
+   role (#1559), and `workflow:run` to the `imbi-slackbot` role (#1565).
+1. If you use Sentry with Imbi, check whether your existing events hold
+   tokens or OAuth codes, and delete those events (#1558). Earlier
+   releases sent the local variables of each stack frame, URL query
+   strings, and the address of the OAuth callback, which has the access
+   token. If you find a credential that is still valid, revoke it.
 1. Behavior change: Imbi gives the Default role to each new user, so each
    user with that role can now start an agent, and can reassign, cancel,
-   and approve the requests of every ticket in the organization. Give the
-   Read Only role to the people who must not do this.
-1. Optional: resync the pull request history of the projects whose
-   workflows read `pull_requests`. Until a pull request syncs again, the
-   triggers find it by its merge time, which can put it in the next
-   deployment.
-1. Workflows: the new `slack_message` trigger starts a run when a Slack
-   message matches. `imbi-api setup-permissions` gives `workflow:run` to
-   the `imbi-slackbot` role. The `imbi-slackbot` service account must be a
-   member of the organization of the Slack workspace. Deploy imbi-api,
-   imbi-workflows, the harness image, and imbi-slackbot before you
-   activate a workflow with the trigger. The Slack app needs the
+   and approve the requests of every ticket in the organization (#1559).
+   Give the Read Only role to the people who must not do this.
+1. Behavior change: when a ticket trigger starts a workflow, the owner of
+   that ticket now owns the agent tasks and the new tickets of the run,
+   if they can make agent tasks (#1561). Before, the person who activated
+   the workflow owned them. This does not apply when a person changed the
+   state, a field, or a label, or when another person wrote the comment.
+1. Before you activate a workflow with the new `slack_message` trigger
+   (#1565), deploy imbi-api, imbi-workflows, the harness image, and
+   imbi-slackbot. The `imbi-slackbot` service account must be a member of
+   the organization of the Slack workspace. The Slack app needs the
    `message.channels` and `message.groups` events. See the
    [manifest](../slackbot/slack-app-manifest.md).
+1. Optional: resync the pull request history of the projects whose
+   workflows read `pull_requests` (#1560). Until a pull request syncs
+   again, the triggers find it by its merge time, which can put it in the
+   next deployment.
+1. Optional: to let MCP clients subscribe to events (#1563), set
+   `IMBI_MCP_EVENTS=true` on imbi-mcp after imbi-api runs this release.
+   See [Events](../mcp/index.md#events).
 
 ## 2.84.0
 
