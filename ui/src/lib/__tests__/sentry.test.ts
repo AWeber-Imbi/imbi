@@ -52,3 +52,14 @@ it('strips URLs in spans and keeps other text', () => {
     ],
   })
 })
+
+it.each([
+  [
+    'Failed ("https://imbi/cb#access_token=s3cret")',
+    'Failed ("https://imbi/cb',
+  ],
+  ["GET '/cb?code=s3cret' failed", "GET '/cb failed"],
+  ['url=https://imbi/cb?code=s3cret', 'url=https://imbi/cb'],
+])('strips a URL after punctuation: %s', (message, expected) => {
+  expect(stripUrls({ message })).toEqual({ message: expected })
+})

@@ -2,7 +2,7 @@ import * as Sentry from '@sentry/react'
 
 // The query string and fragment of each URL in a text, or of a text that
 // is only a query string or a fragment.
-const URL_SUFFIX = /(^|(?:^|\s)(?:https?:\/)?\/[^\s?#]*)[?#]\S*/g
+const URL_SUFFIX = /(^|https?:\/\/[^\s?#]*|(?:^|[\s"'(])\/[^\s?#]*)[?#]\S*/g
 
 export function initSentry(): void {
   const dsn = resolveDsn()
