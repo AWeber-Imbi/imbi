@@ -692,6 +692,11 @@ _MCP_PROBLEMS = frozenset({'failed', 'needs-auth'})
 _CLI_VARIABLES = frozenset({'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'})
 
 
+#: The origins whose ticket text can come from outside Imbi. Keep it the
+#: same as ``_OUTSIDE_ORIGINS`` of ``imbi.api.endpoints.harness``.
+OUTSIDE_ORIGINS = ('webhook', 'slack_message')
+
+
 def _entry(entry: Body) -> str:
     """One line of the ticket history. The result of an earlier session
     can quote content that a tool fetched, so its text is in its own
@@ -2402,11 +2407,13 @@ class TaskRun:
         return ' '.join(lines)
 
     def description(self) -> str:
-        """The task description; a webhook payload is untrusted (6.7)."""
+        """The task description; a webhook payload or a Slack message is
+        untrusted (6.7)."""
         text = str(self.task['description'])
         origin: Body = self.task.get('origin') or {}
-        if origin.get('kind') == 'webhook':
-            return safeguards.untrusted(text, 'webhook')
+        kind = origin.get('kind')
+        if kind in OUTSIDE_ORIGINS:
+            return safeguards.untrusted(text, kind)
         return text
 
     def brief(self) -> str:

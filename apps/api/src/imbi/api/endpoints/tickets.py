@@ -95,9 +95,12 @@ SERVICE_ACCOUNT_ORIGIN = 'service_account'
 #: The origin kind of the tasks that each of Imbi's own services makes
 #: (see :mod:`imbi.api.auth.internal_services`). Only these service
 #: accounts can make a task that a person did not start (CC9).
-SERVICE_ORIGINS: dict[str, typing.Literal['schedule', 'webhook']] = {
+SERVICE_ORIGINS: dict[
+    str, typing.Literal['schedule', 'webhook', 'slack_message']
+] = {
     common_permissions.SCHEDULER_ACCOUNT: 'schedule',
     common_permissions.GATEWAY_ACCOUNT: 'webhook',
+    common_permissions.SLACKBOT_ACCOUNT: 'slack_message',
 }
 
 
@@ -422,6 +425,8 @@ class AgentTaskOrigin(pydantic.BaseModel):
     deployment started; it also has ``deployment_id``. A
     ``release_recorded`` origin is a workflow run that a release of a
     releasable project started; it also has ``project_id`` and ``tag``. A
+    ``slack_message`` origin is a workflow run that a Slack message
+    started; it also has ``channel`` and ``ts``. A
     ``workflow`` origin is a workflow run that a ``run_workflow`` step
     of another run started; it also has ``parent_run_id``. A
     ``swarm_run`` origin is a swarm run (ADR 0029); it also has
@@ -449,6 +454,7 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'ticket_labels_changed',
         'deployment_recorded',
         'release_recorded',
+        'slack_message',
         'service_account',
         'workflow',
         'swarm_run',
@@ -1333,6 +1339,7 @@ def task_origin(
     scheduled_by: str | None = None,
     scheduled_org: str | None = None,
     *,
+    slack_message: str | None = None,
     service_accounts: bool = False,
 ) -> TaskOrigin:
     """Return the origin of a new task, from the caller (CC9).
@@ -1344,6 +1351,10 @@ def task_origin(
     also sends the person accountable for its task (who last changed
     it) and its org, which the author of the task cannot change. A
     person cannot name an origin, so a person cannot forge one.
+
+    The service account of the Slack bot starts only workflow runs, with
+    a ``slack_message`` origin: ``slack_message`` is
+    ``<channel>:<ts>``. The ticket routes do not take it.
 
     With ``service_accounts``, another service account starts a
     ``service_account`` origin, as a person does: it cannot name an
@@ -1357,7 +1368,14 @@ def task_origin(
 
     """
     named = any(
-        (scheduled_task, webhook, delivery, scheduled_by, scheduled_org)
+        (
+            scheduled_task,
+            webhook,
+            delivery,
+            scheduled_by,
+            scheduled_org,
+            slack_message,
+        )
     )
     if auth.user is not None:
         if named:
@@ -1388,6 +1406,14 @@ def task_origin(
             kind,
             webhook,
             {'kind': kind, 'webhook_id': webhook, 'delivery_id': delivery},
+        )
+    if kind == 'slack_message':
+        if slack_message is None:
+            raise _unprocessable('X-Imbi-Slack-Message is required')
+        channel, _, ts = slack_message.partition(':')
+        # The channel is the id, as the webhook is for a delivery.
+        return TaskOrigin(
+            kind, channel, {'kind': kind, 'channel': channel, 'ts': ts}
         )
     if service_accounts and slug:
         if named:

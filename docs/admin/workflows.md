@@ -170,6 +170,7 @@ with one output port has no port name.
 | `ticket_labels_changed` | Ticket labels changed | Triggers | One |
 | `deployment_recorded` | Deployment recorded | Triggers | One |
 | `release_recorded` | Release recorded | Triggers | One |
+| `slack_message` | Slack message received | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False`, or one for each case and `No match` |
@@ -688,6 +689,82 @@ or when Imbi has not synced the commit of the previous release yet. When
 Imbi has not synced `sha` yet, such as a version bump commit that the
 release workflow just pushed, the time of the release ends the range
 instead, so the list can still hold pull requests.
+
+### Slack message received
+
+A message in a Slack channel starts a run. The Slack bot compares each
+message with the triggers of the organization, and calls Imbi only for a
+message that matches.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `channels` | Channel names, for example `#deploys`, or channel IDs | None (every public channel that the bot is in) |
+| `sender` | `person` for messages from people, `bot` for messages from bots. A bot is each app that posts, also a Slack workflow or an incoming webhook | `anyone` |
+| `users` | The senders: the display name, full name, or handle of a person, the name of a bot, the email address of an Imbi user, or a Slack ID | None (any sender) |
+| `thread` | `standalone` for messages in the channel, `in_thread` for replies in a thread. The first message of a thread is standalone | `any` |
+| `contains_text` | The message must contain one of these texts. Upper and lower case are the same | None |
+| `not_contains_text` | The message must contain none of these texts. Upper and lower case are the same | None |
+| `pattern` | A regular expression ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)) that must match a part of the message. Start it with `(?i)` to ignore upper and lower case | None |
+
+Set at least one of `channels`, `users`, `contains_text`, and `pattern`. A
+message must match every parameter that you set. In `channels`, `users`,
+and `contains_text`, one match is sufficient.
+
+Names ignore upper and lower case. Imbi keeps each name for 15 minutes, so
+a new name in Slack can take that long to match. When a channel gets a new
+name, change the trigger, or use the channel ID.
+
+!!! warning
+    A person can change their name in Slack, and two people can have the
+    same name. When only a certain person must start the workflow, use
+    their email address or Slack ID.
+
+Before you use the trigger:
+
+1. Connect the Slack workspace to the organization. See
+   [Slack bot](../slackbot/index.md#how-the-bot-knows-who-you-are).
+2. Invite the Imbi bot to each channel. The bot does not see the messages
+   of a channel that it is not in.
+
+A new or changed trigger starts runs after at most 30 seconds. One message
+starts at most one run of each trigger.
+
+These messages start no run:
+
+- a message that the Imbi bot posted, so a workflow that posts to the
+  channel does not start itself. Another bot can start a run. Do not make
+  a workflow and another bot answer each other;
+- a direct message, also a group direct message;
+- a message in a private channel that is not in `channels`;
+- an edit, a deletion, or a notice such as a person who joins.
+
+!!! warning
+    Each person who can read the runs of the workflow can read the
+    message, also when it is from a private channel.
+
+**Output:** use `{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `message` | The full message event, as Slack sent it, for example `{{ trigger.message.blocks }}` |
+| `text` | The text of the message, with the text of its blocks and attachments. The text filters use it |
+| `channel` | The channel ID |
+| `channel_name` | The channel name, without `#`, or `null` when Slack does not give it |
+| `sender` | `person` or `bot` |
+| `user_name` | The name of the sender in Slack, or `null` when Slack does not give it |
+| `user` | The Slack user ID of the sender, or `null` for a bot that has none |
+| `user_email` | The email of the sender, or `null` when the sender is not an Imbi user of the organization |
+| `ts` | The timestamp of the message, which is its ID in the channel |
+| `thread_ts` | The thread to reply in: the thread of the message, or the message |
+| `in_thread` | `true` when the message is a reply in a thread, else `false` |
+
+To reply in the thread, add a [Slack message](#slack-message) step with
+`channel` set to `{{ trigger.channel }}` and `thread_ts` set to
+`{{ trigger.thread_ts }}`.
+
+The person who activated the workflow owns the agent tasks of the run, not
+the sender. An agent gets the description of such a task as untrusted
+text, because each person in the channel can write it.
 
 ### Wait
 

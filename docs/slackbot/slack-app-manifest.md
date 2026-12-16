@@ -52,7 +52,9 @@ The bot also needs `IMBI_SLACKBOT_API_TOKEN`, the shared `IMBI_AUTH_JWT_SECRET`,
   channel is a reply to its ticket, written as the Slack user.
 - `message.channels` and `message.groups` (events) — a reply without a
   mention in a thread where the bot answered goes to the
-  [follow-up decision](index.md#follow-ups-without-a-mention).
+  [follow-up decision](index.md#follow-ups-without-a-mention), and a
+  message that matches a Slack message trigger
+  [starts a workflow](index.md#start-a-workflow-from-a-message).
 - `agent_session_stopped` (event) — the Stop button of a code channel
   pauses its ticket.
 - `mpim:read` — `conversations.info` for group DMs, so link previews work

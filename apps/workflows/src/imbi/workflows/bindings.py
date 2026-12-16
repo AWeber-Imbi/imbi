@@ -21,7 +21,8 @@ leaves nothing half made: the next pass tries again.
   to write: imbi-api reads the binding itself when a ticket changes, a
   person comments on it, its custom fields or labels change, a
   deployment finishes, or a releasable project is released. It is
-  marked ``synced``.
+  marked ``synced``. A ``slack_message`` binding is the same, but
+  imbi-slackbot reads it.
 
 A pass that leaves a binding ``failed`` schedules the next one early,
 after each of ``RETRY_DELAYS`` in turn. Once they run out, passes go back
@@ -40,14 +41,6 @@ from psycopg import rows
 from imbi.common import graph
 from imbi.common.auth import permissions
 from imbi.common.graph import cypher
-from imbi.common.workflows.registry import (
-    deployment_recorded,
-    release_recorded,
-    ticket_commented,
-    ticket_fields_changed,
-    ticket_labels_changed,
-    ticket_state_changed,
-)
 from imbi.workflows import executors, settings, store
 
 LOGGER = logging.getLogger(__name__)
@@ -213,17 +206,11 @@ class Reconciler:
         try:
             if binding['type'] == 'schedule':
                 target_id = await self._schedule(binding)
-            elif binding['type'] in (
-                ticket_state_changed.TYPE,
-                ticket_commented.TYPE,
-                ticket_fields_changed.TYPE,
-                ticket_labels_changed.TYPE,
-                deployment_recorded.TYPE,
-                release_recorded.TYPE,
-            ):
-                target_id = None
-            else:
+            elif binding['type'] == 'webhook':
                 target_id = await self._webhook(binding)
+            else:
+                # imbi-api or imbi-slackbot reads the binding itself.
+                target_id = None
         except Exception as e:  # noqa: BLE001 -- recorded on the binding
             LOGGER.warning('Trigger binding %s failed: %s', binding['id'], e)
             await self._record(conn, binding, None, str(e) or type(e).__name__)

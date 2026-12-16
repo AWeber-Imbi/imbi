@@ -41,6 +41,7 @@ const ICONS: Record<string, LucideIcon> = {
   script: Code,
   search_logs: ScrollText,
   slack: MessageSquare,
+  slack_message: MessageSquare,
   update_ticket: TicketCheck,
   wait: Timer,
   webhook: Webhook,
