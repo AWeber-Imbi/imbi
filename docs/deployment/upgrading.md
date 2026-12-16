@@ -94,6 +94,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    workflows read `pull_requests`. Until a pull request syncs again, the
    triggers find it by its merge time, which can put it in the next
    deployment.
+1. Workflows: the new `slack_message` trigger starts a run when a Slack
+   message matches. `imbi-api setup-permissions` gives `workflow:run` to
+   the `imbi-slackbot` role. The `imbi-slackbot` service account must be a
+   member of the organization of the Slack workspace. Deploy imbi-api,
+   imbi-workflows, the harness image, and imbi-slackbot before you
+   activate a workflow with the trigger. The Slack app needs the
+   `message.channels` and `message.groups` events. See the
+   [manifest](../slackbot/slack-app-manifest.md).
 
 ## 2.84.0
 

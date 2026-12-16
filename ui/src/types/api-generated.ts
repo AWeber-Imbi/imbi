@@ -9535,10 +9535,12 @@ export interface paths {
          * Start Run
          * @description Start a run of the active version.
          *
-         *     A person, or a service account other than the scheduler and the
-         *     gateway (see :func:`tickets.task_origin`), starts a manual trigger. Its run
+         *     A person, or a service account other than the scheduler, the gateway,
+         *     and the Slack bot (see :func:`tickets.task_origin`), starts a manual
+         *     trigger. Its run
          *     always starts, as a person's run does. The scheduler starts a schedule
-         *     trigger, and the gateway a webhook trigger, with the origin in
+         *     trigger, the gateway a webhook trigger, and the Slack bot a
+         *     ``slack_message`` trigger, with the origin in
          *     headers (see :func:`tickets.task_origin`). The idempotency key
          *     is the ``Idempotency-Key`` header (the scheduler sends its run id),
          *     or the delivery id for a webhook. A repeat by the same origin
@@ -9558,10 +9560,10 @@ export interface paths {
          *             records.
          *         404: No such workflow.
          *         409: The workflow is not active, or its active version has no
-         *             such schedule or webhook trigger.
+         *             such schedule, webhook, or Slack message trigger.
          *         422: No such manual trigger, the inputs do not match it,
-         *             ``concurrency_key_missing``, or a schedule run without an
-         *             ``Idempotency-Key``.
+         *             ``concurrency_key_missing``, or a schedule or Slack message
+         *             run without an ``Idempotency-Key``.
          */
         post: operations["start_run_api_organizations__org_slug__workflows__slug__runs_post"];
         delete?: never;
@@ -16138,6 +16140,8 @@ export interface components {
          *     deployment started; it also has ``deployment_id``. A
          *     ``release_recorded`` origin is a workflow run that a release of a
          *     releasable project started; it also has ``project_id`` and ``tag``. A
+         *     ``slack_message`` origin is a workflow run that a Slack message
+         *     started; it also has ``channel`` and ``ts``. A
          *     ``workflow`` origin is a workflow run that a ``run_workflow`` step
          *     of another run started; it also has ``parent_run_id``. A
          *     ``swarm_run`` origin is a swarm run (ADR 0029); it also has
@@ -16149,7 +16153,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
             /** User */
             user?: string | null;
         } & {
@@ -26033,7 +26037,7 @@ export interface components {
             };
             /**
              * Binding
-             * @description The trigger binding of the gateway rule that started a webhook run.
+             * @description The trigger binding of the gateway rule that started a webhook run, or that a Slack message matched.
              */
             binding?: string | null;
             /**
@@ -26046,6 +26050,11 @@ export interface components {
              * @description The email of the Imbi user who caused the webhook delivery, as the gateway resolved it. Only a webhook run uses it.
              */
             actor?: string | null;
+            /**
+             * Activated By
+             * @description The email of the activator that the Slack bot found in the private channel of the message. Another person who activated the workflow since then gets no run.
+             */
+            activated_by?: string | null;
         };
         /** RunDetail */
         RunDetail: {
@@ -46600,6 +46609,7 @@ export interface operations {
                 "X-Imbi-Delivery"?: string | null;
                 "X-Imbi-Scheduled-Task-Accountable"?: string | null;
                 "X-Imbi-Scheduled-Task-Org"?: string | null;
+                "X-Imbi-Slack-Message"?: string | null;
             };
             path: {
                 slug: string;

@@ -102,6 +102,7 @@ export const TRIGGERS = {
   release_recorded: { icon: Tag, label: 'Release recorded' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },
+  slack_message: { icon: MessageSquare, label: 'Slack message' },
   swarm_run: { icon: Boxes, label: 'Swarm run' },
   task: { icon: CornerDownRight, label: 'Delegation' },
   // The retired closed-ticket trigger; old tickets keep the kind.

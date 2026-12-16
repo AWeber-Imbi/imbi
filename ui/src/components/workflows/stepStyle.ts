@@ -45,6 +45,7 @@ const ICONS: Record<string, LucideIcon> = {
   script: Code,
   search_logs: ScrollText,
   slack: MessageSquare,
+  slack_message: MessageSquare,
   ticket_commented: MessageSquare,
   ticket_fields_changed: Ticket,
   ticket_labels_changed: Ticket,

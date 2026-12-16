@@ -88,6 +88,7 @@ from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
+    slack_message,
     ticket_commented,
     ticket_fields_changed,
     ticket_labels_changed,
@@ -128,7 +129,7 @@ class RunCreate(pydantic.BaseModel):
     binding: str | None = pydantic.Field(
         default=None,
         description='The trigger binding of the gateway rule that '
-        'started a webhook run.',
+        'started a webhook run, or that a Slack message matched.',
     )
     project_id: str | None = pydantic.Field(
         default=None,
@@ -139,6 +140,12 @@ class RunCreate(pydantic.BaseModel):
         default=None,
         description='The email of the Imbi user who caused the webhook '
         'delivery, as the gateway resolved it. Only a webhook run uses it.',
+    )
+    activated_by: str | None = pydantic.Field(
+        default=None,
+        description='The email of the activator that the Slack bot found '
+        'in the private channel of the message. Another person who '
+        'activated the workflow since then gets no run.',
     )
 
 
@@ -491,21 +498,30 @@ async def _service_trigger(
     data: RunCreate,
     origin: tickets.TaskOrigin,
 ) -> wf.Node:
-    """Return the schedule or webhook trigger that the service names.
+    """Return the schedule, webhook, or Slack message trigger that the
+    service names.
 
     A schedule run must come from the scheduler task that the trigger's
     enabled and synced binding records, so a scheduler task that a
     person made cannot start the workflow. A webhook run must name, from
     its gateway rule, the enabled and synced binding of the trigger on
     that webhook, so a ``start_workflow`` rule that a person made cannot
-    start it.
+    start it. A Slack message run must name the enabled and synced
+    binding of the trigger.
 
     Raises:
         403: The scheduler task or the rule is not the binding's.
         409: The active version has no such trigger: the binding is out
-            of date (ADR 0021, Triggers).
+            of date (ADR 0021, Triggers). Or the activator is not the
+            one that the Slack bot checked.
 
     """
+    if data.activated_by not in (None, workflow['activated_by']):
+        # The new activator owns the run, and can read its message.
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail='Another person activated the workflow',
+        )
     node = next(
         (
             n
@@ -529,7 +545,8 @@ async def _service_trigger(
         and b['type'] == origin.kind
         and b['enabled']
         and b['sync_state'] == 'synced'
-        and b['target_id'] == origin.id
+        # A Slack message binding has no target.
+        and (origin.kind == slack_message.TYPE or b['target_id'] == origin.id)
         and (origin.kind == 'schedule' or str(b['id']) == data.binding)
         for b in await store.bindings(workflow['id'])
     )
@@ -538,8 +555,8 @@ async def _service_trigger(
             status_code=403,
             detail={
                 'error': 'origin_forbidden',
-                'message': f'The {origin.kind} {origin.id!r} is not the '
-                'binding of this trigger',
+                'message': f'The {origin.kind} {origin.id!r} does not '
+                'name the enabled, synced binding of this trigger',
             },
         )
     return node
@@ -1277,13 +1294,22 @@ async def start_run(
     scheduled_org: typing.Annotated[
         str | None, _header('X-Imbi-Scheduled-Task-Org')
     ] = None,
+    slack_message_ref: typing.Annotated[
+        str | None,
+        fastapi.Header(
+            alias='X-Imbi-Slack-Message',
+            pattern=r'^[CG][A-Z0-9]{8,}:[0-9]{10}\.[0-9]{6}$',
+        ),
+    ] = None,
 ) -> workflows.Row:
     """Start a run of the active version.
 
-    A person, or a service account other than the scheduler and the
-    gateway (see :func:`tickets.task_origin`), starts a manual trigger. Its run
+    A person, or a service account other than the scheduler, the gateway,
+    and the Slack bot (see :func:`tickets.task_origin`), starts a manual
+    trigger. Its run
     always starts, as a person's run does. The scheduler starts a schedule
-    trigger, and the gateway a webhook trigger, with the origin in
+    trigger, the gateway a webhook trigger, and the Slack bot a
+    ``slack_message`` trigger, with the origin in
     headers (see :func:`tickets.task_origin`). The idempotency key
     is the ``Idempotency-Key`` header (the scheduler sends its run id),
     or the delivery id for a webhook. A repeat by the same origin
@@ -1303,10 +1329,10 @@ async def start_run(
             records.
         404: No such workflow.
         409: The workflow is not active, or its active version has no
-            such schedule or webhook trigger.
+            such schedule, webhook, or Slack message trigger.
         422: No such manual trigger, the inputs do not match it,
-            ``concurrency_key_missing``, or a schedule run without an
-            ``Idempotency-Key``.
+            ``concurrency_key_missing``, or a schedule or Slack message
+            run without an ``Idempotency-Key``.
 
     """
     origin = tickets.task_origin(
@@ -1316,6 +1342,7 @@ async def start_run(
         delivery,
         scheduled_by,
         scheduled_org,
+        slack_message=slack_message_ref,
         service_accounts=True,
     )
     workflow = await _workflow(store, org_id, slug)

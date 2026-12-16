@@ -312,7 +312,7 @@ it.
 | `workflow:create` | Create workflows | yes | yes |  |  |  |  |  |  |  |
 | `workflow:write` | Edit, activate, and pause workflows | yes | yes |  |  |  |  |  |  |  |
 | `workflow:delete` | Delete workflows | yes |  |  |  |  |  |  |  |  |
-| `workflow:run` | Start manual and test runs of workflows, and cancel runs | yes | yes |  |  | yes | yes |  |  |  |
+| `workflow:run` | Start manual and test runs of workflows, and cancel runs | yes | yes |  |  | yes | yes |  |  | yes |
 | `workflow:recover` | Resolve workflow side effects with an unknown outcome, and retry their steps | yes |  |  |  |  |  |  |  |  |
 | `swarm:read` | View swarms, their versions, runs, and project runs | yes | yes | yes | yes |  |  |  |  |  |
 | `swarm:write` | Edit, activate, and delete swarms. An activated version runs shell commands and Python callables as the agent in each selected repository | yes | yes |  |  |  |  |  |  |  |

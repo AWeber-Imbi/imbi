@@ -1319,9 +1319,10 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
         common_permissions.SLACKBOT_ACCOUNT,
         'Imbi Slackbot',
         'Service role for imbi-slackbot: call its AI models through '
-        'imbi-api (#1046) and get the credentials of MCP servers',
+        'imbi-api (#1046), get the credentials of MCP servers, and start '
+        'the workflow runs of Slack messages',
         900,
-        ['ai_provider:token', 'mcp_server:credential'],
+        ['ai_provider:token', 'mcp_server:credential', 'workflow:run'],
         False,
     ),
 ]

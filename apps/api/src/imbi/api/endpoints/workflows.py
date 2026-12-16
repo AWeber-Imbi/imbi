@@ -58,6 +58,7 @@ from imbi.common.workflows.registry import (
     deployment_recorded,
     model_decision,
     release_recorded,
+    slack_message,
     ticket_commented,
     ticket_fields_changed,
     ticket_labels_changed,
@@ -81,7 +82,7 @@ Status = typing.Literal['draft', 'active', 'paused']
 #: ``ticket_fields_changed``, ``ticket_labels_changed``,
 #: ``deployment_recorded``, ``release_recorded``) only the binding,
 #: which imbi-api reads when a ticket changes, a deployment finishes,
-#: or a library is released.
+#: or a library is released. imbi-slackbot reads ``slack_message``.
 BOUND_TRIGGERS = (
     'schedule',
     'webhook',
@@ -91,6 +92,7 @@ BOUND_TRIGGERS = (
     ticket_labels_changed.TYPE,
     deployment_recorded.TYPE,
     release_recorded.TYPE,
+    slack_message.TYPE,
 )
 
 

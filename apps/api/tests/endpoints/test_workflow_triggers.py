@@ -116,7 +116,7 @@ class TriggerTestCase(base.WorkflowRunTestCase):
                 for row in await cur.fetchall()
             }
 
-    async def _sync(self, node_id: str, target_id: str) -> str:
+    async def _sync(self, node_id: str, target_id: str | None) -> str:
         """Record a binding as the reconciler does after a sync.
 
         Return the binding id.
@@ -781,3 +781,101 @@ class OriginTestCase(TriggerTestCase):
                 )
                 self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(await self._run_count(), 0)
+
+
+class SlackMessageRunTestCase(TriggerTestCase):
+    """imbi-slackbot starts a run of the binding that a message matched."""
+
+    CHANNEL = 'C0123456789'
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.graph_json = {
+            'nodes': [
+                base._node('said', 'slack_message', {'pattern': 'help'}),
+                base._node('pause', 'wait', {'duration': '1m'}),
+            ],
+            'edges': [{'source': 'said', 'port': 0, 'target': 'pause'}],
+        }
+        response = await self.client.post(
+            self.base + '/',
+            json={
+                'name': 'Said',
+                'owner_team_slug': self.team,
+                'graph': self.graph_json,
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.url = f'{self.base}/said'
+        response = await self.client.post(f'{self.url}/activate')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.binding = await self._sync('said', None)
+
+    def _post(
+        self, ts: str = '1700000000.000100', **changes: typing.Any
+    ) -> typing.Awaitable[httpx.Response]:
+        message = f'{self.CHANNEL}:{ts}'
+        return self.client.post(
+            f'{self.url}/runs',
+            json={
+                'trigger': 'said',
+                'binding': self.binding,
+                'payload': {'text': 'help', 'ts': ts},
+                **changes,
+            },
+            headers={
+                'X-Imbi-Slack-Message': message,
+                'Idempotency-Key': f'{message}:{self.binding}',
+            },
+        )
+
+    async def test_one_message_one_run(self) -> None:
+        self._as('imbi-slackbot')
+        response = await self._post()
+        self.assertEqual(response.status_code, 202, response.text)
+        run = response.json()
+        self.assertEqual(run['origin_kind'], 'slack_message')
+        self.assertEqual(run['origin_id'], self.CHANNEL)
+        self.assertEqual(
+            run['origin'],
+            {
+                'kind': 'slack_message',
+                'channel': self.CHANNEL,
+                'ts': '1700000000.000100',
+            },
+        )
+        self.assertEqual(run['payload']['text'], 'help')
+        self.assertEqual((await self._post()).json()['id'], run['id'])
+        other = await self._post(ts='1700000001.000100')
+        self.assertNotEqual(other.json()['id'], run['id'])
+        self.assertEqual(await self._run_count(), 2)
+
+    async def test_only_the_slackbot_and_its_binding(self) -> None:
+        # A person, and another service account, cannot name the origin.
+        self.assertEqual((await self._post()).status_code, 403)
+        for slug in ('imbi-gateway', 'someone'):
+            self._as(slug)
+            self.assertIn((await self._post()).status_code, (403, 422))
+        self._as('imbi-slackbot')
+        response = await self._post(binding=str(uuid.uuid4()))
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self._post(ts='nope')
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self.client.post(f'{self.url}/runs', json={})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(await self._run_count(), 0)
+
+    async def test_only_the_activator_that_the_bot_checked(self) -> None:
+        workflow = (await self.client.get(self.url)).json()
+        self._as('imbi-slackbot')
+        response = await self._post(activated_by='before@example.com')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(await self._run_count(), 0)
+        response = await self._post(activated_by=workflow['activated_by'])
+        self.assertEqual(response.status_code, 202, response.text)
+
+    async def test_a_paused_workflow_is_refused(self) -> None:
+        response = await self.client.post(f'{self.url}/pause')
+        self.assertEqual(response.status_code, 200, response.text)
+        self._as('imbi-slackbot')
+        self.assertEqual((await self._post()).status_code, 409)

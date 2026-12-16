@@ -362,7 +362,8 @@ class HistoryEntry(pydantic.BaseModel):
     #: ``result`` (the last message of an earlier session), the agent.
     actor: str | None = None
     text: str
-    #: The text came from a webhook payload: it is untrusted.
+    #: The text came from a webhook payload or a Slack message: it is
+    #: untrusted.
     webhook: bool = False
 
 
@@ -2047,6 +2048,12 @@ async def list_harness_task_events(
     return await store.read_log(task, after_seq, limit)
 
 
+#: The origins whose ticket text can come from outside Imbi: a webhook
+#: payload, or a Slack message. Keep it the same as ``OUTSIDE_ORIGINS``
+#: of ``imbi.harness.task``, which does not import imbi-api.
+_OUTSIDE_ORIGINS = ('webhook', 'slack_message')
+
+
 def _linked_entry(
     kind: typing.Literal['child', 'prerequisite'], row: dict[str, typing.Any]
 ) -> HistoryEntry:
@@ -2054,7 +2061,8 @@ def _linked_entry(
 
     An agent writes the title of a ticket that an agent starts, and it
     can quote webhook text from any ticket of its chain. Thus the entry
-    of a webhook ticket or of an agent ticket is untrusted (``webhook``).
+    of a webhook or Slack message ticket, or of an agent ticket, is
+    untrusted (``webhook``).
     """
     text = f'{row["short_id"]} {row["title"]}: {row["status"]}'
     if row['outcome']:
@@ -2066,7 +2074,7 @@ def _linked_entry(
         at=row['closed_at'] or row['created_at'],
         text=text,
         webhook=row['origin_kind']
-        in ('webhook', *ticket_store.CHILD_ORIGIN_KINDS),
+        in (*_OUTSIDE_ORIGINS, *ticket_store.CHILD_ORIGIN_KINDS),
     )
 
 
@@ -2196,7 +2204,7 @@ async def read_harness_ticket_history(
         store.relations(task),
         store.delegated(task),
     )
-    webhook = task['origin_kind'] == 'webhook'
+    webhook = task['origin_kind'] in _OUTSIDE_ORIGINS
     entries = [
         *(_event_entry(event, webhook) for event in events),
         *(_request_entry(row, webhook) for row in requests),

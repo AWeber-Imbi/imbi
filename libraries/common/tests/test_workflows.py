@@ -685,6 +685,35 @@ class RegistryTestCase(unittest.TestCase):
                 {'webhook_id': 'wh-1', 'delivery_id_selector': 'payload/id'}
             )
 
+    def test_slack_message_params(self) -> None:
+        params = registry.STEP_TYPES['slack_message'].params
+        found = params.model_validate(
+            {
+                'channels': [' #deploys ', 'C0123456789', ''],
+                'users': ['a@example.com', 'U0123456789', 'B0123456789'],
+                'pattern': '(?i)deploy',
+            }
+        ).model_dump()
+        self.assertEqual(found['channels'], ['deploys', 'C0123456789'])
+        for bad in (
+            {},
+            {'channels': [' '], 'pattern': ''},
+            {'channels': ['#']},
+            # These alone match almost every message.
+            {'sender': 'bot'},
+            {'not_contains_text': ['a']},
+            {'thread': 'standalone'},
+            {'pattern': 'a', 'sender': 'nobody'},
+            {'pattern': '('},
+            # RE2 has no backreferences.
+            {'pattern': r'(a)\1'},
+        ):
+            with (
+                self.subTest(bad=bad),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                params.model_validate(bad)
+
     def test_describe(self) -> None:
         described = {
             name: step.describe() for name, step in registry.STEP_TYPES.items()
@@ -701,6 +730,7 @@ class RegistryTestCase(unittest.TestCase):
                 'ticket_labels_changed',
                 'deployment_recorded',
                 'release_recorded',
+                'slack_message',
                 'wait',
                 'model_decision',
                 'script',

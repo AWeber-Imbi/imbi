@@ -45,6 +45,7 @@ from imbi.slackbot import (
     system_prompt,
     ticket_requests,
     unfurl,
+    workflow_triggers,
 )
 
 # slack_sdk's AsyncWebClient is only loosely typed; treat it as Any
@@ -460,6 +461,18 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
+        # Any sender, also another bot, can start a workflow. Together,
+        # so that a slow run start does not delay the answer.
+        await asyncio.gather(
+            workflow_triggers.dispatch(
+                client, event, _bot_user_id or '', _bot_id
+            ),
+            _answer(event, client),
+        )
+
+    async def _answer(
+        event: dict[str, typing.Any], client: SlackClient
+    ) -> None:
         # Direct messages, replies in code channels, and replies for
         # the bot in a thread it answered in. Other channel mentions
         # arrive as app_mention. Ignore bot messages and edits/joins
@@ -558,3 +571,4 @@ async def aclose() -> None:
     _bot_id = ''
     identity.set_team_id(None)
     identity.clear_cache()
+    workflow_triggers.clear_cache()

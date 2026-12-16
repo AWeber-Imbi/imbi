@@ -209,6 +209,7 @@ export function originLabel(run: {
   }
   if (run.origin_kind === 'schedule') return 'Scheduled run'
   if (run.origin_kind === 'webhook') return 'Webhook run'
+  if (run.origin_kind === 'slack_message') return 'Slack message run'
   if (run.origin_kind === 'workflow') {
     return `Started by workflow ${String(run.origin.parent_workflow ?? run.origin_id)}`
   }

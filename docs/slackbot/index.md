@@ -123,6 +123,14 @@ direct message also shows the answer. A hand-off or a close of the ticket
 withdraws its open requests, and their forms show `withdrawn`. Forms that
 the bot posted before this release do not change.
 
+## Start a workflow from a message
+
+A workflow with a
+[Slack message received](../admin/workflows.md#slack-message-received)
+trigger starts when a channel message matches its filters. The bot reads
+the triggers of the organization every 30 seconds, and calls Imbi only for
+a message that matches. Invite the bot to the channel first.
+
 ## Link previews
 
 When you post a link to an Imbi ticket
