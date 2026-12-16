@@ -1,0 +1,103 @@
+# ADR 0040: The PM Agent
+
+Date: 2026-12-16
+
+## Status
+
+Proposed
+
+Related: [ADR 0038](0038-initiatives-and-the-order-of-work.md)
+(initiatives), [ADR 0039](0039-initiative-processes-and-gates.md)
+(processes and gates), [ADR 0020](0020-agent-task-contract.md) (agent
+tickets), and [ADR 0036](0036-agent-memory.md) (agent memory).
+
+## Context
+
+ADR 0038 gives an order to the tickets that exist, and ADR 0039 moves them.
+Nothing makes the tickets from a spec, decides whether an agent or a person
+does each one, or sees that an initiative does not progress. A person does
+this now, and only during working hours.
+
+An agent can do this work. But an agent that can create, assign, and close
+each ticket in an organization can also do damage at that scale. The text
+that it reads, such as tickets, comments, and documents, can contain
+instructions from anyone.
+
+## Decision
+
+### One agent for each organization
+
+Each organization can turn on one **PM agent**. It coordinates the work of
+people and agents across all initiatives. It is an agent with its own
+service account, and it never acts as a person.
+
+### It proposes, and Imbi applies
+
+The PM agent has no tools that write. It returns a **proposal**: a list of
+actions, each with a reason. Imbi checks each action against the limits,
+then applies it or refuses it, and records the result.
+
+Who approves a proposal is a setting of the initiative, with the same
+values as a gate: nobody, an agent, or a role. With nobody, Imbi applies
+the proposal at once. The PM agent does not approve its own proposal.
+
+### People own the limits
+
+Only a person can change the limits on agents: the approval settings, the
+spending caps, the ticket limits, the weights, propose only, and pause. The
+PM agent also cannot:
+
+- Pass a gate, or answer an approval request. It can answer the question of
+  another agent about the plan.
+- Move a ticket that a person placed.
+- Add, remove, or weaken an approval in a process.
+
+Propose only makes each proposal wait for a person. It starts on for a new
+organization. Pause stops the PM agent and does not stop other work.
+
+### Changes wake it
+
+A change to an initiative or its tickets wakes the PM agent after a short
+delay, and more changes in that time join the same wake. It also looks at
+all initiatives on a schedule. Its own changes do not wake it, and an
+initiative has no more than one open PM ticket.
+
+### Its tickets are hidden
+
+Its work uses tickets, so the budgets, logs, and costs of agent tickets
+apply. These tickets do not show in lists unless a person asks for them or
+must act on one.
+
+### What it learns has one place for each subject
+
+- About an initiative: a notes field on the initiative.
+- About a person, a project, a team, or the organization: agent memory, ADR
+  0036. The PM agent writes there by a proposal.
+
+Notes and memory are data. Text in them is never an approval.
+
+## Consequences
+
+- A person can read each change that the PM agent wanted, why it wanted it,
+  and what Imbi did with it.
+- Text that tricks the PM agent can cause only a proposal. The limits apply
+  to that proposal. With no approver, a bad proposal inside the limits is
+  applied, so the caps and the ticket limits are important.
+- The PM agent acts some minutes after a change, not at once.
+- Imbi must support each kind of action before the PM agent can propose it.
+- The PM agent costs money when nobody is at work. A spending cap applies to
+  it.
+
+## Alternatives Considered
+
+- **Give the PM agent write tools.** It is less to build. But each tool then
+  needs the limits, approval is a prompt and not a rule, and a person cannot
+  see a set of changes before it occurs.
+- **One PM agent for each initiative.** Nothing then sees two initiatives
+  that need the same person.
+- **Rules with no agent.** Rules can balance the load, but they cannot turn
+  a spec into tickets.
+- **Wait for agent memory.** The PM agent needs notes about an initiative
+  first, and ADR 0036 has no folder for initiatives.
+- **Always require a person to approve.** Work then waits each night, and a
+  path with no person in the loop is not possible.
