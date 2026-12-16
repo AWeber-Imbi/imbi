@@ -16,6 +16,11 @@ from imbi.common import settings
 
 LOGGER = logging.getLogger(__name__)
 
+#: Texts in one model run. Peak memory grows with this number times the
+#: longest text: the fastembed default of 256 used more than 8 GiB for a
+#: document with 256 long sections. 8 uses about 0.4 GiB and is as fast.
+_BATCH_SIZE = 8
+
 _lock = threading.RLock()
 _models: dict[str, fastembed.TextEmbedding] = {}
 _registry: dict[str, settings.EmbeddingModelConfig] | None = None
@@ -102,7 +107,10 @@ def embed(
     """
     name = _resolve(model_name)
     model = _get_model(name)
-    return [typing.cast(list[float], v.tolist()) for v in model.embed(texts)]
+    return [
+        typing.cast(list[float], v.tolist())
+        for v in model.embed(texts, batch_size=_BATCH_SIZE)
+    ]
 
 
 async def aembed(
