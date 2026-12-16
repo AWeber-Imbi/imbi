@@ -7777,7 +7777,13 @@ export interface paths {
          *
          *     ``q`` matches the title, the short id, the agent name, or the
          *     project slug, and ``highlights`` says where. ``agent_id``,
-         *     ``owner`` and ``assignee`` repeat to match any of their values.
+         *     ``worked_by``, ``owner`` and ``assignee`` repeat to match any of
+         *     their values. ``agent_id`` matches the agent a ticket is assigned
+         *     to now; ``worked_by`` also matches the tickets an agent worked in a
+         *     ticket session and then handed off. A session from before the
+         *     session agent was recorded, whose ``session.opened`` event was
+         *     archived and whose ticket was handed off or reopened after it, has
+         *     no agent, so ``worked_by`` can miss that ticket.
          *     ``assignee`` matches the person who has the ticket: its assignee
          *     when that is a person, else its owner. ``mine`` adds the caller to
          *     the assignees. ``involved`` keeps the tickets that the caller owns
@@ -43983,6 +43989,7 @@ export interface operations {
             query?: {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
+                worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
@@ -44084,6 +44091,7 @@ export interface operations {
             query?: {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
+                worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
@@ -44130,6 +44138,7 @@ export interface operations {
             query?: {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
+                worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;

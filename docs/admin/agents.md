@@ -464,6 +464,15 @@ Open an agent from the list. The detail page shows:
   with `GET /organizations/{org}/workflows/?agent={id or slug}` and
   `GET /organizations/{org}/agents/?subagent={id or slug}`.
 - **Tools and MCP access**, **Subagents**, and the **System prompt**.
+- **Run history**: the tickets that the agent is assigned to or worked
+  in a ticket session, including the ones it handed off to a person.
+  The API lists the same with
+  `GET /organizations/{org}/tickets/?worked_by={agent id}`.
+  `agent_id` matches only the tickets that the agent has now. The
+  history can miss a ticket worked before this release: a session whose
+  `session.opened` event was archived, and whose ticket was handed off
+  or reopened after it, has no agent, so `worked_by` cannot find the
+  ticket through that session.
 - **Run**, **Duplicate**, and **Edit**. **Run** opens the
   [New ticket](tickets.md#create-a-ticket) dialog with this agent.
 

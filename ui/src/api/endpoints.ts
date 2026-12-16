@@ -4374,6 +4374,11 @@ export interface TicketListParams {
   swarm_runs?: boolean
   /** Tickets of one of these teams, by slug. */
   team?: string[]
+  /**
+   * Tickets one of these agents is assigned to or worked in a session,
+   * including the ones it handed off.
+   */
+  worked_by?: string[]
 }
 
 export const listTickets = (

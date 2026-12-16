@@ -457,6 +457,50 @@ CREATE INDEX IF NOT EXISTS tickets_assignee_open_idx ON tickets.tickets
   WHERE assignee_kind = 'person' AND status <> 'closed';
 """
 
+# A session made before `sessions.agent_id` existed gets its agent from
+# the `session.opened` event of the session, else from its ticket while
+# the ticket is still assigned to an agent and the session opened in the
+# current period (`period_started_at`: the last handoff or reopen). A
+# session whose events were archived and whose ticket was handed off or
+# reopened after it stays NULL, and the guard is false after one run. A
+# pod of the previous release adds sessions without the agent; the next
+# start fills those in.
+[[steps]]
+name = "sessions-agent-id-backfill"
+after_tables = true
+when = """
+SELECT EXISTS (
+         SELECT 1 FROM tickets.sessions AS s
+           JOIN tickets.tickets AS t ON t.id = s.ticket_id
+          WHERE s.agent_id IS NULL
+            AND ((t.agent_id IS NOT NULL
+                  AND (t.period_started_at IS NULL
+                       OR s.opened_at >= t.period_started_at))
+                 OR EXISTS (SELECT 1 FROM tickets.events AS e
+                             WHERE e.ticket_id = s.ticket_id
+                               AND e.type = 'session.opened'
+                               AND e.actor_kind = 'agent'
+                               AND e.actor_id IS NOT NULL
+                               AND e.payload->>'session_id' = s.id::text)))
+"""
+sql = '''
+UPDATE tickets.sessions AS s SET agent_id = e.actor_id
+  FROM tickets.events AS e
+ WHERE s.agent_id IS NULL
+   AND e.ticket_id = s.ticket_id
+   AND e.type = 'session.opened'
+   AND e.actor_kind = 'agent'
+   AND e.actor_id IS NOT NULL
+   AND e.payload->>'session_id' = s.id::text;
+UPDATE tickets.sessions AS s SET agent_id = t.agent_id
+  FROM tickets.tickets AS t
+ WHERE s.agent_id IS NULL
+   AND t.id = s.ticket_id
+   AND t.agent_id IS NOT NULL
+   AND (t.period_started_at IS NULL
+        OR s.opened_at >= t.period_started_at);
+'''
+
 # The label filter of the ticket list (`labels @> ...`) and the label
 # suggestions. A GIN index, so a step makes it, after the column.
 [[steps]]
@@ -672,6 +716,10 @@ name = "sessions"
 [tables.columns]
 id = "UUID NOT NULL"
 ticket_id = "UUID NOT NULL REFERENCES tickets.tickets (id) ON DELETE CASCADE"
+# The agent that worked the session. The ticket's own `agent_id` is
+# cleared by a handoff to a person, so this keeps the agent's history.
+# NULL on a session that the backfill could not attribute.
+agent_id = "TEXT"
 # The client key that makes a session open idempotent.
 session_key = "TEXT"
 harness_instance = "TEXT"
@@ -687,6 +735,10 @@ columns = ["id"]
 name = "sessions_ticket_key"
 columns = ["ticket_id", "session_key"]
 unique = true
+
+[[tables.indexes]]
+name = "sessions_agent_ticket_idx"
+columns = ["agent_id", "ticket_id"]
 
 # The event buffer of tasks that are not archived. ClickHouse holds the
 # permanent log; the archive sweep deletes these rows.
