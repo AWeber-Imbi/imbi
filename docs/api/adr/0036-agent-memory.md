@@ -49,14 +49,38 @@ Every folder belongs to one organization. Nothing crosses
 organizations. Tickets get no folder: a ticket's history already holds
 what its sessions learned.
 
-Each folder has an `index.md` that Imbi builds from the title and first
-line of each file. No one edits it, so it is always current.
+Each folder has an `index.md` that Imbi builds from the title and
+description of each file. No one edits it, so it is always current.
 
-There is no limit on the number of files or their length. The index is
-what keeps a session's context small (see Reading).
+There is no limit on the number of files or their length. The index and a
+limit on the memory block keep a session's context small (see Reading).
 
 Memory files are data, not instructions. Agents read them as quoted
 context, as they read ticket comments.
+
+### The files use the Open Knowledge Format
+
+Memory files follow the
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
+(OKF) 0.3: markdown with YAML frontmatter. The memory of one organization
+is one OKF bundle.
+
+- Imbi requires `type` and `description`. `type` is the kind of the file,
+  such as `Preference`, `Playbook`, or `Reference`. `description` is one
+  sentence, and the index shows it. `title`, `tags`, and `stale_after` are
+  optional. An edit that leaves frontmatter that is not valid is refused.
+- After its `stale_after` time, a file stays, and the index marks it as
+  stale. A reader must check it before use.
+- The revisions are the source of truth for the author and the trust. Imbi
+  adds `generated` and `x-imbi-trust` when it gives a file to a reader or
+  exports it. It ignores these keys and `verified` in an edit, because an
+  agent could otherwise say that a person confirmed its text.
+- Imbi can export the memory of an organization, or one folder, as a bundle.
+  The permissions for a read apply.
+
+OKF is before version 1.0, and a minor version can break it. Imbi writes one
+version, names it in `okf_version`, and changes it only by decision. The
+tables do not depend on the format.
 
 ### The path decides who can edit
 
@@ -98,6 +122,11 @@ agent's context. It holds:
   agent's own folder for those subjects
 - the full `preferences.md` of each of those people
 
+The block has a size limit. When its content is larger, Imbi cuts the
+longest indexes first, and cuts a `preferences.md` only when no index
+remains to cut. The block says which files are cut, and tells the agent to
+read a cut `preferences.md` in full before it contacts that person.
+
 The agent reads other files when it needs them. Lines from an
 `external` revision are marked in the block and never reach a
 `preferences.md`.
@@ -106,8 +135,14 @@ Agents use one harness tool, `memory`, whose commands follow
 Anthropic's memory tool, which Claude models already use: `view` (a
 file or a folder listing), `create`, `str_replace`, `insert`, `delete`,
 plus `search`. `search` matches free text against chunks of every file
-the agent can read, filtered by path. Each command that writes makes
-one revision.
+the agent can read, filtered by path. It matches by meaning and by exact
+words, and combines the two results. An embedding model can miss an exact
+name, such as a ticket id, a host, or a function. Each command that writes
+makes one revision.
+
+When `create` or `insert` adds text that is similar to text in another
+file that the agent can read, the result names that file. The write still
+takes effect. The agent decides whether to merge the two.
 
 ### Workflows, the Slack bot, and the UI
 
@@ -140,8 +175,23 @@ permissions.
 
 ### Secrets
 
-Imbi has no secret scrubber. Memory adds one: an edit that adds text
-that looks like a credential (a token, a key, a password) is refused.
+An edit is refused when the file that results contains text that looks like
+a credential (a token, a key, a password). Imbi checks the full file and not
+only the new text, because an edit can complete a credential that is already
+there in part. Memory does not redact the text, so that the author
+knows that the secret was not stored.
+
+The check lives in `imbi.common.redact`, beside the patterns that scrub log
+lines, but it is stricter about what is a credential. Those patterns can
+also redact prose: "basic usage" becomes "basic [redacted]". That is safe
+for a log line, but here it would refuse a correct edit. The check matches
+a known token prefix, a private key, and a value of any length that is
+assigned to a credential name, such as `password: hunter2`. Prose that only
+names a credential must pass. The refusal says which text matched, so that
+the author can write it in a different way.
+
+The check cannot find each secret. Agents are told not to write secrets to
+memory, and an administrator can remove a file with all its revisions.
 
 ### Storage
 
@@ -154,7 +204,8 @@ Two PostgreSQL tables:
 
 Imbi splits each file into chunks and stores them in
 `public.embeddings` under a new node label. It rebuilds them on each
-edit, so `search` uses the configured embedding model and HNSW index.
+edit, so `search` uses the configured embedding model and HNSW index. The
+match by exact words uses PostgreSQL full text search on the same chunks.
 
 ## Consequences
 
@@ -165,12 +216,15 @@ edit, so `search` uses the configured embedding model and HNSW index.
   preferences and hold messages for a summary in its own folder, so
   Imbi needs no separate quiet hours or notification rules feature.
   Handoff messages do not go through memory.
-- With no limit on size, long files are possible. The index keeps the
-  session context small, and agents are told to add to the file for a
-  topic instead of starting a new one and to merge files that overlap.
+- With no limit on size, long files are possible. The index and the limit
+  on the memory block keep the session context small. Agents are told to
+  add to the file for a topic instead of starting a new one and to merge
+  files that overlap.
 - An agent can write something wrong into a subject file. It shows on
   the Memory tab with the agent and ticket that wrote it, and a person
   can revert it.
+- A set of questions with known answers measures `search`. A change to the
+  chunks, the model, or the ranking must not make its result worse.
 - The harness, the Slack bot, and the UI change. Agents that do not
   turn memory on see no change.
 
@@ -180,6 +234,12 @@ edit, so `search` uses the configured embedding model and HNSW index.
   limits, and eviction, and agents write near-duplicates. Files per
   topic group related knowledge, and agents already edit markdown
   well.
+- **Markdown with no frontmatter.** It is simpler, and OKF costs some tokens
+  in each file. But the index then depends on the first line of a file, a
+  whole file cannot become stale, and other tools cannot read the export.
+- **OKF files in a git repository.** Git gives history and review. But the
+  rule for who can edit depends on the path, and memory contains personal
+  data that must be removable.
 - **One file for each subject.** Imbi would have to parse headings to
   protect the preferences part, two agents would edit the same file at
   the same time, and a long file would have to be cut to fit a
@@ -191,5 +251,13 @@ edit, so `search` uses the configured embedding model and HNSW index.
   would copy HandoffBee's settings one to one. A person's preferences
   in memory, read by the notifier, cover the same need with less to
   build.
+- **An existing memory server, such as
+  [agentmemory](https://github.com/rohitg00/agentmemory).** Version 0.9.37
+  permits one writer process for each store, and Imbi runs more than one API
+  process. It has its own store and access file, so permissions, backups,
+  and the deletion of an organization would be separate from Imbi. It
+  stores passages of what agents do and say, not pages for each subject
+  that people read and edit. This ADR uses its mix of word and meaning search and its hint
+  for similar text.
 - **ClickHouse.** Memory files are small, change often, and are read
   when each session starts. PostgreSQL fits that use.
