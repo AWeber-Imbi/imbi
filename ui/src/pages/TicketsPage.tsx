@@ -9,9 +9,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 
 /**
  * Work › Tickets. The inbox and the open ticket fill the viewport under
- * the title: the height is the viewport less the top chrome
- * (--app-top), the
- * padding (4rem) and the breadcrumb and title (about 5.5rem).
+ * the title.
  *
  * The org in the URL becomes the selected org before the page gate
  * runs: the gate checks `ticket:read` in the selected org.
@@ -43,12 +41,9 @@ export function TicketsPage() {
   return (
     <ZonePage
       entity={ticket ? `${ticket.short_id}: ${ticket.title}` : shortId}
-      oneLine
+      fill
     >
-      <div
-        className="border-tertiary overflow-hidden rounded-lg border"
-        style={{ height: 'calc(100vh - var(--app-top) - 9.5rem)' }}
-      >
+      <div className="border-tertiary min-h-0 flex-1 overflow-hidden rounded-lg border">
         <TasksPage />
       </div>
     </ZonePage>

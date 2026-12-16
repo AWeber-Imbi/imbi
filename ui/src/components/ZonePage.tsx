@@ -72,18 +72,21 @@ export function ZonePage({
   actions,
   children,
   entity,
+  fill = false,
   loading = false,
   note,
-  oneLine = false,
 }: {
   actions?: ReactNode
   children: ReactNode
   entity?: string
+  /**
+   * The page fills the viewport under the top chrome (--app-top) with a
+   * one-line title; the content takes the height left (`flex-1`).
+   */
+  fill?: boolean
   /** The entity is loading: a skeleton in place of its title and note. */
   loading?: boolean
   note?: string
-  /** Cut a long title: for a page whose height assumes one title line. */
-  oneLine?: boolean
 }) {
   const { pathname } = useLocation()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
@@ -99,8 +102,8 @@ export function ZonePage({
     return <Navigate replace to="/dashboard" />
   }
   return (
-    <main>
-      <div className="p-8">
+    <main className={cn(fill && 'h-[calc(100vh-var(--app-top))]')}>
+      <div className={cn('p-8', fill && 'flex h-full flex-col')}>
         <Breadcrumb entity={entity} />
         <div className="mb-5 flex items-baseline gap-3">
           {loading ? (
@@ -110,7 +113,7 @@ export function ZonePage({
               <h1
                 className={cn(
                   'text-primary text-2xl font-semibold',
-                  oneLine && 'min-w-0 truncate',
+                  fill && 'truncate',
                 )}
               >
                 {entity ?? page?.label}

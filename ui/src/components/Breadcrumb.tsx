@@ -63,7 +63,7 @@ export function Breadcrumb({ entity }: { entity?: string }) {
             {page.label}
           </Link>
           <span className="px-1">›</span>
-          <span className="text-primary min-w-0 truncate">{entity}</span>
+          <span className="text-primary truncate">{entity}</span>
         </>
       ) : (
         <span className="text-primary">{page.label}</span>
