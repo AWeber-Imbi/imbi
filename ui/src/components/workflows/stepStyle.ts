@@ -3,10 +3,12 @@ import {
   BrainCircuit,
   Clock,
   Code,
+  Globe,
   type LucideIcon,
   Mail,
   MessageSquare,
   Play,
+  Repeat,
   Rocket,
   RotateCcw,
   ScrollText,
@@ -31,7 +33,9 @@ const ICONS: Record<string, LucideIcon> = {
   create_ticket: TicketPlus,
   deploy: Rocket,
   email: Mail,
+  for_each: Repeat,
   get_ticket: Ticket,
+  http: Globe,
   llm_call: BrainCircuit,
   manual: Play,
   model_decision: Sparkles,
@@ -41,29 +45,57 @@ const ICONS: Record<string, LucideIcon> = {
   script: Code,
   search_logs: ScrollText,
   slack: MessageSquare,
+  ticket_commented: MessageSquare,
+  ticket_fields_changed: Ticket,
+  ticket_labels_changed: Ticket,
+  ticket_state_changed: Ticket,
   update_ticket: TicketCheck,
   wait: Timer,
   webhook: Webhook,
 }
 
-// Category tiles follow the mockup (logic blue, action green), which
-// matches design.md's knowledge-graph node colours. The mockup's amber
-// trigger tile is gray here: design.md keeps amber for the brand,
-// primary actions, and warnings.
-export const CATEGORY_TILE: Record<StepCategory, string> = {
-  action: 'bg-success text-success',
-  logic: 'bg-info text-info',
-  trigger: 'bg-tertiary text-secondary',
+// Tiles follow the outline editor design: logic purple, action blue,
+// agents green. The trigger tile is gray: design.md keeps amber for the
+// brand, primary actions, and warnings.
+const CATEGORY_TILE: Record<StepCategory, string> = {
+  action: 'bg-info text-info',
+  logic: 'bg-accent text-accent',
+  trigger: 'bg-secondary text-secondary',
 }
 
-export const CATEGORY_LABEL: Record<StepCategory, string> = {
-  action: 'Actions',
-  logic: 'Logic',
-  trigger: 'Triggers',
-}
+/** What a step is for: the groups of the Add step dialog. */
+export const PURPOSES = [
+  { label: 'Decide', types: ['condition', 'llm_call', 'model_decision'] },
+  { label: 'Repeat and wait', types: ['for_each', 'wait'] },
+  {
+    label: 'Run code and agents',
+    types: ['agent', 'run_swarm', 'run_workflow', 'script'],
+  },
+  {
+    label: 'Tickets',
+    types: ['assign_ticket', 'create_ticket', 'get_ticket', 'update_ticket'],
+  },
+  { label: 'Notify', types: ['email', 'slack'] },
+  { label: 'Deploy and release', types: ['deploy', 'release', 'rollback'] },
+  { label: 'Observe', types: ['search_logs'] },
+  { label: 'HTTP request', types: ['http'] },
+] as const
 
-export const CATEGORY_ORDER: StepCategory[] = ['trigger', 'logic', 'action']
+/** The purpose of a step type. The steps of plugins (PagerDuty,
+ * Grafana) all observe. */
+// ponytail: a plugin step that does not observe needs a purpose in its
+// descriptor.
+export function purposeOf(type: string): string {
+  return (
+    PURPOSES.find((p) => (p.types as readonly string[]).includes(type))
+      ?.label ?? 'Observe'
+  )
+}
 
 export function stepIcon(type: string): LucideIcon {
   return ICONS[type] ?? SquareFunction
+}
+
+export function tileClass(type: string, category: StepCategory): string {
+  return type === 'agent' ? 'bg-success text-success' : CATEGORY_TILE[category]
 }

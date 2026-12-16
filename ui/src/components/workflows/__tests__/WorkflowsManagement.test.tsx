@@ -41,6 +41,7 @@ vi.mock('@/api/endpoints', () => ({
   listWorkflowRuns: vi.fn(),
   listWorkflows: vi.fn(),
   listWorkflowStepTypes: vi.fn(),
+  listWorkflowVersions: vi.fn(),
   pauseWorkflow: vi.fn(),
   resolvePrompt: vi.fn(),
   resolveSideEffect: vi.fn(),
@@ -75,6 +76,11 @@ const auth = vi.hoisted(() => ({
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
+
+/** Opens a tab of the editor. Radix tabs open on mouse down. */
+async function openTab(name: RegExp | string) {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name }), { button: 0 })
+}
 
 function renderAt(path: string) {
   window.history.pushState({}, '', path)
@@ -143,6 +149,7 @@ function writer(team: string) {
 describe('WorkflowsManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     auth.user = {
       is_admin: true,
       organizations: [{ organization_slug: 'acme', permissions: [] }],
@@ -695,19 +702,24 @@ describe('WorkflowsManagement', () => {
     expect(endpoints.listStaleSideEffects).not.toHaveBeenCalled()
   })
 
-  it('lists the palette steps of each category alphabetically', async () => {
+  it('lists the steps to add by name, and by purpose', async () => {
     renderAt('/agents/workflows/deploy-guard')
-    await screen.findByRole('button', { name: 'Test run' })
-    const labels = screen
-      .getAllByTitle('Click to add, or drag onto the canvas')
-      .map((el) => el.querySelector('.text-sm')?.textContent)
-    expect(labels).toEqual([
-      'Manual run',
-      'Model decision',
-      'Wait',
-      'Agent task',
-      'Deploy',
-    ])
+    fireEvent.click(await screen.findByRole('button', { name: 'Add step' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add step' })
+    // Nothing follows a Wait step yet, so there is no suggestion.
+    expect(dialog).toHaveTextContent('After Let traffic settle')
+    const labels = () =>
+      within(dialog)
+        .getAllByRole('listitem')
+        .map((el) => el.querySelector('.font-medium')?.textContent)
+    expect(labels()).toEqual(['Agent task', 'Deploy', 'Model decision', 'Wait'])
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Decide/ }))
+    expect(labels()).toEqual(['Model decision'])
+    // A search looks in every group.
+    fireEvent.change(within(dialog).getByLabelText('Search steps'), {
+      target: { value: 'ship release' },
+    })
+    expect(labels()).toEqual(['Deploy'])
   })
 
   it('test runs the workflow and shows a step output', async () => {
@@ -983,6 +995,7 @@ describe('WorkflowsManagement', () => {
   it('saves a dedupe key and window from the settings', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
+    await openTab('Settings')
     const key = await screen.findByLabelText('Dedupe key')
     expect(screen.queryByLabelText('Dedupe window (days)')).toBeNull()
     fireEvent.change(key, {
@@ -1003,6 +1016,7 @@ describe('WorkflowsManagement', () => {
   it('saves the ticket comment on failure from the settings', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
+    await openTab('Settings')
     const box = await screen.findByRole('checkbox', {
       name: /Comment on the ticket that started the run/,
     })
@@ -1020,6 +1034,7 @@ describe('WorkflowsManagement', () => {
   it('keeps a partial dedupe window while it is typed', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
+    await openTab('Settings')
     fireEvent.change(await screen.findByLabelText('Dedupe key'), {
       target: { value: '{{ trigger.service }}' },
     })
@@ -1037,6 +1052,7 @@ describe('WorkflowsManagement', () => {
   it('resets an invalid dedupe window to the saved value on blur', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
+    await openTab('Settings')
     fireEvent.change(await screen.findByLabelText('Dedupe key'), {
       target: { value: '{{ trigger.service }}' },
     })
@@ -1051,6 +1067,7 @@ describe('WorkflowsManagement', () => {
   it('keeps the saved dedupe window for unparsable input', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
+    await openTab('Settings')
     fireEvent.change(await screen.findByLabelText('Dedupe key'), {
       target: { value: '{{ trigger.service }}' },
     })
@@ -1084,6 +1101,7 @@ describe('WorkflowsManagement', () => {
       ],
     })
     renderAt('/agents/workflows/deploy-guard')
+    await openTab('Settings')
     fireEvent.change(await screen.findByLabelText('Dedupe key'), {
       target: { value: '{{ trigger.sha }}' },
     })
@@ -1212,7 +1230,7 @@ describe('WorkflowsManagement', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('adds a step from the palette and saves a new version', async () => {
+  it('adds a step from the dialog and saves a new version', async () => {
     vi.mocked(endpoints.updateWorkflow).mockImplementation(
       async (_o, _s, body) =>
         workflow({
@@ -1224,16 +1242,14 @@ describe('WorkflowsManagement', () => {
     expect(await screen.findByText('Let traffic settle')).toBeInTheDocument()
     expect(screen.getByText('Saved · v2')).toBeInTheDocument()
 
-    // Select the wait step; the palette then adds after its output.
-    fireEvent.pointerDown(screen.getByText('Let traffic settle'), { button: 0 })
-    fireEvent.click(
-      screen.getByRole('button', { name: /^Deploy\s*Ship a release/ }),
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add step' }))
+    fireEvent.click(screen.getByRole('button', { name: /Ship a release/ }))
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+    // The new step is selected.
+    expect(screen.getByLabelText('Step title')).toHaveValue('Deploy')
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(endpoints.updateWorkflow).toHaveBeenCalled())
-    const body = vi.mocked(endpoints.updateWorkflow).mock.calls[0][2]
+    const body = await savedBody()
     const added = body.graph.nodes.find((n) => n.type === 'deploy')!
     expect(added.key).toBe('deploy')
     expect(body.graph.edges).toContainEqual({
@@ -1244,10 +1260,68 @@ describe('WorkflowsManagement', () => {
     expect(await screen.findByText('Saved · v3')).toBeInTheDocument()
   })
 
+  it('inserts a step into a connection from the Then list', async () => {
+    vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
+    renderAt('/agents/workflows/deploy-guard')
+    fireEvent.click(await screen.findByRole('button', { name: /^Start/ }))
+    // With no layout, the split takes each pointer event as a resize.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Change Next' }), {
+      key: 'Enter',
+    })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Insert a step here' }),
+    )
+    // The dialog opens on the steps that follow a manual run.
+    fireEvent.click(await screen.findByRole('button', { name: /^All steps/ }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Ship a release/ }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const { graph } = await savedBody()
+    const added = graph.nodes.find((n) => n.type === 'deploy')!
+    expect(graph.edges).toEqual([
+      { port: 0, source: 'a', target: added.id },
+      { port: 0, source: added.id, target: 'b' },
+    ])
+  })
+
+  it('shows the workflow as a map and selects a step in it', async () => {
+    renderAt('/agents/workflows/deploy-guard')
+    fireEvent.click(await screen.findByRole('radio', { name: 'Map' }))
+    expect(screen.queryByLabelText('Step title')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Let traffic settle/ }))
+    expect(screen.getByLabelText('Step title')).toHaveValue(
+      'Let traffic settle',
+    )
+    expect(localStorage.setItem).toHaveBeenCalledWith(
+      'imbi:workflows:editor-view',
+      '"map"',
+    )
+  })
+
+  it('lists the versions and marks the active one', async () => {
+    const { version } = workflow()
+    vi.mocked(endpoints.getWorkflow).mockResolvedValue(
+      workflow({ active_version: 1, status: 'active' }),
+    )
+    vi.mocked(endpoints.getWorkflowVersion).mockResolvedValue(version)
+    vi.mocked(endpoints.listWorkflowVersions).mockResolvedValue([
+      version,
+      { ...version, version: 1 },
+    ])
+    renderAt('/agents/workflows/deploy-guard')
+    await openTab(/^Versions/)
+    const rows = await screen.findAllByRole('listitem')
+    expect(rows.map((r) => r.textContent?.includes('Active'))).toEqual([
+      false,
+      true,
+    ])
+  })
+
   it('moves the connections of a case that moves', async () => {
     renderCaseWorkflow(['A', 'B'], [{ port: 1, source: 'c', target: 'b' }])
 
-    fireEvent.pointerDown(await screen.findByText('Route'), { button: 0 })
+    fireEvent.click(await screen.findByText('Route'))
     fireEvent.click(screen.getByRole('button', { name: 'Move case 2 up' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -1266,7 +1340,7 @@ describe('WorkflowsManagement', () => {
   it('drops the connections of the cases a switch to boolean removes', async () => {
     renderCaseWorkflow([null, 'B'], [{ port: 1, source: 'c', target: 'b' }])
 
-    fireEvent.pointerDown(await screen.findByText('Route'), { button: 0 })
+    fireEvent.click(await screen.findByText('Route'))
     fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Switching to Boolean removes 1 case and 1 connection.',
@@ -1287,7 +1361,7 @@ describe('WorkflowsManagement', () => {
     }
     renderCaseWorkflow(['A', 'B'], [])
 
-    fireEvent.pointerDown(await screen.findByText('Route'), { button: 0 })
+    fireEvent.click(await screen.findByText('Route'))
 
     expect(screen.getByRole('radio', { name: 'Boolean' })).toBeDisabled()
     expect(screen.getByRole('radio', { name: 'Case' })).toBeDisabled()
@@ -1300,26 +1374,6 @@ describe('WorkflowsManagement', () => {
     ).toBeDisabled()
   })
 
-  it('collapses the palette to an icon rail that still adds steps', async () => {
-    renderAt('/agents/workflows/deploy-guard')
-    expect(await screen.findByText('Let traffic settle')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse steps' }))
-    expect(screen.queryByLabelText('Search steps')).not.toBeInTheDocument()
-    expect(localStorage.setItem).toHaveBeenCalledWith(
-      'imbi:workflows:palette-collapsed',
-      'true',
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Deploy' }))
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Expand steps' }))
-    expect(screen.getByLabelText('Search steps')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: /^Deploy\s*Ship a release/ }),
-    ).toBeInTheDocument()
-  })
-
   it('keeps an edit made during the first save of a new workflow', async () => {
     vi.mocked(endpoints.listTeams).mockResolvedValue([
       { id: 'team-1', name: 'Platform', slug: 'platform' },
@@ -1330,6 +1384,7 @@ describe('WorkflowsManagement', () => {
     )
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/new')
+    await openTab('Settings')
     fireEvent.click(await screen.findByLabelText(/Owner team/))
     fireEvent.click(await screen.findByRole('option', { name: 'Platform' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -1390,8 +1445,13 @@ describe('WorkflowsManagement', () => {
     } as Awaited<ReturnType<typeof endpoints.createPromptVersion>>)
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/new')
+    await openTab('Settings')
     fireEvent.click(await screen.findByLabelText(/Owner team/))
     fireEvent.click(await screen.findByRole('option', { name: 'Platform' }))
+    await openTab('Editor')
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry point' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Manual run/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add step' }))
     fireEvent.click(
       await screen.findByRole('button', { name: /^LLM Call\s*Sends/ }),
     )
@@ -1422,7 +1482,7 @@ describe('WorkflowsManagement', () => {
     ])
   })
 
-  it('offers the ticket state changed trigger for a new step', async () => {
+  it('offers the triggers for a new entry point', async () => {
     vi.mocked(endpoints.listWorkflowStepTypes).mockResolvedValue([
       ...STEP_TYPES,
       stepType({
@@ -1434,21 +1494,24 @@ describe('WorkflowsManagement', () => {
       }),
     ])
     renderAt('/agents/workflows/deploy-guard')
-    expect(
-      await screen.findByRole('button', {
-        name: /^Ticket state changed\s*A ticket/,
-      }),
-    ).toBeInTheDocument()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Add entry point' }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Add entry point' })
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(2)
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /^Ticket state changed/ }),
+    )
+    expect(screen.getByText('Starts nothing')).toBeInTheDocument()
   })
 
-  it('shows each step key, and the type when the title differs', async () => {
+  it('shows the type and the key of the selected step', async () => {
     renderAt('/agents/workflows/deploy-guard')
-    expect(await screen.findByText('settle')).toBeInTheDocument()
-    expect(screen.getByText('settle').parentElement).toHaveTextContent(
-      'settle · Wait',
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Let traffic settle/ }),
     )
-    expect(screen.getByText('start').parentElement).toHaveTextContent(
-      'start · Manual run',
+    expect(screen.getAllByText('settle')[0].parentElement).toHaveTextContent(
+      'Wait · settle',
     )
   })
 
@@ -1482,14 +1545,11 @@ describe('WorkflowsManagement', () => {
       },
     })
     renderAt('/agents/workflows/deploy-guard')
-    expect(await screen.findByText('Mender')).toBeInTheDocument()
-    expect(screen.getAllByText('Mender')).toHaveLength(1)
-    expect(screen.getByText('triage').parentElement).toHaveTextContent(
-      /^triage$/,
-    )
-    expect(screen.getByText('Triage the issue')).toBeInTheDocument()
-    expect(screen.getByText('Follow up')).toBeInTheDocument()
-    expect(screen.getByText('Agent')).toBeInTheDocument()
+    expect(await screen.findByText('Agent · Mender')).toBeInTheDocument()
+    // The other agent is gone, so its step shows the type only.
+    expect(
+      screen.getByRole('button', { name: /^Agent task\s*Agent task$/ }),
+    ).toBeInTheDocument()
   })
 
   it('marks steps that need configuration', async () => {
@@ -1512,30 +1572,16 @@ describe('WorkflowsManagement', () => {
         { timeout: 2000 },
       ),
     ).toBeInTheDocument()
-    expect(screen.getByText('Needs configuration')).toBeInTheDocument()
+    expect(
+      screen.getByRole('img', { name: 'duration is required' }),
+    ).toBeInTheDocument()
   })
 
   it('deletes the selected step with the Delete key', async () => {
     renderAt('/agents/workflows/deploy-guard')
-    fireEvent.pointerDown(await screen.findByText('Let traffic settle'), {
-      button: 0,
-    })
+    fireEvent.click(await screen.findByText('Let traffic settle'))
     fireEvent.keyDown(window, { key: 'Delete' })
     expect(screen.queryByText('Let traffic settle')).not.toBeInTheDocument()
-    expect(screen.getByText('Workflow settings')).toBeInTheDocument()
-  })
-
-  it('removes drag listeners when the canvas unmounts mid-drag', async () => {
-    const { unmount } = renderAt('/agents/workflows/deploy-guard')
-    await screen.findByText('Let traffic settle')
-    // Start a connection drag from the first output port.
-    fireEvent.pointerDown(screen.getAllByTitle('Drag to connect')[0], {
-      button: 0,
-    })
-    const remove = vi.spyOn(window, 'removeEventListener')
-    unmount()
-    expect(remove).toHaveBeenCalledWith('pointermove', expect.any(Function))
-    expect(remove).toHaveBeenCalledWith('pointerup', expect.any(Function))
-    remove.mockRestore()
+    expect(screen.getByText('Select a step to edit it.')).toBeInTheDocument()
   })
 })

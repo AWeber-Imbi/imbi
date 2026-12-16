@@ -1,3 +1,5 @@
+import { isRecord } from '@/lib/json'
+
 import type { StepTypes } from './graph'
 import { type OutputField, typeLabel } from './outputFields'
 import type { JsonSchema, WorkflowGraph, WorkflowNode } from './types'
@@ -13,6 +15,26 @@ export interface ReferenceGroup {
   mayNotRun: boolean
   references: Reference[]
   title: string
+}
+
+export function ancestorDistances(
+  graph: WorkflowGraph,
+  nodeId: string,
+): Map<string, number> {
+  const distances = new Map<string, number>()
+  let frontier = [nodeId]
+  for (let distance = 1; frontier.length > 0; distance++) {
+    frontier = graph.edges
+      .filter(
+        (edge) =>
+          frontier.includes(edge.target) &&
+          edge.source !== nodeId &&
+          !distances.has(edge.source),
+      )
+      .map((edge) => edge.source)
+    for (const id of frontier) distances.set(id, distance)
+  }
+  return distances
 }
 
 export function insertReference(
@@ -65,6 +87,67 @@ export function referenceGroups(
   ]
 }
 
+/** A value as plain text and templates. A template that is only a
+ * reference to a known step reads `Step title › field`. */
+export function templateParts(
+  value: string,
+  groups: ReferenceGroup[],
+): { template: boolean; text: string }[] {
+  return value
+    .split(/(\{\{.*?\}\})/s)
+    .filter(Boolean)
+    .map((text) => {
+      if (!text.startsWith('{{')) return { template: false, text }
+      const inner = text.slice(2, -2).trim()
+      const [, key, path] = /^([a-z]\w*)((?:\.\w+)+)$/.exec(inner) ?? []
+      const group = groups.find((g) => g.key === key)
+      return {
+        template: true,
+        text: group ? `${group.title} › ${path.slice(1)}` : inner,
+      }
+    })
+}
+
+/** How many values of each group the templates in `params` read. */
+export function usedGroups(
+  params: Record<string, unknown>,
+  groups: ReferenceGroup[],
+  rawParams: readonly string[] = [],
+): { count: number; group: ReferenceGroup }[] {
+  const text = JSON.stringify(
+    Object.entries(params).filter(([name]) => !rawParams.includes(name)),
+  )
+  const templates = (text.match(/\{\{.*?\}\}|\{%.*?%\}/gs) ?? []).join(' ')
+  return groups.flatMap((group) => {
+    const paths = templates.match(
+      new RegExp(`(?<![\\w.])${group.key}(?:\\.\\w+)+`, 'g'),
+    )
+    return paths ? [{ count: new Set(paths).size, group }] : []
+  })
+}
+
+/** One line about a param: its text, or the names of its entries. */
+export function valueSummary(
+  value: unknown,
+  references: ReferenceGroup[],
+): string {
+  if (typeof value === 'string' && value) {
+    return templateParts(value, references)
+      .map((part) => part.text)
+      .join('')
+  }
+  if (typeof value === 'number') return String(value)
+  const names = Array.isArray(value)
+    ? value.map((v) => String(isRecord(v) ? (v.name ?? '') : v)).filter(Boolean)
+    : isRecord(value)
+      ? Object.keys(value)
+      : []
+  if (names.length === 0) return 'Not set'
+  return names.length > 4
+    ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+    : names.join(', ')
+}
+
 /** The node is reached through the step's `Failed` port, where an
  * agent step has no result. */
 function afterFailure(
@@ -78,26 +161,6 @@ function afterFailure(
     .filter((edge) => edge.source === step.id && edge.port === port)
     .map((edge) => edge.target)
   return reaches(graph, targets, nodeId, step.id)
-}
-
-function ancestorDistances(
-  graph: WorkflowGraph,
-  nodeId: string,
-): Map<string, number> {
-  const distances = new Map<string, number>()
-  let frontier = [nodeId]
-  for (let distance = 1; frontier.length > 0; distance++) {
-    frontier = graph.edges
-      .filter(
-        (edge) =>
-          frontier.includes(edge.target) &&
-          edge.source !== nodeId &&
-          !distances.has(edge.source),
-      )
-      .map((edge) => edge.source)
-    for (const id of frontier) distances.set(id, distance)
-  }
-  return distances
 }
 
 /** A manual trigger's payload is its declared inputs. */
