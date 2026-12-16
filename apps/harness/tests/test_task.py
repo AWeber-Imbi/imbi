@@ -449,6 +449,19 @@ class ReportOutcomeTestCase(TaskTestCase):
             self.run_task.reported, ('done_nothing_to_act_on', 'up_to_date')
         )
 
+    async def test_takes_an_optional_summary(self) -> None:
+        schema = typing.cast(
+            'dict[str, typing.Any]',
+            self.run_task.report_outcome_tool().input_schema,
+        )
+        self.assertIn('summary', schema['properties'])
+        self.assertNotIn('summary', schema['required'])
+        result = await self.report(
+            {'outcome': 'done_acted', 'reason': 'fixed', 'summary': 'PR 12'}
+        )
+        self.assertNotIn('is_error', result)
+        self.assertEqual(self.run_task.reported, ('done_acted', 'fixed'))
+
     async def test_normalizes_the_reason(self) -> None:
         cases = [
             (

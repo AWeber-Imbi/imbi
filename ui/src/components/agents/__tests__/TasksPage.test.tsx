@@ -1398,6 +1398,17 @@ describe('Tasks', () => {
     },
   )
 
+  it('shows the report of the agent on the overview', async () => {
+    vi.mocked(endpoints.listTicketEvents).mockResolvedValue([
+      event(1, 'session.opened'),
+      event(2, 'turn', { body: 'I opened **PR 12**.', kind: 'text' }),
+      event(3, 'session.closed'),
+    ])
+    renderAt('/tickets/acme/T-3/overview')
+    expect(await screen.findByText('Agent report')).toBeInTheDocument()
+    expect(await screen.findByText('PR 12')).toBeInTheDocument()
+  })
+
   it('shows and edits the team and the custom fields', async () => {
     vi.mocked(endpoints.getTicket).mockResolvedValue({
       ...BLOCKED,
