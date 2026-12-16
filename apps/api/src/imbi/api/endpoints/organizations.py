@@ -53,6 +53,7 @@ from .document_templates import document_templates_router
 from .document_versions import document_versions_router
 from .documents import (
     documents_agent_router,
+    documents_initiative_router,
     documents_project_router,
     documents_project_type_router,
     documents_router,
@@ -352,6 +353,10 @@ org_router.include_router(
 org_router.include_router(
     documents_agent_router,
     prefix='/agents/{agent_slug}/documents',
+)
+org_router.include_router(
+    documents_initiative_router,
+    prefix='/initiatives/{key}/documents',
 )
 # Attachment-agnostic comment routes — the same handlers resolve the
 # document through whichever vertex it is attached to.

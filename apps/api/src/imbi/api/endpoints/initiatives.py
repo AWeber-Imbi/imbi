@@ -19,7 +19,7 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import agent_refs, initiatives, teams
+from imbi.api import agent_refs, initiatives, teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
@@ -191,15 +191,75 @@ class InitiativeWrite(pydantic.BaseModel):
         return self
 
 
+class InitiativeRef(pydantic.BaseModel):
+    key: str
+    name: str
+    status: initiatives.Status
+
+
 class Initiative(InitiativeWrite):
     """An initiative. A team or an agent that was deleted shows as its
     id."""
 
     id: uuid.UUID
-    status: typing.Literal['active', 'done', 'cancelled']
+    status: initiatives.Status
+    #: All the tickets, and those that are not closed.
+    tickets: int
+    open_tickets: int
+    #: What the initiative waits on. Until each one is done, the PM agent
+    #: makes no implementation tickets for it.
+    depends_on: list[InitiativeRef]
     created_by: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
+
+    @pydantic.computed_field  # type: ignore[prop-decorator]
+    @property
+    def health(self) -> typing.Literal['on_track', 'at_risk'] | None:
+        """``at_risk``: the share of the tickets that are open is more
+        than 20 points larger than the share of the time that is left,
+        or the target date is past and a ticket is open. ``None``: the
+        initiative is a stream or is not active."""
+        if self.target_date is None or self.status != 'active':
+            return None
+        return (
+            'at_risk'
+            if _at_risk(
+                self.open_tickets,
+                self.tickets,
+                self.start_date or self.created_at.date(),
+                self.target_date,
+                datetime.datetime.now(datetime.UTC).date(),
+            )
+            else 'on_track'
+        )
+
+
+def _at_risk(
+    open_tickets: int,
+    tickets: int,
+    start: datetime.date,
+    target: datetime.date,
+    today: datetime.date,
+) -> bool:
+    if not open_tickets:
+        return False
+    if today > target:
+        return True
+    # The target date is a work day too, so it counts as time left.
+    total = (target - start).days + 1
+    left = min((target - today).days + 1, total)
+    return open_tickets / tickets - (left / total if total > 0 else 0) > 0.2
+
+
+class InitiativeStatusSet(pydantic.BaseModel):
+    status: initiatives.Status
+    open_tickets: int = pydantic.Field(
+        default=0,
+        ge=0,
+        description='For ``cancelled``: the number of open tickets that '
+        'the person saw and agrees to close.',
+    )
 
 
 class InitiativeEvent(pydantic.BaseModel):
@@ -317,18 +377,19 @@ async def _values(
     return _renamed(values, team_ids, agent_ids)
 
 
+def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
+    if not auth.is_admin and not permissions.holds(needed, auth.permissions):
+        raise fastapi.HTTPException(
+            status_code=403, detail=f'A change of {changed} needs {needed}'
+        )
+
+
 def _authorize(
     auth: permissions.AuthContext, fields: abc.Collection[str]
 ) -> None:
     """Raise 403 unless the caller can change each of ``fields``."""
     for field in sorted(fields):
-        needed = FIELD_PERMISSIONS.get(field, 'initiative:write')
-        if not auth.is_admin and not permissions.holds(
-            needed, auth.permissions
-        ):
-            raise fastapi.HTTPException(
-                status_code=403, detail=f'A change of {field} needs {needed}'
-            )
+        _require(auth, FIELD_PERMISSIONS.get(field, 'initiative:write'), field)
     # A limit on agents (ADR 0040).
     if 'approval' in fields and auth.user is None:
         raise fastapi.HTTPException(
@@ -369,6 +430,11 @@ async def _initiative(db: graph.Graph, org_id: str, key: str) -> Row:
     )
 
 
+async def _response(db: graph.Graph, org_id: str, key: str) -> Initiative:
+    row = await _initiative(db, org_id, key)
+    return (await _responses(db, org_id, [row]))[0]
+
+
 # --- Routes ------------------------------------------------------------
 
 
@@ -405,14 +471,14 @@ async def create_initiative(
     )
     values = await _values(db, org_slug, org_id, data)
     with _conflict(data.key):
-        row = await initiatives.create(
+        await initiatives.create(
             db,
             org_id,
             values,
             _actor(auth),
             _changes({}, data.model_dump(mode='json')),
         )
-    return (await _responses(db, org_id, [row]))[0]
+    return await _response(db, org_id, data.key)
 
 
 @initiatives_router.get('/{key}')
@@ -425,8 +491,7 @@ async def get_initiative(
         404: No such initiative.
 
     """
-    row = await _initiative(db, org_id, key)
-    return (await _responses(db, org_id, [row]))[0]
+    return await _response(db, org_id, key)
 
 
 @initiatives_router.patch('/{key}')
@@ -494,7 +559,108 @@ async def patch_initiative(
             detail='The initiative changed during the request; read it and '
             'try again',
         )
-    return (await _responses(db, org_id, [updated]))[0]
+    return await _response(db, org_id, data.key)
+
+
+@initiatives_router.put('/{key}/status')
+async def set_initiative_status(
+    org_id: OrgId,
+    key: str,
+    data: InitiativeStatusSet,
+    db: graph.Pool,
+    store: tickets.Store,
+    auth: ReadAuth,
+) -> Initiative:
+    """Mark an initiative as done, cancel it, or make it active again.
+
+    A cancel closes each open ticket of the initiative as cancelled, with
+    the reason ``initiative_cancelled``. An agent ticket with an open
+    session closes when its runner stops, so ``open_tickets`` of the
+    result can be more than 0. A new cancel of a cancelled initiative
+    closes the tickets that are open again. To make the initiative active
+    opens no ticket.
+
+    Raises:
+        403: The caller does not have ``initiative:write``, or
+            ``initiative:cancel`` to cancel or to undo a cancel.
+        404: No such initiative.
+        409: ``open_tickets``, with the number in ``open_tickets``: the
+            initiative cannot be done, or more tickets are open than the
+            request agrees to close.
+
+    """
+    row = await _initiative(db, org_id, key)
+    _require(
+        auth,
+        'initiative:cancel'
+        if 'cancelled' in (data.status, row['status'])
+        else 'initiative:write',
+        'the status',
+    )
+    try:
+        await initiatives.set_status(
+            db, row, data.status, _actor(auth), data.open_tickets
+        )
+    except initiatives.OpenTickets as e:
+        count = int(e.args[0])
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'open_tickets',
+                'message': f'The initiative has {count} open tickets',
+                'open_tickets': count,
+            },
+        ) from e
+    if data.status == 'cancelled':
+        await store.cancel_initiative(
+            org_id,
+            row['id'],
+            tickets.Actor(_actor(auth).kind, auth.principal_name, 'api'),
+        )
+    return await _response(db, org_id, key)
+
+
+@initiatives_router.put('/{key}/depends-on/{other}', status_code=204)
+async def add_initiative_dependency(
+    org_id: OrgId, key: str, other: str, db: graph.Pool, auth: WriteAuth
+) -> None:
+    """Make an initiative wait on another initiative.
+
+    Raises:
+        404: No such initiative.
+        409: ``dependency_cycle``: the other initiative waits on this
+            one, or is this one.
+
+    """
+    row, depends_on = await asyncio.gather(
+        _initiative(db, org_id, key), _initiative(db, org_id, other)
+    )
+    try:
+        await initiatives.add_dependency(db, row, depends_on, _actor(auth))
+    except initiatives.DependencyCycle as e:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'dependency_cycle',
+                'message': f'{depends_on["key"]} waits on {row["key"]}',
+            },
+        ) from e
+
+
+@initiatives_router.delete('/{key}/depends-on/{other}', status_code=204)
+async def remove_initiative_dependency(
+    org_id: OrgId, key: str, other: str, db: graph.Pool, auth: WriteAuth
+) -> None:
+    """Stop the wait of an initiative on another initiative.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row, depends_on = await asyncio.gather(
+        _initiative(db, org_id, key), _initiative(db, org_id, other)
+    )
+    await initiatives.remove_dependency(db, row, depends_on, _actor(auth))
 
 
 @initiatives_router.get('/{key}/events')

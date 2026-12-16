@@ -12,6 +12,7 @@ export const ATTACHMENT_KIND_LABELS: Record<
   string
 > = {
   agent: 'Agent',
+  initiative: 'Initiative',
   project: 'Project',
   project_type: 'Project type',
   user: 'Personal',
@@ -136,7 +137,7 @@ export function attachmentDisplay(document: Document): {
       sub: (attached.project_types ?? []).join(', '),
     }
   }
-  if (attached.kind === 'project_type' || attached.kind === 'agent') {
+  if (attached.kind !== 'user') {
     return { name: attached.name, sub: ATTACHMENT_KIND_LABELS[attached.kind] }
   }
   return {

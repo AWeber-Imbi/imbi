@@ -557,6 +557,7 @@ class TicketInitiative(pydantic.BaseModel):
     #: The people in the roles of the initiative. They have the roles of
     #: the ticket that ``roles`` of the ticket does not set.
     roles: dict[str, str] = {}
+    status: typing.Literal['active', 'done', 'cancelled'] = 'active'
 
 
 class AgentTaskResponse(pydantic.BaseModel):
@@ -1823,6 +1824,10 @@ def initiative_errors() -> abc.Generator[None]:
         raise _invalid(
             'initiative_not_found', f'Initiative {str(e)!r} is not in the org'
         ) from e
+    except tickets.InitiativeClosed as e:
+        raise _conflict(
+            'initiative_closed', f'Initiative {str(e)!r} is done or cancelled'
+        ) from e
     except tickets.FollowsParent as e:
         raise _conflict(
             'follows_parent',
@@ -2116,7 +2121,8 @@ async def make_task(
     the ticket (see :attr:`tickets.NewTask.parent`).
 
     Raises:
-        409: The agent is disabled.
+        409: The agent is disabled, or the initiative is done or
+            cancelled (``initiative_closed``).
         422: The agent, the assignee, or the project is not in the org,
             the budget is more than the agent's task budget, or a
             prerequisite is not found, or the initiative is not in the
@@ -2426,6 +2432,7 @@ async def add_tickets_to_initiative(
         400: A custom field filter is not valid.
         403: The caller is not a member of the org.
         404: No such organization.
+        409: ``initiative_closed``.
         422: ``initiative_not_found``, ``filter_required`` (no filter
             is given), or ``too_many_tickets``.
 
@@ -4391,14 +4398,15 @@ async def set_agent_task_parent(
         404: No such task.
         409: ``task_archived``: the log of the task is archived.
             ``parent_cycle``: the task is the new parent or one of its
-            ancestors.
+            ancestors. ``initiative_closed``: the initiative of the new
+            parent is done or cancelled.
 
     """
     user = auth.require_user  # raises 403 for a caller that is not a person
     task = await _get_task(store, org_id, short_id)
     if task['owner'] != user.email:
         await _require_manage(auth)
-    with relation_errors():
+    with relation_errors(), initiative_errors():
         await store.set_parent(
             org_id,
             task['short_id'],
@@ -4426,7 +4434,7 @@ async def set_agent_task_initiative(
         403: The caller is not a member of the org.
         404: No such task.
         409: ``follows_parent``: the ticket has a parent, so it has the
-            initiative of its parent.
+            initiative of its parent. ``initiative_closed``.
         422: ``initiative_not_found``.
 
     """

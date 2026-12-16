@@ -514,6 +514,47 @@ that finds 500 tickets or less, and at least one filter is necessary.
 GET /organizations/{org}/tickets/?initiative=CSLEAD
 ```
 
+### Close an initiative
+
+An initiative is `active`, `done`, or `cancelled`. `open_tickets` and
+`tickets` of the initiative give the number of its tickets:
+
+```http
+PUT /organizations/{org}/initiatives/{key}/status
+```
+
+```json
+{"status": "cancelled", "open_tickets": 12}
+```
+
+- `done` needs `initiative:write`. While a ticket is open, the response is
+  `409` with `open_tickets`.
+- `cancelled` needs `initiative:cancel`. It closes each open ticket as
+  cancelled, with the reason `initiative_cancelled`. Send the number of
+  open tickets that you saw. If more are open, the response is `409` with
+  the new number, and nothing changes.
+- A ticket that an agent works on closes when its runner stops.
+- No ticket can join or reopen in an initiative that is not active. The
+  response is `409` with `initiative_closed`.
+- `active` makes the initiative active again. It opens no ticket.
+
+### Dependencies and health
+
+`PUT` and `DELETE` on `/organizations/{org}/initiatives/{key}/depends-on/{other}`
+set what an initiative waits on. A cycle gives `409` with
+`dependency_cycle`. `depends_on` of the initiative shows the status of each
+one. Imbi does not stop work on an initiative that waits.
+
+`health` is for an active initiative with a target date. It is `at_risk`
+when the share of its tickets that are open is more than 20 points larger
+than the share of the time that is left, or when the target date is past
+and a ticket is open. Otherwise it is `on_track`.
+
+### Documents of an initiative
+
+`GET` and `POST` on `/organizations/{org}/initiatives/{key}/documents/`
+list and make documents, such as a specification.
+
 ## Labels
 
 A label groups tickets across projects. Imbi stores each label in one

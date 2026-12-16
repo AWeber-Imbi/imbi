@@ -47,6 +47,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/release-periods/{slug}',
         'GET /organizations/{org_slug}/initiatives/',
         'GET /organizations/{org_slug}/initiatives/{key}',
+        'GET /organizations/{org_slug}/initiatives/{key}/documents/',
         'GET /organizations/{org_slug}/initiatives/{key}/events',
         'GET /organizations/{org_slug}/swarms/',
         'GET /organizations/{org_slug}/swarms/schema',
@@ -248,6 +249,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/project-types/',
         'POST /organizations/{org_slug}/project-types/{type_slug}/documents/',
         'POST /organizations/{org_slug}/agents/{agent_slug}/documents/',
+        'POST /organizations/{org_slug}/initiatives/{key}/documents/',
         'POST /organizations/{org_slug}/projects/',
         'POST /organizations/{org_slug}/projects/bulk-update',
         'POST /organizations/{org_slug}/projects/{project_id}/analysis/remediate',
@@ -351,6 +353,9 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         # Initiatives: they set which work goes first and who approves it; the PM agent returns proposals (ADR 0040)
         'PATCH /organizations/{org_slug}/initiatives/{key}',
         'POST /organizations/{org_slug}/initiatives/',
+        'PUT /organizations/{org_slug}/initiatives/{key}/status',
+        'PUT /organizations/{org_slug}/initiatives/{key}/depends-on/{other}',
+        'DELETE /organizations/{org_slug}/initiatives/{key}/depends-on/{other}',
         # Tickets: an agent works on its tickets through the harness routes only, so it cannot answer its own approval or question, reassign, or start another agent outside its chain
         'DELETE /organizations/{org_slug}/tickets/{short_id}',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}',

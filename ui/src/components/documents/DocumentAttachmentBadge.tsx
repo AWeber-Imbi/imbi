@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 
-import { Bot, FolderKanban, Layers, User } from 'lucide-react'
+import { Bot, FolderKanban, Layers, Target, User } from 'lucide-react'
 
 import { agentsPath } from '@/components/agents/agentsNav'
 import type { DocumentAttachment } from '@/types'
@@ -9,6 +9,7 @@ import { ATTACHMENT_KIND_LABELS } from './documentsHelpers'
 
 const KIND_ICONS: Record<DocumentAttachment['kind'], typeof User> = {
   agent: Bot,
+  initiative: Target,
   project: FolderKanban,
   project_type: Layers,
   user: User,

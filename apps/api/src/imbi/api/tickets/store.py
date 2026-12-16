@@ -236,6 +236,7 @@ CancelReason = typing.Literal[
     'planner_not_linked',
     'swarm_cancelled',
     'swarm_exit_on_error',
+    'initiative_cancelled',
 ]
 Priority = typing.Literal['low', 'normal', 'high', 'urgent']
 ActorKind = typing.Literal['human', 'agent', 'subagent', 'system']
@@ -623,7 +624,7 @@ _MIN_RANK_GAP = 1e-9
 #: The columns of task ``t`` from other tables. Every task row has them.
 #: ``projects``: the projects (F13), oldest first, as a JSON list of
 #: ``project_id`` and ``project_slug``. ``initiative``: the ``key``,
-#: ``name``, and ``roles`` of the initiative, or ``NULL``.
+#: ``name``, ``roles``, and ``status`` of the initiative, or ``NULL``.
 READ_COLUMNS: typing.LiteralString = (
     '(SELECT coalesce(jsonb_agg(jsonb_build_object('
     "'project_id', p.project_id, 'project_slug', p.project_slug)"
@@ -632,7 +633,7 @@ READ_COLUMNS: typing.LiteralString = (
     ' WHERE p.organization_id = t.organization_id AND p.ticket_id = t.id)'
     ' AS projects,'
     " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
-    " 'roles', i.roles) FROM tickets.initiatives AS i"
+    " 'roles', i.roles, 'status', i.status) FROM tickets.initiatives AS i"
     ' WHERE i.id = t.initiative_id) AS initiative'
 )
 
@@ -819,6 +820,9 @@ CANCELLED_WITH_SESSION = 'cancelled'
 #: because its agent step ended.
 STEP_ENDED: CancelReason = 'step_ended'
 
+#: ``outcome_reason`` of a task whose initiative was cancelled.
+INITIATIVE_CANCELLED: CancelReason = 'initiative_cancelled'
+
 
 class TaskNotFound(LookupError):
     """No task has this short id in the organization."""
@@ -917,6 +921,10 @@ class InitiativeNotFound(LookupError):
     """The organization has no initiative with the key."""
 
 
+class InitiativeClosed(ValueError):
+    """The initiative is done or cancelled, so no ticket can join it."""
+
+
 class FollowsParent(ValueError):
     """A ticket with a parent has the initiative of its parent."""
 
@@ -953,8 +961,9 @@ class ReopenRefused(ValueError):
 
     ``reason`` is ``chain_pinned`` (a runner holds the chain of the
     ticket), ``triggers_pending`` (the workflow runs of an earlier
-    change have not all started), or ``swarm_ticket`` (a swarm run made
-    the ticket; it never reopens).
+    change have not all started), ``swarm_ticket`` (a swarm run made
+    the ticket; it never reopens), or ``initiative_closed`` (its
+    initiative is done or cancelled).
     """
 
     def __init__(self, short_id: str, reason: str) -> None:
@@ -1602,6 +1611,7 @@ class TicketStore:
             ParentNotFound: ``task.parent`` is not in the organization.
             InitiativeNotFound: ``task.initiative`` is not in the
                 organization.
+            InitiativeClosed: It is not active.
 
         """
         task_id = uuid.uuid4()
@@ -2711,6 +2721,58 @@ class TicketStore:
         )
         return cancelled
 
+    async def cancel_initiative(
+        self, organization_id: str, initiative_id: uuid.UUID, actor: Actor
+    ) -> None:
+        """Cancel each open ticket of an initiative that is cancelled, so
+        no ticket joins it. A ticket with an open session closes when its
+        runner stops; see :meth:`set_control`. A ticket that closes
+        during the walk is not an error.
+
+        A second call cancels what an interrupted call left open."""
+        # ponytail: one transaction per ticket, in the request. Move it to
+        # a job when an initiative has thousands of open tickets.
+        for _ in range(_CANCEL_TREE_WALKS):
+            async with self._pool.connection() as conn:
+                cursor = await conn.execute(
+                    'SELECT short_id, assignee_kind FROM tickets.tickets'
+                    ' WHERE organization_id = %s AND initiative_id = %s'
+                    " AND status <> 'closed'"
+                    " AND (assignee_kind = 'person' OR control <> 'cancel')"
+                    # Parents first, as in cancel_tree.
+                    ' ORDER BY created_at, id',
+                    (organization_id, initiative_id),
+                )
+                found = await cursor.fetchall()
+            if not found:
+                return
+            for short_id, assignee_kind in found:
+                with contextlib.suppress(
+                    TaskNotFound, TaskClosed, CancelPending, WrongAssigneeKind
+                ):
+                    if assignee_kind == 'person':
+                        await self.set_person_status(
+                            organization_id,
+                            short_id,
+                            'closed',
+                            actor,
+                            outcome='cancelled_by_human',
+                            reason=INITIATIVE_CANCELLED,
+                        )
+                    else:
+                        await self.set_control(
+                            organization_id,
+                            short_id,
+                            'cancel',
+                            actor,
+                            INITIATIVE_CANCELLED,
+                        )
+        LOGGER.warning(
+            'Initiative %s: the cancel walk stopped after %d walks',
+            initiative_id,
+            _CANCEL_TREE_WALKS,
+        )
+
     async def _uncancelled_tree(
         self, task: Row, skip_reopened: bool = False
     ) -> list[str]:
@@ -3742,6 +3804,7 @@ class TicketStore:
             TaskNotFound: No such task.
             TaskArchived: The log of the task is archived.
             ParentCycle: The task is ``parent`` or one of its ancestors.
+            InitiativeClosed: The initiative of ``parent`` is not active.
 
         """
         async with self._pool.connection() as conn:
@@ -3766,6 +3829,11 @@ class TicketStore:
                     )
                     if await cursor.fetchone() is not None:
                         raise ParentCycle(short_id)
+                    if new['initiative_id'] not in (
+                        None,
+                        task['initiative_id'],
+                    ):
+                        await _lock_active(conn, new['initiative_id'])
                 old = None
                 if task['parent_id'] is not None:
                     cursor = await conn.execute(
@@ -3811,6 +3879,7 @@ class TicketStore:
         Raises:
             TaskNotFound: No such task.
             InitiativeNotFound: No such initiative.
+            InitiativeClosed: The initiative is not active.
             FollowsParent: The task has a parent, so it can only have
                 the initiative of its parent.
 
@@ -3849,6 +3918,7 @@ class TicketStore:
 
         Raises:
             InitiativeNotFound: No such initiative.
+            InitiativeClosed: The initiative is not active.
             TooManyTickets: The filters find too many tasks.
 
         """
@@ -4913,6 +4983,13 @@ class TicketStore:
             # makes a claim of the chain wait for this change.
             if await _chain_state(write.conn, task) in PINNED_CHAIN_STATES:
                 raise ReopenRefused(short_id, 'chain_pinned')
+            if task['initiative_id'] is not None:
+                try:
+                    await _lock_active(write.conn, task['initiative_id'])
+                except InitiativeClosed:
+                    raise ReopenRefused(
+                        short_id, 'initiative_closed'
+                    ) from None
             # The ticket starts a new chain at attempt 1, so a claim of
             # it in its old chain has the key of its next claim.
             await write.conn.execute(
@@ -5894,13 +5971,15 @@ async def _initiative_id(
     if key is None:
         return None
     cursor = await conn.execute(
-        'SELECT id FROM tickets.initiatives'
-        ' WHERE organization_id = %s AND key = %s',
+        'SELECT id, status FROM tickets.initiatives'
+        ' WHERE organization_id = %s AND key = %s FOR SHARE',
         (organization_id, key),
     )
     row = await cursor.fetchone()
     if row is None:
         raise InitiativeNotFound(key)
+    if row[1] != 'active':
+        raise InitiativeClosed(key)
     return typing.cast(uuid.UUID, row[0])
 
 
@@ -5914,12 +5993,37 @@ async def _new_initiative(
             conn, task.organization_id, task.initiative
         ), task.initiative
     cursor = await conn.execute(
-        'SELECT i.id, i.key FROM tickets.tickets AS t'
-        ' JOIN tickets.initiatives AS i ON i.id = t.initiative_id'
-        ' WHERE t.id = %s::uuid',
+        'SELECT initiative_id FROM tickets.tickets WHERE id = %s::uuid',
         (parent_id,),
     )
-    return await cursor.fetchone() or (None, None)
+    row = await cursor.fetchone()
+    if row is None or row[0] is None:
+        return None, None
+    try:
+        return row[0], await _lock_active(conn, row[0])
+    except InitiativeClosed:
+        if task.parent is None:
+            # A cancel of the initiative cancels the parent too.
+            raise TaskClosed(task.origin_id) from None
+        raise
+
+
+async def _lock_active(conn: Conn, initiative_id: uuid.UUID) -> str:
+    """Return the key of the initiative. Its status cannot change until
+    the transaction ends.
+
+    Raises:
+        InitiativeClosed: The initiative is not active.
+
+    """
+    cursor = await conn.execute(
+        'SELECT key, status FROM tickets.initiatives WHERE id = %s FOR SHARE',
+        (initiative_id,),
+    )
+    key, status = await cursor.fetchone() or ('', 'cancelled')
+    if status != 'active':
+        raise InitiativeClosed(key)
+    return str(key)
 
 
 async def _move(

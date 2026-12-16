@@ -19,6 +19,17 @@ type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
 
 
+Status = typing.Literal['active', 'done', 'cancelled']
+
+
+class OpenTickets(ValueError):
+    """The initiative has open tickets. The argument is their number."""
+
+
+class DependencyCycle(ValueError):
+    """The initiative would wait on itself."""
+
+
 class Actor(typing.NamedTuple):
     """Who made a change."""
 
@@ -36,9 +47,34 @@ _NEWEST = (
 
 _NODE_QUERY: typing.LiteralString = """
 MATCH (o:Organization {{id: {org_id}}})
-CREATE (i:Initiative {{id: {id}}})-[:BELONGS_TO]->(o)
+CREATE (i:Initiative {{id: {id}, key: {key}, name: {name}}})
+       -[:BELONGS_TO]->(o)
 RETURN i.id AS id
 """
+
+#: The documents of an initiative show its key and its name.
+_RENAME_NODE_QUERY: typing.LiteralString = """
+MATCH (i:Initiative {{id: {id}}})
+SET i.key = {key}, i.name = {name}
+RETURN i.id AS id
+"""
+
+#: An initiative with the number of its tickets, and what it waits on.
+_SELECT: typing.LiteralString = (
+    'SELECT i.*, c.tickets, c.open_tickets,'
+    " (SELECT coalesce(jsonb_agg(jsonb_build_object('key', o.key,"
+    " 'name', o.name, 'status', o.status) ORDER BY o.name, o.key),"
+    " '[]'::jsonb) FROM tickets.initiative_dependencies AS d"
+    ' JOIN tickets.initiatives AS o ON o.id = d.depends_on_id'
+    ' WHERE d.organization_id = i.organization_id'
+    ' AND d.initiative_id = i.id) AS depends_on'
+    ' FROM tickets.initiatives AS i'
+    ' CROSS JOIN LATERAL (SELECT count(*) AS tickets,'
+    " count(*) FILTER (WHERE t.status <> 'closed') AS open_tickets"
+    ' FROM tickets.tickets AS t'
+    ' WHERE t.organization_id = i.organization_id'
+    ' AND t.initiative_id = i.id) AS c'
+)
 
 
 async def _all(
@@ -56,8 +92,7 @@ async def list_all(db: graph.Graph, org_id: str) -> list[Row]:
     """Return the initiatives of the organization, by name."""
     return await _all(
         db,
-        'SELECT * FROM tickets.initiatives WHERE organization_id = %s'
-        ' ORDER BY name, key',
+        _SELECT + ' WHERE i.organization_id = %s ORDER BY i.name, i.key',
         (org_id,),
     )
 
@@ -65,8 +100,7 @@ async def list_all(db: graph.Graph, org_id: str) -> list[Row]:
 async def get(db: graph.Graph, org_id: str, key: str) -> Row | None:
     found = await _all(
         db,
-        'SELECT * FROM tickets.initiatives'
-        ' WHERE organization_id = %s AND key = %s',
+        _SELECT + ' WHERE i.organization_id = %s AND i.key = %s',
         (org_id, key),
     )
     return found[0] if found else None
@@ -107,7 +141,14 @@ async def create(
             list(columns.values()),
         )
         if row is None or not await execute(
-            _NODE_QUERY, {'org_id': org_id, 'id': str(initiative_id)}, ['id']
+            _NODE_QUERY,
+            {
+                'org_id': org_id,
+                'id': str(initiative_id),
+                'key': row['key'],
+                'name': row['name'],
+            },
+            ['id'],
         ):
             raise relational.OrganizationDeleted(
                 f'Organization {org_id} was deleted'
@@ -135,7 +176,8 @@ async def update(
         psycopg.errors.UniqueViolation: The key is in use.
 
     """
-    async with db.pool.connection() as conn, conn.transaction():
+
+    async def work(execute: graph.CypherExecute, conn: Conn) -> Row | None:
         await relational.lock_organization_shared(
             conn, current['organization_id']
         )
@@ -155,7 +197,144 @@ async def update(
         )
         if row is not None:
             await _event(conn, row, 'updated', actor, changes)
+            if 'key' in values or 'name' in values:
+                await execute(
+                    _RENAME_NODE_QUERY,
+                    {
+                        'id': str(row['id']),
+                        'key': row['key'],
+                        'name': row['name'],
+                    },
+                    ['id'],
+                )
         return row
+
+    # No key, as in create.
+    return await db.locked_with_connection((), work)
+
+
+async def set_status(
+    db: graph.Graph,
+    current: Row,
+    status: Status,
+    actor: Actor,
+    confirmed: int = 0,
+) -> None:
+    """Change the status, and write an event when it changes.
+
+    Raises:
+        OpenTickets: ``done`` with an open ticket, or ``cancelled`` with
+            more open tickets than the ``confirmed`` number.
+
+    """
+    org_id = current['organization_id']
+    async with db.pool.connection() as conn, conn.transaction():
+        await relational.lock_organization_shared(conn, org_id)
+        # A ticket that joins or reopens holds a shared lock on the row
+        # (tickets.store), so the number of open tickets is correct.
+        row = await _write(
+            conn,
+            sql.SQL(
+                'SELECT * FROM tickets.initiatives WHERE id = %s FOR UPDATE'
+            ),
+            [current['id']],
+        )
+        if row is None or row['status'] == status:
+            return
+        if status != 'active':
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.tickets'
+                ' WHERE organization_id = %s AND initiative_id = %s'
+                " AND status <> 'closed'",
+                (org_id, current['id']),
+            )
+            (count,) = await cursor.fetchone() or (0,)
+            if count > (confirmed if status == 'cancelled' else 0):
+                raise OpenTickets(count)
+        await conn.execute(
+            'UPDATE tickets.initiatives SET status = %s,'
+            ' updated_at = clock_timestamp() WHERE id = %s',
+            (status, current['id']),
+        )
+        await _event(
+            conn,
+            row,
+            'status_changed',
+            actor,
+            {'status': {'from': row['status'], 'to': status}},
+        )
+
+
+#: A row when the initiative ``%s`` waits on the initiative ``%s``, also
+#: through others, or is the same.
+_WAITS_ON: typing.LiteralString = (
+    'WITH RECURSIVE reach (id) AS (SELECT %s::uuid'
+    ' UNION SELECT d.depends_on_id FROM tickets.initiative_dependencies AS d'
+    ' JOIN reach ON d.initiative_id = reach.id'
+    ' WHERE d.organization_id = %s)'
+    ' SELECT 1 FROM reach WHERE id = %s'
+)
+
+
+async def add_dependency(
+    db: graph.Graph, current: Row, other: Row, actor: Actor
+) -> None:
+    """Make the initiative wait on ``other``. Nothing changes when it
+    does already.
+
+    Raises:
+        DependencyCycle: ``other`` is the initiative, or waits on it.
+
+    """
+    org_id = current['organization_id']
+
+    async def work(_: graph.CypherExecute, conn: Conn) -> None:
+        await relational.lock_organization_shared(conn, org_id)
+        cursor = await conn.execute(
+            _WAITS_ON, (other['id'], org_id, current['id'])
+        )
+        if await cursor.fetchone() is not None:
+            raise DependencyCycle(current['key'])
+        cursor = await conn.execute(
+            'INSERT INTO tickets.initiative_dependencies'
+            ' (organization_id, initiative_id, depends_on_id)'
+            ' VALUES (%s, %s, %s) ON CONFLICT DO NOTHING',
+            (org_id, current['id'], other['id']),
+        )
+        if cursor.rowcount:
+            await _event(
+                conn,
+                current,
+                'dependency_added',
+                actor,
+                {'depends_on': {'from': None, 'to': other['key']}},
+            )
+
+    # Two changes at once could make a cycle.
+    await db.locked_with_connection(f'initiative-dependencies:{org_id}', work)
+
+
+async def remove_dependency(
+    db: graph.Graph, current: Row, other: Row, actor: Actor
+) -> None:
+    """Stop the wait of the initiative on ``other``, if there is one."""
+    org_id = current['organization_id']
+    async with db.pool.connection() as conn, conn.transaction():
+        await relational.lock_organization_shared(conn, org_id)
+        cursor = await conn.execute(
+            'DELETE FROM tickets.initiative_dependencies'
+            ' WHERE organization_id = %s AND initiative_id = %s'
+            ' AND depends_on_id = %s',
+            (org_id, current['id'], other['id']),
+        )
+        if cursor.rowcount:
+            await _event(
+                conn,
+                current,
+                'dependency_removed',
+                actor,
+                {'depends_on': {'from': other['key'], 'to': None}},
+            )
 
 
 async def events(
@@ -182,7 +361,7 @@ async def events(
 
 
 async def _write(
-    conn: Conn, query: sql.Composed, values: list[typing.Any]
+    conn: Conn, query: sql.SQL | sql.Composed, values: list[typing.Any]
 ) -> Row | None:
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(

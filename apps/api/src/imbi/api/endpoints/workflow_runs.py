@@ -3004,6 +3004,10 @@ async def step_agent_task(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'parent_ticket_not_found'}
             ) from e
+        except ticket_store.InitiativeClosed as e:
+            raise fastapi.HTTPException(
+                status_code=422, detail={'error': 'initiative_closed'}
+            ) from e
     # A hand-off to a person clears agent_id: the step keeps the task.
     if not _made_by_step(task, run_id, step['node_key']) or (
         task['assignee_kind'] == 'agent' and task['agent_id'] != agent_id

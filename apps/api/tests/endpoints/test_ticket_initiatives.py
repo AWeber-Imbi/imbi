@@ -12,7 +12,9 @@ from apps.api.tests.endpoints import test_initiatives
 from imbi.api.tickets import store as ticket_store
 
 
-class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
+class TicketInitiativeTestCase(test_initiatives.InitiativeTestCase):
+    """The initiatives ``LEADS`` and ``SEARCH``."""
+
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         await self.made(key='LEADS', roles={'lead': self.member})
@@ -52,6 +54,8 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
             if e['type'] == 'initiative.changed'
         ]
 
+
+class TicketInitiativeTests(TicketInitiativeTestCase):
     async def test_create_in_an_initiative(self) -> None:
         made = await self.ticket(initiative='leads')
         self.assertEqual(
@@ -60,6 +64,7 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
                 'key': 'LEADS',
                 'name': 'Leads',
                 'roles': {'lead': self.member},
+                'status': 'active',
             },
         )
         self.assertIsNone((await self.ticket())['initiative'])
