@@ -285,15 +285,17 @@ Set `SENTRY_DSN` to send errors to Sentry. Without it, Sentry is off.
 | `SERVICE` | The server name in Sentry. The default is `unknown`. In `all` mode, all services in the container use the same value |
 | `VITE_SENTRY_DSN` | The DSN of the UI. Caddy writes it into the page when it serves the UI. The UI traces 10% of page loads |
 
-Imbi sends no personal data, and no request bodies. For the secret broker
-routes and modules, it also removes the query string and the local
-variables of the stack frames.
+Imbi does not send request bodies, query strings, or the local variables of
+the stack frames. The UI also removes the fragment from each URL, because
+the OAuth callback has the access token there. The text of an error message
+is sent as it is.
 
 To upload the UI source maps to Sentry, set `SENTRY_AUTH_TOKEN`,
 `SENTRY_ORG`, and `SENTRY_PROJECT` on the container (`all` or `ui` mode).
 `SENTRY_RELEASE` and `SENTRY_URL` are optional. The container uploads the
-maps when it starts. Caddy serves the `.map` files only when
-`SERVE_SOURCE_MAPS` is `true`.
+maps in the background when it starts, and a failed upload only logs. The
+upload uses about 450 MiB of memory, so set the memory limit above that.
+Caddy serves the `.map` files only when `SERVE_SOURCE_MAPS` is `true`.
 
 ## PostHog
 
