@@ -369,6 +369,37 @@ ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_person_assignee_check;
 # becomes the root of its own chain, so that no child is left without a
 # chain and the guard is false after one run. Every release since ADR
 # 0022 writes `chain_id`, so the previous release adds no such child.
+# The initiative of a ticket (ADR 0038). In two steps, as
+# `tickets-parent-fkey`.
+[[steps]]
+name = "tickets-initiative-fkey"
+after_tables = true
+when = """
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.tickets'::regclass
+            AND conname = 'tickets_initiative_fkey')
+"""
+sql = """
+ALTER TABLE tickets.tickets ADD CONSTRAINT tickets_initiative_fkey
+  FOREIGN KEY (organization_id, initiative_id)
+  REFERENCES tickets.initiatives (organization_id, id) NOT VALID;
+"""
+
+[[steps]]
+name = "tickets-initiative-fkey-validate"
+after_tables = true
+when = """
+SELECT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.tickets'::regclass
+            AND conname = 'tickets_initiative_fkey'
+            AND NOT convalidated)
+"""
+sql = """
+ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_initiative_fkey;
+"""
+
 [[steps]]
 name = "tickets-chain-id-from-origin"
 after_tables = true
@@ -659,6 +690,9 @@ return_step = "TEXT CHECK (return_step IN ('verify', 'merge'))"
 # A short note of the progress of a person ticket, by the owner or the
 # assignee. A handoff or a close clears it. NULL: no note.
 progress_note = "TEXT CHECK (char_length(progress_note) <= 120)"
+# The initiative of the ticket (ADR 0038). A ticket with a parent has
+# the initiative of its parent. NULL: no initiative.
+initiative_id = "UUID"
 
 [tables.primary_key]
 columns = ["id"]
@@ -667,6 +701,12 @@ columns = ["id"]
 [[tables.indexes]]
 name = "tickets_parent_idx"
 columns = ["organization_id", "parent_id"]
+
+# The tickets of an initiative.
+[[tables.indexes]]
+name = "tickets_initiative_idx"
+columns = ["organization_id", "initiative_id"]
+where = "initiative_id IS NOT NULL"
 
 [[tables.indexes]]
 name = "tickets_chain_idx"

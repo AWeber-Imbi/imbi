@@ -34,6 +34,11 @@ class InitiativeTestCase(test_agent_tasks.AgentTaskTestCase):
                 ['ok'],
             )
         async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET initiative_id = NULL'
+                ' WHERE organization_id = ANY(%s)',
+                (orgs,),
+            )
             # The events cascade.
             await conn.execute(
                 'DELETE FROM tickets.initiatives'

@@ -362,7 +362,9 @@ add prerequisites, for example
 `roles` is an object of role names to member emails, for example
 `{"reviewer": "dev@example.com"}`. Each person must be in the
 organization. A workflow can read the roles and hand the ticket to the
-person in a role: see [Assign ticket to role](workflows.md).
+person in a role: see [Assign ticket to role](workflows.md). A ticket in
+an initiative also has the roles of the initiative that it does not set:
+see [Initiatives](#initiatives).
 
 To change the type, the due date, the labels, the roles, the team, or
 the custom fields later, send only those fields. You need `ticket:manage`.
@@ -470,6 +472,47 @@ API caller, or a workflow step counts.
 The agent of a ticket gets the custom fields that have a value in its
 instruction. People and webhooks write the values, so the agent reads
 them as data, not instructions.
+
+## Initiatives
+
+A ticket belongs to one initiative or to none (ADR 0038). This release has
+the API only. Use `initiative` with the key of the initiative when you
+create a ticket. To change it later, you need `ticket:manage`:
+
+```http
+PUT /organizations/{org}/tickets/{short_id}/initiative
+```
+
+```json
+{"initiative": "CSLEAD"}
+```
+
+- `{"initiative": null}` removes the ticket from its initiative.
+- A ticket with a parent has the initiative of its parent. The children
+  move with their parent. To move a child alone gives `409` with
+  `follows_parent`.
+- When you move a ticket under a new parent, it gets the initiative of
+  that parent. A ticket that becomes a root keeps its initiative.
+- The ID of the ticket does not change. Each ticket that moves gets an
+  `initiative.changed` event. Closed tickets can move.
+- A ticket has the roles of its initiative, unless it sets the same role
+  itself. `roles` of the ticket has only its own roles, and
+  `initiative.roles` has the others. Workflows use both.
+
+To add many tickets, use the filters of the ticket list. This moves the
+tickets that the list finds, also those in a different initiative:
+
+```http
+POST /organizations/{org}/tickets/initiative?label=leads&status=queued
+```
+
+The response has `moved` and `skipped`. A skipped ticket has a parent that
+the filters did not find. One request can move the tickets of a filter
+that finds 500 tickets or less, and at least one filter is necessary.
+
+```http
+GET /organizations/{org}/tickets/?initiative=CSLEAD
+```
 
 ## Labels
 

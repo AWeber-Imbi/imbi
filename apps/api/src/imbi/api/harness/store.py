@@ -115,7 +115,7 @@ _CLAIMABLE: typing.LiteralString = ''.join(
 _CLAIM_QUERY: typing.LiteralString = ''.join(
     (
         'SELECT t.*, ',
-        task_store.PROJECTS,
+        task_store.READ_COLUMNS,
         _CLAIMABLE,
         # ``low`` is not in the array, so it sorts last (NULL).
         " ORDER BY array_position(ARRAY['urgent', 'high', 'normal'],"
@@ -143,7 +143,7 @@ _QUEUED_QUERY: typing.LiteralString = ''.join(
 #: other ticket, and it keeps the order in which the parent made them.
 _CHAIN_CLAIM_QUERY: typing.LiteralString = (
     'SELECT t.*, '  # noqa: S608
-    + task_store.PROJECTS
+    + task_store.READ_COLUMNS
     + """
   FROM tickets.tickets AS t
  WHERE t.chain_id = %(chain)s

@@ -7896,6 +7896,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/initiative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tickets To Initiative
+         * @description Move every ticket that the ticket list with the same filters finds
+         *     to an initiative, with its descendants, in one action. A ticket that
+         *     is in a different initiative moves too.
+         *
+         *     A ticket with a parent has the initiative of its parent. When its
+         *     parent does not move, it does not move: ``skipped`` counts these.
+         *
+         *     Raises:
+         *         400: A custom field filter is not valid.
+         *         403: The caller is not a member of the org.
+         *         404: No such organization.
+         *         422: ``initiative_not_found``, ``filter_required`` (no filter
+         *             is given), or ``too_many_tickets``.
+         */
+        post: operations["add_tickets_to_initiative_api_organizations__org_slug__tickets_initiative_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/counts": {
         parameters: {
             query?: never;
@@ -9000,6 +9032,35 @@ export interface paths {
          *             ancestors.
          */
         put: operations["set_ticket_parent_api_organizations__org_slug__tickets__short_id__parent_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/initiative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Agent Task Initiative
+         * @description Move a ticket, with its descendants, to an initiative, or to no
+         *     initiative (ADR 0038). Its id does not change. Each ticket that moves
+         *     gets an ``initiative.changed`` event. A closed ticket moves too.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         *         404: No such task.
+         *         409: ``follows_parent``: the ticket has a parent, so it has the
+         *             initiative of its parent.
+         *         422: ``initiative_not_found``.
+         */
+        put: operations["set_ticket_initiative_api_organizations__org_slug__tickets__short_id__initiative_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -15879,6 +15940,11 @@ export interface components {
              */
             team?: string | null;
             /**
+             * Initiative
+             * @description The key of an initiative of the org. A ticket with a parent has the initiative of its parent.
+             */
+            initiative?: string | null;
+            /**
              * Custom Fields
              * @description The values of the custom fields that the Ticket blueprints of the ticket define (see the tickets schema). Each required field with no default must have a value.
              */
@@ -15963,6 +16029,7 @@ export interface components {
                 [key: string]: string;
             };
             team?: components["schemas"]["TicketTeam"] | null;
+            initiative?: components["schemas"]["TicketInitiative"] | null;
             /**
              * Custom Fields
              * @default {}
@@ -16146,6 +16213,7 @@ export interface components {
                 [key: string]: string;
             };
             team?: components["schemas"]["TicketTeam"] | null;
+            initiative?: components["schemas"]["TicketInitiative"] | null;
             /**
              * Custom Fields
              * @default {}
@@ -16437,6 +16505,7 @@ export interface components {
                 [key: string]: string;
             };
             team?: components["schemas"]["TicketTeam"] | null;
+            initiative?: components["schemas"]["TicketInitiative"] | null;
             /**
              * Custom Fields
              * @default {}
@@ -29479,6 +29548,31 @@ export interface components {
              */
             cut: number;
         };
+        /** TicketInitiative */
+        TicketInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Roles
+             * @default {}
+             */
+            roles: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * TicketInitiativeSet
+         * @description The new initiative of a ticket.
+         */
+        TicketInitiativeSet: {
+            /**
+             * Initiative
+             * @description The key of the initiative. ``null``: no initiative.
+             */
+            initiative: string | null;
+        };
         /** TicketLabelCount */
         TicketLabelCount: {
             /** Name */
@@ -29786,6 +29880,24 @@ export interface components {
             custom_fields: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TicketsInitiativeSet
+         * @description The new initiative of the tickets that the filters find.
+         */
+        TicketsInitiativeSet: {
+            /**
+             * Initiative
+             * @description The key of the initiative.
+             */
+            initiative: string;
+        };
+        /** TicketsMoved */
+        TicketsMoved: {
+            /** Moved */
+            moved: number;
+            /** Skipped */
+            skipped: number;
         };
         /**
          * TodoEnvironment
@@ -44497,12 +44609,19 @@ export interface operations {
     list_tickets_api_organizations__org_slug__tickets__get: {
         parameters: {
             query?: {
+                limit?: number;
+                cursor?: string | null;
+                group?: ("input" | "running" | "paused" | "queued" | "closed") | null;
+                offset?: number;
+                group_by?: "run" | null;
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
@@ -44511,11 +44630,6 @@ export interface operations {
                 handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
-                limit?: number;
-                cursor?: string | null;
-                group?: ("input" | "running" | "paused" | "queued" | "closed") | null;
-                offset?: number;
-                group_by?: "run" | null;
             };
             header?: never;
             path: {
@@ -44596,7 +44710,7 @@ export interface operations {
             };
         };
     };
-    count_tickets_api_organizations__org_slug__tickets_counts_get: {
+    add_tickets_to_initiative_api_organizations__org_slug__tickets_initiative_post: {
         parameters: {
             query?: {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
@@ -44605,6 +44719,8 @@ export interface operations {
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
@@ -44613,7 +44729,59 @@ export interface operations {
                 handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketsInitiativeSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketsMoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    count_tickets_api_organizations__org_slug__tickets_counts_get: {
+        parameters: {
+            query?: {
                 group_by?: "run" | null;
+                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
+                agent_id?: string[] | null;
+                worked_by?: string[] | null;
+                owner?: string[] | null;
+                assignee?: string[] | null;
+                label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
+                team?: string[] | null;
+                /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
+                filter?: string[] | null;
+                mine?: boolean;
+                involved?: boolean;
+                handed_off?: boolean;
+                swarm_runs?: boolean;
+                q?: string | null;
             };
             header?: never;
             path: {
@@ -44646,12 +44814,15 @@ export interface operations {
     get_ticket_position_api_organizations__org_slug__tickets__short_id__position_get: {
         parameters: {
             query?: {
+                group_by?: "run" | null;
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
@@ -44660,7 +44831,6 @@ export interface operations {
                 handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
-                group_by?: "run" | null;
             };
             header?: never;
             path: {
@@ -46073,6 +46243,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_ticket_initiative_api_organizations__org_slug__tickets__short_id__initiative_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketInitiativeSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

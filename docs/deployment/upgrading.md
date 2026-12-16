@@ -83,6 +83,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    Administrator role can set a level, change the guidance and the
    approval setting, cancel an initiative, or change the weights of the
    levels. This release has the API only.
+2. At the first start, Imbi adds the column `initiative_id` and its
+   foreign key to `tickets.tickets`. There is no step for you.
 
 ## 2.85.0
 

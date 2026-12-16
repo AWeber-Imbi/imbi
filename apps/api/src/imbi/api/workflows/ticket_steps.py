@@ -525,13 +525,14 @@ async def _target(
     ``roles`` are the roles of the ticket after the update."""
     keys = [normalize_label(role) for role in spec.roles]
     read: dict[str, str] = task['roles'] or {}
+    inherited = ticket_rows.effective_roles({**task, 'roles': roles})
     to: ticket_store.HandOff | None = None
     # The roles up to the first one with a person: a later role does
     # not choose the target.
     inspected: list[str] = []
     for key in keys:
         inspected.append(key)
-        if email := roles.get(key):
+        if email := inherited.get(key):
             to = await _person(db, org_slug, email)
             break
     if to is None and spec.email:
@@ -870,7 +871,7 @@ def _output(
         custom_fields=task.get('custom_fields') or {},
         assignee=task['assignee'],
         assignee_kind=task['assignee_kind'],
-        roles=task['roles'] or {},
+        roles=ticket_rows.effective_roles(task),
         labels=list(task['labels'] or []),
         changed=progress.changed,
         handed_off=None if params.hand_off is None else progress.handed_off,

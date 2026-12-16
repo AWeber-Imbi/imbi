@@ -66,6 +66,10 @@ export function systemText(
       return `Network access pending: ${String(p.slug ?? p.name ?? p.hostname ?? 'a destination')}`
     case 'handed_off':
       return handOffText(p.from, p.to, nameOf)
+    case 'initiative.changed':
+      return p.to
+        ? `Moved to initiative ${p.to}`
+        : `Removed from initiative ${p.from}`
     case 'labels.changed':
       return `Labels: ${listText(p.to as string[] | undefined)}`
     case 'link.added':

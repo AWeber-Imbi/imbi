@@ -1502,6 +1502,26 @@ class UpdateTicketTestCase(TicketStepTestCase):
         turns = [e for e in await self.events(short_id) if e['type'] == 'turn']
         self.assertEqual(len(turns), 1)
 
+    async def test_hand_off_to_a_role_of_the_initiative(self) -> None:
+        await self.make_initiative(
+            self.tasks, {'tester': self.tester, 'qa': self.tester}
+        )
+        task = await self.ticket(initiative='LEADS', roles={'qa': self.lead})
+        response = await self.update(
+            {'ticket': task['short_id'], 'hand_off': {'roles': ['tester']}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.tester)
+        self.assertEqual(
+            response.json()['roles'],
+            {'tester': self.tester, 'qa': self.lead},
+        )
+        # A role that the ticket sets wins.
+        response = await self.update(
+            {'ticket': task['short_id'], 'hand_off': {'roles': ['qa']}}
+        )
+        self.assertEqual(response.json()['assignee'], self.lead)
+
     async def test_hand_off_rechecks_the_role(self) -> None:
         task = await self.ticket(roles={'tester': self.tester})
         short_id = task['short_id']

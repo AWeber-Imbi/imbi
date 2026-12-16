@@ -250,6 +250,11 @@ class AgentTaskCreate(pydantic.BaseModel):
     team: _ShortText | None = pydantic.Field(
         default=None, description='The slug of a team of the org.'
     )
+    initiative: _ShortText | None = pydantic.Field(
+        default=None,
+        description='The key of an initiative of the org. A ticket with '
+        'a parent has the initiative of its parent.',
+    )
     custom_fields: dict[str, typing.Any] = pydantic.Field(
         default_factory=dict[str, typing.Any],
         description='The values of the custom fields that the Ticket '
@@ -542,6 +547,14 @@ class TicketTeam(pydantic.BaseModel):
     name: str
 
 
+class TicketInitiative(pydantic.BaseModel):
+    key: str
+    name: str
+    #: The people in the roles of the initiative. They have the roles of
+    #: the ticket that ``roles`` of the ticket does not set.
+    roles: dict[str, str] = {}
+
+
 class AgentTaskResponse(pydantic.BaseModel):
     id: uuid.UUID
     short_id: str
@@ -573,6 +586,8 @@ class AgentTaskResponse(pydantic.BaseModel):
     labels: list[str] = []
     roles: dict[str, str] = {}
     team: TicketTeam | None = None
+    #: The initiative of the ticket. ``None``: no initiative.
+    initiative: TicketInitiative | None = None
     #: The values of the custom fields, also of the fields that the
     #: blueprints of the ticket do not declare now (a client hides them).
     custom_fields: dict[str, typing.Any] = {}
@@ -1053,6 +1068,30 @@ class TicketParentSet(pydantic.BaseModel):
         description='The short id of the new parent. ``null`` makes the '
         'ticket a root.'
     )
+
+
+class TicketInitiativeSet(pydantic.BaseModel):
+    """The new initiative of a ticket."""
+
+    initiative: _ShortText | None = pydantic.Field(
+        description='The key of the initiative. ``null``: no initiative.'
+    )
+
+
+class TicketsInitiativeSet(pydantic.BaseModel):
+    """The new initiative of the tickets that the filters find."""
+
+    initiative: _ShortText = pydantic.Field(
+        description='The key of the initiative.'
+    )
+
+
+class TicketsMoved(pydantic.BaseModel):
+    #: The tickets that moved, with the descendants.
+    moved: int
+    #: The tickets that the filters found and that did not move, because
+    #: their parent did not.
+    skipped: int
 
 
 class AssociatedProject(pydantic.BaseModel):
@@ -1772,6 +1811,36 @@ def _adds_teams(endpoint: abc.Callable[..., typing.Any]) -> typing.Any:
 
 
 @contextlib.contextmanager
+def initiative_errors() -> abc.Generator[None]:
+    """Map the errors of the initiative of a ticket to HTTP errors."""
+    try:
+        yield
+    except tickets.InitiativeNotFound as e:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={
+                'error': 'initiative_not_found',
+                'message': f'Initiative {str(e)!r} is not in the org',
+            },
+        ) from e
+    except tickets.FollowsParent as e:
+        raise _conflict(
+            'follows_parent',
+            f'Task {str(e)!r} has a parent; it has the initiative of its '
+            'parent',
+        ) from e
+    except tickets.TooManyTickets as e:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={
+                'error': 'too_many_tickets',
+                'message': 'The filters find more than '
+                f'{tickets.MAX_MOVED} tickets; add a filter',
+            },
+        ) from e
+
+
+@contextlib.contextmanager
 def relation_errors() -> abc.Generator[None]:
     """Map the errors of a relation change to HTTP errors."""
     try:
@@ -2053,7 +2122,8 @@ async def make_task(
         409: The agent is disabled.
         422: The agent, the assignee, or the project is not in the org,
             the budget is more than the agent's task budget, or a
-            prerequisite is not found.
+            prerequisite is not found, or the initiative is not in the
+            org (``initiative_not_found``).
         tickets.ParentNotFound: ``parent`` is not in the org.
 
     """
@@ -2075,58 +2145,65 @@ async def make_task(
     agent_version = assignee.agent_version
     prompt_version = assignee.prompt_version
     try:
-        return await store.create(
-            tickets.NewTask(
-                organization_id=org_id,
-                agent_id=assignee.agent_id,
-                agent_version=agent_version,
-                prompt_version=prompt_version,
-                service_account_id=assignee.service_account_id,
-                projects=projects,
-                title=data.title,
-                description=data.description,
-                origin_kind=origin.kind,
-                origin_id=origin.id,
-                origin=origin.record,
-                idempotency_key=key,
-                owner=owner,
-                budget=budget,
-                output_schema=output_schema,
-                parent=parent,
-                priority=data.priority,
-                assignee_kind=data.assignee_kind,
-                assignee=data.assignee,
-                requires=[
-                    (r.short_id.upper(), r.gates) for r in data.requires
-                ],
-                type=data.type,
-                due_date=data.due_date,
-                labels=data.labels,
-                roles=data.roles,
-                team_id=team,
-                custom_fields=values,
-            ),
-            actor,
-            {
-                'title': data.title,
-                'description': data.description,
-                'origin': origin.record,
-                'budget': None if budget is None else str(budget),
-                'agent_version': agent_version,
-                'prompt_version': prompt_version,
-                'priority': data.priority,
-                'assignee_kind': data.assignee_kind,
-                'assignee': data.assignee,
-                'type': data.type,
-                'due_date': data.due_date and data.due_date.isoformat(),
-                'labels': data.labels,
-                'roles': data.roles,
-                'team_id': team,
-                'custom_fields': values,
-                # Only when set, so the payload of other tickets stays.
-                **({'parent': parent} if parent else {}),
-            },
-        )
+        with initiative_errors():
+            return await store.create(
+                tickets.NewTask(
+                    organization_id=org_id,
+                    agent_id=assignee.agent_id,
+                    agent_version=agent_version,
+                    prompt_version=prompt_version,
+                    service_account_id=assignee.service_account_id,
+                    projects=projects,
+                    title=data.title,
+                    description=data.description,
+                    origin_kind=origin.kind,
+                    origin_id=origin.id,
+                    origin=origin.record,
+                    idempotency_key=key,
+                    owner=owner,
+                    budget=budget,
+                    output_schema=output_schema,
+                    parent=parent,
+                    initiative=data.initiative and data.initiative.upper(),
+                    priority=data.priority,
+                    assignee_kind=data.assignee_kind,
+                    assignee=data.assignee,
+                    requires=[
+                        (r.short_id.upper(), r.gates) for r in data.requires
+                    ],
+                    type=data.type,
+                    due_date=data.due_date,
+                    labels=data.labels,
+                    roles=data.roles,
+                    team_id=team,
+                    custom_fields=values,
+                ),
+                actor,
+                {
+                    'title': data.title,
+                    'description': data.description,
+                    'origin': origin.record,
+                    'budget': None if budget is None else str(budget),
+                    'agent_version': agent_version,
+                    'prompt_version': prompt_version,
+                    'priority': data.priority,
+                    'assignee_kind': data.assignee_kind,
+                    'assignee': data.assignee,
+                    'type': data.type,
+                    'due_date': data.due_date and data.due_date.isoformat(),
+                    'labels': data.labels,
+                    'roles': data.roles,
+                    'team_id': team,
+                    'custom_fields': values,
+                    # Only when set, so the payload of other tickets stays.
+                    **({'parent': parent} if parent else {}),
+                    **(
+                        {'initiative': data.initiative.upper()}
+                        if data.initiative
+                        else {}
+                    ),
+                },
+            )
     except tickets.TaskNotFound as e:
         raise _unprocessable(f'Prerequisite {str(e)!r} not found') from e
 
@@ -2145,6 +2222,123 @@ async def role_members(
     )
 
 
+async def _team_filter(
+    db: graph.Graph, org_id: str, slugs: list[str] | None
+) -> list[str] | None:
+    """Return the team ids of the ``team`` filter of the ticket list.
+    An unknown slug matches no team, so the list is empty."""
+    if not slugs:
+        return None
+    return list((await teams.ids_by_slug(db, org_id, slugs)).values())
+
+
+async def _custom_filters(
+    db: graph.Graph, filters: list[str] | None
+) -> list[blueprint_attributes.Predicate] | None:
+    """Parse the custom field filters of the ticket list, or raise
+    400 (see :func:`blueprint_attributes.parse_filters`)."""
+    if not filters:
+        return None
+    return blueprint_attributes.parse_filters(
+        filters, await custom_fields.filterable(db)
+    )
+
+
+async def _text_matches(
+    db: graph.Graph, org_slug: str, text: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The agents (id to name) and projects (id to slug) of the org that
+    ``text`` matches by agent name and project slug.
+    """
+    if not text:
+        return {}, {}
+    records = await db.execute(
+        _TEXT_QUERY,
+        {'org_slug': org_slug, 'text': text},
+        ['agent_ids', 'agent_names', 'project_ids', 'project_slugs'],
+    )
+    if not records:
+        return {}, {}
+    record = records[0]
+    return (
+        _pairs(record['agent_ids'], record['agent_names']),
+        _pairs(record['project_ids'], record['project_slugs']),
+    )
+
+
+class _Filters(typing.NamedTuple):
+    """The filters of the ticket list."""
+
+    #: The filters, for :meth:`tickets.TicketStore.search`.
+    search: dict[str, typing.Any]
+    text: str
+    #: What the text matches in the graph; see :func:`_text_matches`.
+    agents: dict[str, str]
+    projects: dict[str, str]
+
+
+async def _ticket_filters(
+    org_slug: str,
+    org_id: OrgId,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+    status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
+    agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    initiative: typing.Annotated[
+        list[str] | None,
+        fastapi.Query(description='The keys of initiatives.'),
+    ] = None,
+    team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    filters: CustomFieldFilters = None,
+    mine: bool = False,
+    involved: bool = False,
+    handed_off: bool = False,
+    swarm_runs: bool = False,
+    q: str | None = None,
+) -> _Filters:
+    """Read the filters that the routes on the ticket list share."""
+    text = (q or '').strip().lower()
+    (agents, projects), team_ids, custom = await asyncio.gather(
+        _text_matches(db, org_slug, text),
+        _team_filter(db, org_id, team),
+        _custom_filters(db, filters),
+    )
+    return _Filters(
+        {
+            'statuses': status,
+            'agent_ids': agent_id,
+            'worked_by': worked_by,
+            'owners': owner,
+            'assignees': [
+                *(assignee or []),
+                *([auth.principal_name] if mine else []),
+            ],
+            'involved': auth.principal_name if involved else None,
+            'handed_off_by': auth.principal_name if handed_off else None,
+            'text': text or None,
+            'text_agent_ids': list(agents),
+            'text_project_ids': list(projects),
+            'labels': label,
+            'team_ids': team_ids,
+            'initiatives': initiative,
+            'custom_fields': custom,
+            'swarm_runs': swarm_runs,
+        },
+        text,
+        agents,
+        projects,
+    )
+
+
+TicketFilters = typing.Annotated[_Filters, fastapi.Depends(_ticket_filters)]
+
+
 @tickets_router.get('/', response_model=list[AgentTaskListItem])
 async def list_agent_tasks(
     org_slug: str,
@@ -2157,19 +2351,7 @@ async def list_agent_tasks(
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('ticket:read')),
     ],
-    status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
-    agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    filters: CustomFieldFilters = None,
-    mine: bool = False,
-    involved: bool = False,
-    handed_off: bool = False,
-    swarm_runs: bool = False,
-    q: str | None = None,
+    filters: TicketFilters,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=100)] = 50,
     cursor: str | None = None,
     group: Group | None = None,
@@ -2223,12 +2405,6 @@ async def list_agent_tasks(
         404: No such organization.
 
     """
-    text = (q or '').strip().lower()
-    (agents, projects), team_ids, custom = await asyncio.gather(
-        _text_matches(db, org_slug, text),
-        _team_filter(db, org_id, team),
-        _custom_filters(db, filters),
-    )
     if cursor is not None and (group is not None or group_by is not None):
         raise fastapi.HTTPException(
             status_code=400, detail='A group pages with offset, not cursor'
@@ -2238,23 +2414,9 @@ async def list_agent_tasks(
             status_code=400, detail='Only a group pages with offset'
         )
     before = decode_uuid_cursor(cursor)
-    assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     rows = await store.search(
         org_id,
-        statuses=status,
-        agent_ids=agent_id,
-        worked_by=worked_by,
-        owners=owner,
-        assignees=assignees,
-        involved=auth.principal_name if involved else None,
-        handed_off_by=auth.principal_name if handed_off else None,
-        text=text or None,
-        text_agent_ids=list(agents),
-        text_project_ids=list(projects),
-        labels=label,
-        team_ids=team_ids,
-        custom_fields=custom,
-        swarm_runs=swarm_runs,
+        **filters.search,
         group=group,
         before=before,
         offset=offset,
@@ -2276,7 +2438,11 @@ async def list_agent_tasks(
         {
             **row,
             'highlights': (
-                _highlights(row, text, agents, projects) if text else []
+                _highlights(
+                    row, filters.text, filters.agents, filters.projects
+                )
+                if filters.text
+                else []
             ),
             'project_icons': {
                 project['project_id']: icons[project['project_id']]
@@ -2287,6 +2453,47 @@ async def list_agent_tasks(
         }
         for row in rows
     ]
+
+
+@tickets_router.post('/initiative', response_model=TicketsMoved)
+async def add_tickets_to_initiative(
+    org_id: OrgId,
+    data: TicketsInitiativeSet,
+    filters: TicketFilters,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> dict[str, int]:
+    """Move every ticket that the ticket list with the same filters finds
+    to an initiative, with its descendants, in one action. A ticket that
+    is in a different initiative moves too.
+
+    A ticket with a parent has the initiative of its parent. When its
+    parent does not move, it does not move: ``skipped`` counts these.
+
+    Raises:
+        400: A custom field filter is not valid.
+        403: The caller is not a member of the org.
+        404: No such organization.
+        422: ``initiative_not_found``, ``filter_required`` (no filter
+            is given), or ``too_many_tickets``.
+
+    """
+    if not any(v for k, v in filters.search.items() if k != 'swarm_runs'):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={
+                'error': 'filter_required',
+                'message': 'Give a filter; this would move every ticket',
+            },
+        )
+    with initiative_errors():
+        moved, skipped = await store.add_to_initiative(
+            org_id, data.initiative.upper(), _actor(auth), **filters.search
+        )
+    return {'moved': moved, 'skipped': skipped}
 
 
 @tickets_router.get(
@@ -2303,19 +2510,7 @@ async def count_agent_tasks(
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('ticket:read')),
     ],
-    status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
-    agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    filters: CustomFieldFilters = None,
-    mine: bool = False,
-    involved: bool = False,
-    handed_off: bool = False,
-    swarm_runs: bool = False,
-    q: str | None = None,
+    filters: TicketFilters,
     group_by: GroupBy | None = None,
 ) -> dict[str, int]:
     """Count the tasks in each inbox group that the task list with the
@@ -2328,29 +2523,9 @@ async def count_agent_tasks(
         404: No such organization.
 
     """
-    text = (q or '').strip().lower()
-    (agents, projects), team_ids, custom = await asyncio.gather(
-        _text_matches(db, org_slug, text),
-        _team_filter(db, org_id, team),
-        _custom_filters(db, filters),
-    )
-    assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     return await store.count_groups(
         org_id,
-        statuses=status,
-        agent_ids=agent_id,
-        worked_by=worked_by,
-        owners=owner,
-        assignees=assignees,
-        involved=auth.principal_name if involved else None,
-        handed_off_by=auth.principal_name if handed_off else None,
-        text=text or None,
-        text_agent_ids=list(agents),
-        text_project_ids=list(projects),
-        labels=label,
-        team_ids=team_ids,
-        custom_fields=custom,
-        swarm_runs=swarm_runs,
+        **filters.search,
         group_by=group_by,
     )
 
@@ -2366,19 +2541,7 @@ async def get_agent_task_position(
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('ticket:read')),
     ],
-    status: typing.Annotated[list[Status] | None, fastapi.Query()] = None,
-    agent_id: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    worked_by: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    owner: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
-    filters: CustomFieldFilters = None,
-    mine: bool = False,
-    involved: bool = False,
-    handed_off: bool = False,
-    swarm_runs: bool = False,
-    q: str | None = None,
+    filters: TicketFilters,
     group_by: GroupBy | None = None,
 ) -> dict[str, typing.Any]:
     """Find where a task is in the task list with the same filters: its
@@ -2391,30 +2554,10 @@ async def get_agent_task_position(
         404: No such organization, or the filters do not find the task.
 
     """
-    text = (q or '').strip().lower()
-    (agents, projects), team_ids, custom = await asyncio.gather(
-        _text_matches(db, org_slug, text),
-        _team_filter(db, org_id, team),
-        _custom_filters(db, filters),
-    )
-    assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     found = await store.position(
         org_id,
         short_id,
-        statuses=status,
-        agent_ids=agent_id,
-        worked_by=worked_by,
-        owners=owner,
-        assignees=assignees,
-        involved=auth.principal_name if involved else None,
-        handed_off_by=auth.principal_name if handed_off else None,
-        text=text or None,
-        text_agent_ids=list(agents),
-        text_project_ids=list(projects),
-        labels=label,
-        team_ids=team_ids,
-        custom_fields=custom,
-        swarm_runs=swarm_runs,
+        **filters.search,
         group_by=group_by,
     )
     if found is None:
@@ -2422,50 +2565,6 @@ async def get_agent_task_position(
             status_code=404, detail=f'{short_id} is not in the list'
         )
     return {'group': found[0], 'index': found[1]}
-
-
-async def _team_filter(
-    db: graph.Graph, org_id: str, slugs: list[str] | None
-) -> list[str] | None:
-    """Return the team ids of the ``team`` filter of the ticket list.
-    An unknown slug matches no team, so the list is empty."""
-    if not slugs:
-        return None
-    return list((await teams.ids_by_slug(db, org_id, slugs)).values())
-
-
-async def _custom_filters(
-    db: graph.Graph, filters: list[str] | None
-) -> list[blueprint_attributes.Predicate] | None:
-    """Parse the custom field filters of the ticket list, or raise
-    400 (see :func:`blueprint_attributes.parse_filters`)."""
-    if not filters:
-        return None
-    return blueprint_attributes.parse_filters(
-        filters, await custom_fields.filterable(db)
-    )
-
-
-async def _text_matches(
-    db: graph.Graph, org_slug: str, text: str
-) -> tuple[dict[str, str], dict[str, str]]:
-    """The agents (id to name) and projects (id to slug) of the org that
-    ``text`` matches by agent name and project slug.
-    """
-    if not text:
-        return {}, {}
-    records = await db.execute(
-        _TEXT_QUERY,
-        {'org_slug': org_slug, 'text': text},
-        ['agent_ids', 'agent_names', 'project_ids', 'project_slugs'],
-    )
-    if not records:
-        return {}, {}
-    record = records[0]
-    return (
-        _pairs(record['agent_ids'], record['agent_names']),
-        _pairs(record['project_ids'], record['project_slugs']),
-    )
 
 
 @tickets_router.get('/waiting', response_model=AgentTaskWaiting)
@@ -4317,6 +4416,38 @@ async def set_agent_task_parent(
             org_id,
             task['short_id'],
             data.parent and data.parent.upper(),
+            _actor(auth),
+        )
+
+
+@tickets_router.put('/{short_id}/initiative', response_model=AgentTaskResponse)
+async def set_agent_task_initiative(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketInitiativeSet,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> dict[str, typing.Any]:
+    """Move a ticket, with its descendants, to an initiative, or to no
+    initiative (ADR 0038). Its id does not change. Each ticket that moves
+    gets an ``initiative.changed`` event. A closed ticket moves too.
+
+    Raises:
+        403: The caller is not a member of the org.
+        404: No such task.
+        409: ``follows_parent``: the ticket has a parent, so it has the
+            initiative of its parent.
+        422: ``initiative_not_found``.
+
+    """
+    with relation_errors(), initiative_errors():
+        return await store.set_initiative(
+            org_id,
+            short_id.upper(),
+            data.initiative and data.initiative.upper(),
             _actor(auth),
         )
 

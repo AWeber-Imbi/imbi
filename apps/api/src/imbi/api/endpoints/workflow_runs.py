@@ -2448,7 +2448,7 @@ async def assign_step_ticket(
             )
         role = ticket_rows.normalize_label(params.role)
         roles: dict[str, str] = task['roles'] or {}
-        email = roles.get(role)
+        email = ticket_rows.effective_roles(task).get(role)
         result: dict[str, typing.Any] = {
             'task_id': task['short_id'],
             'role': role,
