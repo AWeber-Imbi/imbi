@@ -9860,7 +9860,9 @@ export interface paths {
          *     The agent comes from the pinned version, and the project and the
          *     parent ticket from the pinned version or the step input (see
          *     :func:`_pinned_agent_ids`). A task with the key that this step did
-         *     not make, or that has another agent, is refused.
+         *     not make, or that has another agent, is refused. A task that this
+         *     step made and that its agent handed off to a person is still the
+         *     step's task: it is pending until the person closes it.
          *
          *     With ``parent_ticket``, the task is a child of that ticket of the
          *     org (``parent_id``), and keeps the origin of the run, so the run

@@ -2867,7 +2867,9 @@ async def step_agent_task(
     The agent comes from the pinned version, and the project and the
     parent ticket from the pinned version or the step input (see
     :func:`_pinned_agent_ids`). A task with the key that this step did
-    not make, or that has another agent, is refused.
+    not make, or that has another agent, is refused. A task that this
+    step made and that its agent handed off to a person is still the
+    step's task: it is pending until the person closes it.
 
     With ``parent_ticket``, the task is a child of that ticket of the
     org (``parent_id``), and keeps the origin of the run, so the run
@@ -2964,9 +2966,9 @@ async def step_agent_task(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'parent_ticket_not_found'}
             ) from e
-    if (
-        not _made_by_step(task, run_id, step['node_key'])
-        or task['agent_id'] != agent_id
+    # A hand-off to a person clears agent_id: the step keeps the task.
+    if not _made_by_step(task, run_id, step['node_key']) or (
+        task['assignee_kind'] == 'agent' and task['agent_id'] != agent_id
     ):
         raise _task_key_conflict()
     if task['status'] != 'closed':

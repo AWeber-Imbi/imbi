@@ -3337,6 +3337,36 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             response.json()['detail'], {'error': 'task_key_conflict'}
         )
 
+    async def test_task_handed_off_to_a_person(self) -> None:
+        """The agent hands the step's task to a person, which clears its
+        agent: the step keeps the task, pending until the person closes
+        it."""
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self.tasks.hand_off(
+            self.org,
+            short_id,
+            tickets.HandOff('person', assignee=self.admin),
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['task_id'], short_id)
+        self.assertEqual(body['status'], 'open')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'done_acted',
+            'Merged.',
+            tickets.Actor('human', self.admin, 'web'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['status'], 'closed')
+        self.assertEqual(body['outcome'], 'done_acted')
+
     async def test_run_detail_hides_task_content(self) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(
