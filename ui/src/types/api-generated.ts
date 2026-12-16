@@ -7780,7 +7780,10 @@ export interface paths {
          *     ``worked_by``, ``owner`` and ``assignee`` repeat to match any of
          *     their values. ``agent_id`` matches the agent a ticket is assigned
          *     to now; ``worked_by`` also matches the tickets an agent worked in a
-         *     ticket session and then handed off.
+         *     ticket session and then handed off. A session from before the
+         *     session agent was recorded, whose ``session.opened`` event was
+         *     archived and whose ticket was handed off or reopened after it, has
+         *     no agent, so ``worked_by`` can miss that ticket.
          *     ``assignee`` matches the person who has the ticket: its assignee
          *     when that is a person, else its owner. ``mine`` adds the caller to
          *     the assignees. ``involved`` keeps the tickets that the caller owns

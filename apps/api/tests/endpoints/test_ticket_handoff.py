@@ -1380,3 +1380,32 @@ class WorkedByTests(HandOffTestCase):
             )
         await tickets.initialize()
         self.assertEqual(await self.session_agents(), [self.agent_id])
+
+    async def test_backfill_skips_a_session_of_an_earlier_period(
+        self,
+    ) -> None:
+        await self.open_session()
+        await self.close_sessions()
+        other = test_agent_task_harness.new_id()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.sessions SET agent_id = NULL'
+                ' WHERE ticket_id = %s',
+                (uuid.UUID(self.task['id']),),
+            )
+            await conn.execute(
+                "DELETE FROM tickets.events WHERE type = 'session.opened'"
+                ' AND ticket_id = %s',
+                (uuid.UUID(self.task['id']),),
+            )
+            # A reopen for another agent starts a new period.
+            await conn.execute(
+                'UPDATE tickets.tickets SET agent_id = %s,'
+                ' period_started_at = NOW() WHERE id = %s',
+                (other, uuid.UUID(self.task['id'])),
+            )
+        await tickets.initialize()
+        self.assertEqual(await self.session_agents(), [None])
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await self.worked_by(other), [])
