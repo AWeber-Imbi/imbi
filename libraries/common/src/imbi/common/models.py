@@ -664,10 +664,7 @@ class InitiativeWeights(pydantic.BaseModel):
     @pydantic.model_validator(mode='before')
     @classmethod
     def _parse_json(cls, value: object) -> object:
-        # The graph stores a dict property as a JSON string.
-        if isinstance(value, str):
-            return json.loads(value)
-        return value
+        return _parse_json(value)
 
 
 OPSLOG_ENTRY_TYPES = typing.Literal[

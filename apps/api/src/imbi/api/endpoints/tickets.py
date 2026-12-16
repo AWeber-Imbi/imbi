@@ -52,7 +52,7 @@ from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import _feed, agents, uploads
 from imbi.api.endpoints._pagination import (
     build_link_header,
-    decode_cursor,
+    decode_uuid_cursor,
     encode_cursor,
 )
 from imbi.api.llm import prompted
@@ -2157,7 +2157,15 @@ async def role_members(
     """Raise 422 unless each person in ``roles`` is in the org. A role
     that ``known`` gives to the same person is not checked again."""
     known = known or {}
-    emails = {e for r, e in roles.items() if known.get(r) != e}
+    await org_members(
+        db, org_slug, {e for r, e in roles.items() if known.get(r) != e}
+    )
+
+
+async def org_members(
+    db: graph.Graph, org_slug: str, emails: abc.Set[str]
+) -> None:
+    """Raise 422 unless each of ``emails`` is a person in the org."""
     if not emails:
         return
     found = {
@@ -2257,7 +2265,6 @@ async def list_agent_tasks(
         _team_filter(db, org_id, team),
         _custom_filters(db, filters),
     )
-    before: tuple[datetime.datetime, uuid.UUID] | None = None
     if cursor is not None and (group is not None or group_by is not None):
         raise fastapi.HTTPException(
             status_code=400, detail='A group pages with offset, not cursor'
@@ -2266,16 +2273,7 @@ async def list_agent_tasks(
         raise fastapi.HTTPException(
             status_code=400, detail='Only a group pages with offset'
         )
-    if cursor is not None:
-        decoded = decode_cursor(cursor)
-        try:
-            before = (decoded[0], uuid.UUID(decoded[1])) if decoded else None
-        except ValueError:
-            before = None
-        if before is None:
-            raise fastapi.HTTPException(
-                status_code=400, detail='Invalid cursor'
-            )
+    before = decode_uuid_cursor(cursor)
     assignees = [*(assignee or []), *([auth.principal_name] if mine else [])]
     rows = await store.search(
         org_id,

@@ -28,19 +28,10 @@ class Actor(typing.NamedTuple):
     name: str
 
 
-#: The columns that a caller writes.
-WRITABLE = (
-    'key',
-    'name',
-    'description',
-    'level',
-    'kind',
-    'start_date',
-    'target_date',
-    'assignees',
-    'roles',
-    'guidance',
-    'approval',
+#: A place before the newest event.
+_NEWEST = (
+    datetime.datetime.max.replace(tzinfo=datetime.UTC),
+    uuid.UUID(int=2**128 - 1),
 )
 
 _NODE_QUERY: typing.LiteralString = """
@@ -124,7 +115,9 @@ async def create(
         await _event(conn, row, 'created', actor, changes)
         return row
 
-    return await db.locked_with_connection(f'initiative:{org_id}', work)
+    # No key: only the transaction is necessary. The unique index refuses
+    # a second initiative with the key.
+    return await db.locked_with_connection((), work)
 
 
 async def update(
@@ -173,22 +166,18 @@ async def events(
 ) -> list[Row]:
     """Return the events of the initiative, newest first. ``before`` is
     the ``(created_at, id)`` of the last event of the page before."""
-    key = (initiative['organization_id'], initiative['id'])
-    if before is None:
-        return await _all(
-            db,
-            'SELECT * FROM tickets.initiative_events'
-            ' WHERE organization_id = %s AND initiative_id = %s'
-            ' ORDER BY created_at DESC, id DESC LIMIT %s',
-            (*key, limit),
-        )
     return await _all(
         db,
         'SELECT * FROM tickets.initiative_events'
         ' WHERE organization_id = %s AND initiative_id = %s'
         ' AND (created_at, id) < (%s, %s)'
         ' ORDER BY created_at DESC, id DESC LIMIT %s',
-        (*key, *before, limit),
+        (
+            initiative['organization_id'],
+            initiative['id'],
+            *(before or _NEWEST),
+            limit,
+        ),
     )
 
 

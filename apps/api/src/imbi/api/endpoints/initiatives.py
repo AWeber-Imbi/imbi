@@ -3,7 +3,8 @@
 An initiative is a named body of work that tickets belong to. A change
 needs the permission of each field that it changes: ``initiative:level``
 for the level, ``initiative:process`` for the guidance and the approval
-setting, and ``initiative:write`` for the rest.
+setting, and ``initiative:write`` for the rest. To change who holds the
+role that approves is also a change of the approval setting.
 
 Every route needs the caller to be a member of the organization
 (``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
@@ -27,7 +28,7 @@ from imbi.api.endpoints._helpers import (
 )
 from imbi.api.endpoints._pagination import (
     build_link_header,
-    decode_cursor,
+    decode_uuid_cursor,
     encode_cursor,
 )
 from imbi.api.tickets import store as ticket_store
@@ -66,13 +67,6 @@ def _no_nul(value: str) -> str:
     # PostgreSQL text cannot hold NUL.
     if '\x00' in value:
         raise ValueError('the text has a NUL character')
-    return value
-
-
-def _key(value: str) -> str:
-    value = value.upper()
-    if value in RESERVED_KEYS:
-        raise ValueError(f'{value} is a reserved key')
     return value
 
 
@@ -164,7 +158,10 @@ class InitiativeWrite(pydantic.BaseModel):
     @pydantic.field_validator('key')
     @classmethod
     def _upper(cls, value: str) -> str:
-        return _key(value)
+        value = value.upper()
+        if value in RESERVED_KEYS:
+            raise ValueError(f'{value} is a reserved key')
+        return value
 
     @pydantic.field_validator('name')
     @classmethod
@@ -247,56 +244,61 @@ async def _agents(
     }
 
 
+def _agent_refs(values: Row) -> set[str]:
+    """Return the agents that the values name."""
+    return {*values['assignees']['agents'], values['approval']['agent']} - {
+        None
+    }
+
+
+def _renamed(
+    values: Row, team_names: dict[str, str], agent_names: dict[str, str]
+) -> Row:
+    """Return the values with ids for slugs, or slugs for ids. A name
+    with no match stays."""
+
+    def swap(names: list[str], to: dict[str, str]) -> list[str]:
+        return list(dict.fromkeys(to.get(name, name) for name in names))
+
+    assignees, approval = values['assignees'], values['approval']
+    return {
+        **values,
+        'assignees': {
+            'teams': swap(assignees['teams'], team_names),
+            'people': swap(assignees['people'], {}),
+            'agents': swap(assignees['agents'], agent_names),
+        },
+        'approval': {
+            **approval,
+            'agent': agent_names.get(approval['agent'], approval['agent']),
+        },
+    }
+
+
 async def _responses(
     db: graph.Graph, org_id: str, found: list[Row]
 ) -> list[Initiative]:
     """Return the rows with the slugs of the teams and the agents. One
     that was deleted keeps its id, so that the delete of an agent does
     not turn an approval by an agent into no approval."""
-    team_ids = {t for row in found for t in row['assignees']['teams']}
-    agent_ids = {a for row in found for a in row['assignees']['agents']} | {
-        row['approval']['agent'] for row in found if row['approval']['agent']
-    }
-    team_refs, agents = await asyncio.gather(
-        teams.by_id(db, org_id, sorted(team_ids)),
-        _agents(db, org_id, _AGENTS_BY_ID_QUERY, agent_ids),
+    team_refs, agent_slugs = await asyncio.gather(
+        teams.by_id(
+            db,
+            org_id,
+            sorted({t for row in found for t in row['assignees']['teams']}),
+        ),
+        _agents(
+            db,
+            org_id,
+            _AGENTS_BY_ID_QUERY,
+            {agent for row in found for agent in _agent_refs(row)},
+        ),
     )
-    slugs = {key: team['slug'] for key, team in team_refs.items()}
+    team_slugs = {key: team['slug'] for key, team in team_refs.items()}
     return [
-        Initiative.model_validate(
-            {
-                **row,
-                'assignees': {
-                    'teams': [
-                        slugs.get(t, t) for t in row['assignees']['teams']
-                    ],
-                    'people': row['assignees']['people'],
-                    'agents': [
-                        agents.get(a, a) for a in row['assignees']['agents']
-                    ],
-                },
-                'approval': {
-                    'agent': agents.get(
-                        row['approval']['agent'], row['approval']['agent']
-                    ),
-                    'role': row['approval']['role'],
-                },
-            }
-        )
+        Initiative.model_validate(_renamed(row, team_slugs, agent_slugs))
         for row in found
     ]
-
-
-def _ids(
-    kind: str, slugs: list[str], found: dict[str, str], known: abc.Set[str]
-) -> list[str]:
-    """Return the ids of ``slugs``, with no repeats. A value in ``known``
-    is the id of a team or an agent that was deleted after the
-    initiative named it."""
-    for slug in slugs:
-        if slug not in found and slug not in known:
-            raise _unprocessable(f'{kind} {slug!r} is not in the org')
-    return list(dict.fromkeys(found.get(slug, slug) for slug in slugs))
 
 
 async def _values(
@@ -306,67 +308,44 @@ async def _values(
     data: InitiativeWrite,
     current: Row | None = None,
 ) -> Row:
-    """Return the column values of ``data``, with ids for slugs.
+    """Return the column values of ``data``, with ids for slugs. What
+    ``current`` names is not checked again: it can be the id of a team
+    or an agent that was deleted, or a person who left.
 
     Raises:
         422: A team, a person, or an agent is not in the org.
 
     """
-    known = current or {
-        'assignees': {'teams': [], 'people': [], 'agents': []},
-        'roles': {},
-        'approval': {'agent': None, 'role': None},
-    }
-    assignees = data.assignees
-    approver = [data.approval.agent] if data.approval.agent else []
-    team_ids, agent_ids, *_ = await asyncio.gather(
-        teams.ids_by_slug(db, org_id, assignees.teams),
-        _agents(
-            db,
-            org_id,
-            _AGENTS_BY_SLUG_QUERY,
-            [*assignees.agents, *approver],
-        ),
-        tickets_api.role_members(db, org_slug, data.roles, known['roles']),
-        tickets_api.role_members(
+    values = data.model_dump()
+    known_teams: set[str] = set()
+    known_agents: set[str] = set()
+    known_people: set[str] = set()
+    if current is not None:
+        known_teams = set(current['assignees']['teams'])
+        known_agents = _agent_refs(current)
+        known_people = {
+            *current['assignees']['people'],
+            *current['roles'].values(),
+        }
+    team_ids, agent_ids, _ = await asyncio.gather(
+        teams.ids_by_slug(db, org_id, data.assignees.teams),
+        _agents(db, org_id, _AGENTS_BY_SLUG_QUERY, _agent_refs(values)),
+        tickets_api.org_members(
             db,
             org_slug,
-            {email: email for email in assignees.people},
-            {email: email for email in known['assignees']['people']},
+            {*data.assignees.people, *data.roles.values()} - known_people,
         ),
     )
-    return {
-        **data.model_dump(),
-        'assignees': {
-            'teams': _ids(
-                'Team',
-                assignees.teams,
-                team_ids,
-                set(known['assignees']['teams']),
-            ),
-            'people': list(dict.fromkeys(assignees.people)),
-            'agents': _ids(
-                'Agent',
-                assignees.agents,
-                agent_ids,
-                set(known['assignees']['agents']),
-            ),
-        },
-        'approval': {
-            'agent': next(
-                iter(
-                    _ids(
-                        'Agent',
-                        approver,
-                        agent_ids,
-                        {known['approval']['agent'] or ''},
-                    )
-                ),
-                None,
-            ),
-            'role': data.approval.role,
-        },
-    }
+    for kind, missing in (
+        (
+            'Team',
+            set(data.assignees.teams) - team_ids.keys() - known_teams,
+        ),
+        ('Agent', _agent_refs(values) - agent_ids.keys() - known_agents),
+    ):
+        if missing:
+            raise _unprocessable(f'{kind} {min(missing)!r} is not in the org')
+    return _renamed(values, team_ids, agent_ids)
 
 
 def _authorize(
@@ -451,11 +430,10 @@ async def create_initiative(
         422: A team, a person, or an agent is not in the org.
 
     """
-    after = data.model_dump(mode='json')
-    defaults = InitiativeWrite(
-        key=data.key, name=data.name, kind='stream'
-    ).model_dump(mode='json')
-    _authorize(auth, _changes(defaults, after).keys() & FIELD_PERMISSIONS)
+    _authorize(
+        auth,
+        data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
+    )
     values = await _values(db, org_slug, org_id, data)
     with _conflict(data.key):
         row = await initiatives.create(
@@ -463,7 +441,7 @@ async def create_initiative(
             org_id,
             values,
             _actor(auth),
-            _changes({}, after),
+            _changes({}, data.model_dump(mode='json')),
         )
     return (await _responses(db, org_id, [row]))[0]
 
@@ -495,7 +473,8 @@ async def patch_initiative(
 
     The level needs ``initiative:level``, the guidance and the approval
     setting need ``initiative:process``, and each other field needs
-    ``initiative:write``.
+    ``initiative:write``. To change who holds the role that approves
+    needs both, and a person.
 
     Raises:
         400: The patch or its result is not valid.
@@ -508,8 +487,10 @@ async def patch_initiative(
 
     """
     row = await _initiative(db, org_id, key)
-    current = (await _responses(db, org_id, [row]))[0].model_dump(mode='json')
-    before = {field: current[field] for field in initiatives.WRITABLE}
+    current = (await _responses(db, org_id, [row]))[0]
+    before = current.model_dump(
+        mode='json', include=set(InitiativeWrite.model_fields)
+    )
     try:
         data = InitiativeWrite.model_validate(
             json_patch.apply_patch(before, operations)
@@ -520,25 +501,31 @@ async def patch_initiative(
             detail=f'Validation error: {e.errors(include_context=False)}',
         ) from e
     changes = _changes(before, data.model_dump(mode='json'))
-    if changes:
-        _authorize(auth, changes)
-        values = await _values(db, org_slug, org_id, data, row)
-        with _conflict(data.key):
-            updated = await initiatives.update(
-                db,
-                row,
-                {field: values[field] for field in changes},
-                _actor(auth),
-                changes,
-            )
-        if updated is None:
-            raise fastapi.HTTPException(
-                status_code=409,
-                detail='The initiative changed during the request; read it '
-                'and try again',
-            )
-        row = updated
-    return (await _responses(db, org_id, [row]))[0]
+    if not changes:
+        return current
+    fields = set(changes)
+    approver = data.approval.role
+    if approver and before['roles'].get(approver) != data.roles.get(approver):
+        # Else a caller with only initiative:write could take the role
+        # and approve.
+        fields.add('approval')
+    _authorize(auth, fields)
+    values = await _values(db, org_slug, org_id, data, row)
+    with _conflict(data.key):
+        updated = await initiatives.update(
+            db,
+            row,
+            {field: values[field] for field in changes},
+            _actor(auth),
+            changes,
+        )
+    if updated is None:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail='The initiative changed during the request; read it and '
+            'try again',
+        )
+    return (await _responses(db, org_id, [updated]))[0]
 
 
 @initiatives_router.get('/{key}/events')
@@ -561,18 +548,9 @@ async def list_initiative_events(
 
     """
     row = await _initiative(db, org_id, key)
-    before = None
-    if cursor is not None:
-        try:
-            created_at, event_id = decode_cursor(cursor) or (None, '')
-            if created_at is None:
-                raise ValueError('not a cursor')
-            before = created_at, uuid.UUID(event_id)
-        except ValueError as e:
-            raise fastapi.HTTPException(
-                status_code=400, detail='Invalid cursor'
-            ) from e
-    found = await initiatives.events(db, row, limit + 1, before)
+    found = await initiatives.events(
+        db, row, limit + 1, decode_uuid_cursor(cursor)
+    )
     page = found[:limit]
     following = (
         encode_cursor(page[-1]['created_at'], str(page[-1]['id']))

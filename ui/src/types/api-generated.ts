@@ -10500,7 +10500,8 @@ export interface paths {
          *
          *     The level needs ``initiative:level``, the guidance and the approval
          *     setting need ``initiative:process``, and each other field needs
-         *     ``initiative:write``.
+         *     ``initiative:write``. To change who holds the role that approves
+         *     needs both, and a person.
          *
          *     Raises:
          *         400: The patch or its result is not valid.

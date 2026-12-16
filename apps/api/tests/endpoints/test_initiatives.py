@@ -332,6 +332,26 @@ class AccessTests(InitiativeTestCase):
             response = await self.client.get(self.path(path))
             self.assertEqual(response.status_code, 403)
 
+    async def test_approver_role_needs_the_process_permission(self) -> None:
+        """Who holds the role that approves is part of the approval."""
+        await self.made(approval={'role': 'lead'}, roles={'lead': self.member})
+        everything = set(self.permissions)
+        self.permissions = everything - {'initiative:process'}
+        for roles in ({'lead': self.email}, {}):
+            response = await self.patch(roles=roles)
+            self.assertEqual(response.status_code, 403, response.text)
+        # Another role is not part of it.
+        response = await self.patch(
+            roles={'lead': self.member, 'designer': self.email}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.permissions = everything
+        response = await self.patch(roles={'lead': self.email})
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.act_as_service_account(member=True)
+        response = await self.patch(roles={'lead': self.member})
+        self.assertEqual(response.status_code, 403, response.text)
+
     async def test_only_a_person_changes_the_approval(self) -> None:
         await self.made(approval={'role': 'lead'})
         await self.act_as_service_account(member=True)
