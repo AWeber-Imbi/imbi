@@ -164,6 +164,20 @@ describe('Home Overview', () => {
     expect(link).toHaveAttribute('href', '/projects?has_open_prs=1')
   })
 
+  it('shows the 30-day cost of each busy agent before its runs', async () => {
+    member(false, ['ticket:read'])
+    vi.mocked(endpoints.getAgentUsage).mockResolvedValue({
+      agents: [{ agent_id: 'a1', cost: '1234.5', tasks: 12 }],
+      days: [],
+      end: '2026-12-16',
+      month_to_date: {},
+      start: '2026-11-17',
+    } as unknown as Awaited<ReturnType<typeof endpoints.getAgentUsage>>)
+    render(<Overview orgSlug="acme" />)
+    const cost = await screen.findByRole('cell', { name: '$1,234.50' })
+    expect(cost.nextElementSibling).toHaveTextContent(/^12$/)
+  })
+
   it('shows a skeleton for each widget while its data loads', () => {
     member(true, [])
     render(<Overview orgSlug="acme" />)

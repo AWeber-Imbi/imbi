@@ -1,3 +1,4 @@
+import { formatMoney } from '@/components/agents/agentDraft'
 import { useAgentList, useAgentUsage } from '@/components/agents/agentQueries'
 import {
   agentNamer,
@@ -8,13 +9,17 @@ import { Table, TableBody, TableRow } from '@/components/ui/table'
 
 import { Empty, Panel, PanelSkeleton, Sparkline, Td } from './ui'
 
-/** The five agents with the most runs in 30 days, on one scale. */
+/** The five agents with the most runs in 30 days, with their cost. */
 export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
   const usage = useAgentUsage(orgSlug)
   const { data: agents = [], isSuccess } = useAgentList(orgSlug)
   if (usage.isPending)
     return (
-      <PanelSkeleton cols={['60%', 32, 112]} rows={5} title="Busiest agents" />
+      <PanelSkeleton
+        cols={['60%', 64, 32, 112]}
+        rows={5}
+        title="Busiest agents"
+      />
     )
   if (!usage.data) return null
   const nameOf = agentNamer(agents, isSuccess)
@@ -40,7 +45,10 @@ export function BusiestAgents({ orgSlug }: { orgSlug: string }) {
                 key={r.agent_id}
               >
                 <Td className="truncate py-1">{nameOf(r.agent_id)}</Td>
-                <Td className="w-12 py-1 text-right tabular-nums">
+                <Td className="w-24 py-1 text-right tabular-nums">
+                  {formatMoney(r.cost)}
+                </Td>
+                <Td className="w-16 py-1 text-right tabular-nums">
                   {formatCount(r.tasks)}
                 </Td>
                 <Td className="w-30 py-1 pl-2">
