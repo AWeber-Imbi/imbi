@@ -3062,6 +3062,9 @@ class PullRequestRecord(pydantic.BaseModel):
     #: The login of the person who merged the PR. Only the webhook and
     #: the single-PR endpoint carry it; a backfill row leaves it empty.
     merged_by: str = ''
+    #: The commit that the merge made on the base branch; empty until
+    #: the PR is merged.
+    merge_commit_sha: str = ''
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )

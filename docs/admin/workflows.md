@@ -621,14 +621,16 @@ the pull request, with their ancestors. Imbi does not read the
 description of the pull request.
 
 Imbi does not store the parents of a commit, so the pull requests are the
-ones that pr-sync recorded as merged after the commit time of
-`previous_sha` and at or before the commit time of `sha`. The list is
-empty when there is no `previous_sha`, when Imbi has not synced one of the
-two commits, or when `sha` is older than `previous_sha` (a rollback). It
-has at most 100 pull requests. `branch` is empty for a pull request that
-pr-sync recorded before 2.69.0 and has not synced again. `merged_by` is
-filled only from a webhook event of the pull request, so it is empty for
-a pull request that only a history resync recorded.
+ones whose merge commit is later than `previous_sha` and not later than
+`sha`, by commit time. If the merge commit is not synced, or pr-sync
+recorded the pull request before 2.85.0, Imbi uses the merge time of the
+pull request. The list is empty when there is no `previous_sha`, when
+Imbi has not synced one of the two commits, or when `sha` is older than
+`previous_sha` (a rollback). It has at most 100 pull requests. `branch`
+is empty for a pull request that pr-sync recorded before 2.69.0 and has
+not synced again. `merged_by` is filled only from a webhook event of the
+pull request, so it is empty for a pull request that only a history
+resync recorded.
 
 ### Release recorded
 
@@ -1272,7 +1274,7 @@ most 50 are listed. Each one has:
 | `number` | The number of the pull request |
 | `state` | `open`, `draft`, `merged`, or `closed`. `null` for a link that Imbi has no record of, such as a repository of no project |
 | `merged_at` | When it merged, or `null` |
-| `merge_sha` | Always `null`. Imbi does not record the merge commit yet |
+| `merge_sha` | The merge commit. `null` until it merges, and for a pull request that pr-sync recorded before 2.85.0 and has not synced again |
 | `environments` | The slugs of the environments that hold the merge: the current deployment of the project started at or after the merge. Imbi does not record commit ancestry, so this is by time, as in the pending deploy view |
 | `project_environments` | The environments of the project of the pull request, in promotion order (the environment's sort order), each as `{slug, terminal}`. `terminal` is `true` for an environment that ends one promotion pipeline. The list is flat, so a later entry can start another, independent pipeline: don't cut the list at the first terminal entry. A pull request of a repository that several projects share has the union of their environments. Empty when the project has no environments, or for a link that Imbi has no record of |
 

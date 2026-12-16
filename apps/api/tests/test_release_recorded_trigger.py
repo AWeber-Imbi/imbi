@@ -464,7 +464,7 @@ class FactsTestCase(_WorkflowTestCase):
             return self.tags
         if 'authored_at FROM commits' in sql:
             return [{'sha': sha, 'authored_at': at} for sha, at in commits]
-        if 'FROM commits' in sql:
+        if 'FROM pull_requests' not in sql:
             return [{'sha': sha, 'at': at} for sha, at in commits]
         self.pr_params = params
         return self.pr_rows

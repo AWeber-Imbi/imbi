@@ -94,10 +94,13 @@ class PullRequests:
         :data:`deployment_recorded.MAX_PULL_REQUESTS`.
 
         Imbi does not store commit ancestry, so the range is by time: a
-        pull request merged after the commit time of ``previous`` and at
-        or before the commit time of ``sha``. When ``sha`` is not synced
-        yet, ``until`` ends the range instead. Empty when ``previous``
-        is unknown, the end is unknown, or it is before ``previous``.
+        pull request whose merge commit is later than ``previous`` and
+        not later than ``sha``. ``merged_at`` is only the fallback: GitHub
+        sets it a second or two after the commit time.
+
+        When ``sha`` is not synced yet, ``until`` ends the range instead.
+        Empty when ``previous`` is unknown, the end is unknown, or it is
+        before ``previous``.
         """
         if not previous or not sha or same_sha(previous, sha):
             return []
@@ -158,12 +161,18 @@ class PullRequests:
         if since is None or until is None or until <= since:
             return []
         return await clickhouse.query(
-            'SELECT pr_number, title, url, author, head_ref, merged_by'
-            ' FROM pull_requests FINAL'
-            ' WHERE project_id = {project_id:String} AND merged'
-            " AND merged_at > {since:DateTime64(3, 'UTC')}"
-            " AND merged_at <= {until:DateTime64(3, 'UTC')}"
-            ' ORDER BY merged_at, pr_number'
+            'SELECT pr_number, title, url, author, head_ref, merged_by,'
+            # No match: the row has no merge commit, or it is not synced.
+            " if(c.sha = '', merged_at, commit_at) AS at"
+            ' FROM (SELECT * FROM pull_requests FINAL'
+            ' WHERE project_id = {project_id:String} AND merged) AS pr'
+            ' LEFT JOIN (SELECT sha,'
+            ' coalesce(committed_at, authored_at) AS commit_at'
+            ' FROM commits FINAL WHERE project_id = {project_id:String}) AS c'
+            ' ON c.sha = pr.merge_commit_sha'
+            " WHERE at > {since:DateTime64(3, 'UTC')}"
+            " AND at <= {until:DateTime64(3, 'UTC')}"
+            ' ORDER BY at, pr_number'
             ' LIMIT {limit:UInt32}',
             {
                 'project_id': project_id,

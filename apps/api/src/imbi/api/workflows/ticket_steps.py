@@ -203,7 +203,10 @@ async def pull_requests(
                 # its pull requests: keep every project of the URL for
                 # the environments.
                 ' groupUniqArray(project_id)'
-                ' OVER (PARTITION BY lower(url)) AS project_ids'
+                ' OVER (PARTITION BY lower(url)) AS project_ids,'
+                # One of those rows can be from before the column.
+                ' max(merge_commit_sha)'
+                ' OVER (PARTITION BY lower(url)) AS merge_sha'
                 ' FROM pull_requests FINAL'
                 ' WHERE project_id IN (SELECT project_id FROM project_ids)'
                 ' AND (match(title, {pattern:String})'
@@ -253,7 +256,7 @@ async def pull_requests(
             'number': int(row['pr_number']),
             'state': _state(row),
             'merged_at': merged_at.isoformat() if merged_at else None,
-            'merge_sha': None,
+            'merge_sha': row.get('merge_sha') or None,
             'environments': reached.get(key, []),
             'project_environments': chains.get(key, []),
         }
@@ -279,7 +282,7 @@ async def _environments(
     """Return the slugs of the environments that each merged pull
     request reached, by normalized URL.
 
-    Imbi stores no merge commit, so this is by time, as the pending
+    Imbi stores no commit ancestry, so this is by time, as the pending
     deploy view reads it: an environment holds a merge when its
     current deployment (the newest success) of the project started at
     or after the merge. A pull request of a repository that several

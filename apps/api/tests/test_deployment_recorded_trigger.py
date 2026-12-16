@@ -488,7 +488,7 @@ class FactsTestCase(_WorkflowTestCase):
     async def _clickhouse(
         self, sql: str, params: dict[str, typing.Any]
     ) -> list[dict[str, typing.Any]]:
-        if 'FROM commits' in sql:
+        if 'FROM pull_requests' not in sql:
             return [
                 {
                     'sha': 'bbb2222' + '0' * 33,
