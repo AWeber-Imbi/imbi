@@ -68,7 +68,7 @@ class EmbedSyncTests(unittest.TestCase):
         result = embeddings.embed(['hello'], 'text')
         self.assertEqual(1, len(result))
         self.assertAlmostEqual(0.1, result[0][0], places=5)
-        fake_model.embed.assert_called_once_with(['hello'])
+        fake_model.embed.assert_called_once_with(['hello'], batch_size=8)
 
     @mock.patch('imbi.common.graph.embeddings.fastembed.TextEmbedding')
     def test_embed_batch(
