@@ -53,6 +53,38 @@ LIMIT 1 BY seq
 LIMIT {{limit:UInt32}}
 """  # noqa: S608 - EVENTS is a constant
 
+#: The event types that a harness writes. Imbi writes all others.
+HarnessEventType = typing.Literal[
+    'turn', 'tool.called', 'phase.changed', 'todos.updated', 'check.reported'
+]
+
+#: What the feed leaves out, unless a person did it: the reports of a
+#: session on its own work. A comment of a person is a ``turn``.
+_SESSION_TYPES = (*typing.get_args(HarnessEventType), 'usage.reported')
+
+#: The events of an organization after a position. See
+#: :mod:`imbi.api.endpoints._feed` for the parameters. The filter on
+#: ``at`` lets ClickHouse skip the older partitions, and an empty
+#: ``ticket_id`` reads every ticket.
+FEED_QUERY = f"""
+SELECT event_id, short_id, type, actor_kind, actor_id, at,
+       if(type = 'state.changed',
+          nullIf(JSONExtractString(payload, 'to'), ''), NULL) AS status,
+       toUnixTimestamp64Micro(at) AS position,
+       concat(ticket_id, ':', leftPad(toString(seq), 20, '0')) AS tie
+FROM {EVENTS}
+WHERE organization_id = {{organization_id:String}}
+  AND ({{ticket_id:String}} = '' OR ticket_id = {{ticket_id:String}})
+  AND at >= fromUnixTimestamp64Micro({{after_position:Int64}}, 'UTC')
+  AND at <= fromUnixTimestamp64Micro({{until_position:Int64}}, 'UTC')
+  AND (position, tie) > ({{after_position:Int64}}, {{after_tie:String}})
+  AND (type NOT IN {_SESSION_TYPES} OR actor_kind = 'human')
+  AND (empty({{types:Array(String)}}) OR type IN {{types:Array(String)}})
+ORDER BY position, tie
+LIMIT 1 BY ticket_id, seq
+LIMIT {{row_limit:UInt32}}
+"""  # noqa: S608 - EVENTS and _SESSION_TYPES are constants
+
 #: The newest agent text turn. A turn with no kind is text (an older
 #: client); a thinking or warning turn never is.
 _LAST_AGENT_TURN_QUERY = f"""

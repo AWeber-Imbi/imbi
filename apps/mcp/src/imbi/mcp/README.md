@@ -83,6 +83,7 @@ imbi-mcp serve [OPTIONS]
 | `--public-url`  | _(none)_                 | `IMBI_MCP_PUBLIC_URL` | Public base URL of the host fronting this server, WITHOUT the `/mcp` path (e.g. `https://host`); FastMCP appends its own `/mcp` mount path. Enables OAuth with `--auth-server-url` |
 | `--auth-server-url` | _(none)_             | `IMBI_MCP_AUTH_SERVER_URL` | Imbi OAuth issuer URL (e.g. `https://host`); enables OAuth with `--public-url` |
 | `--mode` | `code` | `IMBI_MCP_MODE` | Tools of a request that asks for no mode: `code` (search and execute) or `tools` (one tool per operation) |
+| `--events` | off | `IMBI_MCP_EVENTS` | Let clients subscribe to ticket and operations log changes (MCP Events, beta) |
 
 Supported transports: `stdio`, `http`, `sse`, `streamable-http`
 

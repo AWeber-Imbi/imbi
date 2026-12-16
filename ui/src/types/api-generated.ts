@@ -6552,6 +6552,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/operations-log/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Operation Log Feed
+         * @description Read the operations log of the organization in the order of its
+         *     writes, oldest first.
+         *
+         *     With no ``after`` the page has no entries and the current position.
+         *     Give ``cursor`` as ``after`` to read the writes that come later.
+         *     ``since`` is the earliest write to read. An entry that changes, such
+         *     as a deployment that completes, is in the feed again with a new
+         *     ``revision``. An entry that changes two times between two reads is in
+         *     it one time, as it is now. A write is in the feed about 10 seconds
+         *     after it happens. A write more than 7 days after ``occurred_at`` is
+         *     not. Delivery is best effort: a write that reaches the log late,
+         *     after the cursor moved past its time, is not in the feed.
+         *
+         *     Raises:
+         *         400: ``after`` or ``since`` is not valid.
+         *         403: The caller is not a member of the org.
+         */
+        get: operations["read_operation_log_feed_api_organizations__org_slug__operations_log_feed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/operations-log/deployment-metrics": {
         parameters: {
             query?: never;
@@ -8026,6 +8061,42 @@ export interface paths {
          *         404: No such organization.
          */
         get: operations["list_ticket_labels_api_organizations__org_slug__tickets_labels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Ticket Feed
+         * @description Read the ticket events of the organization, oldest first.
+         *
+         *     With no ``after`` the page has no events and the current position.
+         *     Give ``cursor`` as ``after`` to read the events that come later.
+         *     ``since`` is the earliest time to read. ``ticket`` is a short id, and
+         *     ``type`` repeats to match any of its values.
+         *
+         *     An event is in the feed about 10 seconds after it happens. The turns,
+         *     tool calls, and other reports of a session are not in it. A comment
+         *     of a person is, with the type ``turn``. Delivery is best effort: an
+         *     event that reaches the log late, after the cursor moved past its
+         *     time, is not in the feed.
+         *
+         *     Raises:
+         *         400: ``after`` or ``since`` is not valid.
+         *         403: The caller is not a member of the org.
+         *         404: No such ticket.
+         */
+        get: operations["read_ticket_feed_api_organizations__org_slug__tickets_feed_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -19941,6 +20012,28 @@ export interface components {
              */
             target: string;
         };
+        /** FeedPage[OperationLogFeedEntry] */
+        FeedPage_OperationLogFeedEntry_: {
+            /** Data */
+            data: components["schemas"]["OperationLogFeedEntry"][];
+            /** Cursor */
+            cursor: string;
+            /** Has More */
+            has_more: boolean;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** FeedPage[TicketFeedEvent] */
+        FeedPage_TicketFeedEvent_: {
+            /** Data */
+            data: components["schemas"]["TicketFeedEvent"][];
+            /** Cursor */
+            cursor: string;
+            /** Has More */
+            has_more: boolean;
+            /** Truncated */
+            truncated: boolean;
+        };
         /**
          * FieldGroup
          * @description A named group of project fields, as shown on the project page.
@@ -22068,6 +22161,34 @@ export interface components {
              * @enum {string}
              */
             type: "string" | "integer" | "number" | "boolean";
+        };
+        /**
+         * OperationLogFeedEntry
+         * @description The latest state of an entry. It has no text that a person wrote;
+         *     read the entry for that.
+         */
+        OperationLogFeedEntry: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Entry Type
+             * @enum {string}
+             */
+            entry_type: "Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded";
+            /** Project Id */
+            project_id: string;
+            /** Project Slug */
+            project_slug: string;
+            /** Environment Slug */
+            environment_slug: string;
+            /** Version */
+            version?: string | null;
+            /** Status */
+            status?: ("pending" | "in_progress" | "success" | "failed" | "rolled_back") | null;
+            /** Completed At */
+            completed_at?: string | null;
         };
         /** OperationLogListResponse */
         OperationLogListResponse: {
@@ -28968,6 +29089,36 @@ export interface components {
             ticket: string;
             /** Commented */
             commented: boolean;
+        };
+        /**
+         * TicketFeedEvent
+         * @description One event of the ticket feed of an organization. It has no text
+         *     that a person or an agent wrote; read the ticket for that.
+         */
+        TicketFeedEvent: {
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Short Id */
+            short_id: string;
+            /** Type */
+            type: string;
+            /** Status */
+            status?: string | null;
+            /**
+             * Actor Kind
+             * @enum {string}
+             */
+            actor_kind: "human" | "agent" | "subagent" | "system";
+            /** Actor Id */
+            actor_id?: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
         };
         /**
          * TicketHandOff
@@ -41546,6 +41697,44 @@ export interface operations {
             };
         };
     };
+    read_operation_log_feed_api_organizations__org_slug__operations_log_feed_get: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                since?: string | null;
+                project_slug?: string | null;
+                environment_slug?: string | null;
+                entry_type?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage_OperationLogFeedEntry_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     get_deployment_metrics_api_organizations__org_slug__operations_log_deployment_metrics_get: {
         parameters: {
             query?: {
@@ -44305,6 +44494,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketLabelCount"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    read_ticket_feed_api_organizations__org_slug__tickets_feed_get: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                since?: string | null;
+                ticket?: string | null;
+                type?: string[] | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage_TicketFeedEvent_"];
                 };
             };
             /** @description Validation Error */

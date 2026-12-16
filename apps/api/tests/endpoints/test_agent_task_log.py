@@ -6,6 +6,7 @@ ClickHouse that ``root:services`` boots.
 straight into its table, as the Iggy sink would.
 """
 
+import datetime
 import decimal
 import typing
 import uuid
@@ -17,6 +18,7 @@ from apps.api.tests.endpoints import (
     test_agent_tasks,
 )
 from imbi.api import tickets
+from imbi.api.endpoints import _feed
 from imbi.api.tickets import sweeper
 from imbi.common import clickhouse, iggy
 from imbi.common.clickhouse import client
@@ -94,6 +96,92 @@ class PublishTests(ClickHouseTestCase):
         self.assertEqual(await self.stored_events(response.json()['id']), [])
         self.assertEqual(
             len(await self.postgres_events(response.json()['id'])), 1
+        )
+
+
+class FeedTests(ClickHouseTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.enterContext(
+            mock.patch.object(_feed, 'SETTLE', datetime.timedelta(seconds=-60))
+        )
+
+    async def feed(self, **params: typing.Any) -> dict[str, typing.Any]:
+        response = await self.client.get(self.url('feed'), params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def test_reads_each_event_once_in_order(self) -> None:
+        await self.make_agent()
+        start = await self.feed()
+        self.assertEqual([], start['data'])
+        task = (await self.create_task()).json()
+        await self.create_task()
+        for action in ('pause', 'resume', 'cancel'):
+            response = await self.client.post(self.url(f'T-1/{action}'))
+            self.assertEqual(response.status_code, 200, response.text)
+        # The sweep can publish an event again.
+        await tickets.log.publish(
+            {**task, 'organization_id': self.org},
+            await self.postgres_events(task['id']),
+        )
+        seen: list[dict[str, typing.Any]] = []
+        page = {**start, 'has_more': True}
+        while page['has_more']:
+            page = await self.feed(after=page['cursor'], limit=2)
+            seen.extend(page['data'])
+        self.assertEqual(
+            [
+                str(e['event_id'])
+                for e in await self.postgres_events(task['id'])
+            ],
+            [e['event_id'] for e in seen if e['short_id'] == 'T-1'],
+        )
+        self.assertEqual(len(seen), len({e['event_id'] for e in seen}))
+        self.assertIn('T-2', {e['short_id'] for e in seen})
+        for event in seen:
+            self.assertEqual(
+                event['type'] == 'state.changed', event['status'] is not None
+            )
+
+    async def test_filters(self) -> None:
+        await self.make_agent()
+        start = (await self.feed())['cursor']
+        await self.create_task()
+        await self.create_task()
+        page = await self.feed(
+            after=start, ticket='t-2', type=['ticket.created', 'reopened']
+        )
+        self.assertEqual(
+            [('T-2', 'ticket.created')],
+            [(e['short_id'], e['type']) for e in page['data']],
+        )
+        response = await self.client.get(
+            self.url('feed'), params={'ticket': 'T-99'}
+        )
+        self.assertEqual(404, response.status_code)
+
+    async def test_has_comments_but_no_session_turns(self) -> None:
+        await self.make_agent()
+        await self.create_task()
+        start = (await self.feed())['cursor']
+        turns = [
+            tickets.NewEvent(
+                event_id=uuid.uuid4(),
+                type='turn',
+                payload={'kind': 'text', 'body': 'Hi'},
+                actor=actor,
+            )
+            for actor in (
+                tickets.Actor('agent', 'triage', 'harness'),
+                tickets.Actor('human', self.email, 'web'),
+            )
+        ]
+        await self.store.append_events(self.org, 'T-1', turns, None)
+        page = await self.feed(after=start)
+        self.assertEqual(
+            [('turn', 'human')],
+            [(e['type'], e['actor_kind']) for e in page['data']],
         )
 
 

@@ -49,7 +49,7 @@ from imbi.api import (
 )
 from imbi.api import models as api_models
 from imbi.api.auth import autonomous, organizations, permissions
-from imbi.api.endpoints import agents, uploads
+from imbi.api.endpoints import _feed, agents, uploads
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -79,7 +79,7 @@ from imbi.api.tickets.store import (
     reopens,
     workflow_step_origin,
 )
-from imbi.common import graph, models
+from imbi.common import clickhouse, graph, models
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.prompts import system as system_prompts
 
@@ -781,6 +781,20 @@ class AgentTaskEventResponse(pydantic.BaseModel):
     session_id: uuid.UUID | None = None
     at: datetime.datetime
     payload: dict[str, typing.Any]
+
+
+class TicketFeedEvent(pydantic.BaseModel):
+    """One event of the ticket feed of an organization. It has no text
+    that a person or an agent wrote; read the ticket for that."""
+
+    event_id: uuid.UUID
+    short_id: str
+    type: str
+    #: The new status, for ``state.changed``.
+    status: str | None = None
+    actor_kind: ActorKind
+    actor_id: str | None = None
+    at: datetime.datetime
 
 
 class RequestResponse(pydantic.BaseModel):
@@ -2635,6 +2649,62 @@ async def list_ticket_labels(
 
     """
     return await store.label_counts(org_id, normalize_label(q), limit)
+
+
+@tickets_router.get(
+    '/feed',
+    response_model=_feed.FeedPage[TicketFeedEvent],
+    openapi_extra={'x-imbi-ai-tool': False},
+)
+async def read_ticket_feed(
+    org_id: OrgId,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:read')),
+    ],
+    after: str | None = None,
+    since: str | None = None,
+    ticket: str | None = None,
+    type: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    limit: _feed.Limit = 100,
+) -> dict[str, typing.Any]:
+    """Read the ticket events of the organization, oldest first.
+
+    With no ``after`` the page has no events and the current position.
+    Give ``cursor`` as ``after`` to read the events that come later.
+    ``since`` is the earliest time to read. ``ticket`` is a short id, and
+    ``type`` repeats to match any of its values.
+
+    An event is in the feed about 10 seconds after it happens. The turns,
+    tool calls, and other reports of a session are not in it. A comment
+    of a person is, with the type ``turn``. Delivery is best effort: an
+    event that reaches the log late, after the cursor moved past its
+    time, is not in the feed.
+
+    Raises:
+        400: ``after`` or ``since`` is not valid.
+        403: The caller is not a member of the org.
+        404: No such ticket.
+
+    """
+    ticket_id = (
+        str((await _get_task(store, org_id, ticket))['id']) if ticket else ''
+    )
+    page = await _feed.read(
+        tickets.log.FEED_QUERY,
+        {
+            'organization_id': org_id,
+            'ticket_id': ticket_id,
+            'types': type or [],
+        },
+        after=after,
+        since=since,
+        limit=limit,
+    )
+    for row in page['data']:
+        row['at'] = clickhouse.as_utc(row['at'])
+    return page
 
 
 @tickets_router.get('/{short_id}', response_model=AgentTaskDetail)

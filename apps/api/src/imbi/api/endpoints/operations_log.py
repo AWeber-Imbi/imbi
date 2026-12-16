@@ -28,7 +28,7 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import organizations, permissions
-from imbi.api.endpoints import _local_time
+from imbi.api.endpoints import _feed, _local_time
 from imbi.api.endpoints._helpers import (
     DEPLOYED_TO_ENVIRONMENT,
     HAS_ENVIRONMENT,
@@ -42,6 +42,7 @@ from imbi.api.endpoints._pagination import (
 from imbi.common import clickhouse, graph, iggy, models
 from imbi.common import patch as json_patch
 from imbi.common.plugins import OpsLogTemplate
+from imbi.common.plugins.base import DeploymentEventStatus
 from imbi.common.plugins.registry import list_plugins
 
 LOGGER = logging.getLogger(__name__)
@@ -126,6 +127,25 @@ class OperationLogResponse(pydantic.BaseModel):
     ticket_slug: str | None = None
     version: str | None = None
     plugin_slug: str = ''
+
+
+class OperationLogFeedEntry(pydantic.BaseModel):
+    """The latest state of an entry. It has no text that a person wrote;
+    read the entry for that."""
+
+    id: str
+    #: The time of its last write, in microseconds. An entry that changes is
+    #: in the feed again, with a new revision.
+    revision: int
+    entry_type: models.OPSLOG_ENTRY_TYPES
+    project_id: str
+    #: Empty when the stored value is not an identifier.
+    project_slug: str
+    environment_slug: str
+    version: str | None = None
+    #: The status of the deployment, when the entry records one.
+    status: DeploymentEventStatus | None = None
+    completed_at: datetime.datetime | None = None
 
 
 _TIMESTAMP_FIELDS: frozenset[str] = frozenset(
@@ -679,6 +699,109 @@ async def list_operation_logs(
         has_environment=has_environment,
         include_metrics=include_metrics,
     )
+
+
+#: ``position`` is when a row was written, in microseconds. A new entry
+#: has ``_row_version`` 1 and a changed entry has the time of the change
+#: in milliseconds, so it is the later of that and ``recorded_at``.
+#:
+#: A write more than 7 days after the operation is history, such as a
+#: backfill or a repair by a maintenance job, so it is not in the feed.
+#: That also lets ClickHouse skip the older partitions.
+#:
+#: The caller that makes an entry can put any text in its slugs, version,
+#: and description, so only an identifier or a known status comes out.
+#: The filters use ``entry.`` to compare the stored value.
+_FEED_SQL: typing.Final[str] = """
+WITH 1000 * greatest(toUnixTimestamp64Milli(recorded_at),
+                     toInt64(_row_version)) AS position
+SELECT id, position, position AS revision, id AS tie, entry_type,
+       project_id, completed_at,
+       if(match(entry.project_slug, {identifier:String}),
+          toString(entry.project_slug), '') AS project_slug,
+       if(match(entry.environment_slug, {identifier:String}),
+          toString(entry.environment_slug), '') AS environment_slug,
+       if(match(ifNull(entry.version, ''), {identifier:String}),
+          entry.version, NULL) AS version,
+       JSONExtractString(description, 'status') AS stored_status,
+       if(has({statuses:Array(String)}, stored_status),
+          stored_status, NULL) AS status
+FROM operations_log AS entry FINAL
+WHERE organization_id = {organization_id:String}
+  AND is_deleted = 0
+  AND occurred_at >= fromUnixTimestamp64Micro(
+      {after_position:Int64}, 'UTC') - INTERVAL 7 DAY
+  AND fromUnixTimestamp64Micro(position, 'UTC')
+      <= occurred_at + INTERVAL 7 DAY
+  AND (position, id) > ({after_position:Int64}, {after_tie:String})
+  AND position <= {until_position:Int64}
+  AND ({project_slug:String} = ''
+       OR entry.project_slug = {project_slug:String})
+  AND ({environment_slug:String} = ''
+       OR entry.environment_slug = {environment_slug:String})
+  AND ({entry_type:String} = '' OR entry_type = {entry_type:String})
+ORDER BY position, id
+LIMIT {row_limit:UInt32}
+"""
+
+#: One word, such as a slug, a tag, or a commit.
+_IDENTIFIER = r'^[A-Za-z0-9._+@/:-]{1,128}$'
+
+
+@operations_log_org_router.get(
+    '/feed',
+    response_model=_feed.FeedPage[OperationLogFeedEntry],
+    openapi_extra={'x-imbi-ai-tool': False},
+)
+async def read_operation_log_feed(
+    org_id: organizations.MemberOrgId,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('operations_log:read'),
+        ),
+    ],
+    after: str | None = None,
+    since: str | None = None,
+    project_slug: str | None = None,
+    environment_slug: str | None = None,
+    entry_type: str | None = None,
+    limit: _feed.Limit = 100,
+) -> dict[str, typing.Any]:
+    """Read the operations log of the organization in the order of its
+    writes, oldest first.
+
+    With no ``after`` the page has no entries and the current position.
+    Give ``cursor`` as ``after`` to read the writes that come later.
+    ``since`` is the earliest write to read. An entry that changes, such
+    as a deployment that completes, is in the feed again with a new
+    ``revision``. An entry that changes two times between two reads is in
+    it one time, as it is now. A write is in the feed about 10 seconds
+    after it happens. A write more than 7 days after ``occurred_at`` is
+    not. Delivery is best effort: a write that reaches the log late,
+    after the cursor moved past its time, is not in the feed.
+
+    Raises:
+        400: ``after`` or ``since`` is not valid.
+        403: The caller is not a member of the org.
+
+    """
+    page = await _feed.read(
+        _FEED_SQL,
+        {
+            'organization_id': org_id,
+            'project_slug': project_slug or '',
+            'environment_slug': environment_slug or '',
+            'entry_type': entry_type or '',
+            'identifier': _IDENTIFIER,
+            'statuses': list(typing.get_args(DeploymentEventStatus)),
+        },
+        after=after,
+        since=since,
+        limit=limit,
+    )
+    page['data'] = [_row_to_response(row) for row in page['data']]
+    return page
 
 
 @operations_log_org_router.get('/deployment-metrics')

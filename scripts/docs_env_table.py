@@ -182,6 +182,14 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
                 '`X-Imbi-MCP-Mode` header. See '
                 '[MCP Server](../mcp/index.md#code-mode)',
             ),
+            (
+                'IMBI_MCP_EVENTS',
+                'bool',
+                '`false`',
+                'Let clients subscribe to ticket and operations log changes '
+                '(`--events`). Beta. See '
+                '[MCP Server](../mcp/index.md#events)',
+            ),
         ],
     ),
     (
