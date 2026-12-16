@@ -3059,48 +3059,112 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             'payload': {'author': author},
         }
 
-    async def test_owner_of_the_parent_ticket_owns_the_task(self) -> None:
-        # The owner's own comment on the parent ticket started the run:
-        # they own the task, so the agent's requests reach them.
-        parent = await self._parent(owner=self.starter)
-        other = await self._parent(owner=self.starter)
-        pinned = self._with_parent(parent['short_id'])
-        fields = {
-            'origin_kind': 'ticket_fields_changed',
-            'origin_id': str(parent['id']),
+    def _ticket_run(
+        self,
+        kind: str,
+        ticket: dict[str, typing.Any],
+        **origin: typing.Any,
+    ) -> dict[str, typing.Any]:
+        """Return the run fields of a ``kind`` trigger of ``ticket``:
+        a ticket trigger records no person in the origin."""
+        return {
+            'origin_kind': kind,
+            'origin_id': str(ticket['id']),
+            'origin': {'user': None, 'task_id': ticket['short_id'], **origin},
         }
+
+    async def test_owner_of_the_triggering_ticket_owns_the_task(
+        self,
+    ) -> None:
+        # A workflow, an agent, or the owner's own comment on the ticket
+        # started the run: the ticket's owner owns the task of every
+        # agent step, so the agent's requests and hand-offs reach them.
+        ticket = await self._parent(owner=self.starter)
+        params = {'agent_id': self.agent, 'instruction': 'Go.'}
+        hook = {'origin_kind': 'webhook', 'origin_id': 'hook'}
         cases: dict[str, tuple[dict[str, typing.Any], str]] = {
-            'the owner commented on the parent ticket': (
+            'the owner commented': (
                 # The author is compared without case.
-                self._comment(parent, self.starter.upper()),
+                self._comment(ticket, self.starter.upper()),
                 self.starter,
             ),
-            'the parent ticket changed, no actor recorded': (
-                {**fields, 'origin': {'task_id': parent['short_id']}},
+            'a workflow changed a custom field': (
+                self._ticket_run('ticket_fields_changed', ticket),
+                self.starter,
+            ),
+            'a workflow changed the labels': (
+                self._ticket_run('ticket_labels_changed', ticket),
+                self.starter,
+            ),
+            'an agent changed the state': (
+                self._ticket_run('ticket_state_changed', ticket),
+                self.starter,
+            ),
+            'a person changed a custom field': (
+                # The change does not record which person made it.
+                self._ticket_run(
+                    'ticket_fields_changed', ticket, by_person=True
+                ),
                 self.admin,
             ),
-            'the owner commented on another ticket': (
-                {
-                    **self._comment(parent, self.starter),
-                    'origin': {'task_id': other['short_id']},
-                },
+            'a person changed the state': (
+                self._ticket_run(
+                    'ticket_state_changed', ticket, by_person=True
+                ),
                 self.admin,
             ),
-            'not a ticket change': (
+            'a webhook run with a task id': (
+                {**hook, 'origin': {'task_id': ticket['short_id']}},
+                self.admin,
+            ),
+            'a scheduled run with a task id': (
                 {
                     'origin_kind': 'schedule',
                     'origin_id': 'nightly',
-                    'origin': {'task_id': parent['short_id']},
+                    'origin': {'user': None, 'task_id': ticket['short_id']},
+                },
+                self.admin,
+            ),
+            'a ticket trigger with no ticket': (
+                {
+                    'origin_kind': 'ticket_fields_changed',
+                    'origin_id': str(ticket['id']),
+                    'origin': {'user': None},
                 },
                 self.admin,
             ),
         }
         for name, (step, owner) in cases.items():
-            with self.subTest(name):
-                await self._agent_run(pinned)
-                task = await self._step_task(pinned, **step)
-                self.assertEqual(task['owner'], owner)
-                self.assertEqual(task['parent_id'], parent['id'])
+            for pinned in (params, self._with_parent(ticket['short_id'])):
+                with self.subTest(name, parent='parent_ticket' in pinned):
+                    await self._agent_run(pinned)
+                    task = await self._step_task(pinned, **step)
+                    self.assertEqual(task['owner'], owner)
+
+    async def test_ticket_owner_owns_the_ticket_of_a_create_step(
+        self,
+    ) -> None:
+        # A create_ticket step's ticket has the agent step owner too.
+        ticket = await self._parent(owner=self.starter)
+        await self._agent_run({'agent_id': self.agent, 'instruction': 'Go.'})
+        await self._agent_step(
+            {'title': 'Follow up', 'description': 'Check it.'},
+            **self._ticket_run('ticket_fields_changed', ticket),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.step_runs'
+                " SET node_type = 'create_ticket'"
+                ' WHERE run_id = %s AND node_id = %s',
+                (self.run_id, self.node_id),
+            )
+        response = await self.client.post(
+            f'{self.url}/runs/{self.run_id}/steps/{self.node_id}/create-ticket'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        made = await self.tasks.get(self.org, response.json()['task_id'])
+        assert made is not None
+        self.assertEqual(made['owner'], self.starter)
 
     async def test_comment_by_another_person_keeps_the_origin_rule(
         self,

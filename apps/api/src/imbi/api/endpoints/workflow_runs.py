@@ -863,11 +863,13 @@ async def _step_owner(
     person who caused a webhook delivery, as the gateway resolved them.
     Otherwise the activator owns them.
 
-    ``ticket_owner`` is the owner of the step's parent ticket when
-    their own comment on that ticket started the run (see
-    :func:`_ticket_owner`). They own the task when they can make agent
-    tasks, so that the agent's requests reach the person whose ticket
-    it works.
+    ``ticket_owner`` is the owner of the ticket whose change or
+    comment started the run (see :func:`_ticket_owner`): a ticket
+    trigger records no ``origin['user']``, so the ticket's owner is the
+    person of the run. They own the task when they can make agent
+    tasks, so that the agent's requests, and its hand-offs to its
+    owner, reach the person whose ticket the run works. Otherwise the
+    activator owns it, as for any other run.
 
     An operator who retried the step with a note owns its task: the
     agent acts on the note as the person who wrote it, never as another
@@ -895,34 +897,37 @@ async def _step_owner(
 
 
 async def _ticket_owner(
-    tasks: ticket_rows.TicketStore,
-    org_id: str,
-    run: workflows.Row,
-    parent: str | None,
+    tasks: ticket_rows.TicketStore, org_id: str, run: workflows.Row
 ) -> str | None:
-    """Return the owner of the parent ticket ``parent`` when their own
-    comment on that same ticket started ``run``, else ``None``.
+    """Return the owner of the ticket whose change or comment started
+    ``run``, else ``None``.
 
-    Only the owner's own comment on that ticket counts: a run that
-    another person or event started cannot make a person own a task
-    they did not ask for. A state or field change records no actor, so
-    it never counts.
+    A comment counts only when its author is the ticket's owner, and a
+    change only when no person made it (a workflow, an agent, or the
+    system): the change records no actor, so a person's change could be
+    another person's. A run that another person started cannot make a
+    person own a task they did not ask for.
     """
-    if parent is None or run['origin_kind'] != ticket_trigger.COMMENT_KIND:
+    if run['origin_kind'] not in ticket_trigger.KINDS:
         return None
     origin: dict[str, typing.Any] = run['origin'] or {}
-    if origin.get('task_id') != parent:
+    short_id: str | None = origin.get('task_id')
+    if not short_id:
         return None
-    payload: dict[str, typing.Any] = run['payload'] or {}
-    author = str(payload.get('author') or '')
-    ticket = await tasks.get(org_id, parent)
-    if (
-        ticket is None
-        or not ticket['owner']
-        or str(ticket['owner']).casefold() != author.casefold()
-    ):
+    if run['origin_kind'] == ticket_trigger.COMMENT_KIND:
+        payload: dict[str, typing.Any] = run['payload'] or {}
+        author = str(payload.get('author') or '')
+    elif origin.get('by_person'):
         return None
-    return str(ticket['owner'])
+    else:
+        author = None
+    ticket = await tasks.get(org_id, short_id)
+    if ticket is None or not ticket['owner']:
+        return None
+    owner = str(ticket['owner'])
+    if author is not None and owner.casefold() != author.casefold():
+        return None
+    return owner
 
 
 async def _pinned_params(
@@ -2643,7 +2648,13 @@ async def create_step_ticket(
         ticket_steps.NewTicket(
             origin,
             params.idempotency_key or f'{run_id}:{node_key}',
-            await _step_owner(db, org_slug, run, step),
+            await _step_owner(
+                db,
+                org_slug,
+                run,
+                step,
+                await _ticket_owner(tasks, org_id, run),
+            ),
             str(workflow['id']),
         ),
     )
@@ -2912,7 +2923,7 @@ async def step_agent_task(
             org_slug,
             run,
             step,
-            await _ticket_owner(tasks, org_id, run, parent),
+            await _ticket_owner(tasks, org_id, run),
         )
         if owner is None:
             raise fastapi.HTTPException(

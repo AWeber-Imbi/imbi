@@ -1727,13 +1727,14 @@ subject selector and an identity connection. When there is no such person, or
 that person cannot make agent tasks, the person who activated the workflow owns
 the task. The activator always owns the task of a scheduled run.
 
-When the ticket owner's own comment on a ticket started the run, and the
-step's `parent_ticket` is that same ticket, the ticket's owner owns the task,
-so the agent's requests go to the person whose ticket it works. When that owner
-cannot make agent tasks, the rules above apply. A comment by another person, a
-state change, or a custom field change does not make the ticket's owner own
-the task, and neither does a parent ticket that another event started the run
-for.
+When a ticket trigger started the run, the owner of that ticket owns the
+task, so the agent's requests, and its hand-offs back to its owner, go to the
+person whose ticket the run works. That holds when a workflow, an agent, or
+Imbi changed the ticket (a state, a custom field, or its labels), or when the
+ticket owner's own comment started the run. A comment by another person, or a
+change that a person made, does not make the ticket's owner own the task: the
+run does not know which person made a change. When the ticket's owner cannot
+make agent tasks, the rules above apply.
 
 The activator stays the authority for every run. If the activator cannot make
 agent tasks when the step runs, the step fails with `owner_forbidden`, whoever
