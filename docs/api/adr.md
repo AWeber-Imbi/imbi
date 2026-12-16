@@ -642,7 +642,7 @@ Adds initiatives above tickets, and gives each one a share of the starts of peop
 **Key Decisions:**
 
 - An initiative has a level (Low, Medium, or High) with a weight; a ticket belongs to one initiative or to none
-- A share counts starts, not work in progress, so an initiative with ready work always gets some
+- A share counts starts, not work in progress, so an initiative with ready work always gets some, unless Critical tickets take all of them
 - All agents of an organization are one pool, and each team's people are a pool
 - Runners, team backlogs, and personal lists use one order; Critical tickets go first
 
@@ -673,7 +673,7 @@ Adds one agent for each organization that plans and coordinates the work of peop
 **Key Decisions:**
 
 - The PM agent has no write tools; it returns proposals, and Imbi checks and applies them
-- A proposal is approved by nobody, an agent, or a role; only people change the limits on agents
+- A proposal has the same approval setting as a stage; only people change the limits on agents
 - Changes wake it after a short delay, and its tickets are hidden
 - Notes about an initiative stay on the initiative; other knowledge goes to agent memory (ADR 0036)
 

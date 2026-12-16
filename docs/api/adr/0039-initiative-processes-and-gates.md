@@ -58,14 +58,16 @@ change of stage, but they do not own the flow.
 ### Approval is an option, and it is hard where it is set
 
 A stage with the exit Decision is a **gate**. Its approver is an agent, a
-role, or an agent that can pass the decision to a role. A stage that needs
-no approval has no gate. The same setting applies to proposals (ADR 0040)
-and to the requests of agents.
+role, or an agent that can pass the decision to a role. When the approver is
+nobody, the stage has no gate. The same setting applies to proposals (ADR
+0040) and to the requests of agents.
 
 For each gate:
 
-- Nothing moves the ticket past it, and nothing closes the ticket as done,
-  without the decision. A person can always cancel a ticket.
+- No person, agent, or workflow moves the ticket past it, and nothing
+  closes the ticket as done, without the decision. A person can always
+  cancel a ticket. The one exception is a fact from outside Imbi (see
+  [Facts are always recorded](#facts-are-always-recorded)).
 - The agent that did the work cannot approve it.
 - No timeout is a yes.
 
@@ -100,16 +102,18 @@ environment can therefore require an approval for each deploy to it, with or
 without a ticket. The environment names the team whose members can approve.
 The setting is off by default, and only a person can change it.
 
-The rules for a gate apply: one commit, no agents, an administrator can
-override, and no approval for a rollback to a version that was live before.
+The rules for a gate with a role as its approver apply: the approval is for
+one commit, only a person can give it, an administrator can override it, and
+a rollback to a version that was live before does not need it.
 When one person may give both the approval of the gate and the approval of
 the environment, one decision gives both.
 
 ### Facts are always recorded
 
 A change can merge or deploy outside Imbi. The stage then shows what
-occurred. Imbi shows that the gate was skipped, and the ticket cannot close
-as done until the approver decides.
+occurred, and the decision stays open on the ticket. Imbi shows that the
+gate was skipped, and the ticket cannot close as done until the approver
+decides or an administrator overrides.
 
 ### The path can end in production
 
@@ -126,13 +130,15 @@ for a project that releases, and merged for the others.
 
 - One engine serves both kinds of work. To add a person to a flow, or to
   remove one, change the approver of a stage.
-- A person can trust a required approval. Only an administrator can go
-  around it, and the record shows who did and why.
+- A person can trust a required approval for each action that Imbi controls.
+  Only an administrator can go around it there, and the record shows who did
+  and why.
 - Work stops when no person in the role answers. This is intended.
 - Imbi must know which tickets a deploy contains. It uses the pull requests
   that are linked to a ticket. A gate does not hold a change with no link to
   its ticket. The rule on the environment does.
-- An environment that requires approval has no path to it without a person.
+- No new version reaches an environment that requires approval without a
+  person. A rollback can.
 - Imbi cannot refuse a merge in a repository that does not require its
   check, or a deploy that does not go through Imbi.
 - The stages of a ticket in a process come from the table, not from the

@@ -55,7 +55,9 @@ worker takes.
 
 Each initiative has a counter in each pool. A start adds `1 / weight` to
 the counter, and the initiative with the lowest counter goes next. An
-initiative with no ready work does not save up starts.
+initiative with no ready work does not save up starts: when it has ready
+work again, its counter first goes up to the counter that the pool served
+last, if it is lower.
 
 A Critical ticket goes before all others, whatever its initiative.
 Critical is the new label of the `urgent` priority. The stored value does
@@ -88,9 +90,10 @@ is Medium, and the organization can change it.
 
 ## Consequences
 
-- An initiative with ready work always gets starts. With weights of 4, 4,
-  and 2 and one worker, a simulation of 10,000 starts gave 40%, 40%, and
-  20%.
+- An initiative with ready work always gets starts, unless Critical tickets
+  take all of them. Critical has no limit, so people must use it rarely.
+- With weights of 4, 4, and 2 and one worker, a simulation of 10,000 starts
+  gave 40%, 40%, and 20%.
 - Runners follow the backlog order, which they ignore today. This changes
   the agent queue of each organization, also with no initiatives.
 - The claim does more work. Claims run one at a time already, so the

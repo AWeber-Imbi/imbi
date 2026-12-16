@@ -38,8 +38,9 @@ actions, each with a reason. Imbi checks each action against the limits,
 then applies it or refuses it, and records the result.
 
 Who approves a proposal is a setting of the initiative, with the same
-values as a gate: nobody, an agent, or a role. With nobody, Imbi applies
-the proposal at once. The PM agent does not approve its own proposal.
+values as a stage in ADR 0039: nobody, an agent, a role, or an agent that
+can pass the decision to a role. With nobody, a stage has no gate, and Imbi
+applies a proposal at once. The PM agent does not approve its own proposal.
 
 ### People own the limits
 
