@@ -123,8 +123,9 @@ agent's context. It holds:
 - the full `preferences.md` of each of those people
 
 The block has a size limit. When its content is larger, Imbi cuts the
-longest parts first, keeps at least the start of each, and says in the
-block which files are cut. The agent can read the full file with the tool.
+longest indexes first, and cuts a `preferences.md` only when no index
+remains to cut. The block says which files are cut, and tells the agent to
+read a cut `preferences.md` in full before it contacts that person.
 
 The agent reads other files when it needs them. Lines from an
 `external` revision are marked in the block and never reach a
@@ -136,7 +137,8 @@ file or a folder listing), `create`, `str_replace`, `insert`, `delete`,
 plus `search`. `search` matches free text against chunks of every file
 the agent can read, filtered by path. It matches by meaning and by exact
 words, and combines the two results. An embedding model can miss an exact
-name, such as a ticket id, a host, or a function. Each command that writes makes one revision.
+name, such as a ticket id, a host, or a function. Each command that writes
+makes one revision.
 
 When `create` or `insert` adds text that is similar to text in another
 file that the agent can read, the result names that file. The write still
@@ -174,9 +176,15 @@ permissions.
 ### Secrets
 
 An edit that adds text that looks like a credential (a token, a key, a
-password) is refused. Memory uses the patterns of `imbi.common.redact`,
-which already scrubs log lines. It refuses the edit and does not redact the
-text, so that the author knows that the secret was not stored.
+password) is refused. Memory does not redact the text, so that the author
+knows that the secret was not stored.
+
+The check lives in `imbi.common.redact`, beside the patterns that scrub log
+lines, but it is stricter about what is a credential. Those patterns can
+also redact prose: "basic usage" becomes "basic [redacted]". That is safe
+for a log line, but here it would refuse a correct edit. The check matches
+only text with the shape of a secret: a known token prefix, a private key,
+or a long random value after a credential name. Ordinary prose must pass.
 
 ### Storage
 
