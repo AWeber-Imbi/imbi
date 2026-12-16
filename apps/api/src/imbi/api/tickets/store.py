@@ -6131,7 +6131,7 @@ def effective_roles(task: Row) -> dict[str, str]:
     of its initiative (ADR 0038)."""
     return {
         **_initiative(task).get('roles', {}),
-        **(task['roles'] or {}),
+        **(task.get('roles') or {}),
     }
 
 
