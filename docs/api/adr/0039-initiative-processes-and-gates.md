@@ -71,8 +71,9 @@ For each gate:
   [Facts are always recorded](#facts-are-always-recorded)).
 - The agent that did the work cannot approve it.
 - No timeout is a yes.
-- Only a person can change or remove the approver of a stage. This includes
-  a change to nobody, and a change to the process that removes the stage.
+- Only a person can weaken it. Imbi refuses each change by an agent, a
+  workflow, or a service account to the approver, the exit, or the place of a
+  gate, and each change that lets a ticket go around the gate.
 
 When the approver is a role, only a person who holds that role can decide.
 An agent, a workflow, and a service account are refused, whatever

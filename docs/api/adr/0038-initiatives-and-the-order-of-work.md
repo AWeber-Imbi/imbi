@@ -35,7 +35,8 @@ An **initiative** is a named body of work in one organization that tickets
 belong to. A ticket belongs to one initiative or to none.
 
 - An initiative has a **level**: Low, Medium, or High. Each level has a
-  **weight**, 1, 2, and 4 by default. The organization sets the weights.
+  **weight**, 1, 2, and 4 by default. The organization sets the weights. A
+  weight is more than zero, and Imbi refuses other values.
 - An initiative is **bounded**, with an end and a target date, or it is a
   **stream** that does not end.
 - The list is flat. An initiative has no parent.
@@ -53,14 +54,14 @@ Initiatives compete for the workers of a **pool**. Each one gets a
 all the initiatives that have ready work there. A start is a ticket that a
 worker takes. Work is ready when a worker in the pool can take it.
 
-Each initiative has a counter in each pool, and all counters start at
-zero. A start adds `1 / weight` to the counter, and the initiative with the
-lowest counter goes next.
+Each initiative has a counter in each pool. A start adds `1 / weight` to
+the counter, and the initiative with the lowest counter goes next.
 
-An initiative with no ready work does not save up starts. One or more
-initiatives that have ready work again join level with the initiatives that
-had ready work all the time. They do not go before them to use the starts
-that they missed, and they do not wait behind them.
+Only the time with ready work counts. Each time that an initiative gets
+ready work, it joins level with the others: it has no credit for starts that
+it missed, and it does not wait for starts that it had before. This applies
+to a new initiative, to one that returns, to several that return together,
+and to a pool that had no ready work at all.
 
 A Critical ticket goes before all others, whatever its initiative. Its
 start does not change a counter, so it does not use the initiative's share.

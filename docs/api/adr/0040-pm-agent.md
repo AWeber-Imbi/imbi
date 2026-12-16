@@ -54,8 +54,8 @@ PM agent also cannot:
 - Add, remove, or weaken an approval in a process.
 
 Propose only makes each proposal wait for a person, whatever the approval
-setting is. It starts on for a new
-organization. Pause stops the PM agent and does not stop other work.
+setting is. It starts on for a new organization. Pause stops the PM agent
+and does not stop other work.
 
 ### Changes wake it
 
