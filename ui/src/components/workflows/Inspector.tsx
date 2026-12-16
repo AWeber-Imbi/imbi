@@ -148,6 +148,7 @@ export function NodePanel({
   const paramsForm = (rows: boolean) => (
     <ParamsForm
       asRows={rows}
+      disabled={readOnly}
       fields={fields}
       idPrefix={`workflow-node-${node.id}`}
       include={(field) => isSecondary(node, field) === rows}
@@ -229,45 +230,46 @@ export function NodePanel({
       {tab === 'output' ? (
         <OutputView result={result} source={resultSource} />
       ) : (
-        <fieldset
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-auto px-7 py-5"
-          disabled={readOnly}
-        >
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-auto px-7 py-5">
           <IssueList issues={issues} />
-          {node.type === LLM_CALL ? (
-            <LLMCallPanel
-              node={node}
-              onChange={(params) => onChange({ params })}
-              onPromptChange={onPromptChange}
-              orgSlug={orgSlug}
-              prompt={prompt}
-              references={references}
-              workflowName={workflowName}
-              workflowSlug={workflowSlug}
-            />
-          ) : (
-            paramsForm(false)
-          )}
-          {node.type === 'script' && !readOnly && (
-            <ScriptPreview key={node.id} node={node} orgSlug={orgSlug} />
-          )}
-          {incoming > 1 && (
-            <FormField
-              description="Any runs the step when the first connection arrives. All waits for every connection."
-              htmlFor="workflow-node-join"
-              label="Run when"
-            >
-              <SelectField
-                id="workflow-node-join"
-                onChange={(join) => onChange({ join: join as 'all' | 'any' })}
-                options={[
-                  { label: 'Any input arrives', value: 'any' },
-                  { label: 'All inputs arrive', value: 'all' },
-                ]}
-                value={node.join}
+          {/* The links to other steps and the rows that open stay
+              outside: they also work without write access. */}
+          <fieldset className="contents" disabled={readOnly}>
+            {node.type === LLM_CALL ? (
+              <LLMCallPanel
+                node={node}
+                onChange={(params) => onChange({ params })}
+                onPromptChange={onPromptChange}
+                orgSlug={orgSlug}
+                prompt={prompt}
+                references={references}
+                workflowName={workflowName}
+                workflowSlug={workflowSlug}
               />
-            </FormField>
-          )}
+            ) : (
+              paramsForm(false)
+            )}
+            {node.type === 'script' && !readOnly && (
+              <ScriptPreview key={node.id} node={node} orgSlug={orgSlug} />
+            )}
+            {incoming > 1 && (
+              <FormField
+                description="Any runs the step when the first connection arrives. All waits for every connection."
+                htmlFor="workflow-node-join"
+                label="Run when"
+              >
+                <SelectField
+                  id="workflow-node-join"
+                  onChange={(join) => onChange({ join: join as 'all' | 'any' })}
+                  options={[
+                    { label: 'Any input arrives', value: 'any' },
+                    { label: 'All inputs arrive', value: 'all' },
+                  ]}
+                  value={node.join}
+                />
+              </FormField>
+            )}
+          </fieldset>
           <StepOutputs
             graph={graph}
             node={node}
@@ -283,6 +285,7 @@ export function NodePanel({
             {node.type !== LLM_CALL && paramsForm(true)}
             {type && !type.trigger && (
               <DisclosureRow
+                disabled={readOnly}
                 label="Timeout and retries"
                 summary={
                   [
@@ -320,7 +323,11 @@ export function NodePanel({
                 </div>
               </DisclosureRow>
             )}
-            <DisclosureRow label="Key" summary={keyError ?? node.key}>
+            <DisclosureRow
+              disabled={readOnly}
+              label="Key"
+              summary={keyError ?? node.key}
+            >
               <FormField
                 description="Later steps use this name to read the step's output."
                 error={keyError}
@@ -337,7 +344,7 @@ export function NodePanel({
               </FormField>
             </DisclosureRow>
           </div>
-        </fieldset>
+        </div>
       )}
     </>
   )

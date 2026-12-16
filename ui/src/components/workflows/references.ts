@@ -1,6 +1,6 @@
 import { isRecord } from '@/lib/json'
 
-import type { StepTypes } from './graph'
+import { KEY_PATTERN, type StepTypes } from './graph'
 import { type OutputField, typeLabel } from './outputFields'
 import type { JsonSchema, WorkflowGraph, WorkflowNode } from './types'
 
@@ -97,7 +97,10 @@ export function templateParts(
     .split(/(\{\{.*?\}\})/s)
     .filter(Boolean)
     .map((text) => {
-      if (!text.startsWith('{{')) return { template: false, text }
+      // Text with no closing braces is not a template yet.
+      if (!text.startsWith('{{') || !text.endsWith('}}')) {
+        return { template: false, text }
+      }
       const inner = text.slice(2, -2).trim()
       const [, key, path] = /^([a-z]\w*)((?:\.\w+)+)$/.exec(inner) ?? []
       const group = groups.find((g) => g.key === key)
@@ -119,6 +122,8 @@ export function usedGroups(
   )
   const templates = (text.match(/\{\{.*?\}\}|\{%.*?%\}/gs) ?? []).join(' ')
   return groups.flatMap((group) => {
+    // A key can be invalid while a person edits it.
+    if (!KEY_PATTERN.test(group.key)) return []
     const paths = templates.match(
       new RegExp(`(?<![\\w.])${group.key}(?:\\.\\w+)+`, 'g'),
     )

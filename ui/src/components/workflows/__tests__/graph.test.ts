@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canConnect,
   createNode,
+  currentIssues,
   duplicateNode,
   insertNode,
   keyFromTitle,
@@ -11,6 +12,7 @@ import {
   replacePorts,
   spliceNode,
   uniqueKey,
+  updateNode,
 } from '../graph'
 import type { WorkflowGraph } from '../types'
 import { CONDITION, node, SCRIPT, STEP_TYPES, TYPES } from './fixtures'
@@ -159,6 +161,27 @@ describe('replacePorts', () => {
   it('leaves the edges of other nodes alone', () => {
     const next = replacePorts(graph, 'm', {}, [null, null, null])
     expect(next.edges).toEqual([{ port: 1, source: 'x', target: 'c' }])
+  })
+})
+
+describe('currentIssues', () => {
+  it('drops the issues of connections that changed', () => {
+    const issue = { code: 'x', message: 'x', severity: 'error' as const }
+    const issues = [
+      { ...issue, edge_index: 0, node_id: null },
+      { ...issue, edge_index: null, node_id: 'a' },
+      { ...issue, edge_index: null, node_id: null },
+    ]
+    const graph: WorkflowGraph = {
+      edges: [{ port: 0, source: 'a', target: 'b' }],
+      nodes: [node({ id: 'a' }), node({ id: 'b' })],
+    }
+    const validated = { edges: graph.edges, issues }
+    const renamed = updateNode(graph, 'a', { title: 'New' })
+    expect(currentIssues(renamed, validated)).toEqual(issues)
+    expect(currentIssues(removeNode(graph, 'b'), validated)).toEqual(
+      issues.slice(1),
+    )
   })
 })
 

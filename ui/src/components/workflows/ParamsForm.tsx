@@ -45,6 +45,8 @@ import { WorkflowTriggerField } from './WorkflowTriggerField'
 interface ParamsFormProps {
   /** Shows each field as one row that opens. */
   asRows?: boolean
+  /** Disables the content of the rows, which still open. */
+  disabled?: boolean
   /** Every field of the step: a field can depend on another. */
   fields: ParamField[]
   idPrefix: string
@@ -82,6 +84,7 @@ interface RecipientRow extends Recipient {
 /** The inspector form for a node's `params`, built from its type's schema. */
 export function ParamsForm({
   asRows,
+  disabled,
   fields,
   idPrefix,
   include = () => true,
@@ -134,6 +137,7 @@ export function ParamsForm({
   if (!asRows) return shown.map(control)
   return shown.map((field) => (
     <DisclosureRow
+      disabled={disabled}
       key={field.name}
       label={field.label}
       summary={valueSummary(params[field.name], references)}

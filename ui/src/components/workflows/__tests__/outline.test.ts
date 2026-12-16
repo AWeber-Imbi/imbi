@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { spliceNode } from '../graph'
 import { BOX_H, BOX_W, longBranches, mapLayout } from '../mapLayout'
 import {
   buildOutline,
@@ -132,6 +133,26 @@ describe('mapLayout', () => {
     expect(at('undo').y).toBeGreaterThan(at('ship').y)
     expect(at('check').y).toBe(at('ship').y)
     expect(at('check').x).toBeGreaterThan(at('ship').x)
+  })
+
+  it('draws no line between steps that are not connected', () => {
+    const nodes = ['a', 'b', 'c'].map((id) => node({ id }))
+    const layout = mapLayout(
+      buildOutline({ edges: [edge('b', 'c')], nodes }, TYPES),
+      new Set(),
+    )
+    expect(layout.edges.map((e) => e.key)).toEqual(['b>c'])
+  })
+
+  it('keeps the key of a box when a step before it goes away', () => {
+    const keys = (graph: WorkflowGraph) =>
+      mapLayout(buildOutline(graph, TYPES), new Set()).boxes.map((b) => b.key)
+    const all = keys(GRAPH)
+    expect(new Set(all).size).toBe(all.length)
+    expect(all).toContain('tell')
+    expect(keys(spliceNode(GRAPH, 'undo', TYPES))).toEqual(
+      expect.arrayContaining(['ship', 'tell', 'check', 'link/late']),
+    )
   })
 
   it('draws a collapsed branch as one group', () => {

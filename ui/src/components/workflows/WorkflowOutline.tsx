@@ -310,8 +310,11 @@ function Items({ items, ...props }: OutlineProps & { items: Item[] }) {
     }
     const { branches, node } = item
     const ports = portsOf(node, types)
+    const next = items[i + 1]
     const last =
-      i === items.length - 1 && branches.length === 0 && ports.length > 0
+      (!next || (next.kind === 'step' && next.starts)) &&
+      branches.length === 0 &&
+      ports.length > 0
     return (
       <div className="flex min-w-0 flex-col gap-2" key={node.id}>
         <StepRow {...props} node={node} />

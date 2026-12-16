@@ -708,18 +708,21 @@ describe('WorkflowsManagement', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add step' })
     // Nothing follows a Wait step yet, so there is no suggestion.
     expect(dialog).toHaveTextContent('After Let traffic settle')
-    const labels = () =>
-      within(dialog)
-        .getAllByRole('listitem')
-        .map((el) => el.querySelector('.font-medium')?.textContent)
-    expect(labels()).toEqual(['Agent task', 'Deploy', 'Model decision', 'Wait'])
+    const expectSteps = (...names: RegExp[]) => {
+      const rows = within(dialog).getAllByRole('listitem')
+      expect(rows).toHaveLength(names.length)
+      rows.forEach((row, i) =>
+        expect(within(row).getByRole('button')).toHaveAccessibleName(names[i]),
+      )
+    }
+    expectSteps(/^Agent task/, /^Deploy/, /^Model decision/, /^Wait/)
     fireEvent.click(within(dialog).getByRole('button', { name: /^Decide/ }))
-    expect(labels()).toEqual(['Model decision'])
+    expectSteps(/^Model decision/)
     // A search looks in every group.
     fireEvent.change(within(dialog).getByLabelText('Search steps'), {
       target: { value: 'ship release' },
     })
-    expect(labels()).toEqual(['Deploy'])
+    expectSteps(/^Deploy/)
   })
 
   it('test runs the workflow and shows a step output', async () => {
@@ -794,6 +797,59 @@ describe('WorkflowsManagement', () => {
         RUN.id,
       ),
     )
+  })
+
+  it('keeps the results of a run and of a test run apart', async () => {
+    vi.mocked(endpoints.testRunWorkflow).mockResolvedValue({
+      skipped: [],
+      steps: [
+        {
+          key: 'settle',
+          node_id: 'b',
+          output: { from: 'test' },
+          port: 0,
+          port_name: '',
+          title: 'Let traffic settle',
+          type: 'wait',
+        },
+      ],
+    })
+    vi.mocked(endpoints.getWorkflowRun).mockResolvedValue({
+      ...RUN,
+      status: 'succeeded',
+      steps: [
+        {
+          attempt: 1,
+          error: null,
+          finished_at: '2026-10-12T00:00:06Z',
+          input: {},
+          node_id: 'b',
+          node_key: 'settle',
+          node_type: 'wait',
+          output: { from: 'run' },
+          port: 0,
+          started_at: '2026-10-12T00:00:01Z',
+          status: 'succeeded',
+          title: 'Let traffic settle',
+        },
+      ],
+    })
+    renderAt(`/agents/workflows/deploy-guard?run=${RUN.id}`)
+    const runRow = () =>
+      screen.findByRole('button', { name: /^Succeeded.*Let traffic settle/ })
+    const duration = (await runRow()).lastElementChild!.textContent
+    expect(duration).toMatch(/5/)
+
+    // A test run changes the side panel, not the rows of the run.
+    fireEvent.click(screen.getByRole('button', { name: 'Test run' }))
+    await screen.findByText('Test run finished · 1 steps ran · 0 skipped')
+    await openTab(/^Runs/)
+    expect((await runRow()).lastElementChild).toHaveTextContent(duration!)
+
+    fireEvent.click(await runRow())
+    expect(screen.getByText(/"from": "run"/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('sample').closest('button')!)
+    expect(screen.getByText(/"from": "test"/)).toBeInTheDocument()
   })
 
   it('asks for the inputs of the active version, not the latest', async () => {
@@ -1372,6 +1428,31 @@ describe('WorkflowsManagement', () => {
     expect(
       screen.getByRole('button', { name: 'Move case 2 up' }),
     ).toBeDisabled()
+  })
+
+  it('lets a reader follow the outputs and open the rows', async () => {
+    auth.user = {
+      is_admin: false,
+      organizations: [
+        { organization_slug: 'acme', permissions: ['workflow:read'] },
+      ],
+      permissions: ['workflow:read'],
+    }
+    renderCaseWorkflow(['A'], [{ port: 0, source: 'c', target: 'b' }])
+
+    fireEvent.click(await screen.findByText('Route'))
+    fireEvent.click(screen.getByRole('button', { name: /^Timeout/ }))
+    expect(screen.getByLabelText('Timeout (seconds)')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /^Key/ }))
+    expect(screen.getByLabelText('Key')).toBeDisabled()
+
+    const then = screen.getByRole('region', { name: 'Then' })
+    fireEvent.click(
+      within(then).getByRole('button', { name: /^Let traffic settle/ }),
+    )
+    expect(screen.getByLabelText('Step title')).toHaveValue(
+      'Let traffic settle',
+    )
   })
 
   it('keeps an edit made during the first save of a new workflow', async () => {

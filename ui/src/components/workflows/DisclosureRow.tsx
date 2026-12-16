@@ -8,13 +8,16 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 
-/** A setting that few steps need: its value on one line until it opens. */
+/** A setting that few steps need: its value on one line until it
+ * opens. `disabled` disables the content; the row still opens. */
 export function DisclosureRow({
   children,
+  disabled,
   label,
   summary,
 }: {
   children: ReactNode
+  disabled?: boolean
   label: string
   summary: string
 }) {
@@ -27,7 +30,11 @@ export function DisclosureRow({
         </span>
         <ChevronRight className="text-secondary size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
-      <CollapsibleContent className="pb-4">{children}</CollapsibleContent>
+      <CollapsibleContent className="pb-4">
+        <fieldset className="min-w-0" disabled={disabled}>
+          {children}
+        </fieldset>
+      </CollapsibleContent>
     </Collapsible>
   )
 }

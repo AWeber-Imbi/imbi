@@ -21,7 +21,13 @@ export interface Flow {
 }
 
 export type Item =
-  | { branches: Branch[]; kind: 'step'; node: WorkflowNode }
+  | {
+      branches: Branch[]
+      kind: 'step'
+      node: WorkflowNode
+      /** Nothing connects the item before it to this step. */
+      starts?: boolean
+    }
   | { kind: 'link'; node: WorkflowNode }
 
 /** What a row says about a step, from its params and its issues. */
@@ -106,9 +112,13 @@ export function buildOutline(graph: WorkflowGraph, types: StepTypes): Flow[] {
   const roots = left().filter(
     (n) => !graph.edges.some((e) => e.target === n.id),
   )
-  const loose = roots.flatMap((n) => walk(n.id))
+  const walkLoose = (id: string): Item[] =>
+    walk(id).map((item, i) =>
+      i === 0 && item.kind === 'step' ? { ...item, starts: true } : item,
+    )
+  const loose = roots.flatMap((n) => walkLoose(n.id))
   for (let rest = left(); rest.length > 0; rest = left()) {
-    loose.push(...walk(rest[0].id))
+    loose.push(...walkLoose(rest[0].id))
   }
   if (loose.length > 0) {
     flows.push({

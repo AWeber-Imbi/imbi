@@ -68,6 +68,16 @@ export function createNode(
   }
 }
 
+/** The issues that still fit the graph. An edge index is only correct
+ * for the connections that were validated. */
+export function currentIssues(
+  graph: WorkflowGraph,
+  validated: { edges: WorkflowEdge[]; issues: ValidationIssue[] },
+): ValidationIssue[] {
+  if (validated.edges === graph.edges) return validated.issues
+  return validated.issues.filter((i) => i.node_id || i.edge_index == null)
+}
+
 export function duplicateNode(
   graph: WorkflowGraph,
   id: string,

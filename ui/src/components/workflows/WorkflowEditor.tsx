@@ -48,6 +48,7 @@ import { AddStepDialog, type AddTarget } from './AddStepDialog'
 import {
   connect,
   createNode,
+  currentIssues,
   duplicateNode,
   insertNode,
   issueNode,
@@ -75,6 +76,7 @@ import {
   type ValidationIssue,
   type Workflow,
   type WorkflowDraft,
+  type WorkflowEdge,
   type WorkflowGraph,
   type WorkflowWrite,
 } from './types'
@@ -192,8 +194,17 @@ export function WorkflowEditor({
     if (id) collapse(keysTo(flows, id), false)
   }
   const [adding, setAdding] = useState<AddTarget | null>(null)
-  const [issues, setIssues] = useState<ValidationIssue[]>(
-    workflow?.version.validation.issues ?? [],
+  // The last validation, with the connections that it read.
+  const [validated, setValidated] = useState<{
+    edges: WorkflowEdge[]
+    issues: ValidationIssue[]
+  }>(() => ({
+    edges: draft.graph.edges,
+    issues: workflow?.version.validation.issues ?? [],
+  }))
+  const issues = useMemo(
+    () => currentIssues(draft.graph, validated),
+    [draft.graph, validated],
   )
   const slug = current?.slug
   const canRun = useHasPermission('workflow:run', orgSlug)
@@ -229,7 +240,9 @@ export function WorkflowEditor({
         { graph: draft.graph, settings: draft.settings },
         controller.signal,
       )
-        .then((result) => setIssues(result.issues))
+        .then(({ issues }) =>
+          setValidated({ edges: draft.graph.edges, issues }),
+        )
         .catch(() => undefined)
     }, 600)
     return () => {
@@ -285,15 +298,16 @@ export function WorkflowEditor({
     // A retry after a failed save of a new workflow updates it.
     mutationFn: () => {
       const saving = revision.current
+      const { edges } = draft.graph
       return saveWorkflow(orgSlug, slug, draft, prompts, stored).then(
-        (result) => ({ ...result, saving }),
+        (result) => ({ ...result, edges, saving }),
       )
     },
     onError: (error) =>
       toast.error(
         `Failed to save the workflow: ${extractApiErrorDetail(error)}`,
       ),
-    onSuccess: ({ pins, saved, saving }) => {
+    onSuccess: ({ edges, pins, saved, saving }) => {
       const clean = saving === revision.current
       setDraft((d) => ({
         ...d,
@@ -301,7 +315,7 @@ export function WorkflowEditor({
       }))
       stored(saved)
       if (clean) setDirty(false)
-      setIssues(saved.version.validation.issues)
+      setValidated({ edges, issues: saved.version.validation.issues })
       // Not `slug`: `stored` sets it when the save creates the workflow.
       // The navigation remounts the editor, so it waits for a save with
       // no edit during it; until then the editor keeps the edits.
@@ -321,14 +335,17 @@ export function WorkflowEditor({
             slug!,
             active === true ? undefined : active,
           ),
-    onError: (error, active) => {
+    onError: (error, active, edges) => {
       const detail =
         error instanceof ApiError
           ? (error.data as { detail?: { issues?: ValidationIssue[] } })?.detail
           : undefined
-      if (detail?.issues) setIssues(detail.issues)
+      if (detail?.issues && edges) {
+        setValidated({ edges, issues: detail.issues })
+      }
       toast.error(activationError(error, active !== false))
     },
+    onMutate: () => draft.graph.edges,
     onSuccess: stored,
   })
 
@@ -466,9 +483,14 @@ export function WorkflowEditor({
       : source === 'test' && testRun
         ? 'test'
         : null
+  // The Runs tab shows these also while the side panel shows a test.
+  const runStepResults =
+    runId && runDetail.data
+      ? runResults(runDetail.data.steps, draft.graph, types)
+      : {}
   const results =
     resultSource === 'run'
-      ? runResults(runDetail.data!.steps, draft.graph, types)
+      ? runStepResults
       : resultSource === 'test'
         ? testResults(testRun!)
         : {}
@@ -480,7 +502,8 @@ export function WorkflowEditor({
     false,
   )
   const runCount = runCounts.data?.reduce((sum, c) => sum + c.count, 0)
-  const showOutput = (id: string) => {
+  const showOutput = (id: string, from: 'run' | 'test') => {
+    setSource(from)
     setTab('editor')
     select(id)
     setInspectorTab('output')
@@ -699,7 +722,7 @@ export function WorkflowEditor({
               {testOpen && (
                 <TestPanel
                   onClose={() => setTestOpen(false)}
-                  onSelectNode={showOutput}
+                  onSelectNode={(id) => showOutput(id, 'test')}
                   testPending={test.isPending}
                   testRun={testRun}
                   types={types}
@@ -804,9 +827,9 @@ export function WorkflowEditor({
               <RunsView
                 canRun={canRun}
                 onRunId={showRun}
-                onSelectNode={showOutput}
+                onSelectNode={(id) => showOutput(id, 'run')}
                 orgSlug={orgSlug}
-                results={resultSource === 'run' ? results : {}}
+                results={runStepResults}
                 run={runDetail.data}
                 runId={runId}
                 slug={slug}

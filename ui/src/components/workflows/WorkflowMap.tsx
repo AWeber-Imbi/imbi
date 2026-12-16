@@ -69,9 +69,9 @@ export function WorkflowMap({
     <div className="bg-tertiary relative min-h-0 flex-1">
       <div className="size-full overflow-auto" ref={viewport}>
         {/* The scaled content does not change the scroll size, so this
-            box has the size after the zoom. */}
+            box has the size after the zoom and clips the rest. */}
         <div
-          className="min-h-full min-w-full"
+          className="min-h-full min-w-full overflow-hidden"
           onClick={(e) => {
             if (!(e.target as Element).closest('button')) onSelect(null)
           }}

@@ -17,6 +17,7 @@ const TITLE_H = 44
 
 export interface MapBox {
   branch?: Branch
+  /** Stays with the step or the connection when the box moves. */
   key: string
   kind: 'entry' | 'group' | 'link' | 'step'
   node: WorkflowNode
@@ -77,13 +78,12 @@ export function mapLayout(
     const add = (
       col: number,
       row: number,
-      box: Omit<MapBox, 'key' | 'x' | 'y'>,
+      box: Omit<MapBox, 'x' | 'y'>,
     ): MapBox => {
       cols = Math.max(cols, col + 1)
       rows = Math.max(rows, row + 1)
       const placed = {
         ...box,
-        key: `${flow.id}/${col}/${row}`,
         x: colX(col),
         y: rowY(row),
       }
@@ -127,24 +127,32 @@ export function mapLayout(
             bottom: row + 1,
             first: add(col, row, {
               branch,
+              key: `group/${branch.key}`,
               kind: 'group',
               node: branch.items[0].node,
             }),
           }
-        : place(branch.items, col, row)
+        : place(branch.items, col, row, branch.key)
 
     const place = (
       items: Item[],
       col: number,
       start: number,
+      /** Names what leads to the first item. */
+      from: string,
     ): { bottom: number; first: MapBox | undefined } => {
       let row = start
       let first: MapBox | undefined
       let before: MapBox | undefined
       for (const item of items) {
-        const box = add(col, row, { kind: item.kind, node: item.node })
+        const { kind, node } = item
+        // A step has one box; a link has one for each way to its step.
+        const key = kind === 'step' ? node.id : `link/${before?.key ?? from}`
+        const box = add(col, row, { key, kind, node })
         first ??= box
-        if (before) down(before, box)
+        if (before && !(item.kind === 'step' && item.starts)) {
+          down(before, box)
+        }
         before = box
         row += 1
         if (item.kind === 'link' || item.branches.length === 0) continue
@@ -167,7 +175,7 @@ export function mapLayout(
       return { bottom: row, first }
     }
 
-    const { first } = place(flow.items, 0, 0)
+    const { first } = place(flow.items, 0, 0, flow.id)
     flow.triggers.forEach((node, i) => {
       boxes.push({
         key: `${flow.id}/entry/${node.id}`,

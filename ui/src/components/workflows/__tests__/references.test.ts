@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { insertReference, referenceGroups } from '../references'
+import {
+  insertReference,
+  referenceGroups,
+  templateParts,
+  usedGroups,
+} from '../references'
 import type { WorkflowGraph } from '../types'
 import { node, stepType, TYPES } from './fixtures'
 
@@ -193,6 +198,31 @@ describe('referenceGroups', () => {
 
   it('has nothing for a node with no earlier steps', () => {
     expect(referenceGroups(GRAPH, types, 'start')).toEqual([])
+  })
+})
+
+describe('templates in a param', () => {
+  const group = (key: string) => ({
+    key,
+    mayNotRun: false,
+    references: [],
+    title: 'Triage',
+  })
+
+  it('names the step of a template and keeps unfinished text', () => {
+    const groups = [group('triage')]
+    expect(templateParts('{{ triage.result }}', groups)).toEqual([
+      { template: true, text: 'Triage › result' },
+    ])
+    expect(templateParts('{{ triage.result', groups)).toEqual([
+      { template: false, text: '{{ triage.result' },
+    ])
+  })
+
+  it('counts the values of each step and ignores an invalid key', () => {
+    const params = { text: '{{ triage.a }} {{ triage.b }} {{ triage.a }}' }
+    const groups = [group('['), group(''), group('triage')]
+    expect(usedGroups(params, groups)).toEqual([{ count: 2, group: groups[2] }])
   })
 })
 
