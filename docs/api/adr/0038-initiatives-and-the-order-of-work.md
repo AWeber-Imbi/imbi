@@ -56,11 +56,12 @@ worker takes. Work is ready when a worker in the pool can take it.
 
 Each initiative has a counter in each pool. A start adds `1 / weight` to
 the counter, and the initiative with the lowest counter goes next. When
-counters are equal, the initiative that has waited longest goes next.
+counters are equal, the initiative whose last start is the oldest goes next,
+and one that never had a start goes before it.
 
 An initiative gets no credit for the time that it had no ready work. When it
 gets ready work, also for the first time, it joins no lower than the
-initiatives that are waiting. The starts that it took while others waited
+initiatives that are waiting, and it loses a lead that it had. The starts that it took while others waited
 still count, so it cannot lose them when it has no ready work for a moment.
 When nothing waits in the pool, all initiatives start level again.
 
@@ -105,6 +106,9 @@ is Medium, and the organization can change it.
   the agent queue of each organization, also with no initiatives.
 - The claim does more work. Claims run one at a time already, so the
   counters are exact, but the claim must stay fast.
+- An initiative that frequently has no ready work gets less than its share,
+  because it loses its lead each time. The PM agent or a person must keep
+  tickets ready.
 - A share is a part of the starts and not of the time. An initiative with
   long tickets uses more runner time than its share.
 - Automatic agent work with no initiative is one Medium group. It can wait
