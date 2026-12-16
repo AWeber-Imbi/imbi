@@ -55,15 +55,17 @@ all the initiatives that have ready work there. A start is a ticket that a
 worker takes. Work is ready when a worker in the pool can take it.
 
 Each initiative has a counter in each pool. A start adds `1 / weight` to
-the counter, and the initiative with the lowest counter goes next. When
-counters are equal, the initiative whose last start is the oldest goes next,
-and one that never had a start goes before it.
+the counter, and the initiative with the lowest counter goes next. The rules
+for ties and for an initiative that joins or returns are in the code and its
+tests. They must give these results, when no Critical ticket waits and a
+worker can take the tickets:
 
-An initiative gets no credit for the time that it had no ready work. When it
-gets ready work, also for the first time, it joins no lower than the
-initiatives that are waiting, and it loses a lead that it had. The starts that it took while others waited
-still count, so it cannot lose them when it has no ready work for a moment.
-When nothing waits in the pool, all initiatives start level again.
+- Initiatives that have ready work all the time get their shares.
+- An initiative gets no credit for the time that it had no ready work. The
+  starts that it took while others waited still count when it returns.
+- An initiative that waits gets its next start within a limit that depends
+  only on the weights of the initiatives that wait with it. This is true
+  however many initiatives join, leave, or return.
 
 A Critical ticket goes before all others, whatever its initiative. Its
 start does not change a counter, so it does not use the initiative's share.
@@ -84,12 +86,17 @@ organization, the organizations take turns.
 ### One order for everyone
 
 One calculation gives the order of the agent queue, the team backlogs, and
-the lists of each person. Inside an initiative, the order is the backlog
-rank, then priority, then age. A place that a person gives to a ticket
-holds until a person changes it.
+the lists of each person. Inside an initiative, Critical tickets go first.
+The order of the others is the backlog rank, then priority, then age. A
+place that a person gives to a ticket holds until a person changes it.
 
 Imbi can explain the place of each ticket: its level, its place in the
 initiative, the due share, the actual share, and who placed it.
+
+The child tickets of a chain are not in this order. The runner that holds
+the chain works them oldest first, as today, because they delay no other
+ticket. The start of the root ticket counts for the share, and the starts of
+its children do not.
 
 ### Tickets with no initiative
 
@@ -99,7 +106,8 @@ is Medium, and the organization can change it.
 ## Consequences
 
 - An initiative with ready work always gets starts from the workers that can
-  take its tickets, unless Critical tickets take all of them. Critical has no limit, so people must use it rarely.
+  take its tickets, unless Critical tickets take all of them. Critical has
+  no limit, so people must use it rarely.
 - With weights of 4, 4, and 2 and one worker, a simulation of 10,000 starts
   gave 40%, 40%, and 20%.
 - Runners follow the backlog order, which they ignore today. This changes
@@ -107,7 +115,7 @@ is Medium, and the organization can change it.
 - The claim does more work. Claims run one at a time already, so the
   counters are exact, but the claim must stay fast.
 - An initiative that frequently has no ready work gets less than its share,
-  because it loses its lead each time. The PM agent or a person must keep
+  because it gets no credit for that time. The PM agent or a person must keep
   tickets ready.
 - A share is a part of the starts and not of the time. An initiative with
   long tickets uses more runner time than its share.
