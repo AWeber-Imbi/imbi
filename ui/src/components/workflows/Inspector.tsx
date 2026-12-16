@@ -25,7 +25,7 @@ import { JsonBlock } from './JsonBlock'
 import { LLMCallPanel } from './LLMCallPanel'
 import { LLM_CALL, type StepPrompt } from './llmCallPrompt'
 import { ParamsForm } from './ParamsForm'
-import { referenceGroups, usedGroups } from './references'
+import { ancestorDistances, referenceGroups, usedGroups } from './references'
 import { RunStatusBadge } from './RunPanel'
 import {
   formatDuration,
@@ -129,15 +129,25 @@ export function NodePanel({
     () => referenceGroups(graph, types, node.id),
     [graph, types, node.id],
   )
-  const sources = useMemo(
-    () =>
-      usedGroups(node.params, references, type?.raw_params).map((used) => ({
+  const sources = useMemo(() => {
+    const before = ancestorDistances(graph, node.id)
+    const entries = graph.nodes.filter(
+      (n) => types[n.type]?.trigger && before.has(n.id),
+    )
+    return usedGroups(node.params, references, type?.raw_params).map(
+      (used) => ({
         ...used,
-        // The trigger group stands for every entry point.
-        id: graph.nodes.find((n) => n.key === used.group.key)?.id,
-      })),
-    [graph.nodes, node.params, references, type?.raw_params],
-  )
+        // The trigger group stands for every entry point before the
+        // step, so it opens one only when there is no other.
+        id:
+          used.group.key === 'trigger'
+            ? entries.length === 1
+              ? entries[0].id
+              : undefined
+            : graph.nodes.find((n) => n.key === used.group.key)?.id,
+      }),
+    )
+  }, [graph, node.id, node.params, references, type?.raw_params, types])
   const incoming = graph.edges.filter((e) => e.target === node.id).length
   const keyError = !KEY_PATTERN.test(node.key)
     ? 'Use lower case letters, digits, and _, starting with a letter.'

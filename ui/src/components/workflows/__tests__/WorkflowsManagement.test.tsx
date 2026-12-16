@@ -1430,6 +1430,46 @@ describe('WorkflowsManagement', () => {
     ).toBeDisabled()
   })
 
+  it.each([1, 2])(
+    'opens the entry point of a trigger value when there is one (%i)',
+    async (count) => {
+      const base = workflow()
+      const starts = ['a', 'a2'].slice(0, count)
+      vi.mocked(endpoints.getWorkflow).mockResolvedValue(
+        workflow({
+          version: {
+            ...base.version,
+            graph: {
+              edges: starts.map((source) => ({ port: 0, source, target: 'b' })),
+              nodes: [
+                ...starts.map((id) =>
+                  node({ id, key: id, title: `Start ${id}`, type: 'manual' }),
+                ),
+                node({
+                  id: 'b',
+                  key: 'settle',
+                  params: { duration: '{{ trigger.wait }}' },
+                  title: 'Let traffic settle',
+                }),
+              ],
+            },
+          },
+        }),
+      )
+      renderAt('/agents/workflows/deploy-guard')
+      fireEvent.click(await screen.findByText('Let traffic settle'))
+      const uses = screen.getByRole('region', { name: 'Uses values from' })
+      expect(uses).toHaveTextContent('Trigger · 1 value')
+      const chip = within(uses).queryByRole('button')
+      if (count > 1) {
+        expect(chip).not.toBeInTheDocument()
+        return
+      }
+      fireEvent.click(chip!)
+      expect(screen.getByLabelText('Step title')).toHaveValue('Start a')
+    },
+  )
+
   it('lets a reader follow the outputs and open the rows', async () => {
     auth.user = {
       is_admin: false,
