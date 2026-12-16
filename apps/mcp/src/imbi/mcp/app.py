@@ -69,6 +69,15 @@ def serve(  # noqa: PLR0913 - CLI options map 1:1 to parameters
             envvar='IMBI_MCP_MODE',
         ),
     ] = 'code',
+    events: t.Annotated[
+        bool,
+        typer.Option(
+            '--events/--no-events',
+            help='Let clients subscribe to ticket and operations log '
+            'changes with the MCP Events extension, which is in beta.',
+            envvar='IMBI_MCP_EVENTS',
+        ),
+    ] = False,
 ) -> None:
     """Run the Imbi MCP server."""
     init_sentry()
@@ -78,6 +87,7 @@ def serve(  # noqa: PLR0913 - CLI options map 1:1 to parameters
             public_url=public_url,
             auth_server_url=auth_server_url,
             mode=mode,
+            serve_events=events,
         )
     except Exception as err:
         raise typer.BadParameter(

@@ -16,7 +16,7 @@ from apps.api.tests import support
 from imbi.api import models as api_models
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions as api_permissions
-from imbi.api.endpoints import operations_log
+from imbi.api.endpoints import _feed, _pagination, operations_log
 from imbi.common import clickhouse as imbi_clickhouse
 from imbi.common import graph, iggy
 
@@ -862,11 +862,8 @@ class CompleteOpslogEntryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('Rolled out v2.4.0', row['description'])
 
 
-class OrganizationScopeTests(support.SharedAppAsyncTestCase):
-    """Against the test ClickHouse: a member of one organization never
-    reaches the entries of another, and the backfill brings the rows
-    written before ``organization_id`` into the list of their
-    organization."""
+class _ClickHouseTestCase(support.SharedAppAsyncTestCase):
+    """Entries of two organizations in the test ClickHouse."""
 
     async def asyncSetUp(self) -> None:
         # Do not rely on an earlier test on this xdist worker to create
@@ -911,21 +908,33 @@ class OrganizationScopeTests(support.SharedAppAsyncTestCase):
         *,
         is_deleted: int = 0,
         entry_type: str = 'Deployed',
+        description: str = 'd',
+        days_ago: int = 0,
     ) -> None:
         await imbi_clickhouse.command(
             'INSERT INTO imbi.operations_log (id, occurred_at, recorded_at,'
             ' recorded_by, project_id, project_slug, environment_slug,'
             ' entry_type, description, is_deleted, organization_id) VALUES'
-            " ({id:String}, now64(3), now64(3), 'test', {pid:String}, 'p',"
-            " 'prod', {type:String}, 'd', {deleted:UInt8}, {org:String})",
+            ' ({id:String}, now64(3) - INTERVAL {days:UInt32} DAY, now64(3),'
+            " 'test', {pid:String}, 'p', 'prod', {type:String},"
+            ' {description:String}, {deleted:UInt8}, {org:String})',
             {
                 'id': entry_id,
                 'pid': self.project,
                 'deleted': is_deleted,
                 'org': org_id,
                 'type': entry_type,
+                'description': description,
+                'days': days_ago,
             },
         )
+
+
+class OrganizationScopeTests(_ClickHouseTestCase):
+    """Against the test ClickHouse: a member of one organization never
+    reaches the entries of another, and the backfill brings the rows
+    written before ``organization_id`` into the list of their
+    organization."""
 
     async def _listed(self) -> set[str]:
         response = await self.client.get(f'{ORG_LOG}/?limit=500')
@@ -967,3 +976,123 @@ class OrganizationScopeTests(support.SharedAppAsyncTestCase):
         response = await self.client.get(f'{ORG_LOG}/theirs')
         self.assertEqual(response.status_code, 200)
         self.assertEqual('d', response.json()['description'])
+
+
+class FeedTests(_ClickHouseTestCase):
+    """The feed against the test ClickHouse."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        # Rows are readable at once, also when ClickHouse's clock is a
+        # little ahead.
+        self.enterContext(
+            mock.patch.object(_feed, 'SETTLE', datetime.timedelta(seconds=-60))
+        )
+
+    async def _feed(
+        self, after: str | None = None, **params: typing.Any
+    ) -> dict[str, typing.Any]:
+        if after is not None:
+            params['after'] = after
+        response = await self.client.get(f'{ORG_LOG}/feed', params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    @staticmethod
+    def _past() -> str:
+        return _pagination.encode_keyset('0', '~')
+
+    async def test_first_read_has_no_entries(self) -> None:
+        await self._insert('old', self.org_a)
+        page = await self._feed()
+        self.assertEqual([], page['data'])
+        self.assertFalse(page['has_more'])
+        self.assertTrue(page['cursor'])
+
+    async def test_pages_forward_and_stays_at_the_end(self) -> None:
+        for entry_id in ('e1', 'e2', 'e3'):
+            await self._insert(entry_id, self.org_a)
+            await asyncio.sleep(0.005)
+        await self._insert('theirs', self.org_b)
+        await self._insert('gone', self.org_a, is_deleted=1)
+        first = await self._feed(self._past(), limit=2)
+        self.assertEqual(['e1', 'e2'], [e['id'] for e in first['data']])
+        self.assertTrue(first['has_more'])
+        second = await self._feed(first['cursor'], limit=2)
+        self.assertEqual(['e3'], [e['id'] for e in second['data']])
+        self.assertFalse(second['has_more'])
+        end = await self._feed(second['cursor'])
+        self.assertEqual([], end['data'])
+        self.assertEqual(second['cursor'], end['cursor'])
+
+    async def test_a_changed_entry_is_in_the_feed_again(self) -> None:
+        await self._insert('e1', self.org_a)
+        first = await self._feed(self._past())
+        await asyncio.sleep(0.005)
+        patch = [{'op': 'replace', 'path': '/version', 'value': '2'}]
+        response = await self.client.patch(f'{ORG_LOG}/e1', json=patch)
+        self.assertEqual(response.status_code, 200, response.text)
+        second = await self._feed(first['cursor'])
+        self.assertEqual(['2'], [e['version'] for e in second['data']])
+        self.assertGreater(
+            second['data'][0]['revision'], first['data'][0]['revision']
+        )
+
+    async def test_filters(self) -> None:
+        await self._insert('e1', self.org_a)
+        await self._insert('e2', self.org_a, entry_type='Released')
+        page = await self._feed(
+            self._past(),
+            entry_type='Released',
+            project_slug='p',
+            environment_slug='prod',
+        )
+        self.assertEqual(['e2'], [e['id'] for e in page['data']])
+        page = await self._feed(self._past(), project_slug='other')
+        self.assertEqual([], page['data'])
+
+    async def test_since_leaves_out_older_entries(self) -> None:
+        await self._insert('e1', self.org_a)
+        since = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+            seconds=30
+        )
+        page = await self._feed(self._past(), since=since.isoformat())
+        self.assertEqual([], page['data'])
+        self.assertTrue(page['truncated'])
+
+    async def test_a_new_entry_waits_to_settle(self) -> None:
+        await self._insert('e1', self.org_a)
+        with mock.patch.object(
+            _feed, 'SETTLE', datetime.timedelta(seconds=60)
+        ):
+            page = await self._feed(self._past())
+        self.assertEqual([], page['data'])
+
+    async def test_invalid_position(self) -> None:
+        for after in ('nope', _pagination.encode_keyset('x', 'y')):
+            response = await self.client.get(
+                f'{ORG_LOG}/feed', params={'after': after}
+            )
+            self.assertEqual(400, response.status_code)
+
+    async def test_status_comes_from_a_json_description(self) -> None:
+        await self._insert('text', self.org_a)
+        await self._insert(
+            'json', self.org_a, description='{"status": "success"}'
+        )
+        page = await self._feed(self._past())
+        self.assertEqual(
+            {'text': None, 'json': 'success'},
+            {e['id']: e['status'] for e in page['data']},
+        )
+
+    async def test_late_writes_are_history(self) -> None:
+        await self._insert('backfill', self.org_a, days_ago=8)
+        await self._insert('recent', self.org_a, days_ago=6)
+        page = await self._feed(self._past())
+        self.assertEqual(['recent'], [e['id'] for e in page['data']])
+
+    async def test_a_quiet_feed_moves_forward(self) -> None:
+        page = await self._feed(self._past())
+        self.assertEqual([], page['data'])
+        self.assertNotEqual(self._past(), page['cursor'])

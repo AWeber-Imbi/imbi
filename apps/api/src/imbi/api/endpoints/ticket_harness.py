@@ -64,11 +64,6 @@ MAX_PARTS = 1000
 #: The largest ``structured_output`` of an outcome, in bytes of JSON.
 MAX_STRUCTURED_OUTPUT_BYTES = 256 * 1024
 
-#: The event types that a harness writes. Imbi writes all others.
-HarnessEventType = typing.Literal[
-    'turn', 'tool.called', 'phase.changed', 'todos.updated', 'check.reported'
-]
-
 #: An outcome reason: a lower-case slug.
 _REASON_PATTERN = r'^[a-z0-9][a-z0-9_.-]*$'
 
@@ -101,7 +96,7 @@ class HarnessEvent(pydantic.BaseModel):
             'is a duplicate and is not written again.'
         )
     )
-    type: HarnessEventType
+    type: tickets.log.HarnessEventType
     schema_version: int = pydantic.Field(default=1, ge=1)
     actor_kind: typing.Literal['agent', 'subagent'] = 'agent'
     actor_id: str | None = pydantic.Field(

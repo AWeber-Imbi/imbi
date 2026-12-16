@@ -211,6 +211,37 @@ itself. If not, give it the header `Authorization: Bearer <API key>`.
 The assistant and the Slack bot do not use imbi-mcp. Each builds the same
 tools in its own process.
 
+## Events
+
+With the [MCP Events](https://modelcontextprotocol.io/extensions/events/overview)
+extension, a client subscribes to changes in Imbi and an agent acts when one
+arrives, for example when a deployment completes. The extension and its
+clients are in beta, so events are off by default. To turn them on, set
+`IMBI_MCP_EVENTS=true`.
+
+| Event | When | Arguments |
+|---|---|---|
+| `ticket.changed` | A ticket was created, its status changed, a person commented (type `turn`), and so on. The turns, tool calls, and usage of an agent session send no event | `organization`, and optionally `ticket` (such as `T-12`) and `types` (such as `["state.changed"]`) |
+| `operation.logged` | An operations log entry was added or changed, such as a deployment that started or completed. A write more than 7 days after the operation, such as a backfill, sends no event | `organization`, and optionally `project`, `environment` (slugs), and `entry_type` (such as `Deployed`) |
+
+- An event arrives about 10 to 30 seconds after the change.
+- An event has the ids, the type, and the status, but no text that a person
+  wrote. The agent reads the rest with the tools.
+- imbi-api checks your permissions on each read. The events need
+  `ticket:read` or `operations_log:read`. When you lose access, the
+  subscription ends.
+- A push subscription keeps the token it started with, so it ends when an
+  OAuth access token expires (1 hour by default). For a longer
+  subscription, use an API key.
+- Clients can poll or hold a stream open. Webhook delivery is not available.
+- An agent that changes the tickets it watches gets an event for its own
+  changes.
+
+To use events in Claude Code, connect with an API key as above and start it
+with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`. Then ask, for example,
+`Subscribe to ticket.changed for T-12 in acme`. See the
+[requirements](https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server).
+
 ## Settings
 
 The full list is in [Configuration](../api/configuration.md).
@@ -222,6 +253,7 @@ The full list is in [Configuration](../api/configuration.md).
 | `IMBI_MCP_AUTH_SERVER_URL` | none | The Imbi OAuth issuer, for example `https://imbi.example.com` |
 | `IMBI_AUTH_JWT_SECRET` | none | Verifies access tokens in OAuth mode. Use the same value as imbi-api |
 | `IMBI_MCP_MODE` | `code` | The tools of a request that does not ask for a mode: `code` or `tools` |
+| `IMBI_MCP_EVENTS` | `false` | Let clients subscribe to [events](#events) |
 
 The `imbi-mcp serve` command also takes `--transport` (`stdio`, `http`,
 `sse`, or `streamable-http`), `--host`, and `--port`.

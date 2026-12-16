@@ -46,7 +46,7 @@ from imbi.common.mcp import (
     excluded_route_maps,
     mount_prefix,
 )
-from imbi.mcp import code_mode, skills
+from imbi.mcp import code_mode, events, skills
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -282,6 +282,7 @@ def create_server(
     public_url: str | None = None,
     auth_server_url: str | None = None,
     mode: code_mode.Mode = 'code',
+    serve_events: bool = False,
 ) -> fastmcp.FastMCP:
     """Build a FastMCP server from the live Imbi API OpenAPI spec.
 
@@ -296,6 +297,7 @@ def create_server(
         mode: The tools a request gets when it does not ask for a mode:
             ``code`` (search and execute) or ``tools`` (one tool for
             each operation). See :mod:`imbi.mcp.code_mode`.
+        serve_events: Serve the MCP events of :mod:`imbi.mcp.events`.
     """
     spec_url = f'{api_url.rstrip("/")}/openapi.json'
     logger.info('Fetching OpenAPI spec from %s', spec_url)
@@ -353,6 +355,9 @@ def create_server(
     # client sends the caller's token, so each caller gets the skills
     # it can read.
     mcp.add_provider(skills.PromptSkills(client, mount_prefix(spec)))
+
+    if serve_events:
+        mcp.add_extension(events.extension(client, mount_prefix(spec)))
 
     # Every tool call is a ``POST /mcp``; this names the tool in the
     # access log line so the log distinguishes them.
