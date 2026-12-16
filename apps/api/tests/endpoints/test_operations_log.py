@@ -1111,6 +1111,9 @@ class FeedTests(_ClickHouseTestCase):
         self.assertIsNone(entry['status'])
         self.assertIsNone(entry['version'])
         self.assertEqual('p', entry['project_slug'])
+        # A filter compares the stored value.
+        page = await self._feed(self._past(), environment_slug=text)
+        self.assertEqual(['e1'], [e['id'] for e in page['data']])
 
     async def test_since_is_the_first_time_to_read(self) -> None:
         await self._insert('e1', self.org_a)

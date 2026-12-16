@@ -2678,7 +2678,9 @@ async def read_ticket_feed(
 
     An event is in the feed about 10 seconds after it happens. The turns,
     tool calls, and other reports of a session are not in it. A comment
-    of a person is, with the type ``turn``.
+    of a person is, with the type ``turn``. Delivery is best effort: an
+    event that reaches the log late, after the cursor moved past its
+    time, is not in the feed.
 
     Raises:
         400: ``after`` or ``since`` is not valid.

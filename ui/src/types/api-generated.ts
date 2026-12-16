@@ -6569,8 +6569,10 @@ export interface paths {
          *     ``since`` is the earliest write to read. An entry that changes, such
          *     as a deployment that completes, is in the feed again with a new
          *     ``revision``. An entry that changes two times between two reads is in
-         *     it one time, as it is now. A write is in the feed about 10 seconds after it
-         *     happens. A write more than 7 days after ``occurred_at`` is not.
+         *     it one time, as it is now. A write is in the feed about 10 seconds
+         *     after it happens. A write more than 7 days after ``occurred_at`` is
+         *     not. Delivery is best effort: a write that reaches the log late,
+         *     after the cursor moved past its time, is not in the feed.
          *
          *     Raises:
          *         400: ``after`` or ``since`` is not valid.
@@ -8085,7 +8087,9 @@ export interface paths {
          *
          *     An event is in the feed about 10 seconds after it happens. The turns,
          *     tool calls, and other reports of a session are not in it. A comment
-         *     of a person is, with the type ``turn``.
+         *     of a person is, with the type ``turn``. Delivery is best effort: an
+         *     event that reaches the log late, after the cursor moved past its
+         *     time, is not in the feed.
          *
          *     Raises:
          *         400: ``after`` or ``since`` is not valid.

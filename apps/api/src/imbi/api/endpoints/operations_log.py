@@ -711,21 +711,22 @@ async def list_operation_logs(
 #:
 #: The caller that makes an entry can put any text in its slugs, version,
 #: and description, so only an identifier or a known status comes out.
+#: The filters use ``entry.`` to compare the stored value.
 _FEED_SQL: typing.Final[str] = """
 WITH 1000 * greatest(toUnixTimestamp64Milli(recorded_at),
                      toInt64(_row_version)) AS position
 SELECT id, position, position AS revision, id AS tie, entry_type,
        project_id, completed_at,
-       if(match(project_slug, {identifier:String}),
-          toString(project_slug), '') AS project_slug,
-       if(match(environment_slug, {identifier:String}),
-          toString(environment_slug), '') AS environment_slug,
-       if(match(ifNull(version, ''), {identifier:String}),
-          version, NULL) AS version,
+       if(match(entry.project_slug, {identifier:String}),
+          toString(entry.project_slug), '') AS project_slug,
+       if(match(entry.environment_slug, {identifier:String}),
+          toString(entry.environment_slug), '') AS environment_slug,
+       if(match(ifNull(entry.version, ''), {identifier:String}),
+          entry.version, NULL) AS version,
        JSONExtractString(description, 'status') AS stored_status,
        if(has({statuses:Array(String)}, stored_status),
           stored_status, NULL) AS status
-FROM operations_log FINAL
+FROM operations_log AS entry FINAL
 WHERE organization_id = {organization_id:String}
   AND is_deleted = 0
   AND occurred_at >= fromUnixTimestamp64Micro(
@@ -734,9 +735,10 @@ WHERE organization_id = {organization_id:String}
       <= occurred_at + INTERVAL 7 DAY
   AND (position, id) > ({after_position:Int64}, {after_tie:String})
   AND position <= {until_position:Int64}
-  AND ({project_slug:String} = '' OR project_slug = {project_slug:String})
+  AND ({project_slug:String} = ''
+       OR entry.project_slug = {project_slug:String})
   AND ({environment_slug:String} = ''
-       OR environment_slug = {environment_slug:String})
+       OR entry.environment_slug = {environment_slug:String})
   AND ({entry_type:String} = '' OR entry_type = {entry_type:String})
 ORDER BY position, id
 LIMIT {row_limit:UInt32}
@@ -774,8 +776,10 @@ async def read_operation_log_feed(
     ``since`` is the earliest write to read. An entry that changes, such
     as a deployment that completes, is in the feed again with a new
     ``revision``. An entry that changes two times between two reads is in
-    it one time, as it is now. A write is in the feed about 10 seconds after it
-    happens. A write more than 7 days after ``occurred_at`` is not.
+    it one time, as it is now. A write is in the feed about 10 seconds
+    after it happens. A write more than 7 days after ``occurred_at`` is
+    not. Delivery is best effort: a write that reaches the log late,
+    after the cursor moved past its time, is not in the feed.
 
     Raises:
         400: ``after`` or ``since`` is not valid.
