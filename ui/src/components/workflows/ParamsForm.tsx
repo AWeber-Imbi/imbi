@@ -19,11 +19,13 @@ import { CasesField } from './CasesField'
 import { ConditionGroup } from './ConditionGroup'
 import { ConditionModeField } from './ConditionModeField'
 import { type Condition, matchOf, removalMapping } from './conditions'
+import { DisclosureRow } from './DisclosureRow'
 import { InputsField, MAX_INPUTS } from './InputsField'
 import { ManualInputsField } from './ManualInputsField'
 import type { OutputField } from './outputFields'
 import { OutputFieldsField } from './OutputFieldsField'
 import { TemplateInput } from './ReferencePicker'
+import { valueSummary } from './references'
 import type { ReferenceGroup } from './references'
 import type { ManualInput } from './runs'
 import {
@@ -41,8 +43,15 @@ import { useSourceOptions, useStepChoices } from './workflowQueries'
 import { WorkflowTriggerField } from './WorkflowTriggerField'
 
 interface ParamsFormProps {
+  /** Shows each field as one row that opens. */
+  asRows?: boolean
+  /** Disables the content of the rows, which still open. */
+  disabled?: boolean
+  /** Every field of the step: a field can depend on another. */
   fields: ParamField[]
   idPrefix: string
+  /** The fields to show. Omitted: all. */
+  include?: (field: ParamField) => boolean
   onChange: (patch: Record<string, unknown>) => void
   onPortsChange: PortsChange
   orgSlug: string
@@ -74,8 +83,11 @@ interface RecipientRow extends Recipient {
 
 /** The inspector form for a node's `params`, built from its type's schema. */
 export function ParamsForm({
+  asRows,
+  disabled,
   fields,
   idPrefix,
+  include = () => true,
   onChange,
   onPortsChange,
   orgSlug,
@@ -86,45 +98,53 @@ export function ParamsForm({
   webhookProject,
   workflowSlug,
 }: ParamsFormProps) {
-  return (
-    <>
-      {fields
-        .filter((field) => isShown(field, fields, params))
-        .map((field) => {
-          const id = `${idPrefix}-${field.name}`
-          // Show the default that `isShown()` applies to a select.
-          const value = params[field.name] ?? field.default
-          return (
-            <FormField
-              description={field.description}
-              htmlFor={id}
-              key={field.name}
-              label={field.label}
-              required={field.required}
-            >
-              <FieldControl
-                field={field}
-                fields={fields}
-                id={id}
-                onChange={(next) =>
-                  onChange(paramsPatch(fields, field.name, value, next))
-                }
-                onPatch={onChange}
-                onPortsChange={onPortsChange}
-                orgSlug={orgSlug}
-                outgoingPorts={outgoingPorts}
-                params={params}
-                portsFromBranches={portsFromBranches}
-                references={references}
-                value={value}
-                webhookProject={webhookProject}
-                workflowSlug={workflowSlug}
-              />
-            </FormField>
-          )
-        })}
-    </>
+  const shown = fields.filter(
+    (field) => include(field) && isShown(field, fields, params),
   )
+  const control = (field: ParamField) => {
+    const id = `${idPrefix}-${field.name}`
+    // Show the default that `isShown()` applies to a select.
+    const value = params[field.name] ?? field.default
+    return (
+      <FormField
+        description={field.description}
+        htmlFor={id}
+        key={field.name}
+        label={field.label}
+        required={field.required}
+      >
+        <FieldControl
+          field={field}
+          fields={fields}
+          id={id}
+          onChange={(next) =>
+            onChange(paramsPatch(fields, field.name, value, next))
+          }
+          onPatch={onChange}
+          onPortsChange={onPortsChange}
+          orgSlug={orgSlug}
+          outgoingPorts={outgoingPorts}
+          params={params}
+          portsFromBranches={portsFromBranches}
+          references={references}
+          value={value}
+          webhookProject={webhookProject}
+          workflowSlug={workflowSlug}
+        />
+      </FormField>
+    )
+  }
+  if (!asRows) return shown.map(control)
+  return shown.map((field) => (
+    <DisclosureRow
+      disabled={disabled}
+      key={field.name}
+      label={field.label}
+      summary={valueSummary(params[field.name], references)}
+    >
+      {control(field)}
+    </DisclosureRow>
+  ))
 }
 
 /** A list of enum values, as one checkbox per option. */

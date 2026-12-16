@@ -267,7 +267,7 @@ export function useStepTypes(orgSlug: string | undefined) {
     enabled: !!orgSlug && canRead,
     queryFn: ({ signal }) => listWorkflowStepTypes(orgSlug!, signal),
     queryKey: queryKeys.workflowStepTypes(orgSlug ?? ''),
-    // Every step picker (palette, quick-add) lists steps A to Z.
+    // The step picker lists steps A to Z.
     select: (types) =>
       [...types].sort((a, b) => a.label.localeCompare(b.label)),
     staleTime: 5 * 60_000,
@@ -311,15 +311,10 @@ export function useWorkflowRun(
 }
 
 /** The runs of a workflow, newest first. Refreshes while one is open. */
-export function useWorkflowRuns(
-  orgSlug: string,
-  slug: string | undefined,
-  enabled: boolean,
-) {
+export function useWorkflowRuns(orgSlug: string, slug: string) {
   return useQuery({
-    enabled: enabled && !!slug,
-    queryFn: ({ signal }) => listWorkflowRuns(orgSlug, slug!, signal),
-    queryKey: queryKeys.workflowRuns(orgSlug, slug ?? ''),
+    queryFn: ({ signal }) => listWorkflowRuns(orgSlug, slug, signal),
+    queryKey: queryKeys.workflowRuns(orgSlug, slug),
     refetchInterval: (query) =>
       query.state.data?.some((r) => isOpen(r.status)) ? LIVE_MS : false,
     staleTime: 0,

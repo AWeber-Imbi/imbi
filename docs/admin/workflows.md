@@ -12,7 +12,7 @@ Setup has four steps:
 
 1. [Prepare the platform](#operator-prerequisites): an operator does this
    one time for each install and organization.
-2. [Build the workflow](#build-a-workflow) on the canvas, then click
+2. [Build the workflow](#build-a-workflow) in the editor, then click
    **Save**.
 3. [Test it](#test-run): click **Test run**. Nothing real happens.
 4. [Activate it](#activate-a-workflow): set the switch to **Active**.
@@ -24,7 +24,7 @@ Setup has four steps:
 | Workflow | A name, a slug, an owner team, tags, and its versions |
 | Version | One saved graph and its settings. A version never changes after you save it |
 | Active version | The one version that triggers start. Saving does not change it |
-| Step | A node on the canvas. Its step type sets its parameters and output ports |
+| Step | One action or decision of the workflow. Its step type sets its parameters and output ports |
 | Trigger | A step that starts a run: **Manual run**, **Schedule**, or **Webhook** |
 | Connection | An edge from an output port of one step to the input of the next |
 | Run | One execution of the active version, with a record for each step |
@@ -43,42 +43,63 @@ See [ADR 0021](../api/adr/0021-workflow-contract.md) for the design.
 
 1. Open **Agents > Settings > Workflows** and click **New workflow**.
 2. Enter a name in the header. Imbi makes the slug from the name.
-3. Click **Choose a trigger** on the empty canvas, and select a trigger.
-4. Add the steps that follow. See [The canvas](#the-canvas).
-5. Click empty canvas to open **Workflow settings**. Select the **Owner
-   team**. A workflow must have an owner team.
+3. Click **Add entry point**, and select a trigger.
+4. Click **Add step** to add the steps that follow. See
+   [The outline](#the-outline).
+5. Open the **Settings** tab. Select the **Owner team**. A workflow must
+   have an owner team.
 6. Click **Save**.
 
 Each save makes a new version. The header shows `Saved · v<n>`, or
 **Unsaved changes**.
 
-### The canvas
+The editor has four tabs:
 
-The editor has three parts: the step palette on the left, the canvas in
-the middle, and the inspector on the right.
+| Tab | What it shows |
+|---|---|
+| **Editor** | The steps, as an outline or a map, with the inspector on the right |
+| **Settings** | The [workflow settings](#workflow-settings) |
+| **Runs** | The runs of the workflow. The number counts the runs of the last 30 days |
+| **Versions** | The saved versions, with the active one marked |
 
-The **palette** shows the step types in three groups: **Triggers**,
-**Logic**, and **Actions**. Use **Search steps** to find a type.
+Use **Outline** and **Map** at the top right to change the view. Imbi
+keeps your choice in this browser.
 
-- Click a step type to add it after the selected step.
-- Drag a step type onto the canvas to put it at that position.
-- Click **Collapse steps** to show the palette as a narrow column of step
-  icons. Click or drag an icon to add that step. Click **Expand steps** to
-  show the full palette again. Imbi keeps your choice in this browser.
+### The outline
 
-On the **canvas**:
+The outline shows the workflow from top to bottom:
 
-- Drag from an output port to a step to connect them.
-- Drop a connection on empty canvas to open a menu. Select a step type to
-  add it and connect it in one action.
-- Drag the canvas to move it. Use Ctrl + scroll (Cmd + scroll on macOS) to
-  zoom.
-- Use **Zoom in**, **Zoom out**, and **Fit to view** at the bottom.
-- Press Delete or Backspace to remove the selected step or connection.
-  Press Escape to clear the selection.
+- **Starts when** lists the triggers. Each one shows the flow that it
+  starts. A trigger that shows **Starts nothing** has no step after it.
+- Each flow lists its steps in order. **Main flow** is the flow of the
+  first trigger.
+- A label such as **Found** or **Failed** names the output that leads to the
+  next step. When a step has more than one connected output, each output is
+  an indented branch. Click the label to collapse or expand the branch.
+- **Continues at** shows a step that another branch or flow also leads to.
+  Click it to go to that step.
+- **Not connected** lists the steps that no trigger leads to. They do not
+  run.
 
-You cannot connect a step into a trigger, into itself, or twice on the same
-port.
+To change the steps:
+
+- Click **Add step** at the end of a branch. The dialog shows where the new
+  step goes. **Suggested here** lists the types that follow a step of this
+  type in this workflow. Select a group, or use **Search steps**, to find
+  another type.
+- To add a step between two steps, use the [**Then** list](#the-then-list).
+- Press Delete or Backspace to remove the selected step. When the step has
+  one connected output, the step before it connects to the step after it.
+- Press Escape to clear the selection.
+
+### The map
+
+The map shows the same steps as a diagram. Imbi places the steps, so you
+cannot drag them. Click a step to see its inspector.
+
+Use the controls at the bottom to zoom, to fit the map to the window, and to
+collapse or expand the side branches. Add steps in the outline, or from the
+inspector.
 
 ### The inspector
 
@@ -86,23 +107,42 @@ Select a step to see its inspector. It has these fields:
 
 | Field | What it does |
 |---|---|
-| Title | The name on the canvas |
+| Title | The name of the step in the outline and the map |
 | **Key** | The name that [references](#references) use. Imbi makes it from the title. Use lower case letters, digits, and `_`, and start with a letter. Each key must be unique |
 | **Run when** | For a step with more than one input: **Any input arrives** or **All inputs arrive**. See [Joins](#joins) |
 | **Parameters** | The form for the step type. See [Step types](#step-types) |
+| **Timeout and retries** | The limits of this step. Empty: the defaults of the step type |
 | **Output** | What the step returned in the last test run or run |
 
-Use **Duplicate** and **Delete step** at the top of the inspector.
+Fields that few steps need show as one row. Click the row to change the
+field.
 
-Select a connection to see where it starts and ends, and to remove it.
+A reference to a step shows as a chip with the title of the step. Click in
+the field to see and edit the text of the reference. **Uses values from**
+lists the steps that the parameters refer to.
+
+Use the **More actions** menu at the top of the inspector to duplicate or
+delete the step.
+
+#### The Then list
+
+**Then** shows where each output of the step goes. The run ends at an output
+with no step. Open the menu of an output to:
+
+- add a step, or insert a step into the connection
+- connect the output to a step that exists
+- remove the connection
+
+You cannot connect a step to a trigger, to a step before it, or twice on the
+same output.
 
 Imbi validates the graph while you edit. A step with a warning shows
-**Needs configuration**. An error shows in red. The header counts the steps
+a warning icon with the reason. An error shows in red. The header counts the steps
 that need configuration.
 
 ### Workflow settings
 
-Click empty canvas to see the workflow settings.
+Open the **Settings** tab to see the workflow settings.
 
 | Field | Values | Default |
 |---|---|---|
@@ -875,7 +915,7 @@ Limits:
   did before you retry.
 
 The editor shows the three ports and the parameters. The reference picker
-does not offer `item` and `index` yet: type them. The canvas shows the
+does not offer `item` and `index` yet: type them. The inspector shows the
 result of the For each step, not of each item; the run page lists every
 item's steps.
 
@@ -2363,8 +2403,8 @@ sample output. Nothing is sent, deployed, or written.
 - A For each step runs its body for one sample item, then takes **Done**.
 - Errors stop the test run with `422 validation_failed`. Warnings do not.
 
-The **Test log** tab of the bottom panel shows each step, its port, and its
-output.
+The **Test log** below the steps shows each step and its port. Click a step
+to see its output in the inspector.
 
 ### Run
 
@@ -2383,7 +2423,7 @@ Schedule and webhook triggers start runs without a person.
 
 ### Run history
 
-The **Runs** tab of the bottom panel lists the runs of the workflow, newest
+The **Runs** tab of the editor lists the runs of the workflow, newest
 first. Click a run to see each step: status, duration, branch, error,
 input, and output. Open runs refresh every 2 seconds.
 

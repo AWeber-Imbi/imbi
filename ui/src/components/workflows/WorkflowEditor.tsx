@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -28,47 +28,45 @@ import {
   validateWorkflow,
 } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { useStoredState } from '@/components/agents/useStoredState'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { IconTooltip } from '@/components/ui/tooltip'
 import { useHasPermission, useInTeam } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 
-import { Canvas, type Selection } from './Canvas'
-import type { NodeSummary } from './CanvasNode'
+import { AddStepDialog, type AddTarget } from './AddStepDialog'
 import {
-  addNode,
   connect,
   createNode,
+  currentIssues,
   duplicateNode,
-  fitView,
-  placeNew,
-  type Point,
+  insertNode,
+  issueNode,
   removeEdge,
-  removeNode,
   replacePorts,
+  spliceNode,
   type StepTypes,
-  toCanvas,
   updateNode,
-  type View,
 } from './graph'
-import {
-  EdgePanel,
-  type InspectorTab,
-  NodePanel,
-  SettingsPanel,
-} from './Inspector'
+import { type InspectorTab, NodePanel, SettingsPanel } from './Inspector'
 import {
   nodePrompt,
   pinNodes,
   saveWorkflow,
   type StepPrompt,
 } from './llmCallPrompt'
-import { Palette } from './Palette'
-import { type PanelTab, RunPanel } from './RunPanel'
+import { buildOutline, keysTo, type NodeSummary } from './outline'
+import { RunsView, TestPanel } from './RunPanel'
 import { manualTrigger, runResults, testResults } from './runs'
 import { paramSummary } from './schemaFields'
 import { StartRunDialog } from './StartRunDialog'
@@ -78,10 +76,15 @@ import {
   type ValidationIssue,
   type Workflow,
   type WorkflowDraft,
+  type WorkflowEdge,
   type WorkflowGraph,
   type WorkflowWrite,
 } from './types'
+import { VersionsTab } from './VersionsTab'
+import { WorkflowMap } from './WorkflowMap'
+import { Outline } from './WorkflowOutline'
 import {
+  useOrgRunCounts,
   useSourceOptions,
   useWorkflowRun,
   useWorkflowVersion,
@@ -100,6 +103,11 @@ const NEW_SETTINGS: WorkflowWrite['settings'] = {
 
 const SAVE_BEFORE_ACTIVATE = 'Save your changes before you activate.'
 
+type EditorTab = 'editor' | 'runs' | 'settings' | 'versions'
+
+/** The days of runs that the Runs tab counts. */
+const COUNT_DAYS = 30
+
 interface WorkflowEditorProps {
   orgSlug: string
   stepTypes: StepType[]
@@ -107,7 +115,8 @@ interface WorkflowEditorProps {
   workflow: null | Workflow
 }
 
-/** The canvas editor for one workflow: header, palette, canvas, inspector. */
+/** The editor for one workflow: its steps as an outline or a map with
+ * a side panel, and its settings, runs, and versions. */
 export function WorkflowEditor({
   orgSlug,
   stepTypes,
@@ -149,26 +158,63 @@ export function WorkflowEditor({
     revision.current += 1
     setDirty(true)
   }
-  const [selection, setSelection] = useState<Selection>(null)
-  const [view, setView] = useState<View>({ x: 80, y: 80, zoom: 1 })
-  const [issues, setIssues] = useState<ValidationIssue[]>(
-    workflow?.version.validation.issues ?? [],
+  const [selectedId, setSelectedId] = useState<null | string>(null)
+  const [view, setView] = useStoredState<'map' | 'outline'>(
+    'imbi:workflows:editor-view',
+    'outline',
+    (raw) => (raw === 'map' || raw === 'outline' ? raw : undefined),
   )
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const outline = useMemo(
+    () => buildOutline(draft.graph, types),
+    [draft.graph, types],
+  )
+  // The flows after the main one start collapsed.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
+    () =>
+      new Set(
+        outline
+          .filter((f) => f.triggers.length > 0)
+          .slice(1)
+          .map((f) => f.id),
+      ),
+  )
+  const collapse = (keys: string[], on: boolean) =>
+    setCollapsed((current) => {
+      const next = new Set(current)
+      for (const key of keys) {
+        if (on) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
+  const toggle = (key: string) => collapse([key], !collapsed.has(key))
+  /** Selects a step and opens the flow and the branches that hold it. */
+  const select = (id: null | string, flows = outline) => {
+    setSelectedId(id)
+    if (id) collapse(keysTo(flows, id), false)
+  }
+  const [adding, setAdding] = useState<AddTarget | null>(null)
+  // The last validation, with the connections that it read.
+  const [validated, setValidated] = useState<{
+    edges: WorkflowEdge[]
+    issues: ValidationIssue[]
+  }>(() => ({
+    edges: draft.graph.edges,
+    issues: workflow?.version.validation.issues ?? [],
+  }))
+  const issues = useMemo(
+    () => currentIssues(draft.graph, validated),
+    [draft.graph, validated],
+  )
   const slug = current?.slug
   const canRun = useHasPermission('workflow:run', orgSlug)
   // `?run=<id>` opens that run, as the attention list links to it.
   const [searchParams] = useSearchParams()
   const [runId, setRunId] = useState<null | string>(searchParams.get('run'))
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: 'imbi:workflow-editor:split',
-    panelIds: ['canvas', 'inspector'],
-    storage,
-  })
-  const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>({
-    open: !!runId,
-    tab: runId ? 'runs' : 'test',
-  })
+  const [tab, setTab] = useState<EditorTab>(runId ? 'runs' : 'editor')
+  const [testOpen, setTestOpen] = useState(false)
+  // The run or the test run whose results the side panel shows.
+  const [source, setSource] = useState<'run' | 'test'>(runId ? 'run' : 'test')
   const [testRun, setTestRun] = useState<null | TestRunResult>(null)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('params')
   const [startOpen, setStartOpen] = useState(false)
@@ -183,14 +229,6 @@ export function WorkflowEditor({
     markDirty()
   }
 
-  useLayoutEffect(() => {
-    const el = viewportRef.current
-    if (el)
-      setView(fitView(draft.graph, types, el.clientWidth, el.clientHeight))
-    // Fit once, when the editor opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   // Validate a short time after the last change.
   useEffect(() => {
     if (!slug) return
@@ -202,7 +240,9 @@ export function WorkflowEditor({
         { graph: draft.graph, settings: draft.settings },
         controller.signal,
       )
-        .then((result) => setIssues(result.issues))
+        .then(({ issues }) =>
+          setValidated({ edges: draft.graph.edges, issues }),
+        )
         .catch(() => undefined)
     }, 600)
     return () => {
@@ -212,17 +252,13 @@ export function WorkflowEditor({
   }, [draft.graph, draft.settings, orgSlug, slug])
 
   const deleteSelection = () => {
-    if (!selection || readOnly) return
-    updateGraph((g) =>
-      selection.kind === 'node'
-        ? removeNode(g, selection.id)
-        : removeEdge(g, selection.index),
-    )
-    setSelection(null)
+    if (!selectedId || readOnly) return
+    updateGraph((g) => spliceNode(g, selectedId, types))
+    setSelectedId(null)
   }
 
   const hasSelection = useRef(false)
-  hasSelection.current = !!selection && !readOnly
+  hasSelection.current = !!selectedId && !readOnly && tab === 'editor'
   const keyHandler = useRef(deleteSelection)
   keyHandler.current = deleteSelection
   useEffect(() => {
@@ -231,12 +267,12 @@ export function WorkflowEditor({
       if (
         target instanceof Element &&
         target.closest(
-          'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"]',
+          'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]',
         )
       ) {
         return
       }
-      if (e.key === 'Escape') setSelection(null)
+      if (e.key === 'Escape') setSelectedId(null)
       if (
         (e.key === 'Delete' || e.key === 'Backspace') &&
         hasSelection.current
@@ -262,15 +298,16 @@ export function WorkflowEditor({
     // A retry after a failed save of a new workflow updates it.
     mutationFn: () => {
       const saving = revision.current
+      const { edges } = draft.graph
       return saveWorkflow(orgSlug, slug, draft, prompts, stored).then(
-        (result) => ({ ...result, saving }),
+        (result) => ({ ...result, edges, saving }),
       )
     },
     onError: (error) =>
       toast.error(
         `Failed to save the workflow: ${extractApiErrorDetail(error)}`,
       ),
-    onSuccess: ({ pins, saved, saving }) => {
+    onSuccess: ({ edges, pins, saved, saving }) => {
       const clean = saving === revision.current
       setDraft((d) => ({
         ...d,
@@ -278,7 +315,7 @@ export function WorkflowEditor({
       }))
       stored(saved)
       if (clean) setDirty(false)
-      setIssues(saved.version.validation.issues)
+      setValidated({ edges, issues: saved.version.validation.issues })
       // Not `slug`: `stored` sets it when the save creates the workflow.
       // The navigation remounts the editor, so it waits for a save with
       // no edit during it; until then the editor keeps the edits.
@@ -298,14 +335,17 @@ export function WorkflowEditor({
             slug!,
             active === true ? undefined : active,
           ),
-    onError: (error, active) => {
+    onError: (error, active, edges) => {
       const detail =
         error instanceof ApiError
           ? (error.data as { detail?: { issues?: ValidationIssue[] } })?.detail
           : undefined
-      if (detail?.issues) setIssues(detail.issues)
+      if (detail?.issues && edges) {
+        setValidated({ edges, issues: detail.issues })
+      }
       toast.error(activationError(error, active !== false))
     },
+    onMutate: () => draft.graph.edges,
     onSuccess: stored,
   })
 
@@ -328,7 +368,11 @@ export function WorkflowEditor({
     mutationFn: () => testRunWorkflow(orgSlug, slug!),
     onError: (error) =>
       toast.error(`The test run failed: ${extractApiErrorDetail(error)}`),
-    onMutate: () => setPanel({ open: true, tab: 'test' }),
+    onMutate: () => {
+      setTab('editor')
+      setTestOpen(true)
+      setSource('test')
+    },
     onSuccess: setTestRun,
   })
 
@@ -350,6 +394,10 @@ export function WorkflowEditor({
         ? (otherVersion.data?.graph ?? null)
         : (current?.version.graph ?? null)
   const trigger = activeGraph ? manualTrigger(activeGraph) : null
+  const showRun = (id: null | string) => {
+    setRunId(id)
+    setSource('run')
+  }
   const start = useMutation({
     mutationFn: (inputs: Record<string, boolean | number | string>) =>
       startWorkflowRun(orgSlug, slug!, inputs),
@@ -357,10 +405,13 @@ export function WorkflowEditor({
       toast.error(`Failed to start the run: ${extractApiErrorDetail(error)}`),
     onSuccess: (run) => {
       setStartOpen(false)
-      setRunId(run.id)
-      setPanel({ open: true, tab: 'runs' })
+      showRun(run.id)
+      setTab('runs')
       void queryClient.invalidateQueries({
         queryKey: queryKeys.workflowRuns(orgSlug, slug!),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.workflowOrgRuns(orgSlug),
       })
     },
   })
@@ -375,51 +426,40 @@ export function WorkflowEditor({
       return
     }
     if (!draft.owner_team_slug) {
-      setSelection(null)
+      setTab('settings')
       toast.error('Choose an owner team in the workflow settings.')
       return
     }
     save.mutate()
   }
 
-  const onAdd = (
-    type: StepType,
-    position: Point,
-    from?: { port: number; source: string },
-  ) => {
-    const node = createNode(draft.graph, type, position)
-    updateGraph((g) => addNode(g, node, types, from))
-    setSelection({ id: node.id, kind: 'node' })
+  const onAdd = (type: StepType) => {
+    if (!adding) return
+    const after = adding.kind === 'after' ? adding : undefined
+    const at = draft.graph.nodes.find((n) => n.id === after?.source)?.position
+    // The editor lays the steps out; the API needs a position.
+    const node = createNode(draft.graph, type, {
+      x: (at?.x ?? 0) + (at ? 320 : 0),
+      y: at?.y ?? 0,
+    })
+    const graph = insertNode(draft.graph, node, types, after)
+    change({ graph })
+    select(node.id, buildOutline(graph, types))
+    setInspectorTab('params')
+    setAdding(null)
   }
 
-  const onPaletteAdd = (type: StepType) => {
-    const el = viewportRef.current
-    if (!el) return
-    const center = toCanvas(
-      { x: el.clientWidth / 2, y: el.clientHeight / 2 },
-      { x: 0, y: 0 },
-      view,
-    )
-    const selected =
-      selection?.kind === 'node'
-        ? (draft.graph.nodes.find((n) => n.id === selection.id) ?? null)
-        : null
-    const spot = placeNew(draft.graph, types, center, selected, type.trigger)
-    onAdd(type, spot.position, spot.from)
-  }
-
-  const nodeIssues = (id: string) => issues.filter((i) => i.node_id === id)
   const agents = useSourceOptions(orgSlug, 'agent').options
   const summaries = useMemo(() => {
     const out: Record<string, NodeSummary> = {}
     for (const node of draft.graph.nodes) {
-      const own = issues.filter((i) => i.node_id === node.id)
+      const own = issues.filter((i) => issueNode(draft.graph, i) === node.id)
       const error = own.find((i) => i.severity === 'error')
       const agent = agents.find((a) => a.value === node.params.agent_id)?.label
       out[node.id] = error
         ? { agent, text: error.message, tone: 'danger' }
         : own.length > 0
-          ? { agent, text: 'Needs configuration', tone: 'warning' }
+          ? { agent, text: own[0].message, tone: 'warning' }
           : {
               agent,
               text:
@@ -430,36 +470,53 @@ export function WorkflowEditor({
             }
     }
     return out
-  }, [agents, draft.graph.nodes, issues, types])
-  const edgeErrors = useMemo(
-    () =>
-      new Set(
-        issues.flatMap((i) => (i.edge_index == null ? [] : [i.edge_index])),
-      ),
-    [issues],
-  )
+  }, [agents, draft.graph, issues, types])
   const needConfig = new Set(
     issues
       .filter((i) => i.severity === 'warning' && i.node_id)
       .map((i) => i.node_id),
   ).size
 
-  const showRun = panel.tab === 'runs' && !!runId && !!runDetail.data
-  const results = showRun
-    ? runResults(runDetail.data!.steps, draft.graph, types)
-    : panel.tab === 'test' && testRun
-      ? testResults(testRun)
+  const resultSource =
+    source === 'run' && runId && runDetail.data
+      ? 'run'
+      : source === 'test' && testRun
+        ? 'test'
+        : null
+  // The Runs tab shows these also while the side panel shows a test.
+  const runStepResults =
+    runId && runDetail.data
+      ? runResults(runDetail.data.steps, draft.graph, types)
       : {}
-  const resultSource = showRun
-    ? 'run'
-    : panel.tab === 'test' && testRun
-      ? 'test'
-      : null
+  const results =
+    resultSource === 'run'
+      ? runStepResults
+      : resultSource === 'test'
+        ? testResults(testRun!)
+        : {}
+  // A new run changes the total; a status change does not: no poll.
+  const runCounts = useOrgRunCounts(
+    slug ? orgSlug : undefined,
+    COUNT_DAYS,
+    slug,
+    false,
+  )
+  const runCount = runCounts.data?.reduce((sum, c) => sum + c.count, 0)
+  const showOutput = (id: string, from: 'run' | 'test') => {
+    setSource(from)
+    setTab('editor')
+    select(id)
+    setInspectorTab('output')
+  }
 
-  const selectedNode =
-    selection?.kind === 'node'
-      ? draft.graph.nodes.find((n) => n.id === selection.id)
-      : undefined
+  const selectedNode = draft.graph.nodes.find((n) => n.id === selectedId)
+  // The map takes the full width until a step is selected.
+  const sidePanel = view === 'outline' || !!selectedNode
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: `imbi:workflow-editor:${view}-split`,
+    panelIds: sidePanel ? ['steps', 'inspector'] : ['steps'],
+    storage,
+  })
   const status = current?.status ?? 'draft'
   // Show a newer saved version, because Run and the triggers do not
   // use it.
@@ -592,131 +649,213 @@ export function WorkflowEditor({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1">
-        {!readOnly && <Palette onAdd={onPaletteAdd} types={stepTypes} />}
-        <Group
-          className="min-w-0 flex-1"
-          defaultLayout={defaultLayout}
-          onLayoutChanged={onLayoutChanged}
-          orientation="horizontal"
-        >
-          <Panel className="relative flex min-w-0 flex-col" id="canvas">
-            <Canvas
-              edgeErrors={edgeErrors}
-              graph={draft.graph}
-              onAdd={onAdd}
-              onConnect={(edge) => updateGraph((g) => connect(g, types, edge))}
-              onMove={(id, position) =>
-                updateGraph((g) => updateNode(g, id, { position }))
-              }
-              onRemoveEdge={(index) => {
-                updateGraph((g) => removeEdge(g, index))
-                setSelection(null)
-              }}
-              onSelect={setSelection}
-              onView={setView}
-              readOnly={readOnly}
-              selection={selection}
-              summaries={summaries}
-              types={types}
-              view={view}
-              viewportRef={viewportRef}
-            />
-            <RunPanel
-              canRun={canRun}
-              onClearTest={() => setTestRun(null)}
-              onRunId={setRunId}
-              onSelectNode={(id) => {
-                setSelection({ id, kind: 'node' })
-                setInspectorTab('output')
-              }}
-              onTab={(tab) => setPanel({ open: true, tab })}
-              onToggle={() => setPanel((p) => ({ ...p, open: !p.open }))}
-              open={panel.open}
-              orgSlug={orgSlug}
-              results={results}
-              run={runDetail.data}
-              runId={runId}
-              slug={slug}
-              tab={panel.tab}
-              testPending={test.isPending}
-              testRun={testRun}
-              types={types}
-            />
-          </Panel>
-          <Separator
-            aria-label="Resize workflow canvas"
-            className="hover:after:bg-amber-border focus-visible:after:bg-amber-border relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors"
-          />
-          <Panel
-            className="bg-primary flex min-h-0 flex-col"
-            defaultSize="320px"
-            id="inspector"
-            maxSize="60%"
-            minSize="320px"
-          >
-            {selectedNode ? (
-              <NodePanel
-                graph={draft.graph}
-                issues={nodeIssues(selectedNode.id)}
-                key={selectedNode.id}
-                node={selectedNode}
-                onChange={(patch) =>
-                  updateGraph((g) => updateNode(g, selectedNode.id, patch))
-                }
-                onDelete={deleteSelection}
-                onDuplicate={() => {
-                  const copy = duplicateNode(draft.graph, selectedNode.id).node
-                  if (!copy) return
-                  updateGraph((g) => ({
-                    ...g,
-                    nodes: [...g.nodes, copy],
-                  }))
-                  const edited = nodePrompt(prompts, selectedNode.id)
-                  if (edited) setPrompts((p) => ({ ...p, [copy.id]: edited }))
-                  setSelection({ id: copy.id, kind: 'node' })
-                }}
-                onPortsChange={(params, mapping) =>
-                  updateGraph((current) =>
-                    replacePorts(current, selectedNode.id, params, mapping),
-                  )
-                }
-                onPromptChange={(prompt) => {
-                  setPrompts((p) => ({ ...p, [selectedNode.id]: prompt }))
-                  markDirty()
-                }}
-                onTab={setInspectorTab}
-                orgSlug={orgSlug}
-                prompt={nodePrompt(prompts, selectedNode.id)}
-                readOnly={readOnly}
-                result={results[selectedNode.id] ?? null}
-                resultSource={resultSource}
-                tab={inspectorTab}
-                types={types}
-                workflowName={draft.name}
-                workflowSlug={slug}
-              />
-            ) : selection?.kind === 'edge' ? (
-              <EdgePanel
-                graph={draft.graph}
-                index={selection.index}
-                onRemove={deleteSelection}
-                readOnly={readOnly}
-                types={types}
-              />
-            ) : (
-              <SettingsPanel
-                draft={draft}
-                issues={issues.filter((i) => !i.node_id)}
-                onChange={change}
-                orgSlug={orgSlug}
-                readOnly={readOnly}
-                workflow={current}
-              />
+      <Tabs
+        className="flex min-h-0 flex-1 flex-col"
+        onValueChange={(next) => setTab(next as EditorTab)}
+        value={tab}
+      >
+        <div className="border-tertiary bg-primary flex shrink-0 items-center gap-4 border-b px-5">
+          <TabsList className="h-11 w-auto flex-1 border-b-0">
+            <TabsTrigger value="editor">Editor</TabsTrigger>
+            <TabsTrigger value="settings">Settings</TabsTrigger>
+            {slug && (
+              <>
+                <IconTooltip label={`Runs in the last ${COUNT_DAYS} days`}>
+                  <TabsTrigger value="runs">
+                    Runs
+                    <TabCount>{runCount}</TabCount>
+                  </TabsTrigger>
+                </IconTooltip>
+                <TabsTrigger value="versions">
+                  Versions
+                  <TabCount>{latestVersion}</TabCount>
+                </TabsTrigger>
+              </>
             )}
-          </Panel>
-        </Group>
-      </div>
+          </TabsList>
+          {tab === 'editor' && (
+            <SegmentedControl
+              ariaLabel="View"
+              onValueChange={(next) => setView(next as 'map' | 'outline')}
+              value={view}
+            >
+              <SegmentedControlItem value="outline">
+                Outline
+              </SegmentedControlItem>
+              <SegmentedControlItem value="map">Map</SegmentedControlItem>
+            </SegmentedControl>
+          )}
+        </div>
+        <TabsContent className="flex min-h-0 flex-1 flex-col" value="editor">
+          <Group
+            className="min-h-0 flex-1"
+            defaultLayout={defaultLayout}
+            key={view}
+            onLayoutChanged={onLayoutChanged}
+            orientation="horizontal"
+          >
+            <Panel className="flex min-w-0 flex-col" id="steps" minSize="30%">
+              {view === 'outline' ? (
+                <Outline
+                  collapsed={collapsed}
+                  flows={outline}
+                  onAdd={setAdding}
+                  onSelect={select}
+                  onToggle={toggle}
+                  readOnly={readOnly}
+                  selectedId={selectedId}
+                  summaries={summaries}
+                  types={types}
+                />
+              ) : (
+                <WorkflowMap
+                  collapsed={collapsed}
+                  flows={outline}
+                  onCollapse={collapse}
+                  onSelect={select}
+                  onToggle={toggle}
+                  selectedId={selectedId}
+                  summaries={summaries}
+                  types={types}
+                />
+              )}
+              {testOpen && (
+                <TestPanel
+                  onClose={() => setTestOpen(false)}
+                  onSelectNode={(id) => showOutput(id, 'test')}
+                  testPending={test.isPending}
+                  testRun={testRun}
+                  types={types}
+                />
+              )}
+            </Panel>
+            {sidePanel && (
+              <>
+                <Separator
+                  aria-label="Resize the side panel"
+                  className="hover:after:bg-amber-border focus-visible:after:bg-amber-border relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors"
+                />
+                <Panel
+                  className="bg-primary flex min-h-0 flex-col"
+                  defaultSize={view === 'outline' ? '48%' : '36%'}
+                  id="inspector"
+                  maxSize="70%"
+                  minSize="360px"
+                >
+                  {selectedNode ? (
+                    <NodePanel
+                      graph={draft.graph}
+                      issues={issues.filter(
+                        (i) => issueNode(draft.graph, i) === selectedNode.id,
+                      )}
+                      key={selectedNode.id}
+                      node={selectedNode}
+                      onAdd={setAdding}
+                      onChange={(patch) =>
+                        updateGraph((g) =>
+                          updateNode(g, selectedNode.id, patch),
+                        )
+                      }
+                      onConnect={(edge) =>
+                        updateGraph((g) => connect(g, types, edge))
+                      }
+                      onDelete={deleteSelection}
+                      onDisconnect={(index) =>
+                        updateGraph((g) => removeEdge(g, index))
+                      }
+                      onDuplicate={() => {
+                        const copy = duplicateNode(
+                          draft.graph,
+                          selectedNode.id,
+                        ).node
+                        if (!copy) return
+                        updateGraph((g) => insertNode(g, copy, types))
+                        const edited = nodePrompt(prompts, selectedNode.id)
+                        if (edited)
+                          setPrompts((p) => ({ ...p, [copy.id]: edited }))
+                        setSelectedId(copy.id)
+                      }}
+                      onPortsChange={(params, mapping) =>
+                        updateGraph((current) =>
+                          replacePorts(
+                            current,
+                            selectedNode.id,
+                            params,
+                            mapping,
+                          ),
+                        )
+                      }
+                      onPromptChange={(prompt) => {
+                        setPrompts((p) => ({ ...p, [selectedNode.id]: prompt }))
+                        markDirty()
+                      }}
+                      onSelect={select}
+                      onTab={setInspectorTab}
+                      orgSlug={orgSlug}
+                      prompt={nodePrompt(prompts, selectedNode.id)}
+                      readOnly={readOnly}
+                      result={results[selectedNode.id] ?? null}
+                      resultSource={resultSource}
+                      tab={inspectorTab}
+                      types={types}
+                      workflowName={draft.name}
+                      workflowSlug={slug}
+                    />
+                  ) : (
+                    <p className="text-tertiary m-auto p-6 text-sm">
+                      Select a step to edit it.
+                    </p>
+                  )}
+                </Panel>
+              </>
+            )}
+          </Group>
+        </TabsContent>
+        <TabPage value="settings">
+          <SettingsPanel
+            draft={draft}
+            issues={issues.filter((i) => !issueNode(draft.graph, i))}
+            onChange={change}
+            orgSlug={orgSlug}
+            readOnly={readOnly}
+            workflow={current}
+          />
+        </TabPage>
+        {slug && latestVersion !== null && (
+          <>
+            <TabPage value="runs" wide>
+              <RunsView
+                canRun={canRun}
+                onRunId={showRun}
+                onSelectNode={(id) => showOutput(id, 'run')}
+                orgSlug={orgSlug}
+                results={runStepResults}
+                run={runDetail.data}
+                runId={runId}
+                slug={slug}
+                types={types}
+              />
+            </TabPage>
+            <TabPage value="versions" wide>
+              <VersionsTab
+                activeVersion={activeVersion}
+                latestVersion={latestVersion}
+                orgSlug={orgSlug}
+                slug={slug}
+              />
+            </TabPage>
+          </>
+        )}
+      </Tabs>
+      {adding && (
+        <AddStepDialog
+          graph={draft.graph}
+          onClose={() => setAdding(null)}
+          onPick={onAdd}
+          target={adding}
+          types={types}
+        />
+      )}
       {trigger && startOpen && (
         <StartRunDialog
           inputs={trigger.inputs}
@@ -754,4 +893,37 @@ function activationError(error: unknown, active: boolean): string {
   }
   const verb = active ? 'activate' : 'pause'
   return `Failed to ${verb} the workflow: ${extractApiErrorDetail(error)}`
+}
+
+/** The count next to the label of a tab. */
+function TabCount({ children }: { children: ReactNode }) {
+  return <span className="text-tertiary ml-1.5 font-normal">{children}</span>
+}
+
+/** A tab with one column of content that scrolls. */
+function TabPage({
+  children,
+  value,
+  wide = false,
+}: {
+  children: ReactNode
+  value: EditorTab
+  wide?: boolean
+}) {
+  return (
+    <TabsContent
+      className="bg-tertiary min-h-0 flex-1 overflow-auto p-6"
+      value={value}
+    >
+      <div
+        className={
+          wide
+            ? 'mx-auto max-w-280'
+            : 'border-secondary bg-primary mx-auto max-w-170 rounded-xl border p-6'
+        }
+      >
+        {children}
+      </div>
+    </TabsContent>
+  )
 }
