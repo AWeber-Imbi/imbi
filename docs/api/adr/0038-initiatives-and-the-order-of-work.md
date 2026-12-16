@@ -53,12 +53,14 @@ Initiatives compete for the workers of a **pool**. Each one gets a
 all the initiatives that have ready work there. A start is a ticket that a
 worker takes. Work is ready when a worker in the pool can take it.
 
-Each initiative has a counter in each pool. A start adds `1 / weight` to
-the counter, and the initiative with the lowest counter goes next. An
-initiative with no ready work does not save up starts. When it has ready
-work again, its counter goes up to the lowest counter of the initiatives
-that have ready work, if its own is lower. If no other initiative has ready
-work, the limit is the last counter that the pool served.
+Each initiative has a counter in each pool, and all counters start at
+zero. A start adds `1 / weight` to the counter, and the initiative with the
+lowest counter goes next.
+
+An initiative with no ready work does not save up starts. One or more
+initiatives that have ready work again join level with the initiatives that
+had ready work all the time. They do not go before them to use the starts
+that they missed, and they do not wait behind them.
 
 A Critical ticket goes before all others, whatever its initiative. Its
 start does not change a counter, so it does not use the initiative's share.
@@ -73,8 +75,8 @@ Each team's people are a pool of their own.
 The limits that exist stay. A ticket is skipped while its agent is at its
 task limit, or while the runner does not have a label that the agent
 requires. The runner then takes the next ticket that it can run. It does not
-stay idle to keep the shares exact. When runners serve more than one organization, the organizations
-take turns.
+stay idle to keep the shares exact. When runners serve more than one
+organization, the organizations take turns.
 
 ### One order for everyone
 
