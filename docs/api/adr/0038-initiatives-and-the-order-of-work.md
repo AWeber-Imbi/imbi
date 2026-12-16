@@ -51,15 +51,17 @@ attach to an initiative as they do to other entities.
 Initiatives compete for the workers of a **pool**. Each one gets a
 **share** of the starts in that pool: its weight divided by the weights of
 all the initiatives that have ready work there. A start is a ticket that a
-worker takes.
+worker takes. Work is ready when a worker in the pool can take it.
 
 Each initiative has a counter in each pool. A start adds `1 / weight` to
 the counter, and the initiative with the lowest counter goes next. An
-initiative with no ready work does not save up starts: when it has ready
-work again, its counter first goes up to the counter that the pool served
-last, if it is lower.
+initiative with no ready work does not save up starts. When it has ready
+work again, its counter goes up to the lowest counter of the initiatives
+that have ready work, if its own is lower. If no other initiative has ready
+work, the limit is the last counter that the pool served.
 
-A Critical ticket goes before all others, whatever its initiative.
+A Critical ticket goes before all others, whatever its initiative. Its
+start does not change a counter, so it does not use the initiative's share.
 Critical is the new label of the `urgent` priority. The stored value does
 not change.
 
@@ -70,7 +72,8 @@ Each team's people are a pool of their own.
 
 The limits that exist stay. A ticket is skipped while its agent is at its
 task limit, or while the runner does not have a label that the agent
-requires. When runners serve more than one organization, the organizations
+requires. The runner then takes the next ticket that it can run. It does not
+stay idle to keep the shares exact. When runners serve more than one organization, the organizations
 take turns.
 
 ### One order for everyone
@@ -90,8 +93,8 @@ is Medium, and the organization can change it.
 
 ## Consequences
 
-- An initiative with ready work always gets starts, unless Critical tickets
-  take all of them. Critical has no limit, so people must use it rarely.
+- An initiative with ready work always gets starts from the workers that can
+  take its tickets, unless Critical tickets take all of them. Critical has no limit, so people must use it rarely.
 - With weights of 4, 4, and 2 and one worker, a simulation of 10,000 starts
   gave 40%, 40%, and 20%.
 - Runners follow the backlog order, which they ignore today. This changes

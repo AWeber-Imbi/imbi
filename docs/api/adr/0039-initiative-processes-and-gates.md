@@ -59,7 +59,8 @@ change of stage, but they do not own the flow.
 
 A stage with the exit Decision is a **gate**. Its approver is an agent, a
 role, or an agent that can pass the decision to a role. When the approver is
-nobody, the stage has no gate. The same setting applies to proposals (ADR
+nobody, the stage has no gate, and Imbi moves the ticket on as if the
+decision were yes. The same setting applies to proposals (ADR
 0040) and to the requests of agents.
 
 For each gate:
@@ -137,8 +138,9 @@ for a project that releases, and merged for the others.
 - Imbi must know which tickets a deploy contains. It uses the pull requests
   that are linked to a ticket. A gate does not hold a change with no link to
   its ticket. The rule on the environment does.
-- No new version reaches an environment that requires approval without a
-  person. A rollback can.
+- Imbi does not deploy a new version to an environment that requires
+  approval without a person. A rollback, or a deploy from outside Imbi, can
+  reach it.
 - Imbi cannot refuse a merge in a repository that does not require its
   check, or a deploy that does not go through Imbi.
 - The stages of a ticket in a process come from the table, not from the
