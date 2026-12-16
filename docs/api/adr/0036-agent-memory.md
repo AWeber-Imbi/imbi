@@ -183,8 +183,13 @@ The check lives in `imbi.common.redact`, beside the patterns that scrub log
 lines, but it is stricter about what is a credential. Those patterns can
 also redact prose: "basic usage" becomes "basic [redacted]". That is safe
 for a log line, but here it would refuse a correct edit. The check matches
-only text with the shape of a secret: a known token prefix, a private key,
-or a long random value after a credential name. Ordinary prose must pass.
+a known token prefix, a private key, and a value of any length that is
+assigned to a credential name, such as `password: hunter2`. Prose that only
+names a credential must pass. The refusal says which text matched, so that
+the author can write it in a different way.
+
+The check cannot find each secret. Agents are told not to write secrets to
+memory, and an administrator can remove a file with all its revisions.
 
 ### Storage
 
