@@ -169,6 +169,10 @@ def _pr_record(
     user: dict[str, typing.Any] = pr.get('user') or {}
     head: dict[str, typing.Any] = pr.get('head') or {}
     merger: dict[str, typing.Any] = pr.get('merged_by') or {}
+    # The list endpoint (``GET /pulls``) omits ``merged``; only the
+    # single-PR endpoint carries it. ``merged_at`` is set on both, so
+    # treat a merge timestamp as merged.
+    merged = bool(pr.get('merged') or pr.get('merged_at'))
     return PullRequestRecord(
         project_id=project_id,
         pr_id=str(pr_id),
@@ -178,10 +182,7 @@ def _pr_record(
         state=str(pr.get('state') or 'open'),
         author=str(user.get('login') or ''),
         draft=bool(pr.get('draft', False)),
-        # The list endpoint (``GET /pulls``) omits ``merged``; only the
-        # single-PR endpoint carries it. ``merged_at`` is set on both, so
-        # treat a merge timestamp as merged.
-        merged=bool(pr.get('merged') or pr.get('merged_at')),
+        merged=merged,
         created_at=created_at,
         updated_at=updated_at,
         merged_at=_parse_pr_datetime(pr.get('merged_at')),
@@ -190,6 +191,10 @@ def _pr_record(
         changed_files=int(pr.get('changed_files') or 0),
         head_ref=str(head.get('ref') or ''),
         merged_by=str(merger.get('login') or ''),
+        # Before the merge, GitHub puts its test merge commit here.
+        merge_commit_sha=str(pr.get('merge_commit_sha') or '')
+        if merged
+        else '',
         organization_id=organization_id,
     )
 

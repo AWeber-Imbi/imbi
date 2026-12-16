@@ -190,6 +190,7 @@ class PrRecordTestCase(unittest.TestCase):
                 merged_at='2026-01-03T00:00:00Z',
                 head={'ref': 'feature/t-12-fix', 'sha': 'abc'},
                 merged_by={'login': 'hubot'},
+                merge_commit_sha='def',
             ),
             project_id='p1',
             organization_id='o1',
@@ -197,6 +198,14 @@ class PrRecordTestCase(unittest.TestCase):
         assert record is not None
         self.assertEqual(record.head_ref, 'feature/t-12-fix')
         self.assertEqual(record.merged_by, 'hubot')
+        self.assertEqual(record.merge_commit_sha, 'def')
+
+    def test_test_merge_commit_of_an_open_pr_is_not_kept(self) -> None:
+        record = pull_requests._pr_record(
+            _pr(merge_commit_sha='def'), project_id='p1', organization_id='o1'
+        )
+        assert record is not None
+        self.assertEqual(record.merge_commit_sha, '')
 
     def test_missing_head_branch_and_merger_are_empty(self) -> None:
         record = pull_requests._pr_record(

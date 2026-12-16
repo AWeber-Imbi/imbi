@@ -301,8 +301,8 @@ def _release_index(
     ponytail: time rule, assumes releases are cut from the default
     branch head. Wrong for a release cut from an older commit after the
     merge (a hotfix or a re-tag) and for a PR merged into another
-    branch. Upgrade: keep merge_commit_sha at PR sync and map PRs to
-    releases with one GitHub compare per release (F7 option 2).
+    branch. Upgrade: map the merge_commit_sha of PRs to releases with
+    one GitHub compare per release (F7 option 2).
     """
     return next(
         (i for i, (at, _) in enumerate(releases) if at >= merged_at), None

@@ -198,7 +198,7 @@ async def pull_requests(
         try:
             rows = await clickhouse.query(
                 'SELECT project_id, pr_number, url, state, draft, merged,'
-                ' merged_at,'
+                ' merged_at, merge_commit_sha,'
                 # Projects that share a repository each have a row of
                 # its pull requests: keep every project of the URL for
                 # the environments.
@@ -253,7 +253,7 @@ async def pull_requests(
             'number': int(row['pr_number']),
             'state': _state(row),
             'merged_at': merged_at.isoformat() if merged_at else None,
-            'merge_sha': None,
+            'merge_sha': row.get('merge_commit_sha') or None,
             'environments': reached.get(key, []),
             'project_environments': chains.get(key, []),
         }
@@ -279,7 +279,7 @@ async def _environments(
     """Return the slugs of the environments that each merged pull
     request reached, by normalized URL.
 
-    Imbi stores no merge commit, so this is by time, as the pending
+    Imbi stores no commit ancestry, so this is by time, as the pending
     deploy view reads it: an environment holds a merge when its
     current deployment (the newest success) of the project started at
     or after the merge. A pull request of a repository that several

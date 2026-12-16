@@ -123,6 +123,16 @@ ADD COLUMN IF NOT EXISTS merged_by String DEFAULT '';
 """
 enabled = true
 
+# Adds the commit that a merge made. The `deployment_recorded` and
+# `release_recorded` workflow triggers find the PRs of a commit range by
+# it. Rows written before the column are empty until the PR syncs again.
+[pull_requests_merge_commit_sha]
+query = """
+ALTER TABLE imbi.pull_requests {on_cluster}
+ADD COLUMN IF NOT EXISTS merge_commit_sha String DEFAULT '';
+"""
+enabled = true
+
 # As `events_organization_id`.
 [pull_requests_organization_id]
 query = """

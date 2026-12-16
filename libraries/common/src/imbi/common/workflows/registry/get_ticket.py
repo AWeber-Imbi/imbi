@@ -44,7 +44,8 @@ class PullRequest(pydantic.BaseModel):
     state: PullRequestState | None = None
     #: When it merged, as an ISO timestamp. ``None`` until it merges.
     merged_at: str | None = None
-    #: The merge commit. Imbi does not store it yet, so it is ``None``.
+    #: The merge commit. ``None`` until it merges, or when Imbi does not
+    #: know it.
     merge_sha: str | None = None
     #: The slugs of the environments whose current deployment started
     #: after the merge, so it holds the merge.

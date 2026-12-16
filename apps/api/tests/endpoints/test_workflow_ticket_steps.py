@@ -340,7 +340,13 @@ class GetTicketTestCase(TicketStepTestCase):
             actor,
         )
         self.rows = [
-            _pr(1, merged=True, state='closed', merged_at=MERGED_AT),
+            _pr(
+                1,
+                merged=True,
+                state='closed',
+                merged_at=MERGED_AT,
+                merge_commit_sha='a' * 40,
+            ),
             _pr(2, draft=True),
             _pr(3, state='closed'),
         ]
@@ -365,7 +371,7 @@ class GetTicketTestCase(TicketStepTestCase):
                     'number': 1,
                     'state': 'merged',
                     'merged_at': MERGED_AT.isoformat(),
-                    'merge_sha': None,
+                    'merge_sha': 'a' * 40,
                     'environments': ['testing'],
                     'project_environments': [],
                 },
