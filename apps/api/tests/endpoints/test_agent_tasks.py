@@ -358,6 +358,30 @@ class AgentTaskTestCase(support.InternalServiceTestCase):
         payload.update(body)
         return await self.client.post(self.url(org=org), json=payload)
 
+    async def delegate(
+        self, parent: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        child, _ = await self.store.create(
+            tickets.NewTask(
+                organization_id=self.org,
+                agent_id=parent['agent_id'],
+                agent_version=1,
+                prompt_version=None,
+                service_account_id=parent['service_account_id'],
+                title='Sub task',
+                description='Delegated.',
+                origin_kind='task',
+                origin_id=str(parent['id']),
+                origin={'kind': 'task', 'task_id': str(parent['id'])},
+                idempotency_key=None,
+                owner=self.email,
+                budget=None,
+            ),
+            tickets.Actor('agent', parent['agent_id'], 'harness'),
+            {},
+        )
+        return child
+
     async def open_session(self, task_id: str) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(

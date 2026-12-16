@@ -44834,8 +44834,8 @@ export interface operations {
             };
             header?: never;
             path: {
-                org_slug: string;
                 short_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };

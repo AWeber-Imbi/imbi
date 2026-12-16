@@ -360,15 +360,6 @@ sql = '''
 ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_person_assignee_check;
 '''
 
-# Reopen (ADR 0028): the claim query finds a chain root by
-# `COALESCE(chain_id, id) = id`. A child ticket made before `chain_id`
-# existed has no `chain_id`, so it gets the chain of its origin ticket
-# here. The step repeats the update until no child is left whose origin
-# ticket has a known chain, so a child of such a child also gets it. A
-# child whose origin ticket is gone (a delete needs every child closed)
-# becomes the root of its own chain, so that no child is left without a
-# chain and the guard is false after one run. Every release since ADR
-# 0022 writes `chain_id`, so the previous release adds no such child.
 # The initiative of a ticket (ADR 0038). In two steps, as
 # `tickets-parent-fkey`.
 [[steps]]
@@ -400,6 +391,15 @@ sql = """
 ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_initiative_fkey;
 """
 
+# Reopen (ADR 0028): the claim query finds a chain root by
+# `COALESCE(chain_id, id) = id`. A child ticket made before `chain_id`
+# existed has no `chain_id`, so it gets the chain of its origin ticket
+# here. The step repeats the update until no child is left whose origin
+# ticket has a known chain, so a child of such a child also gets it. A
+# child whose origin ticket is gone (a delete needs every child closed)
+# becomes the root of its own chain, so that no child is left without a
+# chain and the guard is false after one run. Every release since ADR
+# 0022 writes `chain_id`, so the previous release adds no such child.
 [[steps]]
 name = "tickets-chain-id-from-origin"
 after_tables = true
@@ -706,7 +706,6 @@ columns = ["organization_id", "parent_id"]
 [[tables.indexes]]
 name = "tickets_initiative_idx"
 columns = ["organization_id", "initiative_id"]
-where = "initiative_id IS NOT NULL"
 
 [[tables.indexes]]
 name = "tickets_chain_idx"

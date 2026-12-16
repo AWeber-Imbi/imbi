@@ -2447,8 +2447,8 @@ async def assign_step_ticket(
                 status_code=422, detail={'error': 'ticket_not_found'}
             )
         role = ticket_rows.normalize_label(params.role)
-        roles: dict[str, str] = task['roles'] or {}
-        email = ticket_rows.effective_roles(task).get(role)
+        roles = ticket_rows.effective_roles(task)
+        email = roles.get(role)
         result: dict[str, typing.Any] = {
             'task_id': task['short_id'],
             'role': role,

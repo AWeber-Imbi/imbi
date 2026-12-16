@@ -1522,6 +1522,30 @@ class UpdateTicketTestCase(TicketStepTestCase):
         )
         self.assertEqual(response.json()['assignee'], self.lead)
 
+    async def test_hand_off_rechecks_a_role_of_the_initiative(self) -> None:
+        await self.make_initiative(self.tasks, {'tester': self.tester})
+        task = await self.ticket(initiative='LEADS')
+        short_id = task['short_id']
+        real = self.tasks.hand_off_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # The ticket leaves the initiative that gave it the role.
+            await self.tasks.set_initiative(
+                self.org,
+                short_id,
+                None,
+                tickets.Actor('human', self.email, 'web'),
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'hand_off_changed', racing):
+            response = await self.update(
+                {'ticket': short_id, 'hand_off': {'roles': ['tester']}}
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'roles_changed')
+        self.assertEqual((await self.get(short_id))['assignee'], self.email)
+
     async def test_hand_off_rechecks_the_role(self) -> None:
         task = await self.ticket(roles={'tester': self.tester})
         short_id = task['short_id']

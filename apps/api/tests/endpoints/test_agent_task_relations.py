@@ -88,30 +88,6 @@ class RelationTestCase(test_agent_tasks.AgentTaskTestCase):
                 (uuid.UUID(self.tickets[short_id]['id']),),
             )
 
-    async def delegate(
-        self, parent: dict[str, typing.Any]
-    ) -> dict[str, typing.Any]:
-        child, _ = await self.store.create(
-            tickets.NewTask(
-                organization_id=self.org,
-                agent_id=parent['agent_id'],
-                agent_version=1,
-                prompt_version=None,
-                service_account_id=parent['service_account_id'],
-                title='Sub task',
-                description='Delegated.',
-                origin_kind='task',
-                origin_id=parent['id'],
-                origin={'kind': 'task', 'task_id': parent['id']},
-                idempotency_key=None,
-                owner=self.email,
-                budget=None,
-            ),
-            tickets.Actor('agent', parent['agent_id'], 'harness'),
-            {},
-        )
-        return child
-
 
 class DependencyTests(RelationTestCase):
     async def test_add_writes_one_operation_on_both_tasks(self) -> None:

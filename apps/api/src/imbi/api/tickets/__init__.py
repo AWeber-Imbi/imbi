@@ -69,6 +69,7 @@ from imbi.api.tickets.store import (
     TransitionInvalid,
     Usage,
     WrongAssigneeKind,
+    effective_roles,
 )
 from imbi.common import lifespan, relational
 
@@ -206,6 +207,7 @@ __all__ = [
     'Usage',
     'WrongAssigneeKind',
     'create_pool',
+    'effective_roles',
     'handoffs',
     'initialize',
     'log',

@@ -4,11 +4,11 @@ Postgres that ``root:services`` boots."""
 import asyncio
 import typing
 import uuid
+from unittest import mock
 
 import httpx
 
 from apps.api.tests.endpoints import test_initiatives
-from imbi.api import tickets
 from imbi.api.tickets import store as ticket_store
 
 
@@ -23,40 +23,18 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
-    def ticket_path(self, path: str = '') -> str:
-        return f'/organizations/{self.org}/tickets/{path}'
-
     async def child(self, parent: dict[str, typing.Any]) -> str:
-        row, _ = await self.store.create(
-            tickets.NewTask(
-                organization_id=self.org,
-                agent_id=parent['agent_id'],
-                agent_version=1,
-                prompt_version=None,
-                service_account_id=parent['service_account_id'],
-                title='Sub task',
-                description='Delegated.',
-                origin_kind='task',
-                origin_id=str(parent['id']),
-                origin={'kind': 'task', 'task_id': str(parent['id'])},
-                idempotency_key=None,
-                owner=self.email,
-                budget=None,
-            ),
-            tickets.Actor('agent', parent['agent_id'], 'harness'),
-            {},
-        )
-        return str(row['short_id'])
+        return str((await self.delegate(parent))['short_id'])
 
     async def move(self, short_id: str, key: str | None) -> httpx.Response:
         return await self.client.put(
-            self.ticket_path(f'{short_id}/initiative'),
+            self.url(f'{short_id}/initiative'),
             json={'initiative': key},
         )
 
     async def add(self, key: str, **filters: typing.Any) -> httpx.Response:
         return await self.client.post(
-            self.ticket_path('initiative'),
+            self.url('initiative'),
             params=filters,
             json={'initiative': key},
         )
@@ -67,9 +45,7 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         return row['initiative'] and row['initiative']['key']
 
     async def moves(self, short_id: str) -> list[typing.Any]:
-        response = await self.client.get(
-            self.ticket_path(f'{short_id}/events')
-        )
+        response = await self.client.get(self.url(f'{short_id}/events'))
         return [
             e['payload']
             for e in response.json()
@@ -95,11 +71,12 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
 
     async def test_move_takes_the_descendants(self) -> None:
         root = await self.ticket(initiative='LEADS')
-        child = await self.child(root)
-        row = await self.store.get(self.org, child)
-        assert row is not None
+        row = await self.delegate(root)
+        child = row['short_id']
         grandchild = await self.child(row)
         self.assertEqual(await self.key_of(grandchild), 'LEADS')
+        response = await self.client.get(self.url(f'{child}/events'))
+        self.assertEqual(response.json()[0]['payload']['initiative'], 'LEADS')
         response = await self.move(root['short_id'], 'search')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['short_id'], root['short_id'])
@@ -121,7 +98,7 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         root = await self.ticket(initiative='LEADS')
         child = await self.child(root)
         parent = await self.ticket(initiative='SEARCH')
-        path = self.ticket_path(f'{root["short_id"]}/parent')
+        path = self.url(f'{root["short_id"]}/parent')
         response = await self.client.put(
             path, json={'parent': parent['short_id']}
         )
@@ -136,7 +113,7 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         closed = (await self.ticket())['short_id']
         archived = (await self.ticket())['short_id']
         for short_id in (closed, archived):
-            await self.client.post(self.ticket_path(f'{short_id}/cancel'))
+            await self.client.post(self.url(f'{short_id}/cancel'))
         async with self.pool.connection() as conn:
             await conn.execute(
                 'UPDATE tickets.tickets SET log_archived_at = NOW()'
@@ -159,7 +136,7 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         other = await self.ticket()
         other_child = await self.child(other)
         response = await self.client.patch(
-            self.ticket_path(other_child), json={'labels': ['leads']}
+            self.url(other_child), json={'labels': ['leads']}
         )
         self.assertEqual(response.status_code, 200, response.text)
         response = await self.add('leads', label='leads')
@@ -184,10 +161,8 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         ):
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(response.json()['detail']['error'], error)
-        limit = ticket_store.MAX_MOVED
-        ticket_store.MAX_MOVED = 1
-        self.addCleanup(setattr, ticket_store, 'MAX_MOVED', limit)
-        response = await self.add('LEADS', status='queued')
+        with mock.patch.object(ticket_store, 'MAX_MOVED', 1):
+            response = await self.add('LEADS', status='queued')
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'too_many_tickets'
@@ -198,18 +173,16 @@ class TicketInitiativeTests(test_initiatives.InitiativeTestCase):
         await self.ticket(initiative='SEARCH')
         await self.ticket()
         params = {'initiative': 'leads'}
-        response = await self.client.get(self.ticket_path(), params=params)
+        response = await self.client.get(self.url(), params=params)
         self.assertEqual(
             [t['short_id'] for t in response.json()], [wanted['short_id']]
         )
-        response = await self.client.get(
-            self.ticket_path('counts'), params=params
-        )
+        response = await self.client.get(self.url('counts'), params=params)
         self.assertEqual(response.json()['queued'], 1)
-        for group_by in (None, 'run'):
+        for extra in ({}, {'group_by': 'run'}):
             response = await self.client.get(
-                self.ticket_path(f'{wanted["short_id"]}/position'),
-                params=params | ({'group_by': group_by} if group_by else {}),
+                self.url(f'{wanted["short_id"]}/position'),
+                params=params | extra,
             )
             self.assertEqual(response.status_code, 200, response.text)
 
