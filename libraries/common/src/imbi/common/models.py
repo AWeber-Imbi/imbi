@@ -646,6 +646,30 @@ class StageTargets(pydantic.BaseModel):
         return value
 
 
+#: A weight of an initiative level.
+InitiativeWeight = typing.Annotated[
+    float, pydantic.Field(gt=0, le=1000, allow_inf_nan=False)
+]
+
+
+class InitiativeWeights(pydantic.BaseModel):
+    """The weight of each initiative level (ADR 0038). The share of an
+    initiative is its weight divided by the weights of all the
+    initiatives that have ready work."""
+
+    low: InitiativeWeight = 1
+    medium: InitiativeWeight = 2
+    high: InitiativeWeight = 4
+
+    @pydantic.model_validator(mode='before')
+    @classmethod
+    def _parse_json(cls, value: object) -> object:
+        # The graph stores a dict property as a JSON string.
+        if isinstance(value, str):
+            return json.loads(value)
+        return value
+
+
 OPSLOG_ENTRY_TYPES = typing.Literal[
     'Configured',
     'Decommissioned',
@@ -683,6 +707,10 @@ class Organization(Node):
     field_groups: list[FieldGroup] = []
     #: The To do stage targets of the organization.
     stage_targets: StageTargets = pydantic.Field(default_factory=StageTargets)
+    #: The weights of the initiative levels.
+    initiative_weights: InitiativeWeights = pydantic.Field(
+        default_factory=InitiativeWeights
+    )
     #: The operations log entry types that need a ticket.
     opslog_ticket_required: list[OPSLOG_ENTRY_TYPES] = []
 

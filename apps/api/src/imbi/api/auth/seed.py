@@ -552,6 +552,40 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
     ),
     # Granted to no non-admin default role.
     ('ticket:delete', 'ticket', 'delete', 'Delete closed tickets'),
+    # Initiatives (ADR 0038). The level, the process, a cancel, and the
+    # weights change which work goes first or who approves it, so no
+    # non-admin default role has them.
+    ('initiative:read', 'initiative', 'read', 'View initiatives'),
+    (
+        'initiative:write',
+        'initiative',
+        'write',
+        'Create and edit initiatives',
+    ),
+    (
+        'initiative:level',
+        'initiative',
+        'level',
+        'Set the level of an initiative',
+    ),
+    (
+        'initiative:process',
+        'initiative',
+        'process',
+        'Change the guidance and the approval setting of an initiative',
+    ),
+    (
+        'initiative:cancel',
+        'initiative',
+        'cancel',
+        'Cancel an initiative',
+    ),
+    (
+        'initiative:weights',
+        'initiative',
+        'weights',
+        'Change the weights of the initiative levels',
+    ),
     # Workflows (ADR 0021)
     (
         'workflow:read',
@@ -1019,6 +1053,8 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'agent:write',
             'ticket:manage',
             'ticket:resolve',
+            'initiative:read',
+            'initiative:write',
             'blueprint:read',
             'workflow:create',
             'workflow:read',
@@ -1114,6 +1150,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'ticket:create',
             'ticket:manage',
             'ticket:resolve',
+            'initiative:read',
             'blueprint:read',
             'component:read',
             'workflow:read',
@@ -1155,6 +1192,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'agent:read',
             'egress_destination:read',
             'ticket:read',
+            'initiative:read',
             'blueprint:read',
             'component:read',
             'workflow:read',

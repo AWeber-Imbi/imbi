@@ -10442,6 +10442,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiatives
+         * @description Return the initiatives of the organization, by name.
+         */
+        get: operations["list_initiatives_api_organizations__org_slug__initiatives__get"];
+        put?: never;
+        /**
+         * Create Initiative
+         * @description Make an initiative.
+         *
+         *     Raises:
+         *         403: The level is not ``medium`` and the caller does not have
+         *             ``initiative:level``, or there is guidance or an approval
+         *             setting and the caller does not have ``initiative:process``.
+         *             Or the caller is not a person and sets the approval.
+         *         409: The key is in use.
+         *         422: A team, a person, or an agent is not in the org.
+         */
+        post: operations["create_initiative_api_organizations__org_slug__initiatives__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Initiative
+         * @description Return the initiative with the key ``key``.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["get_initiative_api_organizations__org_slug__initiatives__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Initiative
+         * @description Change an initiative with JSON Patch (RFC 6902).
+         *
+         *     The level needs ``initiative:level``, the guidance and the approval
+         *     setting need ``initiative:process``, and each other field needs
+         *     ``initiative:write``.
+         *
+         *     Raises:
+         *         400: The patch or its result is not valid.
+         *         403: The caller cannot change one of the fields.
+         *         404: No such initiative.
+         *         409: The key is in use, or the initiative changed during the
+         *             request.
+         *         422: A ``test`` operation failed, or a team, a person, or an
+         *             agent is not in the org.
+         */
+        patch: operations["patch_initiative_api_organizations__org_slug__initiatives__key__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiative Events
+         * @description Return the changes of the initiative, newest first. The ``Link``
+         *     header has the next page.
+         *
+         *     Raises:
+         *         400: The cursor is not valid.
+         *         404: No such initiative.
+         */
+        get: operations["list_initiative_events_api_organizations__org_slug__initiatives__key__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/swarms/": {
         parameters: {
             query?: never;
@@ -13085,7 +13182,9 @@ export interface paths {
          *
          *     Raises:
          *         403: The ``swarm`` settings are not the defaults and the caller
-         *             lacks ``swarm_source:write``.
+         *             lacks ``swarm_source:write``, or the
+         *             ``initiative_weights`` are not the defaults and the caller
+         *             is not a person with ``initiative:weights``.
          *         409: Organization with slug already exists.
          */
         post: operations["create_organization_api_organizations__post"];
@@ -13124,8 +13223,8 @@ export interface paths {
          * Delete Organization
          * @description Delete an empty organization.
          *
-         *     Its memberships, agent tasks, swarms and their runs, workflow runs,
-         *     plugin step calls,
+         *     Its memberships, agent tasks, initiatives, swarms and their runs,
+         *     workflow runs, plugin step calls,
          *     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
          *     prompts, secret grants, and settled secret resolutions go with it.
          *     Its ClickHouse rows stay for ``IMBI_PURGE_GRACE_DAYS``;
@@ -13180,7 +13279,9 @@ export interface paths {
          *             ``slack_team_id``, or the caller lacks
          *             ``release_period:write`` and the patch changes ``timezone``,
          *             or the caller lacks ``swarm_source:write`` and the patch
-         *             changes ``swarm``.
+         *             changes ``swarm``, or the caller is not a person with
+         *             ``initiative:weights`` and the patch changes
+         *             ``initiative_weights``.
          *         404: Organization not found.
          *         409: Slug rename conflicts with existing organization.
          *         422: Patch test operation failed.
@@ -20595,6 +20696,211 @@ export interface components {
             service?: string | null;
         };
         /**
+         * Initiative
+         * @description An initiative. A team or an agent that was deleted shows as its
+         *     id.
+         */
+        Initiative: {
+            /**
+             * Key
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Level
+             * @default medium
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+            /**
+             * Kind
+             * @description ``bounded`` ends and has a target date. ``stream`` has no end.
+             * @enum {string}
+             */
+            kind: "bounded" | "stream";
+            /** Start Date */
+            start_date?: string | null;
+            /** Target Date */
+            target_date?: string | null;
+            assignees?: components["schemas"]["InitiativeAssignees"];
+            /**
+             * Roles
+             * @description The people in named roles, as {role: email}. Each must be in the org.
+             */
+            roles?: {
+                [key: string]: string;
+            };
+            /**
+             * Guidance
+             * @description How agents handle the initiative.
+             * @default
+             */
+            guidance: string;
+            approval?: components["schemas"]["InitiativeApproval"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * InitiativeApproval
+         * @description Who approves the proposals of the PM agent. Neither: nobody. Both:
+         *     the agent decides, and can pass the decision to the role.
+         */
+        InitiativeApproval: {
+            /**
+             * Agent
+             * @description The slug of an agent of the org.
+             */
+            agent?: string | null;
+            /**
+             * Role
+             * @description The name of a role of the initiative.
+             */
+            role?: string | null;
+        };
+        /**
+         * InitiativeAssignees
+         * @description The teams, people, and agents that can take the tickets.
+         */
+        InitiativeAssignees: {
+            /**
+             * Teams
+             * @description The slugs of teams of the org.
+             */
+            teams?: string[];
+            /**
+             * People
+             * @description The emails of members of the org.
+             */
+            people?: string[];
+            /**
+             * Agents
+             * @description The slugs of agents of the org.
+             */
+            agents?: string[];
+        };
+        /** InitiativeEvent */
+        InitiativeEvent: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Type */
+            type: string;
+            /** Actor Kind */
+            actor_kind: string;
+            /** Actor */
+            actor: string;
+            /**
+             * Changes
+             * @description ``{field: {from, to}}``.
+             */
+            changes: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * InitiativeWeights
+         * @description The weight of each initiative level (ADR 0038). The share of an
+         *     initiative is its weight divided by the weights of all the
+         *     initiatives that have ready work.
+         */
+        InitiativeWeights: {
+            /**
+             * Low
+             * @default 1
+             */
+            low: number;
+            /**
+             * Medium
+             * @default 2
+             */
+            medium: number;
+            /**
+             * High
+             * @default 4
+             */
+            high: number;
+        };
+        /** InitiativeWrite */
+        InitiativeWrite: {
+            /**
+             * Key
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Level
+             * @default medium
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+            /**
+             * Kind
+             * @description ``bounded`` ends and has a target date. ``stream`` has no end.
+             * @enum {string}
+             */
+            kind: "bounded" | "stream";
+            /** Start Date */
+            start_date?: string | null;
+            /** Target Date */
+            target_date?: string | null;
+            assignees?: components["schemas"]["InitiativeAssignees"];
+            /**
+             * Roles
+             * @description The people in named roles, as {role: email}. Each must be in the org.
+             */
+            roles?: {
+                [key: string]: string;
+            };
+            /**
+             * Guidance
+             * @description How agents handle the initiative.
+             * @default
+             */
+            guidance: string;
+            approval?: components["schemas"]["InitiativeApproval"];
+        };
+        /**
          * InstalledPluginResponse
          * @description Response model for an installed plugin package.
          *
@@ -22481,6 +22787,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -22531,6 +22838,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -31248,6 +31556,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -31310,6 +31619,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -31697,6 +32007,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -47521,6 +47832,175 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_initiatives_api_organizations__org_slug__initiatives__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_initiative_api_organizations__org_slug__initiatives__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InitiativeWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_initiative_api_organizations__org_slug__initiatives__key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_initiative_api_organizations__org_slug__initiatives__key__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_initiative_events_api_organizations__org_slug__initiatives__key__events_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeEvent"][];
+                };
             };
             /** @description Validation Error */
             422: {

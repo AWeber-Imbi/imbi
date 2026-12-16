@@ -1063,3 +1063,76 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]
 columns = ["ticket_id", "id"]
+
+# One row per initiative (ADR 0038). The graph has an `Initiative` node
+# with only the id and the edge to the organization. `assignees` is
+# `{teams, people, agents}`: team ids, emails, and agent ids. `roles` is
+# `{role: email}`, as on a ticket. `approval` says who approves the
+# proposals of the PM agent (ADR 0040): `{agent, role}`, an agent id and
+# a role name; both null is nobody.
+[[tables]]
+name = "initiatives"
+constraints = [
+  "CONSTRAINT initiatives_level_check CHECK (level IN ('low', 'medium', 'high'))",
+  "CONSTRAINT initiatives_kind_check CHECK ((kind = 'bounded' AND target_date IS NOT NULL) OR (kind = 'stream' AND target_date IS NULL))",
+  "CONSTRAINT initiatives_status_check CHECK (status IN ('active', 'done', 'cancelled'))",
+]
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+key = "TEXT NOT NULL"
+name = "TEXT NOT NULL"
+description = "TEXT NOT NULL"
+level = "TEXT NOT NULL"
+kind = "TEXT NOT NULL"
+status = "TEXT NOT NULL DEFAULT 'active'"
+start_date = "DATE"
+target_date = "DATE"
+assignees = "JSONB NOT NULL"
+roles = "JSONB NOT NULL"
+guidance = "TEXT NOT NULL"
+approval = "JSONB NOT NULL"
+created_by = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "initiatives_organization_id_key_key"
+columns = ["organization_id", "key"]
+unique = true
+
+# The events, and later the tickets, refer to an initiative with its
+# organization, so a row cannot refer to one of another organization.
+[[tables.indexes]]
+name = "initiatives_organization_id_id_key"
+columns = ["organization_id", "id"]
+unique = true
+
+# One row per change of an initiative. `changes` is
+# `{field: {from, to}}` in the form of the API (slugs, not ids).
+[[tables]]
+name = "initiative_events"
+constraints = [
+  "CONSTRAINT initiative_events_initiative_fkey FOREIGN KEY (organization_id, initiative_id) REFERENCES tickets.initiatives (organization_id, id) ON DELETE CASCADE",
+]
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+organization_id = "TEXT NOT NULL"
+initiative_id = "UUID NOT NULL"
+type = "TEXT NOT NULL"
+actor_kind = "TEXT NOT NULL"
+actor = "TEXT NOT NULL"
+changes = "JSONB NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "initiative_events_initiative_idx"
+columns = ["organization_id", "initiative_id", "created_at", "id"]

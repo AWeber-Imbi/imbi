@@ -45,6 +45,9 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/release-approvals/pending',
         'GET /organizations/{org_slug}/release-periods',
         'GET /organizations/{org_slug}/release-periods/{slug}',
+        'GET /organizations/{org_slug}/initiatives/',
+        'GET /organizations/{org_slug}/initiatives/{key}',
+        'GET /organizations/{org_slug}/initiatives/{key}/events',
         'GET /organizations/{org_slug}/swarms/',
         'GET /organizations/{org_slug}/swarms/schema',
         'GET /organizations/{org_slug}/swarms/{slug}',
@@ -345,6 +348,9 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PATCH /organizations/{org_slug}/release-periods/{slug}',
         'POST /organizations/{org_slug}/release-approvals/bulk',
         'POST /organizations/{org_slug}/release-periods',
+        # Initiatives: they set which work goes first and who approves it; the PM agent returns proposals (ADR 0040)
+        'PATCH /organizations/{org_slug}/initiatives/{key}',
+        'POST /organizations/{org_slug}/initiatives/',
         # Tickets: an agent works on its tickets through the harness routes only, so it cannot answer its own approval or question, reassign, or start another agent outside its chain
         'DELETE /organizations/{org_slug}/tickets/{short_id}',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}',

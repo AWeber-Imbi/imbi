@@ -75,6 +75,15 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. After you deploy, run `imbi-api setup-permissions`. It adds the
+   permissions of initiatives (ADR 0038). Each person role can view
+   initiatives, and the Developer role can create and edit them. Only the
+   Administrator role can set a level, change the guidance and the
+   approval setting, cancel an initiative, or change the weights of the
+   levels. This release has the API only.
+
 ## 2.85.0
 
 1. **Before you deploy**, run `imbi-api setup-clickhouse` in a one-off
