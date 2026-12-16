@@ -177,7 +177,8 @@ check_errors "service '$IMBI_SERVICE'"
 # Optional: upload source maps to Sentry
 # --------------------------------------------------------------------------
 # Runs when SENTRY_AUTH_TOKEN, SENTRY_ORG, and SENTRY_PROJECT are all set.
-# SENTRY_RELEASE defaults to unversioned if not provided.
+# SENTRY_RELEASE defaults to unversioned if not provided. The upload runs in
+# the background, and a failure only logs: the UI works without it.
 # Maps remain in the image; whether they are served is controlled by
 # the SERVE_SOURCE_MAPS env var (Caddy returns 404 unless it is "true").
 
@@ -195,8 +196,9 @@ upload_sourcemaps() {
         args="$args --release $SENTRY_RELEASE"
     fi
     # shellcheck disable=SC2086  # $args holds multiple flags; intentional word-splitting
-    sentry sourcemaps upload $args /srv/ui/assets/
-    echo "Source maps uploaded."
+    (sentry sourcemaps upload $args /srv/ui/assets/ &&
+        echo "Source maps uploaded." ||
+        echo "WARNING: the Sentry source map upload failed" >&2 &)
 }
 
 # --------------------------------------------------------------------------
