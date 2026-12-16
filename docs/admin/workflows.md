@@ -717,7 +717,8 @@ name, change the trigger, or use the channel ID.
 !!! warning
     A person can change their name in Slack, and two people can have the
     same name. When only a certain person must start the workflow, use
-    their email address or Slack ID.
+    their email address or Slack ID. An email address or an ID never
+    matches a name.
 
 Before you use the trigger:
 

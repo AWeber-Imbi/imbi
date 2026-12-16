@@ -19,6 +19,7 @@ import asyncio
 import dataclasses
 import http
 import logging
+import re
 import time
 import typing
 from collections import abc
@@ -30,6 +31,7 @@ from slack_sdk import errors
 from slackwright import inflight, ingest
 
 from imbi.common import api
+from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import slack_message
 from imbi.slackbot import identity, settings
 
@@ -48,6 +50,10 @@ RETRY_DELAYS = (1.0, 5.0, 15.0)
 _POSTED = frozenset(
     {None, 'bot_message', 'file_share', 'me_message', 'thread_broadcast'}
 )
+
+#: The id of a channel, a person, or a bot. It has a digit, so a name in
+#: capital letters is not an id.
+_SLACK_ID = re.compile(r'(?=[A-Z]*[0-9])[CGUWB][A-Z0-9]{8,}')
 
 _RULES_QUERY = """
 SELECT b.id::text AS binding, b.node_id, b.params, w.slug
@@ -149,10 +155,29 @@ def _matches_text(
     )
 
 
-def _named(wanted: list[str], found: abc.Iterable[str | None]) -> bool:
-    """Whether one of the names or ids in ``found`` is in ``wanted``."""
-    names = {value.casefold() for value in found if value}
-    return any(value.casefold() in names for value in wanted)
+def _named(
+    wanted: list[str],
+    ids: abc.Iterable[str | None],
+    names: list[str],
+    email: str | None = None,
+) -> bool:
+    """Whether one value of ``wanted`` is the channel or the sender.
+
+    A value that is an email address or an id matches only the email or
+    the id, never a name: each person chooses their name in Slack, so a
+    name can be the email address of another person.
+    """
+    folded = {name.casefold() for name in names}
+    for value in wanted:
+        if slack_step.EMAIL.fullmatch(value):
+            if email and value.casefold() == email.casefold():
+                return True
+        elif _SLACK_ID.fullmatch(value):
+            if value in ids:
+                return True
+        elif value.casefold() in folded:
+            return True
+    return False
 
 
 async def _lookup(
@@ -257,7 +282,7 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
     found = [
         r
         for r in found
-        if _named(r.params.channels, [channel, *channel_names])
+        if _named(r.params.channels, [channel], channel_names)
         or (not r.params.channels and event['channel_type'] == 'channel')
     ]
     if not found:
@@ -265,11 +290,12 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
     sender_names, email = await asyncio.gather(
         _sender_names(slack, event), _email(slack, event)
     )
-    senders = [event.get('user'), event.get('bot_id'), email, *sender_names]
+    ids = [event.get('user'), event.get('bot_id')]
     found = [
         r
         for r in found
-        if not r.params.users or _named(r.params.users, senders)
+        if not r.params.users
+        or _named(r.params.users, ids, sender_names, email)
     ]
     org_slug = await identity.workspace_org_slug()
     if not found or org_slug is None:

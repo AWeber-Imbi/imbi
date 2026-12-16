@@ -150,6 +150,29 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['user_name'], 'Countess')
         self.assertEqual(payload['sender'], 'person')
 
+    async def test_a_name_cannot_pass_for_an_email_or_an_id(self) -> None:
+        self.resolve.return_value = None
+        profile = self.slack.users_info.return_value['user']['profile']
+        for name in ('boss@example.com', 'U0BOSS00000'):
+            with self.subTest(name=name):
+                workflow_triggers.clear_cache()
+                profile['display_name'] = name
+                self.assertEqual(await self.started({'users': [name]}), 0)
+                bot = {'bot_id': 'B0123456789', 'username': name}
+                self.assertEqual(
+                    await self.started({'users': [name]}, **bot), 0
+                )
+        info = self.slack.conversations_info.return_value
+        info['channel']['name'] = PRIVATE.lower()
+        workflow_triggers.clear_cache()
+        self.assertEqual(await self.started({'channels': [PRIVATE]}), 0)
+
+    async def test_a_name_in_capital_letters(self) -> None:
+        bot = {'bot_id': 'B0123456789', 'username': 'BUILDALERTS'}
+        self.assertEqual(
+            await self.started({'users': ['BUILDALERTS']}, **bot), 1
+        )
+
     async def test_a_failed_lookup_is_tried_again(self) -> None:
         params = {'channels': ['deploys']}
         self.slack.conversations_info.side_effect = TimeoutError
