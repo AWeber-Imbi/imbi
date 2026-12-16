@@ -114,6 +114,7 @@ export function useTaskReply(orgSlug: string, shortId: string) {
 
 export function useTicket(orgSlug: string, shortId: string) {
   return useQuery({
+    enabled: !!orgSlug && !!shortId,
     queryFn: ({ signal }) => getTicket(orgSlug, shortId, signal),
     queryKey: queryKeys.ticket(orgSlug, shortId),
     // A child ticket or a lost heartbeat changes the agent activity

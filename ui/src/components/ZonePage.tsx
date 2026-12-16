@@ -74,6 +74,7 @@ export function ZonePage({
   entity,
   loading = false,
   note,
+  oneLine = false,
 }: {
   actions?: ReactNode
   children: ReactNode
@@ -81,6 +82,8 @@ export function ZonePage({
   /** The entity is loading: a skeleton in place of its title and note. */
   loading?: boolean
   note?: string
+  /** Cut a long title: for a page whose height assumes one title line. */
+  oneLine?: boolean
 }) {
   const { pathname } = useLocation()
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
@@ -104,7 +107,12 @@ export function ZonePage({
             <Sk className="self-center" h={32} r={6} w={240} />
           ) : (
             <>
-              <h1 className="text-primary text-2xl font-semibold">
+              <h1
+                className={cn(
+                  'text-primary text-2xl font-semibold',
+                  oneLine && 'min-w-0 truncate',
+                )}
+              >
                 {entity ?? page?.label}
               </h1>
               <span className="text-tertiary text-sm">

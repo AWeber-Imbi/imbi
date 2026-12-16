@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { useParams } from 'react-router-dom'
 
+import { useTicket } from '@/components/agents/taskQueries'
 import { TasksPage } from '@/components/agents/TasksPage'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -16,7 +17,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
  * runs: the gate checks `ticket:read` in the selected org.
  */
 export function TicketsPage() {
-  const { slug } = useParams<{ slug?: string }>()
+  const { action, slug } = useParams<{ action?: string; slug?: string }>()
   const { organizations, selectedOrganization, setSelectedOrganization } =
     useOrganization()
   const urlOrg = organizations.find((o) => o.slug === slug)
@@ -34,9 +35,16 @@ export function TicketsPage() {
     if (selectedSlug === urlOrg.slug) setSynced(urlOrg.slug)
     else setSelectedOrganization(urlOrg)
   }, [urlOrg, synced, selectedSlug, setSelectedOrganization])
+  // An old link (`/tickets/<short id>/<tab>`) has no org: TasksPage
+  // redirects it.
+  const shortId = urlOrg ? action : undefined
+  const { data: ticket } = useTicket(urlOrg?.slug ?? '', shortId ?? '')
   if (switching) return null
   return (
-    <ZonePage>
+    <ZonePage
+      entity={ticket ? `${ticket.short_id}: ${ticket.title}` : shortId}
+      oneLine
+    >
       <div
         className="border-tertiary overflow-hidden rounded-lg border"
         style={{ height: 'calc(100vh - var(--app-top) - 9.5rem)' }}

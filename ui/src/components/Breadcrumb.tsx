@@ -28,7 +28,7 @@ export function Breadcrumb({ entity }: { entity?: string }) {
   return (
     <nav
       aria-label="Breadcrumb"
-      className="text-secondary mb-2 flex flex-wrap items-center gap-0.5 text-sm"
+      className="text-secondary mb-2 flex items-center gap-0.5 text-sm whitespace-nowrap"
     >
       {zone?.menu && (
         <>
@@ -63,7 +63,7 @@ export function Breadcrumb({ entity }: { entity?: string }) {
             {page.label}
           </Link>
           <span className="px-1">›</span>
-          <span className="text-primary truncate">{entity}</span>
+          <span className="text-primary min-w-0 truncate">{entity}</span>
         </>
       ) : (
         <span className="text-primary">{page.label}</span>
