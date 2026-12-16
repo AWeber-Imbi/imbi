@@ -243,6 +243,20 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.started(params, **private), 0)
         # A public channel needs no membership.
         self.assertEqual(await self.started({'channels': [CHANNEL]}), 1)
+        body = json.loads(self.requests[-1].content)
+        self.assertIsNone(body['activated_by'])
+        self.slack.conversations_members.side_effect = self._members
+        self.assertEqual(await self.started(params, **private), 1)
+        # imbi-api refuses the run when another person activated it.
+        body = json.loads(self.requests[-1].content)
+        self.assertEqual(body['activated_by'], 'owner@example.com')
+
+    async def test_a_failed_email_lookup(self) -> None:
+        self.resolve.side_effect = TimeoutError
+        self.assertEqual(await self.started({'channels': [CHANNEL]}), 1)
+        self.assertEqual(
+            await self.started({'users': ['someone@example.com']}), 0
+        )
 
     async def test_the_attachment_of_another_bot(self) -> None:
         self.assertEqual(

@@ -79,6 +79,9 @@ class Rule:
 
 _rules: list[Rule] = []
 _expires_at = 0.0
+#: What a failed call to Slack raises.
+_SLACK_ERRORS = (errors.SlackApiError, OSError, TimeoutError)
+
 #: What :func:`_lookup` found in Slack by key, and when to look again.
 _found: dict[str, tuple[list[str], float]] = {}
 _lock = asyncio.Lock()
@@ -201,7 +204,7 @@ async def _lookup(
         return names
     try:
         names = [name for name in await call() if name]
-    except (errors.SlackApiError, OSError, TimeoutError):
+    except _SLACK_ERRORS:
         LOGGER.warning('Could not look up %s in Slack', key, exc_info=True)
         return []
     ttl = settings.get_slackbot_settings().identity_cache_ttl
@@ -315,7 +318,8 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
         if _named(r.params.channels, [channel], channel_names)
         or (not r.params.channels and event['channel_type'] == 'channel')
     ]
-    if event['channel_type'] != 'channel':
+    private = event['channel_type'] != 'channel'
+    if private:
         # The run shows the message to the person who activated the
         # workflow, so they must be able to read it in Slack.
         found = [
@@ -356,7 +360,10 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
         base_url=config.api_base_url, token=config.api_token, timeout=10
     ) as client:
         await asyncio.gather(
-            *(_start(client, org_slug, rule, payload) for rule in found)
+            *(
+                _start(client, org_slug, rule, payload, private)
+                for rule in found
+            )
         )
 
 
@@ -368,7 +375,7 @@ async def _email(
         return None
     try:
         user = await identity.resolve(slack, event['user'])
-    except errors.SlackApiError:
+    except _SLACK_ERRORS:
         LOGGER.warning('Could not look up %s', event['user'], exc_info=True)
         return None
     return user.email if user else None
@@ -379,9 +386,13 @@ async def _start(
     org_slug: str,
     rule: Rule,
     payload: dict[str, typing.Any],
+    private: bool,
 ) -> None:
     """Start the run of ``rule``. The idempotency key is the message and
-    the trigger, so a repeat starts no second run."""
+    the trigger, so a repeat starts no second run.
+
+    For a private channel, imbi-api refuses the run when the activator is
+    no longer the person whose membership was checked."""
     message = f'{payload["channel"]}:{payload["ts"]}'
     error = ''
     for delay in (0.0, *RETRY_DELAYS):
@@ -393,6 +404,7 @@ async def _start(
                     'trigger': rule.node_id,
                     'binding': rule.binding,
                     'payload': payload,
+                    'activated_by': rule.activated_by if private else None,
                 },
                 headers={
                     'X-Imbi-Slack-Message': message,

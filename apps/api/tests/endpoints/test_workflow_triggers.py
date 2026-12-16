@@ -865,6 +865,15 @@ class SlackMessageRunTestCase(TriggerTestCase):
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(await self._run_count(), 0)
 
+    async def test_only_the_activator_that_the_bot_checked(self) -> None:
+        workflow = (await self.client.get(self.url)).json()
+        self._as('imbi-slackbot')
+        response = await self._post(activated_by='before@example.com')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(await self._run_count(), 0)
+        response = await self._post(activated_by=workflow['activated_by'])
+        self.assertEqual(response.status_code, 202, response.text)
+
     async def test_a_paused_workflow_is_refused(self) -> None:
         response = await self.client.post(f'{self.url}/pause')
         self.assertEqual(response.status_code, 200, response.text)

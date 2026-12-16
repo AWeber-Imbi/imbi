@@ -141,6 +141,12 @@ class RunCreate(pydantic.BaseModel):
         description='The email of the Imbi user who caused the webhook '
         'delivery, as the gateway resolved it. Only a webhook run uses it.',
     )
+    activated_by: str | None = pydantic.Field(
+        default=None,
+        description='The email of the activator that the Slack bot found '
+        'in the private channel of the message. Another person who '
+        'activated the workflow since then gets no run.',
+    )
 
 
 class ChildRun(pydantic.BaseModel):
@@ -506,9 +512,16 @@ async def _service_trigger(
     Raises:
         403: The scheduler task or the rule is not the binding's.
         409: The active version has no such trigger: the binding is out
-            of date (ADR 0021, Triggers).
+            of date (ADR 0021, Triggers). Or the activator is not the
+            one that the Slack bot checked.
 
     """
+    if data.activated_by not in (None, workflow['activated_by']):
+        # The new activator owns the run, and can read its message.
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail='Another person activated the workflow',
+        )
     node = next(
         (
             n

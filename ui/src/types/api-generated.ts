@@ -25929,6 +25929,11 @@ export interface components {
              * @description The email of the Imbi user who caused the webhook delivery, as the gateway resolved it. Only a webhook run uses it.
              */
             actor?: string | null;
+            /**
+             * Activated By
+             * @description The email of the activator that the Slack bot found in the private channel of the message. Another person who activated the workflow since then gets no run.
+             */
+            activated_by?: string | null;
         };
         /** RunDetail */
         RunDetail: {
