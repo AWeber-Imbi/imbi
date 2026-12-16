@@ -153,19 +153,20 @@ const VALID_TABS = [
 
 type TabType = (typeof VALID_TABS)[number]
 
-// The tab row shows these groups; a group with more than one visible tab
-// shows its tabs in a second row. Each tab keeps its own URL.
-const TAB_GROUPS: { id: string; label: string; tabs: TabType[] }[] = [
-  { id: 'overview', label: 'Overview', tabs: ['overview'] },
-  { id: 'graph', label: 'Graph', tabs: ['relationships', 'dependencies'] },
-  { id: 'delivery', label: 'Delivery', tabs: ['deployments', 'pull-requests'] },
+// The tab row shows these groups; a group with more than one tab shows its
+// tabs in a second row. A group with no label has one tab and uses the
+// label of that tab. Each tab keeps its own URL.
+const TAB_GROUPS: { label?: string; tabs: TabType[] }[] = [
+  { tabs: ['overview'] },
+  { label: 'Graph', tabs: ['relationships', 'dependencies'] },
+  { tabs: ['deployments'] },
+  { tabs: ['pull-requests'] },
   {
-    id: 'operations',
     label: 'Operations',
     tabs: ['configuration', 'logs', 'incidents', 'operations-log'],
   },
-  { id: 'documents', label: 'Documents', tabs: ['documents'] },
-  { id: 'health', label: 'Health', tabs: ['score-history', 'doctor'] },
+  { tabs: ['documents'] },
+  { label: 'Health', tabs: ['score-history', 'doctor'] },
 ]
 
 const VALID_TAB_SET: Set<string> = new Set(VALID_TABS)
@@ -1131,7 +1132,7 @@ export function ProjectDetail({
     {
       id: 'pull-requests',
       label:
-        openPrCount > 0 ? `Pull Requests (${openPrCount})` : 'Pull requests',
+        openPrCount > 0 ? `Pull Requests (${openPrCount})` : 'Pull Requests',
     },
     {
       id: 'relationships',
@@ -1155,9 +1156,8 @@ export function ProjectDetail({
     return {
       // A group is disabled only when every tab in it is.
       disabled: groupTabs.every((t) => t.disabled),
-      id: g.id,
-      label:
-        g.id === 'documents' ? (byId.get('documents')?.label ?? '') : g.label,
+      id: g.tabs[0],
+      label: g.label ?? groupTabs[0].label,
       tabs: groupTabs,
     }
   })
@@ -1425,12 +1425,6 @@ export function ProjectDetail({
                   <DoctorIcon className={`size-3.5 ${doctorIconClass}`} />
                 )}
                 {tab.label}
-                {tab.drift ? (
-                  <Rocket
-                    aria-label="Ready to ship"
-                    className="text-action size-3.5"
-                  />
-                ) : null}
               </Button>
             ))}
             {/* Errors is coming: shown disabled to signal it. */}
