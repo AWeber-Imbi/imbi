@@ -635,6 +635,52 @@ Lets agents, workflows, and people keep knowledge about a person, project, team,
 
 ---
 
+#### [ADR 0038: Initiatives and the Order of Work](adr/0038-initiatives-and-the-order-of-work.md)
+
+*Date: 2026-12-16 | Status: Proposed*
+
+Adds initiatives above tickets, and gives each one a share of the starts of people and agents by its level.
+
+**Key Decisions:**
+
+- An initiative has a level (Low, Medium, or High) with a weight; a ticket belongs to one initiative or to none
+- A share counts starts, not work in progress, so an initiative with ready work always gets some, unless Critical tickets take all of them
+- All agents of an organization are one pool, and each team's people are a pool
+- Runners, team backlogs, and personal lists use one order; Critical tickets go first
+
+---
+
+#### [ADR 0039: Initiative Processes and Gates](adr/0039-initiative-processes-and-gates.md)
+
+*Date: 2026-12-16 | Status: Proposed*
+
+Gives each initiative a process that Imbi enforces, from a flow with people to one that reaches production with no person in the loop.
+
+**Key Decisions:**
+
+- A process is guidance for agents and a table of stages; a stage ends by a decision, a fact, or finished work
+- Approval is an option for each stage; where a role must approve, only a person in that role can; an administrator can override with a reason, and an agent or workflow never can
+- A required approval also stops the deploy, and the merge where the repository requires the check
+- An environment can require approval for each deploy, with or without a ticket
+- Imbi can promote to production, check the health, and roll back
+
+---
+
+#### [ADR 0040: The PM Agent](adr/0040-pm-agent.md)
+
+*Date: 2026-12-16 | Status: Proposed*
+
+Adds one agent for each organization that plans and coordinates the work of people and agents across initiatives.
+
+**Key Decisions:**
+
+- The PM agent has no write tools; it returns proposals, and Imbi checks and applies them
+- A proposal has the same approval setting as a stage; only people change the limits on agents
+- Changes wake it after a short delay, and its tickets are hidden
+- Notes about an initiative stay on the initiative; other knowledge goes to agent memory (ADR 0036)
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:

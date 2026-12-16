@@ -336,6 +336,35 @@ A ticket that another ticket, its dependent, depends on. A gating prerequisite h
 **Backlog**:
 The tickets that have not started, in an order people set. Runners ignore this order and take work by priority, then age.
 
+**Initiative**:
+A named body of work in an organization that tickets belong to. Its level decides how much capacity its tickets get, and it does no work itself.
+_Avoid_: epic, program
+
+**Level**:
+The priority of an initiative: Low, Medium or High. Each level has a weight.
+
+**Stream**:
+An initiative that never ends, such as incoming support requests. A bounded initiative ends and has a target date.
+
+**Pool**:
+The workers that initiatives compete for: a team's people, or all the agents of an organization. A harness pool is a set of runners, not a pool.
+
+**Share**:
+The part of a pool's starts that an initiative is due, from its weight.
+
+**Process**:
+An initiative's guidance for agents and its ordered table of stages, which says who holds a ticket at each stage and what moves it on.
+_Avoid_: initiative workflow, playbook
+
+**Gate**:
+A stage that a ticket leaves only by the decision of its approver. The approver is an agent or a person in a role, and an administrator can override it.
+
+**PM Agent**:
+The organization's agent that plans and coordinates work across initiatives. It returns proposals and changes nothing itself.
+
+**Proposal**:
+A set of changes that the PM agent asks for. Imbi checks them against the limits that people set, then applies or refuses them.
+
 **Waiting on Me**:
 The list of things one person must act on. It holds their open requests, the person tickets assigned to them, and held tickets whose prerequisite closed unsuccessfully.
 
