@@ -1139,13 +1139,6 @@ MATCH (u:User {{email: {email}}})
 RETURN u.is_admin AS is_admin, u.is_active AS is_active
 """
 
-_MEMBER_QUERY: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})
-      -[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
-RETURN u.email AS email
-"""
-
-
 # --- Helpers -----------------------------------------------------------
 
 
@@ -1988,10 +1981,7 @@ async def person_assignee(
     """
     if email is None:
         return tickets.HandOff('person')
-    if not await db.execute(
-        _MEMBER_QUERY, {'email': email, 'org_slug': org_slug}, ['email']
-    ):
-        raise _unprocessable(f'User {email!r} is not in the org')
+    await organizations.require_members(db, org_slug, {email})
     return tickets.HandOff('person', assignee=email)
 
 
@@ -2141,13 +2131,6 @@ async def make_task(
         raise _unprocessable(f'Prerequisite {str(e)!r} not found') from e
 
 
-_MEMBERS_QUERY: typing.LiteralString = """
-MATCH (u:User)-[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
-WHERE u.email IN {emails}
-RETURN u.email AS email
-"""
-
-
 async def role_members(
     db: graph.Graph,
     org_slug: str,
@@ -2157,28 +2140,9 @@ async def role_members(
     """Raise 422 unless each person in ``roles`` is in the org. A role
     that ``known`` gives to the same person is not checked again."""
     known = known or {}
-    await org_members(
+    await organizations.require_members(
         db, org_slug, {e for r, e in roles.items() if known.get(r) != e}
     )
-
-
-async def org_members(
-    db: graph.Graph, org_slug: str, emails: abc.Set[str]
-) -> None:
-    """Raise 422 unless each of ``emails`` is a person in the org."""
-    if not emails:
-        return
-    found = {
-        graph.parse_agtype(r['email'])
-        for r in await db.execute(
-            _MEMBERS_QUERY,
-            {'org_slug': org_slug, 'emails': sorted(emails)},
-            ['email'],
-        )
-    }
-    missing = sorted(emails - found)
-    if missing:
-        raise _unprocessable(f'User {missing[0]!r} is not in the org')
 
 
 @tickets_router.get('/', response_model=list[AgentTaskListItem])
@@ -3092,10 +3056,7 @@ async def reassign_agent_task(
         422: The new owner is not a member of the org.
 
     """
-    if not await db.execute(
-        _MEMBER_QUERY, {'email': data.owner, 'org_slug': org_slug}, ['email']
-    ):
-        raise _unprocessable(f'User {data.owner!r} is not in the org')
+    await organizations.require_members(db, org_slug, {data.owner})
     try:
         return await store.set_owner(
             org_id, short_id.upper(), data.owner, _actor(auth)

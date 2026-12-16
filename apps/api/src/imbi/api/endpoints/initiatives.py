@@ -19,7 +19,7 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import initiatives, teams
+from imbi.api import agent_refs, initiatives, teams
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
@@ -70,6 +70,10 @@ def _no_nul(value: str) -> str:
     return value
 
 
+def _unique(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(values))
+
+
 _Text = typing.Annotated[str, pydantic.AfterValidator(_no_nul)]
 _Slug = typing.Annotated[
     str,
@@ -86,7 +90,9 @@ class InitiativeAssignees(pydantic.BaseModel):
         max_length=100,
         description='The slugs of teams of the org.',
     )
-    people: list[pydantic.EmailStr] = pydantic.Field(
+    people: typing.Annotated[
+        list[pydantic.EmailStr], pydantic.AfterValidator(_unique)
+    ] = pydantic.Field(
         default_factory=list[pydantic.EmailStr],
         max_length=100,
         description='The emails of members of the org.',
@@ -209,53 +215,33 @@ class InitiativeEvent(pydantic.BaseModel):
 
 # --- Helpers -----------------------------------------------------------
 
-_AGENTS_BY_ID_QUERY: typing.LiteralString = """
-MATCH (a:Agent)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})
-WHERE a.id IN {values}
-RETURN a.id AS key, a.slug AS value
-"""
-
-_AGENTS_BY_SLUG_QUERY: typing.LiteralString = """
-MATCH (a:Agent)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})
-WHERE a.slug IN {values}
-RETURN a.slug AS key, a.id AS value
-"""
-
 
 def _unprocessable(detail: str) -> fastapi.HTTPException:
     return fastapi.HTTPException(status_code=422, detail=detail)
 
 
-async def _agents(
-    db: graph.Graph,
-    org_id: str,
-    query: typing.LiteralString,
-    values: abc.Iterable[str],
-) -> dict[str, str]:
-    """Return ``{id: slug}`` or ``{slug: id}`` of agents of the org."""
-    if not (wanted := sorted(set(values))):
-        return {}
-    records = await db.execute(
-        query, {'org_id': org_id, 'values': wanted}, ['key', 'value']
+class _Refs(typing.NamedTuple):
+    """The teams, people, and agents that an initiative names."""
+
+    teams: set[str]
+    people: set[str]
+    agents: set[str]
+
+
+def _refs(values: Row) -> _Refs:
+    assignees, approver = values['assignees'], values['approval']['agent']
+    return _Refs(
+        set(assignees['teams']),
+        {*assignees['people'], *values['roles'].values()},
+        {*assignees['agents'], *([approver] if approver else [])},
     )
-    return {
-        str(graph.parse_agtype(r['key'])): str(graph.parse_agtype(r['value']))
-        for r in records
-    }
-
-
-def _agent_refs(values: Row) -> set[str]:
-    """Return the agents that the values name."""
-    return {*values['assignees']['agents'], values['approval']['agent']} - {
-        None
-    }
 
 
 def _renamed(
     values: Row, team_names: dict[str, str], agent_names: dict[str, str]
 ) -> Row:
-    """Return the values with ids for slugs, or slugs for ids. A name
-    with no match stays."""
+    """Return the values with ids for slugs, or slugs for ids, each
+    one time. A name with no match stays."""
 
     def swap(names: list[str], to: dict[str, str]) -> list[str]:
         return list(dict.fromkeys(to.get(name, name) for name in names))
@@ -265,7 +251,7 @@ def _renamed(
         **values,
         'assignees': {
             'teams': swap(assignees['teams'], team_names),
-            'people': swap(assignees['people'], {}),
+            'people': assignees['people'],
             'agents': swap(assignees['agents'], agent_names),
         },
         'approval': {
@@ -281,17 +267,13 @@ async def _responses(
     """Return the rows with the slugs of the teams and the agents. One
     that was deleted keeps its id, so that the delete of an agent does
     not turn an approval by an agent into no approval."""
+    refs = [_refs(row) for row in found]
     team_refs, agent_slugs = await asyncio.gather(
         teams.by_id(
-            db,
-            org_id,
-            sorted({t for row in found for t in row['assignees']['teams']}),
+            db, org_id, sorted({team for r in refs for team in r.teams})
         ),
-        _agents(
-            db,
-            org_id,
-            _AGENTS_BY_ID_QUERY,
-            {agent for row in found for agent in _agent_refs(row)},
+        agent_refs.slugs_by_id(
+            db, org_id, {agent for r in refs for agent in r.agents}
         ),
     )
     team_slugs = {key: team['slug'] for key, team in team_refs.items()}
@@ -317,31 +299,18 @@ async def _values(
 
     """
     values = data.model_dump()
-    known_teams: set[str] = set()
-    known_agents: set[str] = set()
-    known_people: set[str] = set()
-    if current is not None:
-        known_teams = set(current['assignees']['teams'])
-        known_agents = _agent_refs(current)
-        known_people = {
-            *current['assignees']['people'],
-            *current['roles'].values(),
-        }
+    wanted = _refs(values)
+    known = _refs(current) if current else _Refs(set(), set(), set())
     team_ids, agent_ids, _ = await asyncio.gather(
-        teams.ids_by_slug(db, org_id, data.assignees.teams),
-        _agents(db, org_id, _AGENTS_BY_SLUG_QUERY, _agent_refs(values)),
-        tickets_api.org_members(
-            db,
-            org_slug,
-            {*data.assignees.people, *data.roles.values()} - known_people,
+        teams.ids_by_slug(db, org_id, sorted(wanted.teams)),
+        agent_refs.ids_by_slug(db, org_id, wanted.agents),
+        organizations.require_members(
+            db, org_slug, wanted.people - known.people
         ),
     )
     for kind, missing in (
-        (
-            'Team',
-            set(data.assignees.teams) - team_ids.keys() - known_teams,
-        ),
-        ('Agent', _agent_refs(values) - agent_ids.keys() - known_agents),
+        ('Team', wanted.teams - team_ids.keys() - known.teams),
+        ('Agent', wanted.agents - agent_ids.keys() - known.agents),
     ):
         if missing:
             raise _unprocessable(f'{kind} {min(missing)!r} is not in the org')
@@ -505,7 +474,7 @@ async def patch_initiative(
         return current
     fields = set(changes)
     approver = data.approval.role
-    if approver and before['roles'].get(approver) != data.roles.get(approver):
+    if approver and current.roles.get(approver) != data.roles.get(approver):
         # Else a caller with only initiative:write could take the role
         # and approve.
         fields.add('approval')

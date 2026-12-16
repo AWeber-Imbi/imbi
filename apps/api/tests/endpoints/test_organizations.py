@@ -27,6 +27,7 @@ from imbi.api import (
     workflows,
 )
 from imbi.api.endpoints import operations_log
+from imbi.api.endpoints.initiatives import InitiativeWrite
 from imbi.common import graph, relational
 from imbi.common import models as common_models
 
@@ -967,17 +968,9 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
     async def test_initiatives_are_deleted(self) -> None:
         """An initiative has no delete route, so it does not block the
         delete of its organization."""
-        values = {
-            'key': 'LEADS',
-            'name': 'Leads',
-            'description': '',
-            'level': 'low',
-            'kind': 'stream',
-            'assignees': {'teams': [], 'people': [], 'agents': []},
-            'roles': {},
-            'guidance': '',
-            'approval': {'agent': None, 'role': None},
-        }
+        values = InitiativeWrite(
+            key='LEADS', name='Leads', kind='stream'
+        ).model_dump()
         made = await initiatives.create(
             self.graph,
             self.org,

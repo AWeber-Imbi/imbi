@@ -1,7 +1,6 @@
 """Tests for the initiative endpoints (ADR 0038), against the live
 Postgres that ``root:services`` boots."""
 
-import datetime
 import typing
 import uuid
 
@@ -9,6 +8,7 @@ import httpx
 
 from apps.api.tests.endpoints import test_agent_tasks
 from imbi.api import initiatives
+from imbi.api.endpoints.initiatives import InitiativeWrite
 
 ALL = frozenset(
     f'initiative:{action}'
@@ -369,19 +369,9 @@ class DeletedOrganizationTests(InitiativeTestCase):
             await initiatives.create(
                 self.graph,
                 org_id,
-                {
-                    'key': 'GONE',
-                    'name': 'Gone',
-                    'description': '',
-                    'level': 'low',
-                    'kind': 'bounded',
-                    'start_date': None,
-                    'target_date': datetime.date(2027, 1, 1),
-                    'assignees': {'teams': [], 'people': [], 'agents': []},
-                    'roles': {},
-                    'guidance': '',
-                    'approval': {'agent': None, 'role': None},
-                },
+                InitiativeWrite(
+                    key='GONE', name='Gone', kind='stream'
+                ).model_dump(),
                 initiatives.Actor('human', self.email),
                 {},
             )
