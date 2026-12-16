@@ -97,8 +97,8 @@ NO_OUTCOME = 'no_outcome_reported'
 #: The prompt of the turn that asks an agent for its missing outcome.
 ASK_FOR_OUTCOME = (
     'You ended without calling report_outcome, so the task will fail '
-    'even if the work is done. Call report_outcome now with the outcome '
-    'and reason that fit what you did. Do not redo any work. If the '
+    'even if the work is done. Call report_outcome now with the outcome, '
+    'reason, and summary that fit what you did. Do not redo any work. If the '
     'task needs a structured output, give the same one again.'
 )
 #: The built-in tools when the organization allows all of them. The
@@ -225,7 +225,9 @@ _RULES = """\
   changed something, `done_nothing_to_act_on` when there was nothing to
   do, `failed_external` or `failed_at_gate` when you could not do the
   work. The reason is a short lower-case slug, for example
-  `project_not_found`.
+  `project_not_found`. The summary is what people see on the ticket: say
+  what you did or decided, and what they must do next. It does not
+  replace your last message, which other agents and workflows read.
 """
 
 type Body = api.Body
@@ -324,6 +326,12 @@ _REPORT_OUTCOME_SCHEMA: dict[str, typing.Any] = {
             'type': 'string',
             'description': 'A lower-case slug: a-z, 0-9, _ . - '
             '(100 characters at most).',
+        },
+        # The ticket page reads it from the ``tool.called`` event.
+        'summary': {
+            'type': 'string',
+            'description': 'Markdown for the people who read the ticket: '
+            'what you did or decided, and what they must do next.',
         },
     },
     'required': ['outcome', 'reason'],

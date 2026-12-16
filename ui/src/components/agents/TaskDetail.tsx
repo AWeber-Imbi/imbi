@@ -75,6 +75,7 @@ import {
 import { AgentActivityIcon } from './AgentActivityIcon'
 import { formatMoney } from './agentDraft'
 import { useAgentList } from './agentQueries'
+import { agentReport } from './agentReport'
 import { agentsPath, ticketsPath } from './agentsNav'
 import { ConversationTab } from './ConversationTab'
 import type { RevealState } from './conversationTurns'
@@ -524,6 +525,7 @@ function OverviewTab({
     (body: TicketUpdate) => updateTicket(orgSlug, task.short_id, body),
   )
   const editable = canManage && task.status !== 'closed'
+  const report = useMemo(() => agentReport(events), [events])
   const todos = [...events].reverse().find((e) => e.type === 'todos.updated')
     ?.payload.todos as undefined | { done?: boolean; title?: string }[]
   const rows: { name: string; value: ReactNode }[] = [
@@ -720,6 +722,21 @@ function OverviewTab({
               </ListRow>
             ))}
           </ItemGroup>
+        </Card>
+      )}
+      {report && (
+        <Card className="overflow-hidden p-0">
+          <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
+            <h3 className="text-overline text-tertiary uppercase">
+              Agent report
+            </h3>
+            <time className="text-tertiary text-xs" dateTime={report.at}>
+              {new Date(report.at).toLocaleString()}
+            </time>
+          </div>
+          <div className="document-markdown max-w-3xl p-5 text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+            <RichMarkdown deferImages>{report.body}</RichMarkdown>
+          </div>
         </Card>
       )}
     </div>

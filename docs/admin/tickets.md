@@ -103,6 +103,12 @@ agent still does not report fails with `failed_external` and the reason
 cannot tell whether the work is done. Tell the agent to call `report_outcome` in
 its prompt if it often forgets.
 
+The **Agent report** card at the bottom of the ticket's **Overview** tab
+shows what the agent said when it last stopped: the note of its handoff,
+or the optional `summary` of its `report_outcome` call. When the agent
+gives neither, the card shows its last message. While the agent works
+again, the card keeps the report of the earlier session.
+
 When a ticket is created or changes its status, Imbi starts each active
 [workflow](workflows.md) with a **Ticket state changed** trigger
 (`ticket_state_changed`) that matches the change.
