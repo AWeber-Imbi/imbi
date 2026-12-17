@@ -694,14 +694,15 @@ ticket, the ticket goes to its new holder when that work ends.
 
 Each minute, Imbi looks at the pull requests that are linked to a ticket and
 to its subtickets. A stage with the exit `fact` ends when the fact is true for
-all of them:
+all of them. A repository that more than one project uses needs the fact for
+one of the projects:
 
 | Fact | It is true when |
 |---|---|
 | `pr_ready` | Each pull request is open and not a draft, or is merged |
 | `merged` | Each pull request is merged |
-| `released` | Each project has a release that is newer than the merge. A project that does not release is ready after the merge |
-| `deployed` | Each project serves the merge in the environment. A project that does not deploy there is ready after its release, or after the merge |
+| `released` | A project of the pull request has a release that is newer than the merge. When no project of it releases, it is ready after the merge |
+| `deployed` | A project of the pull request serves the merge in the environment. When no project of it deploys there, it is ready after the release, or after the merge |
 
 A pull request that closed with no merge does not count. While Imbi does not
 know a pull request, no fact is true. When a ticket has no pull request, a

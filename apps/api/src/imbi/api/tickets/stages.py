@@ -100,6 +100,12 @@ def fact_key(stage: Row) -> str | None:
     return str(stage['fact'])
 
 
+def true_keys(facts: Facts) -> list[str]:
+    """The facts to keep. One that does not apply is not kept, so it is
+    new when it becomes true."""
+    return sorted(key for key, value in facts.items() if value)
+
+
 def seen(table: abc.Sequence[Row], at: int, known: abc.Container[str]) -> bool:
     """Whether a ticket goes past the stage because its fact is already
     true. A ready pull request does not count: the stage can ask for more

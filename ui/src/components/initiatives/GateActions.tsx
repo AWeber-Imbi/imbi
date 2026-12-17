@@ -51,7 +51,8 @@ export function GateActions({
   // The work after a skipped gate is done: only the decisions are left.
   const isSkipped = skipped?.includes(stage.stage)
   const left = skipped?.find((s) => s !== stage.stage)
-  const to = isSkipped ? left : next?.stage
+  // After the last stage, a yes goes to a gate that a fact skipped.
+  const to = isSkipped ? left : (next?.stage ?? left)
   const forward = to ? `Go to ${labelOf(to)}` : 'Close it as done'
   const decide = (decision: 'no' | 'yes') => (note: string) =>
     decideTicketStage(orgSlug, shortId, {

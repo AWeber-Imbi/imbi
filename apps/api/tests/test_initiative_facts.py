@@ -88,6 +88,14 @@ class FollowTestCase(unittest.TestCase):
             self.follow('deployed-production', self.merged, facts), 'end'
         )
 
+    def test_a_fact_that_starts_to_apply_moves_it(self) -> None:
+        facts = self.merged | {'deployed:production': False}
+        known = stages.true_keys(facts)
+        self.assertEqual(
+            self.follow('approve', dict.fromkeys(known, True), self.live),
+            'end',
+        )
+
     def test_a_rollback(self) -> None:
         self.table = [*self.table, stored(finished('verify'))]
         self.assertEqual(
@@ -411,6 +419,7 @@ class ReconcileTestCase(ProcessTestCase):
                     'to': 'review',
                     'gates': [],
                     'record_only': True,
+                    'rollback': False,
                 }
             ],
         )

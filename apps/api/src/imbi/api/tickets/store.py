@@ -5859,7 +5859,7 @@ class TicketStore:
             table = process['stages']
             at = stages.place(table, task)
             to = stages.follow(table, at, task['facts'] or (), facts)
-            await write.update({'facts': _jsonb(sorted(facts))})
+            await write.update({'facts': _jsonb(stages.true_keys(facts))})
             gates = [
                 i
                 for i in range(max(at, 0), to or 0)
@@ -5876,6 +5876,7 @@ class TicketStore:
                         'to': table[to]['stage'] if to < len(table) else None,
                         'gates': [table[i]['stage'] for i in gates],
                         'record_only': process['record_only'],
+                        'rollback': to <= at,
                     },
                     actor,
                 )

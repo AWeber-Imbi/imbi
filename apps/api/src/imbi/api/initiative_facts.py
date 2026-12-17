@@ -358,7 +358,7 @@ async def _observe(tasks: tickets.TicketStore, work: Work, task: Row) -> None:
         task['record_only'] or failed['deployment_id'] in task['told']
     ):
         failed = None
-    if sorted(facts) == (task['facts'] or []) and not failed:
+    if stages.true_keys(facts) == (task['facts'] or []) and not failed:
         return
     try:
         await tasks.observe_facts(

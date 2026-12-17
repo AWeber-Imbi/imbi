@@ -290,6 +290,27 @@ describe('GateActions', () => {
     ).toBeInTheDocument()
   })
 
+  it('goes to a skipped gate after a yes at the last stage', async () => {
+    vi.mocked(getInitiative).mockResolvedValue({
+      ...leads,
+      stages: TABLE.slice(0, 2),
+    })
+    held.email = 'ada@example.com'
+    render(
+      <GateActions
+        initiative="LEADS"
+        orgSlug="acme"
+        shortId="T-1"
+        skipped={['triage']}
+        stage="decide"
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes' }))
+    expect(
+      screen.getByRole('button', { name: 'Go to Triage' }),
+    ).toBeInTheDocument()
+  })
+
   it('gives other people nothing at a gate', async () => {
     show('bob@example.com')
     await waitFor(() => expect(getInitiative).toHaveBeenCalled())

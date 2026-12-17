@@ -223,7 +223,7 @@ export function InitiativeProcess({
             Add stage
           </Button>
         )}
-        {stages.some((s) => s.exit === 'fact') && (
+        {(record_only || stages.some((s) => s.exit === 'fact')) && (
           <label className="text-primary flex items-start gap-2 text-sm">
             <Checkbox
               checked={record_only}

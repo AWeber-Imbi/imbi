@@ -130,6 +130,19 @@ describe('hand-off events', () => {
     )
   })
 
+  it('says when a rollback moved the ticket back', () => {
+    const observed = {
+      fact: 'deployed:production',
+      from: 'verify',
+      gates: [],
+      rollback: true,
+      to: 'production',
+    }
+    expect(systemText(event(1, 'stage.observed', observed), nameOf)).toBe(
+      'Verify → Production: a rollback, the work is not deployed to production now',
+    )
+  })
+
   it('names the new owner', () => {
     expect(
       systemText(
