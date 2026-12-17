@@ -1368,9 +1368,11 @@ class _Relate:
         """Hold or release ``task`` by its gates; see :func:`_sync_gate`."""
         write = _Write(self.conn, task)
         await _sync_gate(write, actor)
-        self.events.setdefault(task['id'], []).extend(write.events)
-        if write.outbox:
-            self.outbox.add(task['id'])
+        for change in (write, *write.released):
+            key = change.task['id']
+            self.events.setdefault(key, []).extend(change.events)
+            if change.outbox:
+                self.outbox.add(key)
 
 
 #: The tickets that a person owns or is the person assignee of.
@@ -5420,6 +5422,8 @@ class TicketStore:
             if agent:
                 await _queue_done_chain(write.conn, task['id'])
             await _sync_gate(write, actor)
+            # The process can have changed while the ticket was closed.
+            await _set_deciding(write, False)
             if process := await _process(write):
                 table = process['stages']
                 at = stages.index(table, stages.current(task))
@@ -6003,7 +6007,8 @@ async def _release_dependents(
         write = _Write(conn, dependent, own=False)
         await _sync_gate(write, actor)
         if write.events:
-            released.append(write)
+            # The release can end it, which releases more tickets.
+            released += [write, *write.released]
     return released
 
 

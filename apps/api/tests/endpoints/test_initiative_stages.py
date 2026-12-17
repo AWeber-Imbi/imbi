@@ -293,8 +293,16 @@ class GateTests(ProcessTestCase):
         await self.patch('LEADS', stages=[decision('decide')])
         await self.at(lead, 'decide', 'held', self.member)
         self.assertEqual((await self.task_row(last))['status'], 'held')
+        hook = mock.AsyncMock(__qualname__='hook')
+        tickets.store.register_change_hook(hook)
+        self.addCleanup(tickets.store.unregister_change_hook, hook)
         await self.store.set_person_status(
             self.org, first, 'closed', ACTOR, outcome='done_acted'
+        )
+        # Each ticket that the close changed is published one time.
+        self.assertEqual(
+            sorted(call.args[0]['short_id'] for call in hook.await_args_list),
+            sorted([first, lead, last]),
         )
         row = await self.at(lead, 'decide', 'closed', self.member)
         self.assertEqual(row['outcome'], 'done_acted')
@@ -507,6 +515,25 @@ class AgentGateTests(ProcessTestCase):
     async def test_yes(self) -> None:
         await self.answer('yes')
         await self.at(self.lead, 'two', 'open', self.email)
+
+    async def test_a_reopen_with_no_gate_is_work(self) -> None:
+        await self.patch('LEADS', stages=[decision('gate', agent='reviewer')])
+        lead = await self.ticket('LEADS')
+        await self.store.set_control(self.org, lead, 'cancel', ACTOR)
+        await self.patch('LEADS', stages=[decision('gate')])
+        response = await self.post(
+            'reopen',
+            {
+                'reason': 'Again',
+                'assignee_kind': 'agent',
+                'agent_slug': 'triage',
+            },
+            lead,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        row = await self.at(lead, 'gate', 'queued', self.agent_id)
+        self.assertFalse(row['deciding'])
+        self.assertIsNone(row['output_schema'])
 
     async def test_no(self) -> None:
         await self.answer('no')
