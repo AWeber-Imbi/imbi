@@ -28,6 +28,7 @@ from imbi.api import (
 )
 from imbi.api.endpoints import operations_log
 from imbi.api.endpoints.initiatives import InitiativeWrite
+from imbi.api.tickets import order
 from imbi.common import graph, relational
 from imbi.common import models as common_models
 
@@ -950,7 +951,7 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         url = f'/organizations/{self.org}'
         self.assertEqual(
             (await self.client.get(url)).json()['initiative_weights'],
-            {'low': 1, 'medium': 2, 'high': 4},
+            {'low': 1, 'medium': 2, 'high': 4, 'no_initiative': 'medium'},
         )
         response = await patch('/initiative_weights/high', 5.5)
         self.assertEqual(response.status_code, 200, response.text)
@@ -959,7 +960,7 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
             (await self.client.get(url)).json()['initiative_weights'],
-            {'low': 1, 'medium': 2, 'high': 5.5},
+            {'low': 1, 'medium': 2, 'high': 5.5, 'no_initiative': 'medium'},
         )
         for value in (0, -1, 1001, 'x'):
             response = await patch('/initiative_weights/low', value)
@@ -978,9 +979,18 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
             initiatives.Actor('human', self.admin.email),
             {},
         )
+        async with self.graph.pool.connection() as conn:
+            await order.load(conn, [self.org], order.AGENTS)
         response = await self.client.delete(f'/organizations/{self.org}')
         self.assertEqual(response.status_code, 204, response.text)
         self.assertEqual(await initiatives.list_all(self.graph, self.org), [])
+        async with self.graph.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.share_pools'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            self.assertEqual(await cursor.fetchone(), (0,))
         self.assertEqual(
             await initiatives.events(self.graph, made, 9, None), []
         )

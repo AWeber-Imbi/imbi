@@ -664,6 +664,9 @@ custom_fields = "JSONB NOT NULL DEFAULT '{}'"
 # The place of the ticket in the backlog: lower ranks first. NULL: not
 # ranked; unranked tickets follow the ranked ones.
 backlog_rank = "DOUBLE PRECISION"
+# Who gave the ticket its rank: a person or an agent. An agent does not
+# move a ticket that a person placed (ADR 0038).
+rank_placed_by = "TEXT CHECK (rank_placed_by IN ('person', 'agent'))"
 # The AI model and the AI provider that the last claim of an agent ticket
 # resolved (graph node ids, ADR 0022 amendment). Usage prices and the
 # model key of the runner use them. NULL before the first claim.
@@ -1150,6 +1153,20 @@ unique = true
 name = "initiatives_organization_id_id_key"
 columns = ["organization_id", "id"]
 unique = true
+
+# The turns of the initiatives in each pool of workers (ADR 0038): all
+# the agents, or the people of one team. `state` is `shares.Turns`.
+[[tables]]
+name = "share_pools"
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+pool = "TEXT NOT NULL"
+state = "JSONB NOT NULL DEFAULT '{}'"
+started_at = "TIMESTAMP WITH TIME ZONE"
+
+[tables.primary_key]
+columns = ["organization_id", "pool"]
 
 # What an initiative waits on. Each row goes with either initiative.
 [[tables]]

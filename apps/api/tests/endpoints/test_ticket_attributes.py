@@ -450,35 +450,35 @@ class TicketAttributeTests(test_person_tickets.PersonTicketTestCase):
         t1 = (await self.make())['short_id']
         t2 = (await self.make())['short_id']
         t3 = (await self.make())['short_id']
-        # Unranked: newest first.
-        self.assertEqual(await self.backlog(), [t3, t2, t1])
-        response = await self.rank(t1, None)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(await self.backlog(), [t1, t3, t2])
-        # After an unranked ticket: the ones down to it get ranks too.
-        response = await self.rank(t3, t2)
-        self.assertEqual(response.status_code, 200, response.text)
+        # Unranked: oldest first.
         self.assertEqual(await self.backlog(), [t1, t2, t3])
-        response = await self.rank(t3, t1)
-        self.assertEqual(await self.backlog(), [t1, t3, t2])
+        response = await self.rank(t3, None)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await self.backlog(), [t3, t1, t2])
+        # After an unranked ticket: the ones down to it get ranks too.
+        response = await self.rank(t1, t2)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await self.backlog(), [t3, t2, t1])
+        response = await self.rank(t1, t3)
+        self.assertEqual(await self.backlog(), [t3, t1, t2])
         events = await self.store.events(response.json()['id'], 0, 100)
         self.assertEqual(events[-1]['type'], 'rank.changed')
-        self.assertEqual(events[-1]['payload']['after'], t1)
+        self.assertEqual(events[-1]['payload']['after'], t3)
 
     async def test_unrank_undoes_a_rank(self) -> None:
         t1 = (await self.make())['short_id']
         t2 = (await self.make())['short_id']
-        await self.rank(t1, None)
-        self.assertEqual(await self.backlog(), [t1, t2])
-        response = await self.client.delete(self.url(f'{t1}/rank'))
+        await self.rank(t2, None)
+        self.assertEqual(await self.backlog(), [t2, t1])
+        response = await self.client.delete(self.url(f'{t2}/rank'))
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNone(response.json()['backlog_rank'])
-        self.assertEqual(await self.backlog(), [t2, t1])
+        self.assertEqual(await self.backlog(), [t1, t2])
         events = await self.store.events(response.json()['id'], 0, 100)
         self.assertEqual(events[-1]['type'], 'rank.changed')
         self.assertIsNone(events[-1]['payload']['to'])
         # Again: nothing to undo, no event.
-        response = await self.client.delete(self.url(f'{t1}/rank'))
+        response = await self.client.delete(self.url(f'{t2}/rank'))
         self.assertEqual(response.status_code, 200, response.text)
         again = await self.store.events(response.json()['id'], 0, 100)
         self.assertEqual(len(again), len(events))

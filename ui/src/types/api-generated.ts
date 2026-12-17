@@ -8605,14 +8605,16 @@ export interface paths {
          * Rank Ticket
          * @description Move a ticket in the backlog: right after the backlog ticket
          *     ``after``, or first. The backlog is the tickets that have not
-         *     started (``held``, ``queued``, ``open``): ranked ones by rank, then
-         *     the others newest first. Unranked tickets down to ``after`` get
-         *     ranks too, so the order that a person saw stays.
+         *     started (``held``, ``queued``, ``open``), in the order of work. The
+         *     rank decides the order in an initiative; the initiatives in a pool
+         *     take turns. Unranked tickets down to ``after`` get ranks too, so the
+         *     order that a person saw stays.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
          *         404: No such task.
-         *         409: The task is closed.
+         *         409: The task is closed, or ``placed_by_person``: the caller is
+         *             an agent and a person placed the ticket.
          *         422: ``after`` is not a backlog ticket of the org.
          */
         post: operations["rank_ticket_api_organizations__org_slug__tickets__short_id__rank_post"];
@@ -8624,7 +8626,8 @@ export interface paths {
          *     Raises:
          *         403: The caller is not a member of the org.
          *         404: No such task.
-         *         409: The task is closed.
+         *         409: The task is closed, or ``placed_by_person``: the caller is
+         *             an agent and a person placed the ticket.
          */
         delete: operations["unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete"];
         options?: never;
@@ -8835,6 +8838,32 @@ export interface paths {
          *         503: The request could not be sent to the slackbot.
          */
         post: operations["start_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ticket Place
+         * @description Explain the place of a ticket in the order of work: its place in
+         *     the pool and in its initiative, the due and the actual share of the
+         *     initiative, what the ticket waits on, and who placed it.
+         *
+         *     Raises:
+         *         404: No such ticket.
+         *         409: ``not_in_backlog``: the ticket started or is closed.
+         */
+        get: operations["get_ticket_place_api_organizations__org_slug__tickets__short_id__place_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -21058,6 +21087,12 @@ export interface components {
              * @default 4
              */
             high: number;
+            /**
+             * No Initiative
+             * @default medium
+             * @enum {string}
+             */
+            no_initiative: "low" | "medium" | "high";
         };
         /** InitiativeWrite */
         InitiativeWrite: {
@@ -29769,6 +29804,63 @@ export interface components {
              * @description The short id of the new parent. ``null`` makes the ticket a root.
              */
             parent: string | null;
+        };
+        /**
+         * TicketPlace
+         * @description Why a ticket is where it is in the order of work (ADR 0038).
+         */
+        TicketPlace: {
+            /**
+             * Pool
+             * @description Who takes the ticket: the agents of the organization, or the people of its team.
+             * @enum {string}
+             */
+            pool: "agents" | "team";
+            /**
+             * Position
+             * @description The place in the pool, from 1.
+             */
+            position: number;
+            /**
+             * Place
+             * @description The place among the tickets of the same initiative in the pool, from 1.
+             */
+            place: number;
+            /**
+             * Critical
+             * @description A Critical ticket goes before the initiatives take turns, and does not use the share of its initiative.
+             */
+            critical: boolean;
+            /**
+             * Level
+             * @description The level of the initiative, or of the tickets with no initiative.
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+            /** Weight */
+            weight: number;
+            /**
+             * Due Share
+             * @description The part of the starts that the initiative must get, from 0 to 1. ``null``: it has no ticket in the pool that takes a turn.
+             */
+            due_share: number | null;
+            /**
+             * Actual Share
+             * @description The part of the last 100 starts in the pool that the initiative got. ``null``: the pool started nothing yet.
+             */
+            actual_share: number | null;
+            /**
+             * Waits On
+             * @description The short ids of the prerequisites that hold the ticket.
+             */
+            waits_on: string[];
+            /** Backlog Rank */
+            backlog_rank: number | null;
+            /**
+             * Rank Placed By
+             * @description Who gave the ticket its rank. ``null``: it has no rank, or nobody placed this ticket itself.
+             */
+            rank_placed_by: ("person" | "agent") | null;
         };
         /** TicketProgressNote */
         TicketProgressNote: {
@@ -46081,6 +46173,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_ticket_place_api_organizations__org_slug__tickets__short_id__place_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketPlace"];
                 };
             };
             /** @description Validation Error */

@@ -583,19 +583,50 @@ GET /organizations/{org}/tickets/labels?q=ap
 GET /organizations/{org}/tickets/?label=api&label=web
 ```
 
-## Backlog order
+## The order of work
 
-The **Queued** group on the Tickets page is the backlog: tickets that have
-not started (**Held**, **Queued**, and **Open**). Ranked tickets come
-first, in rank order; unranked tickets follow, newest first. Priority does
-not change the order.
+The backlog is the tickets that have not started (**Held**, **Queued**, and
+**Open**): the **Queued** group on the Tickets page. Agent runners take
+tickets in the same order that this group shows (ADR 0038):
 
-With `ticket:manage`, drag a ticket in the **Queued** group to set the
-order. A drop on the top half of a row puts the ticket before that row; on
-the bottom half, after it. **Move to top** on the ticket's **Overview**
-does the same without a drag. When you drop a ticket after an unranked
-ticket, the unranked tickets above it get ranks too, so the order that
-you saw stays.
+1. Critical tickets (priority `urgent`), whatever their initiative.
+2. The initiatives take turns. Each one gets a share of the starts: its
+   weight divided by the weights of all the initiatives that have ready
+   tickets. The weights are 1 for Low, 2 for Medium, and 4 for High. The
+   tickets with no initiative take turns as one Medium initiative.
+3. In an initiative: ranked tickets first, in rank order. Then the
+   priority (high, normal, low), then the oldest.
+4. Held tickets, because they cannot start.
+
+The agents of an organization are one pool, and the people of each team are
+a pool. The initiatives take turns in each pool. A start is a ticket that a
+runner takes, or a person ticket that moves from **Open** to
+**In progress**. The start of a Critical ticket does not use the share of its
+initiative. A list with tickets of more than one pool keeps the order of
+each pool, and puts the pools together by rank, then priority, then age.
+
+A runner skips a ticket that it cannot run, and takes the next one. When
+runners serve more than one organization, the organizations take turns.
+
+Set the weights, and the level of the tickets with no initiative, in
+`initiative_weights` of the organization. This needs `initiative:weights`:
+
+```http
+PATCH /organizations/{org}
+```
+
+```json
+[{"op": "replace", "path": "/initiative_weights",
+  "value": {"low": 1, "medium": 2, "high": 4, "no_initiative": "medium"}}]
+```
+
+### Change the order
+
+With `ticket:manage`, drag a ticket in the **Queued** group to set its rank.
+A drop on the top half of a row puts the ticket before that row; on the
+bottom half, after it. **Move to top** on the ticket's **Overview** does the
+same without a drag. When you drop a ticket after an unranked ticket, the
+unranked tickets above it get ranks too, so the order that you saw stays.
 
 ```http
 POST /organizations/{org}/tickets/{short_id}/rank
@@ -605,10 +636,34 @@ POST /organizations/{org}/tickets/{short_id}/rank
 {"after": "T-12"}
 ```
 
-`"after": null` puts the ticket first. The change writes a
-`rank.changed` event. Agent runners do not use the rank: they take the
-queued ticket with the highest priority (urgent, high, normal, then low),
-then the oldest.
+`"after": null` puts the ticket first in its initiative. A rank does not
+change the turns of the initiatives. When `after` is a ticket of another
+initiative in the same pool, the ticket goes after the closest ticket above
+`after` that is in its own initiative. The change writes a `rank.changed`
+event.
+
+The place that a person gives to a ticket stays until a person changes it.
+An agent that tries to move the ticket gets `409` with `placed_by_person`.
+
+### Why a ticket is where it is
+
+```http
+GET /organizations/{org}/tickets/{short_id}/place
+```
+
+| Field | Meaning |
+|---|---|
+| `pool` | `agents`, or `team` for a person ticket |
+| `position` | The place in the pool, from 1 |
+| `place` | The place among the tickets of the same initiative in the pool |
+| `critical` | The ticket goes before the initiatives take turns |
+| `level`, `weight` | The level of the initiative and its weight |
+| `due_share` | The part of the starts that the initiative must get, from 0 to 1 |
+| `actual_share` | The part of the last 100 starts in the pool that it got |
+| `waits_on` | The prerequisites that hold the ticket |
+| `backlog_rank`, `rank_placed_by` | The rank, and who gave it: `person` or `agent` |
+
+A ticket that started or is closed gives `409` with `not_in_backlog`.
 
 ## Triggers
 
@@ -703,7 +758,7 @@ four groups:
 |---|---|
 | Human input required | Tickets with an open request, also paused tickets with an open request. The oldest request is first |
 | Running | Running tickets, and paused tickets without an open request |
-| Queued | The backlog: tickets that have not started, in backlog order. See [Backlog order](#backlog-order) |
+| Queued | The backlog: tickets that have not started, in the [order of work](#the-order-of-work) |
 | Recently closed | Closed tickets, newest first |
 
 - The filter field matches the title, the id, the agent, and the project.

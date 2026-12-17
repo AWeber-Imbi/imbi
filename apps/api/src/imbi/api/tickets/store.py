@@ -37,6 +37,7 @@ from psycopg.types import json as pg_json
 
 from imbi.api import blueprint_attributes
 from imbi.api.tickets import announce, code_channel, handoffs, log
+from imbi.api.tickets import order as backlog_order
 from imbi.common import relational
 from imbi.common.labels import (
     normalize_label as normalize_label,
@@ -372,7 +373,8 @@ _WAITING_COUNT: typing.LiteralString = (
 _TODO: typing.LiteralString = (
     'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
-    ' t.backlog_rank, t.labels, t.return_step, t.progress_note,'
+    ' t.backlog_rank, t.initiative_id, t.labels, t.return_step,'
+    ' t.progress_note,'
     ' t.type, t.custom_fields,'
     ' r.id AS request_id,'
     ' r.title AS request_title,'
@@ -472,12 +474,12 @@ _GROUP = sql.SQL(
 ).format(open=_OPEN_REQUESTS, input=sql.Literal('input'))
 
 #: The order of the tasks in each inbox group: oldest block first (O2)
-#: for ``input``, newest close first for ``closed``, the backlog rank
-#: for ``queued`` (unranked last), else newest first.
+#: for ``input``, newest close first for ``closed``, the order of work
+#: for ``queued`` (``turn``, see :mod:`.order`), else newest first.
 _GROUP_ORDER: dict[str, sql.SQL] = {
     'input': sql.SQL('blocked_since ASC NULLS LAST, created_at DESC, id DESC'),
     'closed': sql.SQL('closed_at DESC NULLS LAST, id DESC'),
-    'queued': sql.SQL('backlog_rank ASC NULLS LAST, created_at DESC, id DESC'),
+    'queued': sql.SQL('turn ASC NULLS LAST, created_at DESC, id DESC'),
 }
 
 #: How the task list groups tickets into rows. ``run``: one row per
@@ -508,11 +510,11 @@ _UNITS = sql.SQL(
     'WITH RECURSIVE m AS ('
     ' SELECT t.id, t.parent_id, t.short_id, t.title, t.status, t.outcome,'
     ' t.outcome_reason, t.agent_id, t.assignee, t.origin, t.created_at,'
-    ' t.updated_at, t.closed_at, t.cost_total, t.backlog_rank,'
+    ' t.updated_at, t.closed_at, t.cost_total, backlog.turn,'
     ' {group} AS inbox_group,'
     " CASE WHEN t.status <> 'closed' THEN"
     ' (SELECT min(r.opened_at) {open}) END AS blocked_since'
-    ' FROM tickets.tickets AS t WHERE {where}),'
+    ' FROM tickets.tickets AS t {backlog} WHERE {where}),'
     ' up (ticket_id, node_id, parent_id, run_id, depth, path) AS ('
     " SELECT m.id, m.id, m.parent_id, m.origin->>'workflow_run_id', 0,"
     ' ARRAY[m.id] FROM m UNION ALL'
@@ -536,12 +538,12 @@ _UNITS = sql.SQL(
     ' FROM k GROUP BY unit_key),'
     ' sort AS (SELECT k.unit_key, min(k.blocked_since) AS blocked_since,'
     ' max(k.closed_at) AS closed_at, max(k.created_at) AS created_at,'
-    ' min(k.backlog_rank) AS backlog_rank,'
+    ' min(k.turn) AS turn,'
     ' (array_agg(k.id ORDER BY k.updated_at DESC, k.id DESC))[1]'
     ' AS rep_id FROM k JOIN u ON u.unit_key = k.unit_key'
     ' AND k.rank = u.rank GROUP BY k.unit_key),'
     ' units AS (SELECT u.*, sort.blocked_since, sort.closed_at,'
-    ' sort.created_at, sort.backlog_rank, sort.rep_id,'
+    ' sort.created_at, sort.turn, sort.rep_id,'
     ' ({ranks})[u.rank] AS inbox_group'
     ' FROM u JOIN sort ON sort.unit_key = u.unit_key)'
 )
@@ -553,7 +555,7 @@ _UNIT_ORDER = sql.SQL(
     ' ASC NULLS LAST,'
     " CASE WHEN x.inbox_group = 'closed' THEN x.closed_at END"
     ' DESC NULLS LAST,'
-    " CASE WHEN x.inbox_group = 'queued' THEN x.backlog_rank END"
+    " CASE WHEN x.inbox_group = 'queued' THEN x.turn END"
     ' ASC NULLS LAST,'
     " CASE WHEN x.inbox_group <> 'closed' THEN x.created_at END DESC,"
     ' x.rep_id DESC'
@@ -826,6 +828,11 @@ INITIATIVE_CANCELLED: CancelReason = 'initiative_cancelled'
 
 class TaskNotFound(LookupError):
     """No task has this short id in the organization."""
+
+
+class PlacedByPerson(ValueError):
+    """A person placed the task in the backlog; an agent cannot move
+    it (ADR 0038)."""
 
 
 class TaskClosed(ValueError):
@@ -1933,7 +1940,7 @@ class TicketStore:
         )
         if group_by == 'run':
             return await self._search_units(
-                conditions, params, group, offset, limit
+                organization_id, conditions, params, group, offset, limit
             )
         if group is not None:
             conditions.append(sql.SQL('{group} = %s').format(group=_GROUP))
@@ -1954,7 +1961,7 @@ class TicketStore:
             " CASE WHEN t.status <> 'closed' THEN"
             ' (SELECT min(r.opened_at) {open}) END AS blocked_since,'
             ' {run_started_at}'
-            ' FROM tickets.tickets AS t WHERE {where}'
+            ' FROM tickets.tickets AS t {backlog} WHERE {where}'
             ' ORDER BY {order} LIMIT %s OFFSET %s'
         ).format(
             activity=_AGENT_ACTIVITY,
@@ -1962,6 +1969,9 @@ class TicketStore:
             run_started_at=_RUN_STARTED_AT,
             where=sql.SQL(' AND ').join(conditions),
             order=order,
+            backlog=await self._backlog_join(organization_id)
+            if group == 'queued'
+            else sql.SQL(''),
         )
         params += [limit, offset]
         async with (
@@ -2017,17 +2027,19 @@ class TicketStore:
             initiatives,
         )
         if group_by == 'run':
-            return await self._unit_position(conditions, params, short_id)
+            return await self._unit_position(
+                organization_id, conditions, params, short_id
+            )
         statement = sql.SQL(
             'SELECT inbox_group, n FROM (SELECT t.short_id,'
             ' {group} AS inbox_group, row_number() OVER (PARTITION BY {group}'
             ' ORDER BY CASE WHEN {group} = {input} THEN {waiting} END'
             ' ASC NULLS LAST, CASE WHEN {group} = {closed} THEN t.closed_at'
             ' END DESC NULLS LAST, CASE WHEN {group} = {queued}'
-            ' THEN t.backlog_rank END ASC NULLS LAST,'
+            ' THEN backlog.turn END ASC NULLS LAST,'
             ' CASE WHEN {group} <> {closed}'
             ' THEN t.created_at END DESC, t.id DESC) - 1 AS n'
-            ' FROM tickets.tickets AS t WHERE {where}) AS s'
+            ' FROM tickets.tickets AS t {backlog} WHERE {where}) AS s'
             ' WHERE short_id = %s'
         ).format(
             group=_GROUP,
@@ -2039,6 +2051,7 @@ class TicketStore:
                 ' (SELECT min(r.opened_at) {open}) END'
             ).format(open=_OPEN_REQUESTS),
             where=sql.SQL(' AND ').join(conditions),
+            backlog=await self._backlog_join(organization_id),
         )
         async with self._pool.connection() as conn:
             cursor = await conn.execute(statement, [*params, short_id.upper()])
@@ -2101,9 +2114,34 @@ class TicketStore:
             found = await cursor.fetchall()
         return {str(group): int(count) for group, count in found}
 
+    async def _backlog_join(self, organization_id: str) -> sql.Composed:
+        """Join ticket ``t`` with its ``turn`` in the order of work."""
+        async with self._pool.connection() as conn:
+            backlog = await backlog_order.Backlog.read(conn, organization_id)
+        return sql.SQL(
+            'LEFT JOIN (SELECT q.ticket_id, q.turn FROM ({}) AS q)'
+            ' AS backlog ON backlog.ticket_id = t.id'
+        ).format(backlog.query())
+
+    async def place(
+        self, organization_id: str, task: Row
+    ) -> backlog_order.Place | None:
+        """Explain the place of the task in the order of work; ``None``
+        when it is not in the backlog."""
+        async with self._pool.connection() as conn:
+            backlog = await backlog_order.Backlog.read(conn, organization_id)
+            return await backlog.place(conn, task)
+
     @staticmethod
-    def _units(conditions: list[sql.Composable]) -> sql.Composed:
+    def _units(
+        conditions: list[sql.Composable],
+        # A count needs no order.
+        backlog: sql.Composable = sql.SQL(  # noqa: B008
+            'CROSS JOIN (SELECT NULL::int AS turn) AS backlog'
+        ),
+    ) -> sql.Composed:
         return _UNITS.format(
+            backlog=backlog,
             group=_GROUP,
             open=_OPEN_REQUESTS,
             where=sql.SQL(' AND ').join(conditions),
@@ -2112,6 +2150,7 @@ class TicketStore:
 
     async def _search_units(
         self,
+        organization_id: str,
         conditions: list[sql.Composable],
         params: list[typing.Any],
         group: Group | None,
@@ -2153,7 +2192,9 @@ class TicketStore:
             ' LEFT JOIN workflows.workflows AS w ON w.id = wr.workflow_id'
             ' ORDER BY page.n'
         ).format(
-            units=self._units(conditions),
+            units=self._units(
+                conditions, await self._backlog_join(organization_id)
+            ),
             order=_UNIT_ORDER,
             where=where,
             read_columns=sql.SQL(READ_COLUMNS),
@@ -2188,6 +2229,7 @@ class TicketStore:
 
     async def _unit_position(
         self,
+        organization_id: str,
         conditions: list[sql.Composable],
         params: list[typing.Any],
         short_id: str,
@@ -2200,7 +2242,12 @@ class TicketStore:
             ' AS n FROM units AS x)'
             ' SELECT ranked.inbox_group, ranked.n FROM ranked'
             ' JOIN k ON k.unit_key = ranked.unit_key WHERE k.short_id = %s'
-        ).format(units=self._units(conditions), order=_UNIT_ORDER)
+        ).format(
+            units=self._units(
+                conditions, await self._backlog_join(organization_id)
+            ),
+            order=_UNIT_ORDER,
+        )
         async with self._pool.connection() as conn:
             cursor = await conn.execute(statement, [*params, short_id.upper()])
             found = await cursor.fetchone()
@@ -3184,16 +3231,19 @@ class TicketStore:
         """Put the task in the backlog right after the task ``after``,
         or first when ``after`` is ``None``, and write ``rank.changed``.
 
-        The backlog is the ``queued`` inbox group: ranked tickets by
-        rank, then unranked tickets newest first. When ``after`` is not
-        ranked, it and each unranked backlog ticket before it get ranks
-        first, in that order, so the backlog keeps the order a person
-        saw. When two ranks get too close, every ranked ticket of the
-        org gets a new rank in the same order.
+        The backlog is the ``queued`` inbox group, in the order of work
+        (:mod:`.order`). The rank decides the order in an initiative;
+        see :func:`_ranked_above`. When ``after`` is not ranked, it and
+        each unranked backlog ticket before it get ranks first, in that
+        order, so the backlog keeps the order a person saw. When two
+        ranks get too close, every ranked ticket of the org gets a new
+        rank in the same order.
 
         Raises:
             TaskNotFound: No such task, or no open task ``after``.
             TaskClosed: The task is closed.
+            PlacedByPerson: The actor is an agent, and a person placed
+                the task.
 
         """
         # One ranking at a time in an org, so two cannot read the same
@@ -3204,6 +3254,7 @@ class TicketStore:
             short_id,
             advisory=f'tickets.rank:{organization_id}',
         ) as write:
+            _check_placement(write.task, actor)
             rank = await _rank_after(
                 write.conn, organization_id, write.task['id'], after
             )
@@ -3225,10 +3276,10 @@ class TicketStore:
                     },
                     actor,
                 )
-                await write.update({'backlog_rank': rank})
-            elif old != write.task['backlog_rank']:
-                # A renumber moved the rank but not the position.
-                write.task = await _fetch_task(write.conn, write.task['id'])
+            # Also with the same rank: the person agrees with the place.
+            await write.update(
+                {'backlog_rank': rank, 'rank_placed_by': _placed_by(actor)}
+            )
         return write.task
 
     async def nudge(
@@ -3287,15 +3338,20 @@ class TicketStore:
         Raises:
             TaskNotFound: No such task.
             TaskClosed: The task is closed.
+            PlacedByPerson: The actor is an agent, and a person placed
+                the task.
 
         """
         async with self._write(organization_id, short_id) as write:
+            _check_placement(write.task, actor)
             old = write.task['backlog_rank']
             if old is not None:
                 await write.event(
                     'rank.changed', {'from': old, 'to': None}, actor
                 )
-                await write.update({'backlog_rank': None})
+                await write.update(
+                    {'backlog_rank': None, 'rank_placed_by': None}
+                )
         return write.task
 
     async def label_counts(
@@ -4933,6 +4989,8 @@ class TicketStore:
             if status == 'closed' and outcome is not None:
                 await _close(write, outcome, reason, actor)
             elif task['status'] in PERSON_TRANSITIONS.get(status, ()):
+                if status == 'in_progress':
+                    await backlog_order.start(write.conn, task)
                 code = 'started'
                 if status == 'blocked':
                     code = 'blocked'
@@ -6678,6 +6736,15 @@ def _event_value(value: typing.Any) -> typing.Any:
 _BACKLOG = 'organization_id = %s AND status = ANY(%s) AND id <> %s'
 
 
+def _placed_by(actor: Actor) -> typing.Literal['person', 'agent']:
+    return 'person' if actor.kind == 'human' else 'agent'
+
+
+def _check_placement(task: Row, actor: Actor) -> None:
+    if task['rank_placed_by'] == 'person' and _placed_by(actor) == 'agent':
+        raise PlacedByPerson(task['short_id'])
+
+
 async def _rank_after(
     conn: Conn, organization_id: str, task_id: uuid.UUID, after: str | None
 ) -> float:
@@ -6697,39 +6764,32 @@ async def _rank_after(
         found = await cursor.fetchone()
         return found[0] if found else None
 
-    if after is None:
+    above = (
+        await _ranked_above(conn, organization_id, task_id, after)
+        if after is not None
+        else []
+    )
+    if not above:
         first = await value(
             'SELECT min(backlog_rank) FROM tickets.tickets WHERE ' + _BACKLOG  # noqa: S608
         )
         return 0.0 if first is None else float(first) - 1.0
-    anchor = await _fetch_one(
-        conn,
-        'SELECT id, backlog_rank, created_at FROM tickets.tickets'  # noqa: S608
-        ' WHERE ' + _BACKLOG + ' AND short_id = %s',
-        (*backlog, after),
-    )
-    if anchor is None:
-        raise TaskNotFound(after)
-    lo = anchor['backlog_rank']
+    lo = above[-1]['backlog_rank']
     if lo is None:
         # Rank the unranked tickets down to the anchor, in the order
-        # the backlog shows them: newest first, after the ranked ones.
+        # that the backlog shows them, after the ranked ones.
         last = await value(
             'SELECT coalesce(max(backlog_rank), 0) FROM tickets.tickets'  # noqa: S608
             ' WHERE ' + _BACKLOG
         )
-        cursor = await conn.execute(
-            'UPDATE tickets.tickets AS t SET backlog_rank = %s + s.n'  # noqa: S608
-            ' FROM (SELECT id, row_number() OVER'
-            ' (ORDER BY created_at DESC, id DESC) AS n'
-            ' FROM tickets.tickets WHERE '
-            + _BACKLOG
-            + ' AND backlog_rank IS NULL AND (created_at, id) >= (%s, %s))'
-            ' AS s WHERE t.id = s.id',
-            (last, *backlog, anchor['created_at'], anchor['id']),
+        unranked = [r['id'] for r in above if r['backlog_rank'] is None]
+        await conn.execute(
+            'UPDATE tickets.tickets AS t SET backlog_rank = %s + s.n'
+            ' FROM unnest(%s::uuid[]) WITH ORDINALITY AS s(id, n)'
+            ' WHERE t.id = s.id',
+            (last, unranked),
         )
-        # The anchor is the oldest of the rows, so it has the last rank.
-        lo = float(last) + cursor.rowcount
+        lo = float(last) + len(unranked)
     hi = await value(
         'SELECT min(backlog_rank) FROM tickets.tickets WHERE '  # noqa: S608
         + _BACKLOG
@@ -6754,6 +6814,50 @@ async def _rank_after(
         backlog[:2],
     )
     return await _rank_after(conn, organization_id, task_id, after)
+
+
+async def _ranked_above(
+    conn: Conn, organization_id: str, task_id: uuid.UUID, after: str
+) -> list[Row]:
+    """Return the backlog tickets that a task placed after ``after`` goes
+    behind, in the order of work, each with its ``backlog_rank``.
+
+    The last one is the anchor. The rank orders the tickets of an
+    initiative, and the pools with each other, but not two initiatives in
+    one pool, which take turns. So when ``after`` is of another
+    initiative, the anchor is the closest ticket above it that the rank
+    can compare. The same is true of Critical and held tickets.
+
+    Raises:
+        TaskNotFound: ``after`` is not a backlog task of the org.
+
+    """
+    order = await backlog_order.Backlog.read(conn, organization_id)
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            sql.SQL(
+                'SELECT t.id, t.short_id, t.backlog_rank, q.pool,'
+                ' q.initiative_id, q.band FROM ({}) AS q'
+                ' JOIN tickets.tickets AS t ON t.id = q.ticket_id'
+                ' ORDER BY q.turn'
+            ).format(order.query())
+        )
+        found = await cursor.fetchall()
+    task = next((r for r in found if r['id'] == task_id), None)
+    others = [r for r in found if r['id'] != task_id]
+    end = next(
+        (n for n, r in enumerate(others, 1) if r['short_id'] == after), None
+    )
+    if end is None:
+        raise TaskNotFound(after)
+    task = task or others[end - 1]
+    above = [r for r in others[:end] if r['band'] == task['band']]
+    while above and (
+        above[-1]['pool'] == task['pool']
+        and above[-1]['initiative_id'] != task['initiative_id']
+    ):
+        above.pop()
+    return above
 
 
 def _escape_like(value: str) -> str:

@@ -1157,7 +1157,7 @@ class ReadTaskTests(AgentTaskTestCase):
             )
         self.assertEqual(
             await self.list_ids(involved='true', group='queued'),
-            ['T-5', 'T-4', 'T-2', 'T-1'],
+            ['T-2', 'T-4', 'T-5', 'T-1'],
         )
         for params, total in (
             ({'involved': 'true'}, 4),
@@ -1166,7 +1166,7 @@ class ReadTaskTests(AgentTaskTestCase):
             response = await self.client.get(self.url('counts'), params=params)
             self.assertEqual(sum(response.json().values()), total, params)
         response = await self.client.get(
-            self.url('T-4/position'), params={'handed_off': 'true'}
+            self.url('T-2/position'), params={'handed_off': 'true'}
         )
         self.assertEqual(response.json(), {'group': 'queued', 'index': 0})
         for short_id, params in (

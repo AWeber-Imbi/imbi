@@ -328,6 +328,8 @@ def _classify(
     if (
         row['status'] in ('open', 'queued')
         and row['backlog_rank'] is None
+        # The plan of the initiative is the decision (PRD D7).
+        and row['initiative_id'] is None
         and PARKED_LABEL not in row['labels']
     ):
         return 'go_no_go', row['assigned_since']
