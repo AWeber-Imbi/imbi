@@ -1,6 +1,8 @@
 import { arraySwap } from '@dnd-kit/sortable'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import {
   decideTicketStage,
   getInitiative,
@@ -15,6 +17,8 @@ import { GateActions } from '../GateActions'
 import { emptyRoles } from '../initiativeData'
 import { InitiativeProcess } from '../InitiativeProcess'
 import { blankStage, holderOf, removeStage, stageErrors } from '../stageTable'
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
 const held = vi.hoisted(() => ({
   email: '',
@@ -133,6 +137,21 @@ describe('InitiativeProcess', () => {
     )
   })
 
+  it('shows the stage of the link', () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    render(
+      <InitiativeProcess initiative={leads} linked="build" orgSlug="acme" />,
+    )
+    expect(scroll.mock.contexts).toEqual([
+      screen.getByRole('group', { name: 'Build' }),
+    ])
+    expect(screen.getByRole('link', { name: 'Link to build' })).toHaveAttribute(
+      'href',
+      '/initiatives/LEADS/process/build',
+    )
+  })
+
   it('warns about the tickets of a stage that gets a new name', () => {
     render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
     fireEvent.change(screen.getByLabelText('Name of stage 1'), {
@@ -142,6 +161,23 @@ describe('InitiativeProcess', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'triage is not before this stage',
     )
+  })
+
+  it('keeps the draft when a different person changed the process', async () => {
+    vi.mocked(patchInitiative).mockRejectedValue(
+      new ApiError(422, 'x', { detail: 'Patch test operation failed: [..]' }),
+    )
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText('Guidance'), {
+      target: { value: 'Be kind.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save process' }))
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringMatching('A different person changed'),
+      ),
+    )
+    expect(screen.getByLabelText('Guidance')).toHaveValue('Be kind.')
   })
 
   it('cannot change without initiative:process', () => {

@@ -98,6 +98,27 @@ describe('PersonStatusControls', () => {
     )
   })
 
+  it('can only cancel a ticket that waits for its approver', async () => {
+    render(
+      <PersonStatusControls
+        cancelOnly
+        orgSlug="acme"
+        task={person('needs_review')}
+      />,
+    )
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Outcome')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel ticket' }))
+    await waitFor(() =>
+      expect(endpoints.setTicketStatus).toHaveBeenCalledWith('acme', 'T-1', {
+        outcome: 'cancelled_by_human',
+        reason: null,
+        status: 'closed',
+      }),
+    )
+  })
+
   it('is hidden from another person without ticket:manage', () => {
     auth.email = 'someone@example.com'
     render(<PersonStatusControls orgSlug="acme" task={person('open')} />)

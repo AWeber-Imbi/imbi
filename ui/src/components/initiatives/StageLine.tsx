@@ -29,7 +29,7 @@ export function StageLine({
       </span>
       <Link
         className="text-primary font-medium hover:underline"
-        to={initiativePath(task.initiative.key, 'process')}
+        to={initiativePath(task.initiative.key, 'process', stage.stage)}
       >
         {labelOf(stage.stage)}
       </Link>

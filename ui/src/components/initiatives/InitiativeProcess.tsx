@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
 
+import { Link } from 'react-router-dom'
+
 import { arraySwap } from '@dnd-kit/sortable'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 
@@ -26,6 +28,7 @@ import type { Initiative, InitiativeStage, PatchOperation } from '@/types'
 
 import {
   emptyRoles,
+  initiativePath,
   labelOf,
   useInitiativeMutation,
   useInitiatives,
@@ -39,6 +42,10 @@ import {
   stageErrors,
 } from './stageTable'
 
+/** Show the stage of the link when the page opens. */
+const scrollTo = (stage: HTMLElement | null) =>
+  stage?.scrollIntoView({ block: 'center' })
+
 type Options = { label: string; value: string }[]
 
 const draftOf = ({ guidance, stages = [] }: Initiative) => ({
@@ -49,11 +56,15 @@ const draftOf = ({ guidance, stages = [] }: Initiative) => ({
 /** The guidance and the stages of an initiative (ADR 0039). */
 export function InitiativeProcess({
   initiative,
+  linked,
   orgSlug,
 }: {
   initiative: Initiative
+  /** The stage in the URL. */
+  linked?: string
   orgSlug: string
 }) {
+  const path = initiativePath(initiative.key, 'process')
   const canWrite = useHasPermission('initiative:process', orgSlug)
   // What the person started from: the server refuses the save when a
   // different person changed it since.
@@ -88,7 +99,11 @@ export function InitiativeProcess({
         : error
     }),
   )
-  useDirtyState(saved, draft, { enabled: canWrite && !save.isPending })
+  useDirtyState(saved, draft, {
+    // A link to a stage stays on this form.
+    bypassPrefixes: ['/login', '/auth/', path],
+    enabled: canWrite && !save.isPending,
+  })
   const errors = stageErrors(stages)
   const empty = emptyRoles({ roles: initiative.roles, stages })
   const gone = saved.stages
@@ -168,11 +183,13 @@ export function InitiativeProcess({
             disabled={!canWrite}
             error={errors[at]}
             key={at}
+            linked={linked}
             onChange={(next) =>
               setStages(stages.map((s, i) => (i === at ? next : s)))
             }
             onMove={(by) => setStages(arraySwap(stages, at, at + by))}
             onRemove={() => setStages(removeStage(stages, at))}
+            path={path}
             roles={initiative.roles ?? {}}
             stages={stages}
             workers={workers}
@@ -269,9 +286,11 @@ function StageFields({
   at,
   disabled,
   error,
+  linked,
   onChange,
   onMove,
   onRemove,
+  path,
   roles,
   stages,
   workers,
@@ -281,9 +300,12 @@ function StageFields({
   at: number
   disabled: boolean
   error?: string
+  linked?: string
   onChange: (stage: InitiativeStage) => void
   onMove: (by: -1 | 1) => void
   onRemove: () => void
+  /** The URL of the tab. */
+  path: string
   roles: Record<string, string>
   stages: InitiativeStage[]
   /** Who can do work: each agent and each team. */
@@ -293,16 +315,24 @@ function StageFields({
   const stage = stages[at]
   const position = at + 1
   const name = stage.stage || `stage ${position}`
+  const isLinked = !!linked && linked === stage.stage
   const decision = stage.exit === 'decision'
   const { agent = null, role = null } = stage.approver ?? {}
   return (
     <fieldset
-      className="border-tertiary flex flex-col gap-3 rounded-md border p-4"
+      className={`flex flex-col gap-3 rounded-md border p-4 ${isLinked ? 'border-warning' : 'border-tertiary'}`}
       disabled={disabled}
+      ref={isLinked ? scrollTo : undefined}
     >
       <legend className="sr-only">{labelOf(name)}</legend>
       <div className="flex items-center gap-2">
-        <span className="text-tertiary w-5 font-mono text-xs">{position}</span>
+        <Link
+          aria-label={`Link to ${name}`}
+          className="text-tertiary w-5 font-mono text-xs hover:underline"
+          to={`${path}/${encodeURIComponent(stage.stage)}`}
+        >
+          {position}
+        </Link>
         <Input
           aria-invalid={!!error}
           aria-label={`Name of stage ${position}`}

@@ -111,6 +111,7 @@ export function InitiativePage() {
             <InitiativeProcess
               initiative={initiative}
               key={initiative.id}
+              linked={subId}
               orgSlug={orgSlug}
             />
           )}
