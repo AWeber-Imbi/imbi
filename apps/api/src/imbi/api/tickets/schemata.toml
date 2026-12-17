@@ -533,7 +533,8 @@ UPDATE tickets.sessions AS s SET agent_id = t.agent_id
 '''
 
 # A rank from before `rank_placed_by` existed gets a person when its last
-# change was by a person, so that an agent does not move it. The guard is
+# change was by a person, so that an agent does not move it. This includes
+# a ticket that runs, because it can go back to the queue. The guard is
 # false after one run. A pod of the previous release adds ranks without
 # it; the next start fills those in.
 [[steps]]
@@ -543,7 +544,7 @@ when = """
 SELECT EXISTS (
          SELECT 1 FROM tickets.tickets AS t
           WHERE t.backlog_rank IS NOT NULL AND t.rank_placed_by IS NULL
-            AND t.status IN ('held', 'queued', 'open')
+            AND t.status <> 'closed'
             AND (SELECT e.actor_kind FROM tickets.events AS e
                   WHERE e.ticket_id = t.id AND e.type = 'rank.changed'
                   ORDER BY e.seq DESC LIMIT 1) = 'human')
@@ -551,7 +552,7 @@ SELECT EXISTS (
 sql = """
 UPDATE tickets.tickets AS t SET rank_placed_by = 'person'
  WHERE t.backlog_rank IS NOT NULL AND t.rank_placed_by IS NULL
-   AND t.status IN ('held', 'queued', 'open')
+   AND t.status <> 'closed'
    AND (SELECT e.actor_kind FROM tickets.events AS e
          WHERE e.ticket_id = t.id AND e.type = 'rank.changed'
          ORDER BY e.seq DESC LIMIT 1) = 'human';

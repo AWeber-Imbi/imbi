@@ -251,12 +251,14 @@ class ClaimOrderTests(OrderTestCase):
 
     async def test_a_rank_from_before_the_upgrade(self) -> None:
         ranked, beside = await self.ticket(), await self.ticket()
+        running = await self.ticket()
         # The rank of this one comes from the ticket that goes after it.
         passed = await self.ticket()
         last = await self.ticket()
         await self.rank(last, passed)
         await self.rank(beside, None)
         await self.rank(ranked, None)
+        await self.rank(running, None)
         async with self.pool.connection() as conn:
             await conn.execute(
                 'UPDATE tickets.tickets SET rank_placed_by = NULL'
@@ -271,10 +273,23 @@ class ClaimOrderTests(OrderTestCase):
                 ' AND short_id = %s)',
                 (self.org, beside),
             )
+            # This one runs during the upgrade, and then goes back.
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'running'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, running),
+            )
         await tickets.initialize()
-        self.assertEqual(
-            (await self.place(ranked))['rank_placed_by'], 'person'
-        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'queued'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, running),
+            )
+        for placed in (ranked, running):
+            self.assertEqual(
+                (await self.place(placed))['rank_placed_by'], 'person'
+            )
         for free in (beside, passed):
             place = await self.place(free)
             self.assertIsNotNone(place['backlog_rank'])
