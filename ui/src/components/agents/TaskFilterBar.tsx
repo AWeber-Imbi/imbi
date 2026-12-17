@@ -9,6 +9,7 @@ import {
   type LucideIcon,
   SlidersHorizontal,
   Tag,
+  Target,
   UserRound,
   UserRoundCheck,
   Users,
@@ -71,7 +72,14 @@ interface Field {
 /** A list of the filters, or `field:<name>` for a custom field. */
 type FieldKey = `field:${string}` | ListKey
 
-type ListKey = 'agent' | 'assignee' | 'label' | 'owner' | 'state' | 'team'
+type ListKey =
+  | 'agent'
+  | 'assignee'
+  | 'initiative'
+  | 'label'
+  | 'owner'
+  | 'state'
+  | 'team'
 
 interface Option {
   badge?: StatusKind
@@ -139,6 +147,7 @@ export function TaskFilterBar({
   agents,
   customFields = [],
   filters,
+  initiatives = [],
   labels = [],
   me,
   onChange,
@@ -152,6 +161,8 @@ export function TaskFilterBar({
   /** The custom fields of tickets that the list can filter on. */
   customFields?: FilterField[]
   filters: TaskFilters
+  /** The initiatives of the org. */
+  initiatives?: { key: string; name: string }[]
   /** The labels of the org to offer, most used first. */
   labels?: string[]
   me?: null | string
@@ -205,6 +216,12 @@ export function TaskFilterBar({
         label: a.name,
         value: a.id,
       })),
+    },
+    {
+      icon: Target,
+      key: 'initiative',
+      label: 'Initiative',
+      options: initiatives.map((i) => ({ label: i.name, value: i.key })),
     },
     {
       icon: Tag,
@@ -477,6 +494,7 @@ export function TaskFilterBar({
 const LISTS = {
   agent: 'agents',
   assignee: 'assignees',
+  initiative: 'initiatives',
   label: 'labels',
   owner: 'owners',
   state: 'states',

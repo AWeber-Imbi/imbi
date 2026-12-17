@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Bot, FolderKanban, Layers, Target, User } from 'lucide-react'
 
 import { agentsPath } from '@/components/agents/agentsNav'
+import { initiativePath } from '@/components/initiatives/initiativeData'
 import type { DocumentAttachment } from '@/types'
 
 import { ATTACHMENT_KIND_LABELS } from './documentsHelpers'
@@ -19,8 +20,8 @@ const KIND_ICONS: Record<DocumentAttachment['kind'], typeof User> = {
  * The attachment eyebrow shown above a document's title in the org-wide
  * reader, where the container no longer implies what the document is
  * bound to. Encodes the attachment kind (project, project type, agent,
- * or personal) with a matching icon and label; a project or agent name
- * links to it.
+ * or personal) with a matching icon and label; a project, agent, or
+ * initiative name links to it.
  */
 export function DocumentAttachmentBadge({
   attachment,
@@ -35,7 +36,9 @@ export function DocumentAttachmentBadge({
       ? `/projects/${attachment.id}`
       : attachment.kind === 'agent'
         ? agentsPath('manage', attachment.id)
-        : null
+        : attachment.kind === 'initiative'
+          ? initiativePath(attachment.id)
+          : null
 
   return (
     <div className="mb-2.5 flex items-center gap-1.5 text-[12.5px] leading-none">

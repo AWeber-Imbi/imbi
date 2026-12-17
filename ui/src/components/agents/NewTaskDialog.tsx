@@ -32,6 +32,8 @@ import {
   setTicketParent,
   suggestTicketSubject,
 } from '@/api/endpoints'
+import { useInitiatives } from '@/components/initiatives/initiativeData'
+import { InitiativePicker } from '@/components/initiatives/parts'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -151,6 +153,7 @@ export function NewTaskDialog({
   const [labels, setLabels] = useState<string[]>([])
   const [owner, setOwner] = useState('')
   const [team, setTeam] = useState('')
+  const [initiative, setInitiative] = useState('')
   const [fieldValues, setFieldValues] = useState<Record<string, unknown>>({})
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [roles, setRoles] = useState<RoleRow[]>([])
@@ -179,6 +182,7 @@ export function NewTaskDialog({
     setLabels([])
     setOwner('')
     setTeam('')
+    setInitiative('')
     setFieldValues({})
     setFieldErrors({})
     setRoles([])
@@ -237,6 +241,7 @@ export function NewTaskDialog({
   const ownerEmail = owner || me
   const roleMap = rolesOf(roles)
   const { data: teams = [] } = useTeams(orgSlug, { enabled: isOpen })
+  const { data: initiatives = [] } = useInitiatives(orgSlug, isOpen)
   const schemaParams = { label: labels, priority, type }
   const schema = useQuery({
     enabled: isOpen && !!orgSlug,
@@ -255,6 +260,7 @@ export function NewTaskDialog({
         custom_fields: customFields,
         description: description.trim(),
         due_date: due || null,
+        initiative: initiative || null,
         labels,
         priority,
         project_ids: projectIds,
@@ -549,6 +555,25 @@ export function NewTaskDialog({
                 The team that owns the work.
               </span>
             </Disclosure>
+            {initiatives.length > 0 && (
+              <Disclosure
+                label="Initiative"
+                summary={
+                  initiatives.find((i) => i.key === initiative)?.name ?? 'None'
+                }
+              >
+                <InitiativePicker
+                  onChange={setInitiative}
+                  orgSlug={orgSlug}
+                  value={initiative}
+                />
+                <span className="text-tertiary text-[12.5px]">
+                  The ticket then takes its turn in the order of work with the
+                  level of the initiative. With a parent, it has the initiative
+                  of its parent.
+                </span>
+              </Disclosure>
+            )}
             <Disclosure
               label="Roles"
               summary={

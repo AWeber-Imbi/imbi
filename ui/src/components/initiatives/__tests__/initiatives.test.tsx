@@ -1,0 +1,203 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  addTicketsToInitiative,
+  listInitiatives,
+  patchInitiative,
+  setInitiativeStatus,
+} from '@/api/endpoints'
+import { InitiativesPage } from '@/pages/InitiativesPage'
+import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import type { Initiative } from '@/types'
+
+import { AddToInitiativeDialog } from '../AddToInitiativeDialog'
+import { InitiativeSettings } from '../InitiativeSettings'
+import { StatusActions } from '../StatusActions'
+
+const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  addTicketsToInitiative: vi.fn(),
+  listAgents: vi.fn(async () => []),
+  listInitiatives: vi.fn(),
+  listOrganizationMembers: vi.fn(async () => []),
+  listTeams: vi.fn(async () => []),
+  patchInitiative: vi.fn(),
+  setInitiativeStatus: vi.fn(),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: (name: string) => held.permissions.has(name),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useNavAccess', () => ({
+  useNavAccess: () => ({ can: () => true, isAdmin: false }),
+}))
+
+const initiative = (over: Partial<Initiative> = {}): Initiative => ({
+  approval: {},
+  assignees: { agents: [], people: [], teams: [] },
+  created_at: '2026-12-01T00:00:00Z',
+  created_by: 'ada@example.com',
+  depends_on: [],
+  description: 'The outcome',
+  guidance: '',
+  health: 'on_track',
+  id: over.key ?? 'LEADS',
+  key: 'LEADS',
+  kind: 'bounded',
+  level: 'medium',
+  name: 'Sales leads',
+  open_tickets: 3,
+  roles: {},
+  start_date: null,
+  status: 'active',
+  target_date: '2027-01-31',
+  tickets: 4,
+  updated_at: '2026-12-01T00:00:00Z',
+  ...over,
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  held.permissions = new Set([
+    'initiative:cancel',
+    'initiative:level',
+    'initiative:read',
+    'initiative:write',
+  ])
+  vi.mocked(listInitiatives).mockResolvedValue([
+    initiative(),
+    initiative({ key: 'BIG', level: 'high', name: 'Big work' }),
+    initiative({ health: null, key: 'OLD', name: 'Old', status: 'done' }),
+  ])
+})
+
+const names = () =>
+  screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((r) => within(r).getAllByRole('cell')[0].textContent)
+
+describe('InitiativesPage', () => {
+  it('lists the active initiatives, highest level first', async () => {
+    render(<InitiativesPage />)
+    await screen.findByText('Sales leads')
+    expect(names()).toEqual(['Big workBIG', 'Sales leadsLEADS'])
+    expect(screen.getAllByText('1/4')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('radio', { name: 'Done 1' }))
+    await waitFor(() => expect(names()).toEqual(['OldOLD']))
+  })
+})
+
+describe('InitiativeSettings', () => {
+  it('sends only the fields that changed', async () => {
+    vi.mocked(patchInitiative).mockResolvedValue(initiative({ name: 'New' }))
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    const save = screen.getByRole('button', { name: 'Save changes' })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/^Name/), {
+      target: { value: ' New ' },
+    })
+    fireEvent.click(screen.getByRole('radio', { name: 'High' }))
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/level', value: 'high' },
+        { op: 'replace', path: '/name', value: 'New' },
+      ]),
+    )
+  })
+
+  it('gives a stream no target date', async () => {
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Stream' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/kind', value: 'stream' },
+        { op: 'replace', path: '/target_date', value: null },
+      ]),
+    )
+  })
+
+  it('refuses a key that the API refuses', () => {
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText(/^Key/), {
+      target: { value: '1X' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('2 to 10 letters')
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  })
+})
+
+describe('StatusActions', () => {
+  it('says how many tickets a cancel closes, and confirms that number', async () => {
+    vi.mocked(setInitiativeStatus).mockResolvedValue(initiative())
+    render(<StatusActions initiative={initiative()} orgSlug="acme" />)
+    // It has open tickets, so it cannot be done.
+    expect(screen.queryByRole('button', { name: 'Mark as done' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel initiative' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('This closes 3 open tickets as cancelled')
+    expect(setInitiativeStatus).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Cancel initiative' }),
+    )
+    await waitFor(() =>
+      expect(setInitiativeStatus).toHaveBeenCalledWith(
+        'acme',
+        'LEADS',
+        'cancelled',
+        3,
+      ),
+    )
+  })
+
+  it('shows no cancel without initiative:cancel', () => {
+    held.permissions.delete('initiative:cancel')
+    render(<StatusActions initiative={initiative()} orgSlug="acme" />)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('AddToInitiativeDialog', () => {
+  it('moves the tickets that the filters find', async () => {
+    vi.mocked(addTicketsToInitiative).mockResolvedValue({
+      moved: 2,
+      skipped: 0,
+    })
+    const onClose = vi.fn()
+    render(
+      <AddToInitiativeDialog
+        count={2}
+        filters={{ label: ['crm'] }}
+        onClose={onClose}
+        orgSlug="acme"
+      />,
+    )
+    expect(
+      screen.getByText('Add 2 tickets to an initiative'),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('combobox', { name: 'Initiative' }))
+    // A done initiative takes no tickets.
+    await screen.findByText('LEADS Sales leads')
+    expect(screen.queryByText('OLD Old')).toBeNull()
+    fireEvent.click(screen.getByText('LEADS Sales leads'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add to initiative' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(addTicketsToInitiative).toHaveBeenCalledWith('acme', 'LEADS', {
+      label: ['crm'],
+    })
+  })
+})

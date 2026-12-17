@@ -38,6 +38,7 @@ import {
   Plus,
   RotateCw,
   Search,
+  Target,
   UserRoundX,
 } from 'lucide-react'
 import {
@@ -55,6 +56,8 @@ import {
   listTicketLabels,
   rankTicket,
 } from '@/api/endpoints'
+import { AddToInitiativeDialog } from '@/components/initiatives/AddToInitiativeDialog'
+import { useInitiatives } from '@/components/initiatives/initiativeData'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -434,6 +437,7 @@ function TaskInbox({
   const [filters, setFilters] = useTaskFilters()
   const { user } = useAuth()
   const [creating, setCreating] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [collapsed, setCollapsed] = useStoredState<InboxGroupId[]>(
     'imbi.tasks.collapsed',
     [],
@@ -470,6 +474,7 @@ function TaskInbox({
     assignee: nonEmpty(filters.assignees.filter((a) => a !== ME)),
     filter: nonEmpty(fieldFilters({ ...filters, fields })),
     group_by: byRun ? ('run' as const) : undefined,
+    initiative: nonEmpty(filters.initiatives),
     label: nonEmpty(filters.labels),
     mine: filters.assignees.includes(ME),
     owner: nonEmpty(
@@ -604,6 +609,7 @@ function TaskInbox({
     staleTime: 60_000,
   })
   const { data: teams = [] } = useTeams(orgSlug)
+  const { data: initiatives = [] } = useInitiatives(orgSlug)
   // The menu offers only the fields with a fixed set of values.
   const customFields = useMemo(
     () =>
@@ -814,6 +820,19 @@ function TaskInbox({
                 </Link>
               </Button>
             </IconTooltip>
+            {canRank && filtered && total > 0 && initiatives.length > 0 && (
+              <IconTooltip label="Add these tickets to an initiative">
+                <Button
+                  aria-label="Add these tickets to an initiative"
+                  className="border-input size-8 shrink-0"
+                  onClick={() => setAdding(true)}
+                  size="icon"
+                  variant="outline"
+                >
+                  <Target />
+                </Button>
+              </IconTooltip>
+            )}
             {canCreate && (
               <IconTooltip label="New ticket">
                 <Button
@@ -832,6 +851,7 @@ function TaskInbox({
         agents={agents}
         customFields={customFields}
         filters={filters}
+        initiatives={initiatives}
         labels={topLabels.map((l) => l.name)}
         me={user?.email}
         onChange={setFilters}
@@ -971,6 +991,15 @@ function TaskInbox({
         </div>
       )}
       <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} />
+      {adding && (
+        <AddToInitiativeDialog
+          // With one row per run, the total is not a number of tickets.
+          count={byRun ? undefined : total}
+          filters={{ ...params, group_by: undefined }}
+          onClose={() => setAdding(false)}
+          orgSlug={orgSlug}
+        />
+      )}
     </>
   )
 }
@@ -1098,7 +1127,7 @@ function TaskRow({
           ) : isUnassigned(task) ? (
             <span
               aria-hidden
-              className="text-tertiary border-secondary flex size-5 items-center justify-center rounded-full border border-dashed"
+              className="border-secondary text-tertiary flex size-5 items-center justify-center rounded-full border border-dashed"
             >
               <UserRoundX className="size-3" />
             </span>

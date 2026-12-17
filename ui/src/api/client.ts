@@ -353,6 +353,36 @@ export class ApiClient {
   }
 }
 
+export function buildUrl(
+  baseUrl: string,
+  url: string,
+  params?: Record<string, unknown>,
+): string {
+  let fullUrl = `${baseUrl}${url}`
+  if (params) {
+    const searchParams = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined || value === null) continue
+      // Arrays serialize as repeated query params (?k=a&k=b) so they
+      // map cleanly to FastAPI ``list[str]`` query params.  String(arr)
+      // would join with commas and produce a single key=a,b entry that
+      // every list-based endpoint mis-parses as one element.
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item !== undefined && item !== null) {
+            searchParams.append(key, String(item))
+          }
+        }
+      } else {
+        searchParams.set(key, String(value))
+      }
+    }
+    const qs = searchParams.toString()
+    if (qs) fullUrl += `?${qs}`
+  }
+  return fullUrl
+}
+
 /**
  * Runs `fetcher` with an auth token resolved for `url`, and on a 401 response
  * performs one reactive refresh + retry. Handles the proactive-refresh check,
@@ -391,36 +421,6 @@ export async function withAuthRetry(
     redirectToLogin()
     return response
   }
-}
-
-function buildUrl(
-  baseUrl: string,
-  url: string,
-  params?: Record<string, unknown>,
-): string {
-  let fullUrl = `${baseUrl}${url}`
-  if (params) {
-    const searchParams = new URLSearchParams()
-    for (const [key, value] of Object.entries(params)) {
-      if (value === undefined || value === null) continue
-      // Arrays serialize as repeated query params (?k=a&k=b) so they
-      // map cleanly to FastAPI ``list[str]`` query params.  String(arr)
-      // would join with commas and produce a single key=a,b entry that
-      // every list-based endpoint mis-parses as one element.
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          if (item !== undefined && item !== null) {
-            searchParams.append(key, String(item))
-          }
-        }
-      } else {
-        searchParams.set(key, String(value))
-      }
-    }
-    const qs = searchParams.toString()
-    if (qs) fullUrl += `?${qs}`
-  }
-  return fullUrl
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
