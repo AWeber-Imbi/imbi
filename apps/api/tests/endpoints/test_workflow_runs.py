@@ -21,6 +21,7 @@ from apps.api.tests import secret_support, support
 from imbi.api import (
     email,
     harness,
+    initiatives,
     models,
     secret_broker,
     swarms,
@@ -29,6 +30,7 @@ from imbi.api import (
 )
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
+from imbi.api.endpoints.initiatives import InitiativeWrite
 from imbi.api.workflows import manual, sweeper
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, slack_threads
@@ -292,6 +294,40 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
                 row = await cur.fetchone()
                 counts[table] = row[0] if row else 0
         return counts
+
+    async def make_initiative(
+        self, tasks: tickets.TicketStore, roles: dict[str, str]
+    ) -> None:
+        """Make the initiative ``LEADS`` with these roles."""
+        row = await initiatives.create(
+            self.graph,
+            self.org,
+            InitiativeWrite(
+                key='LEADS', name='Leads', kind='stream', roles=roles
+            ).model_dump(),
+            initiatives.Actor('human', self.email),
+            {},
+        )
+
+        async def cleanup() -> None:
+            async with tasks._pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE tickets.tickets SET initiative_id = NULL'
+                    ' WHERE organization_id = %s',
+                    (self.org,),
+                )
+                await conn.execute(
+                    'DELETE FROM tickets.initiatives WHERE id = %s',
+                    (row['id'],),
+                )
+            await self.graph.execute(
+                'MATCH (i:Initiative {{id: {id}}}) DETACH DELETE i'
+                ' RETURN 1 AS ok',
+                {'id': str(row['id'])},
+                ['ok'],
+            )
+
+        self.addAsyncCleanup(cleanup)
 
 
 class TestRunTestCase(WorkflowRunTestCase):
@@ -4699,6 +4735,20 @@ class EngineAssignTicketTestCase(WorkflowRunTestCase):
         )
         response = await self._post('k2')
         self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_role_of_the_initiative(self) -> None:
+        short_id, response = await self._assign({})
+        self.assertIsNone(response.json()['assignee'])
+        await self.make_initiative(self.tasks, {'reviewer': self.email})
+        await self.tasks.set_initiative(
+            self.org,
+            short_id,
+            'LEADS',
+            tickets.Actor('human', self.email, 'web'),
+        )
+        response = await self._post('k2')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
 
     async def test_replay_keeps_a_later_hand_off(self) -> None:
         short_id, response = await self._assign({'reviewer': self.email})

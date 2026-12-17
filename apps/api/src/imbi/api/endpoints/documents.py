@@ -45,6 +45,7 @@ documents_project_router = fastapi.APIRouter(tags=['Documents'])
 documents_project_type_router = fastapi.APIRouter(tags=['Documents'])
 documents_user_router = fastapi.APIRouter(tags=['Documents'])
 documents_agent_router = fastapi.APIRouter(tags=['Documents'])
+documents_initiative_router = fastapi.APIRouter(tags=['Documents'])
 
 DEFAULT_LIMIT: int = 50
 MAX_LIMIT: int = 500
@@ -71,11 +72,13 @@ class AttachmentRef(pydantic.BaseModel):
     """The vertex a document hangs off of.
 
     ``id`` is the project id, the project-type slug, the user email,
-    or the agent slug depending on ``kind``. ``team`` and ``project_types`` are
-    only populated for ``kind='project'``.
+    the agent slug, or the initiative key depending on ``kind``.
+    ``team`` and ``project_types`` are only populated for ``kind='project'``.
     """
 
-    kind: typing.Literal['project', 'project_type', 'user', 'agent']
+    kind: typing.Literal[
+        'project', 'project_type', 'user', 'agent', 'initiative'
+    ]
     id: str
     name: str
     team: str | None = None
@@ -132,6 +135,9 @@ def _parse_document_row(
     )
     user: dict[str, typing.Any] | None = graph.parse_agtype(record['u'])
     agent: dict[str, typing.Any] | None = graph.parse_agtype(record['ag'])
+    initiative: dict[str, typing.Any] | None = graph.parse_agtype(
+        record['ini']
+    )
     ptype_names = _str_list(graph.parse_agtype(record['ptype_names']))
     author: dict[str, typing.Any] | None = graph.parse_agtype(record['author'])
     tags = org_tags.parse_refs(graph.parse_agtype(record['tags']))
@@ -162,6 +168,12 @@ def _parse_document_row(
             'kind': 'agent',
             'id': str(agent.get('slug', '')),
             'name': str(agent.get('name', '')),
+        }
+    elif initiative:
+        attached = {
+            'kind': 'initiative',
+            'id': str(initiative.get('key', '')),
+            'name': str(initiative.get('name', '')),
         }
 
     document['project_id'] = project.get('id', '') if project else None
@@ -204,31 +216,32 @@ _ATTACHMENT_MATCH: typing.LiteralString = """
 # rows of the next. Callers must bind ``principal`` (the caller's
 # email, or '' for an unattributed read) so ``liked_by_me`` resolves.
 _ENRICH_TAIL: typing.LiteralString = """
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(ini:Initiative)
     OPTIONAL MATCH (p)-[:TYPE]->(ptype:ProjectType)
-    WITH n, p, team, pt, u, ag,
+    WITH n, p, team, pt, u, ag, ini,
          collect(CASE WHEN ptype IS NOT NULL
                       THEN ptype.name END) AS raw_ptype_names
-    WITH n, p, team, pt, u, ag,
+    WITH n, p, team, pt, u, ag, ini,
          [x IN raw_ptype_names WHERE x IS NOT NULL] AS ptype_names
     OPTIONAL MATCH (n)-[:TAGGED_WITH]->(tag:Tag)
-    WITH n, p, team, pt, u, ag, ptype_names,
+    WITH n, p, team, pt, u, ag, ini, ptype_names,
          collect(CASE WHEN tag IS NOT NULL
                       THEN tag{{.name, .slug, .color}}
                       END) AS raw_tags
-    WITH n, p, team, pt, u, ag, ptype_names,
+    WITH n, p, team, pt, u, ag, ini, ptype_names,
          [t IN raw_tags WHERE t IS NOT NULL] AS tags
     OPTIONAL MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)
           -[:ON_DOCUMENT]->(n)
-    WITH n, p, team, pt, u, ag, ptype_names, tags,
+    WITH n, p, team, pt, u, ag, ini, ptype_names, tags,
          count(c) AS comment_count
     OPTIONAL MATCH (liker:User)-[:LIKED]->(n)
-    WITH n, p, team, pt, u, ag, ptype_names, tags, comment_count,
+    WITH n, p, team, pt, u, ag, ini, ptype_names, tags, comment_count,
          count(DISTINCT liker) AS like_count
     OPTIONAL MATCH (me:User {{email: {principal}}})-[:LIKED]->(n)
-    WITH n, p, team, pt, u, ag, ptype_names, tags, comment_count,
+    WITH n, p, team, pt, u, ag, ini, ptype_names, tags, comment_count,
          like_count, count(me) > 0 AS liked_by_me
     OPTIONAL MATCH (author:User {{email: n.created_by}})
-    RETURN n, p, team, pt, u, ag, ptype_names, tags, comment_count,
+    RETURN n, p, team, pt, u, ag, ini, ptype_names, tags, comment_count,
            like_count, liked_by_me, author
 """
 
@@ -239,6 +252,7 @@ _DOCUMENT_COLUMNS: list[str] = [
     'pt',
     'u',
     'ag',
+    'ini',
     'ptype_names',
     'tags',
     'comment_count',
@@ -540,6 +554,37 @@ async def create_agent_document(
     )
 
 
+@documents_initiative_router.post(
+    '/', status_code=201, response_model=DocumentResponse
+)
+async def create_initiative_document(
+    org_slug: str,
+    key: str,
+    data: DocumentCreate,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('document:create')),
+    ],
+    background_tasks: fastapi.BackgroundTasks,
+) -> dict[str, typing.Any]:
+    """Create a document attached to an initiative."""
+    anchor: typing.LiteralString = """
+    MATCH (target:Initiative {{key: {key}}})
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    """
+    return await _create_document_impl(
+        db,
+        auth,
+        background_tasks,
+        org_slug,
+        data,
+        anchor,
+        {'key': key.upper()},
+        f'Initiative {key!r} not found',
+    )
+
+
 async def _list_documents_impl(
     *,
     request: fastapi.Request,
@@ -549,6 +594,7 @@ async def _list_documents_impl(
     project_type_slug: str | None = None,
     user_email: str | None = None,
     agent_slug: str | None = None,
+    initiative_key: str | None = None,
     tag_slug: str | None = None,
     limit: int,
     cursor: str | None,
@@ -563,13 +609,19 @@ async def _list_documents_impl(
 
     attachment_filters = sum(
         value is not None
-        for value in (project_id, project_type_slug, user_email, agent_slug)
+        for value in (
+            project_id,
+            project_type_slug,
+            user_email,
+            agent_slug,
+            initiative_key,
+        )
     )
     if attachment_filters > 1:
         raise fastapi.HTTPException(
             status_code=400,
             detail='Only one attachment filter (project, project_type, '
-            'user, agent) may be specified at a time',
+            'user, agent, initiative) may be specified at a time',
         )
 
     params: dict[str, typing.Any] = {
@@ -593,6 +645,13 @@ async def _list_documents_impl(
     elif not include_agents:
         filters += ' AND ag IS NULL'
 
+    initiative_match = ''
+    if initiative_key is not None:
+        initiative_match = (
+            ' MATCH (n)-[:ATTACHED_TO]->'
+            '(:Initiative {{key: {initiative_key}}})'
+        )
+        params['initiative_key'] = initiative_key.upper()
     tag_match = ''
     if tag_slug is not None:
         tag_match = (
@@ -620,6 +679,7 @@ async def _list_documents_impl(
         """
     MATCH (o:Organization {{slug: {org_slug}}})
     MATCH (n:Document)"""
+        + initiative_match
         + tag_match
         + _ATTACHMENT_MATCH
         + filters
@@ -797,6 +857,33 @@ async def list_agent_documents(
         org_slug=org_slug,
         principal=auth.principal_name,
         agent_slug=agent_slug,
+        tag_slug=tag,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@documents_initiative_router.get('/', response_model=DocumentListResponse)
+async def list_initiative_documents(
+    request: fastapi.Request,
+    org_slug: str,
+    key: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('document:read')),
+    ],
+    limit: int = DEFAULT_LIMIT,
+    cursor: str | None = None,
+    tag: str | None = None,
+) -> fastapi.Response:
+    """List the documents attached to an initiative."""
+    return await _list_documents_impl(
+        request=request,
+        db=db,
+        org_slug=org_slug,
+        principal=auth.principal_name,
+        initiative_key=key,
         tag_slug=tag,
         limit=limit,
         cursor=cursor,

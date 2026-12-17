@@ -20,9 +20,10 @@ import httpx
 import orjson
 
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
-from imbi.api import swarms
+from imbi.api import initiatives, swarms
 from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import swarms as swarms_api
+from imbi.api.endpoints.initiatives import InitiativeWrite
 from imbi.api.harness import platform
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
@@ -934,6 +935,108 @@ class RunTests(SwarmTestCase):
         assert ticket is not None
         self.assertEqual(str(ticket['parent_id']), response.json()['id'])
         self.assertNotEqual(ticket['control'], 'cancel')
+
+    async def run_in_initiative(self) -> dict[str, typing.Any]:
+        """Start a run whose planner is in the initiative LEADS."""
+        self.permissions |= {'initiative:read', 'initiative:cancel'}
+        await self.active_swarm()
+        run = (await self.start()).json()
+        await self.selected('T-2')
+        row = await initiatives.create(
+            self.graph,
+            self.org,
+            InitiativeWrite(
+                key='LEADS', name='Leads', kind='stream'
+            ).model_dump(),
+            initiatives.Actor('human', self.email),
+            {},
+        )
+        self.addAsyncCleanup(self._drop_initiative, row['id'])
+        await self.store.set_initiative(
+            self.org,
+            'T-2',
+            'LEADS',
+            ticket_store.Actor('human', self.email, 'web'),
+        )
+        return run
+
+    async def test_sweep_stops_the_run_of_a_cancelled_initiative(self) -> None:
+        run = await self.run_in_initiative()
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/pause'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        row = await initiatives.get(self.graph, self.org, 'LEADS')
+        assert row is not None
+        # The request stopped after it changed the status.
+        await initiatives.set_status(
+            self.graph,
+            row,
+            'cancelled',
+            initiatives.Actor('human', self.email),
+            10,
+        )
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'cancelled')
+
+    async def test_sweep_finishes_an_interrupted_run_cancel(self) -> None:
+        run = await self.run_in_initiative()
+        row = await initiatives.get(self.graph, self.org, 'LEADS')
+        assert row is not None
+        await initiatives.set_status(
+            self.graph,
+            row,
+            'cancelled',
+            initiatives.Actor('human', self.email),
+            10,
+        )
+        # The cancel of the run stopped after it changed the state.
+        with (
+            mock.patch.object(
+                self.swarms, 'cancel_pending', side_effect=RuntimeError
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await swarms.sweep(self.graph, self.swarms, self.store)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'cancelled')
+        self.assertNotEqual(run['counts'], {'cancelled': 2})
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['counts'], {'cancelled': 2})
+        self.assertEqual(await self.swarms.runs_of_cancelled(row['id']), [])
+
+    async def test_initiative_cancel_stops_the_run(self) -> None:
+        # Else the run makes the tickets of its pending projects again,
+        # outside the initiative.
+        run = await self.run_in_initiative()
+        response = await self.client.put(
+            f'/organizations/{self.org}/initiatives/LEADS/status',
+            json={'status': 'cancelled', 'open_tickets': 10},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['open_tickets'], 0)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'cancelled')
+        self.assertEqual(run['counts'], {'cancelled': 2})
+
+    async def _drop_initiative(self, initiative_id: uuid.UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET initiative_id = NULL'
+                ' WHERE initiative_id = %s',
+                (initiative_id,),
+            )
+            await conn.execute(
+                'DELETE FROM tickets.initiatives WHERE id = %s',
+                (initiative_id,),
+            )
+        await self.graph.execute(
+            'MATCH (i:Initiative {{id: {id}}}) DETACH DELETE i RETURN 1 AS ok',
+            {'id': str(initiative_id)},
+            ['ok'],
+        )
 
     async def test_one_open_project_run_per_project(self) -> None:
         await self.active_swarm()

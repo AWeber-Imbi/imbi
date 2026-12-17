@@ -53,6 +53,7 @@ from .document_templates import document_templates_router
 from .document_versions import document_versions_router
 from .documents import (
     documents_agent_router,
+    documents_initiative_router,
     documents_project_router,
     documents_project_type_router,
     documents_router,
@@ -61,6 +62,7 @@ from .documents import (
 from .egress_destinations import egress_destinations_router
 from .environments import environments_router
 from .events import events_project_router
+from .initiatives import initiatives_router
 from .integration_workflow_steps import integration_workflow_steps_router
 from .integrations import integrations_router
 from .link_definitions import link_definitions_router
@@ -352,6 +354,10 @@ org_router.include_router(
     documents_agent_router,
     prefix='/agents/{agent_slug}/documents',
 )
+org_router.include_router(
+    documents_initiative_router,
+    prefix='/initiatives/{key}/documents',
+)
 # Attachment-agnostic comment routes — the same handlers resolve the
 # document through whichever vertex it is attached to.
 org_router.include_router(
@@ -414,6 +420,10 @@ org_router.include_router(
 org_router.include_router(
     workflow_attention_router,
     prefix='/workflow-runs',
+)
+org_router.include_router(
+    initiatives_router,
+    prefix='/initiatives',
 )
 org_router.include_router(
     swarms_router,
@@ -565,7 +575,9 @@ async def create_organization(
 
     Raises:
         403: The ``swarm`` settings are not the defaults and the caller
-            lacks ``swarm_source:write``.
+            lacks ``swarm_source:write``, or the
+            ``initiative_weights`` are not the defaults and the caller
+            is not a person with ``initiative:weights``.
         409: Organization with slug already exists.
 
     """
@@ -579,6 +591,8 @@ async def create_organization(
             status_code=403,
             detail='Setting the swarm settings requires swarm_source:write',
         )
+    if org.initiative_weights != models.InitiativeWeights():
+        _check_initiative_weights(auth)
     now = datetime.datetime.now(datetime.UTC)
     org.created_at = now
     org.updated_at = now
@@ -599,6 +613,21 @@ async def create_organization(
     return result
 
 
+def _check_initiative_weights(auth: permissions.AuthContext) -> None:
+    """Raise 403 unless the caller is a person with
+    ``initiative:weights``. The weights are a limit on agents (ADR 0040).
+    """
+    if auth.user is None or not (
+        auth.is_admin
+        or permissions.holds('initiative:weights', auth.permissions)
+    ):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Changing the initiative weights requires a person with '
+            'initiative:weights',
+        )
+
+
 def _default_settings(org_data: dict[str, typing.Any]) -> None:
     """Fill the settings that a stored organization can lack, and parse
     the ones that the graph stores as JSON strings."""
@@ -609,6 +638,9 @@ def _default_settings(org_data: dict[str, typing.Any]) -> None:
     org_data['field_groups'] = field_groups
     org_data['stage_targets'] = models.StageTargets.model_validate(
         org_data.get('stage_targets') or {}
+    ).model_dump()
+    org_data['initiative_weights'] = models.InitiativeWeights.model_validate(
+        org_data.get('initiative_weights') or {}
     ).model_dump()
     org_data['opslog_ticket_required'] = (
         org_data.get('opslog_ticket_required') or []
@@ -817,6 +849,7 @@ async def _persist_organization(
     keep_swarm: bool = False,
     keep_field_groups: bool = False,
     keep_stage_targets: bool = False,
+    keep_initiative_weights: bool = False,
     keep_opslog_ticket_required: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
@@ -840,6 +873,8 @@ async def _persist_organization(
             ``keep_timezone`` does.
         keep_stage_targets: Keep the stored ``stage_targets``, as
             ``keep_timezone`` does.
+        keep_initiative_weights: Keep the stored ``initiative_weights``,
+            as ``keep_timezone`` does.
         keep_opslog_ticket_required: Keep the stored
             ``opslog_ticket_required``, as ``keep_timezone`` does.
 
@@ -878,6 +913,8 @@ async def _persist_organization(
             ' THEN n.field_groups ELSE {field_groups} END,'
             ' n.stage_targets = CASE WHEN {keep_stage_targets}'
             ' THEN n.stage_targets ELSE {stage_targets} END,'
+            ' n.initiative_weights = CASE WHEN {keep_initiative_weights}'
+            ' THEN n.initiative_weights ELSE {initiative_weights} END,'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -903,6 +940,8 @@ async def _persist_organization(
             ' THEN n.field_groups ELSE {field_groups} END,'
             ' n.stage_targets = CASE WHEN {keep_stage_targets}'
             ' THEN n.stage_targets ELSE {stage_targets} END,'
+            ' n.initiative_weights = CASE WHEN {keep_initiative_weights}'
+            ' THEN n.initiative_weights ELSE {initiative_weights} END,'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -923,6 +962,7 @@ async def _persist_organization(
         'opslog_ticket_required': props['opslog_ticket_required'],
         'field_groups': props['field_groups'],
         'stage_targets': props['stage_targets'],
+        'initiative_weights': props['initiative_weights'],
         'swarm': props['swarm'],
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
@@ -930,6 +970,7 @@ async def _persist_organization(
         'keep_swarm': keep_swarm,
         'keep_field_groups': keep_field_groups,
         'keep_stage_targets': keep_stage_targets,
+        'keep_initiative_weights': keep_initiative_weights,
         'keep_opslog_ticket_required': keep_opslog_ticket_required,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
@@ -1034,6 +1075,7 @@ async def _persist_organization(
                 'swarm': keep_swarm,
                 'field_groups': keep_field_groups,
                 'stage_targets': keep_stage_targets,
+                'initiative_weights': keep_initiative_weights,
                 'opslog_ticket_required': keep_opslog_ticket_required,
             },
         )
@@ -1085,7 +1127,9 @@ async def patch_organization(
             ``slack_team_id``, or the caller lacks
             ``release_period:write`` and the patch changes ``timezone``,
             or the caller lacks ``swarm_source:write`` and the patch
-            changes ``swarm``.
+            changes ``swarm``, or the caller is not a person with
+            ``initiative:weights`` and the patch changes
+            ``initiative_weights``.
         404: Organization not found.
         409: Slug rename conflicts with existing organization.
         422: Patch test operation failed.
@@ -1133,6 +1177,11 @@ async def patch_organization(
             status_code=403,
             detail='Changing the swarm settings requires swarm_source:write',
         )
+    keep_initiative_weights = (
+        org.initiative_weights == existing.initiative_weights
+    )
+    if not keep_initiative_weights:
+        _check_initiative_weights(auth)
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
     return await _persist_organization(
@@ -1146,6 +1195,7 @@ async def patch_organization(
         keep_swarm=keep_swarm,
         keep_field_groups=org.field_groups == existing.field_groups,
         keep_stage_targets=org.stage_targets == existing.stage_targets,
+        keep_initiative_weights=keep_initiative_weights,
         keep_opslog_ticket_required=(
             org.opslog_ticket_required == existing.opslog_ticket_required
         ),
@@ -1250,6 +1300,7 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('tickets', 'ticket_dependencies'),
     ('tickets', 'ticket_projects'),
     ('tickets', 'tickets'),
+    ('tickets', 'initiatives'),
     ('tickets', 'ticket_id_sequences'),
     ('workflow_runtime', 'plugin_step_calls'),
     ('workflow_runtime', 'runs'),
@@ -1275,8 +1326,8 @@ async def delete_organization(
 ) -> None:
     """Delete an empty organization.
 
-    Its memberships, agent tasks, swarms and their runs, workflow runs,
-    plugin step calls,
+    Its memberships, agent tasks, initiatives, swarms and their runs,
+    workflow runs, plugin step calls,
     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
     prompts, secret grants, and settled secret resolutions go with it.
     Its ClickHouse rows stay for ``IMBI_PURGE_GRACE_DAYS``;
@@ -1330,6 +1381,7 @@ async def delete_organization(
     ) -> str:
         contents = await execute(
             'MATCH (n)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
+            " WHERE label(n) <> 'Initiative'"
             ' RETURN label(n) AS label, count(n) AS n',
             {'org_id': org_id},
             ['label', 'n'],
@@ -1362,6 +1414,12 @@ async def delete_organization(
                 ),
                 (org_id,),
             )
+        await execute(
+            'MATCH (i:Initiative)-[:BELONGS_TO]->'
+            '(:Organization {{id: {org_id}}}) DETACH DELETE i RETURN 1 AS ok',
+            {'org_id': org_id},
+            ['ok'],
+        )
         await delete_org_prompts(execute, org_id)
         # Match by id: a rename since the slug lookup must not leave
         # the organization in place or delete a new one with the slug.

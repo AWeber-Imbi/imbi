@@ -10,8 +10,10 @@ module is the single home for that logic.
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime
 import urllib.parse
+import uuid
 
 import fastapi
 
@@ -47,7 +49,23 @@ def decode_cursor(
         return None
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=datetime.UTC)
-    return ts.astimezone(datetime.UTC), entry_id
+    try:
+        return ts.astimezone(datetime.UTC), entry_id
+    except OverflowError:
+        return None
+
+
+def decode_uuid_cursor(
+    cursor: str | None,
+) -> tuple[datetime.datetime, uuid.UUID] | None:
+    """Decode the cursor of a list whose ids are UUIDs, or raise 400.
+    ``None`` is the first page."""
+    if cursor is None:
+        return None
+    if decoded := decode_cursor(cursor):
+        with contextlib.suppress(ValueError):
+            return decoded[0], uuid.UUID(decoded[1])
+    raise fastapi.HTTPException(status_code=400, detail='Invalid cursor')
 
 
 def encode_keyset(sort_value: str, entry_id: str) -> str:
@@ -127,6 +145,7 @@ __all__ = [
     'build_link_header',
     'decode_cursor',
     'decode_keyset',
+    'decode_uuid_cursor',
     'encode_cursor',
     'encode_keyset',
     'parse_iso',

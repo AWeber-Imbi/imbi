@@ -453,6 +453,34 @@ def _forbidden(detail: str) -> fastapi.HTTPException:
     return fastapi.HTTPException(status_code=403, detail=detail)
 
 
+_MEMBERS_QUERY: typing.LiteralString = """
+MATCH (u:User)-[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
+WHERE u.email IN {emails}
+RETURN u.email AS email
+"""
+
+
+async def require_members(
+    db: graph.Graph, org_slug: str, emails: collections.abc.Set[str]
+) -> None:
+    """Raise 422 unless each of ``emails`` is a member of the org."""
+    if not emails:
+        return
+    found = {
+        graph.parse_agtype(r['email'])
+        for r in await db.execute(
+            _MEMBERS_QUERY,
+            {'org_slug': org_slug, 'emails': sorted(emails)},
+            ['email'],
+        )
+    }
+    if missing := emails - found:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'User {min(missing)!r} is not in the org',
+        )
+
+
 def check_held(
     auth: permissions.AuthContext, granted: set[str], what: str
 ) -> None:

@@ -1321,6 +1321,9 @@ for example.
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `role` | The role name, for example `reviewer`. Imbi normalizes it as it normalizes labels |
 
+A ticket in an initiative also has the roles of the initiative that it
+does not set itself.
+
 When nobody is in the role, nothing changes and the step takes the
 `No one in role` port. When the person has the ticket already, nothing
 changes and the step takes the `Assigned` port.
@@ -1435,7 +1438,7 @@ give an agent context in `hand_off.note` instead.
 | `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
 | `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
-| `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization. `null` clears a role, for example `{"tester": null}`; a role that is not set stays unset |
+| `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization. `null` clears a role, for example `{"tester": null}`; a role that is not set stays unset. A role that you clear can still come from the initiative of the ticket |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
 | `comment` | A comment on the ticket |
 | `comment_key` | Skip the comment when the ticket already has a comment with this key, for example `merged:{{ trigger.sha }}`. Without it, the key is the run and the step, so a repeat of the step does not comment twice. Imbi does not see the keys of a ticket whose activity was archived after it closed |
@@ -1485,6 +1488,7 @@ Errors:
 | `session_open`, `chain_pinned` | An agent works the ticket now |
 | `cancel_pending` | A cancel of the ticket is not done yet |
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
+| `initiative_closed` | The ticket cannot reopen: its initiative is done or cancelled |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
 | `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` or `agent_id` hand-off, or a reopen that keeps an agent) the owner changed. Start the run again |
@@ -1892,6 +1896,9 @@ controls it.
 - The parent must be a ticket of the organization of the run. Otherwise
   the step fails with `parent_ticket_not_found`. A ticket of another
   organization is never found.
+- The parent cannot be in an initiative that is done or cancelled.
+  Otherwise the step fails with `initiative_closed`. This includes a
+  workflow that starts when the cancel of an initiative closes a ticket.
 - The activator must be able to read tickets (`ticket:read`). Activation
   asks for it, and the step checks it again when it makes the task, not
   on each later check of the task.

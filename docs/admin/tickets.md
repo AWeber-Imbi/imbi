@@ -73,7 +73,8 @@ ticket when the runner stops. When the cancel does
 not supply a reason, the reason is `cancelled_without_session` if no runner
 holds the ticket, and `cancelled` if the cancel waits on the runner. When the
 system supplies a reason (`step_ended`, `swarm_cancelled`,
-`swarm_exit_on_error`, or `planner_not_linked`), the ticket records that
+`swarm_exit_on_error`, `planner_not_linked`, or
+`initiative_cancelled`), the ticket records that
 reason in both cases.
 
 ## Outcomes
@@ -89,7 +90,7 @@ reason. The reason is a short slug, for example `project_not_found`.
 | `failed_at_gate` | Failed | The agent reports that it could not do the work |
 | `partial_capped` | Partly done | The agent used all of its turns (`max_turns`) |
 | `exceeded_ceiling` | Over budget | The cost went over the budget (`budget`), or the ticket ran longer than the task timeout (`task_timeout`) |
-| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it: its workflow agent step ended (`step_ended`), its swarm run was cancelled (`swarm_cancelled`) or stopped on an error (`swarm_exit_on_error`), or its swarm planner was not linked (`planner_not_linked`) |
+| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it: its workflow agent step ended (`step_ended`), its swarm run was cancelled (`swarm_cancelled`) or stopped on an error (`swarm_exit_on_error`), its swarm planner was not linked (`planner_not_linked`), or its initiative was cancelled (`initiative_cancelled`) |
 | `unhandled_no_actor` | Unhandled | The agent has no service account (`service_account_missing`) |
 | `no_reason_to_run`, `request_expired`, `interrupted_by_operator`, `superseded`, `suppressed_duplicate`, `unmapped_subject`, `refused_rate_ceiling` | Not needed, Request expired, Interrupted, Superseded, Duplicate, Unmapped, Refused | Part of the contract. A harness can report them. Imbi and its runner do not set them in this release |
 
@@ -362,7 +363,9 @@ add prerequisites, for example
 `roles` is an object of role names to member emails, for example
 `{"reviewer": "dev@example.com"}`. Each person must be in the
 organization. A workflow can read the roles and hand the ticket to the
-person in a role: see [Assign ticket to role](workflows.md).
+person in a role: see [Assign ticket to role](workflows.md). A ticket in
+an initiative also has the roles of the initiative that it does not set:
+see [Initiatives](#initiatives).
 
 To change the type, the due date, the labels, the roles, the team, or
 the custom fields later, send only those fields. You need `ticket:manage`.
@@ -470,6 +473,95 @@ API caller, or a workflow step counts.
 The agent of a ticket gets the custom fields that have a value in its
 instruction. People and webhooks write the values, so the agent reads
 them as data, not instructions.
+
+## Initiatives
+
+A ticket belongs to one initiative or to none (ADR 0038). This release has
+the API only. Use `initiative` with the key of the initiative when you
+create a ticket. To change it later, you need `ticket:manage`:
+
+```http
+PUT /organizations/{org}/tickets/{short_id}/initiative
+```
+
+```json
+{"initiative": "CSLEAD"}
+```
+
+- `{"initiative": null}` removes the ticket from its initiative.
+- A ticket with a parent has the initiative of its parent. The children
+  move with their parent. To move a child alone gives `409` with
+  `follows_parent`.
+- When you move a ticket under a new parent, it gets the initiative of
+  that parent. A ticket that becomes a root keeps its initiative.
+- The ID of the ticket does not change. Each ticket that moves gets an
+  `initiative.changed` event, unless its log is archived. Closed tickets
+  can move.
+- A ticket has the roles of its initiative, unless it sets the same role
+  itself. `roles` of the ticket has only its own roles, and
+  `initiative.roles` has the others. Workflows use both.
+
+To add many tickets, use the filters of the ticket list. This moves the
+tickets that the list finds, also those in a different initiative:
+
+```http
+POST /organizations/{org}/tickets/initiative?label=leads&status=queued
+```
+
+```json
+{"initiative": "CSLEAD"}
+```
+
+The response has `moved` and `skipped`. A skipped ticket has a parent that
+the filters did not find. One request can move the tickets of a filter
+that finds 500 tickets or less, and at least one filter is necessary.
+
+```http
+GET /organizations/{org}/tickets/?initiative=CSLEAD
+```
+
+### Close an initiative
+
+An initiative is `active`, `done`, or `cancelled`. `open_tickets` and
+`tickets` of the initiative give the number of its tickets:
+
+```http
+PUT /organizations/{org}/initiatives/{key}/status
+```
+
+```json
+{"status": "cancelled", "open_tickets": 12}
+```
+
+- `done` needs `initiative:write`. While a ticket is open, the response is
+  `409` with `open_tickets`.
+- `cancelled` needs `initiative:cancel`. It closes each open ticket as
+  cancelled, with the reason `initiative_cancelled`. Send the number of
+  open tickets that you saw. If more are open, the response is `409` with
+  the new number, and nothing changes.
+- A ticket that an agent works on closes when its runner stops. A swarm
+  run whose planner is in the initiative is cancelled too, and its
+  tickets close with the reason `swarm_cancelled`.
+- No ticket can join or reopen in an initiative that is not active. The
+  response is `409` with `initiative_closed`.
+- `active` makes the initiative active again. It opens no ticket.
+
+### Dependencies and health
+
+`PUT` and `DELETE` on `/organizations/{org}/initiatives/{key}/depends-on/{other}`
+set what an initiative waits on. A cycle gives `409` with
+`dependency_cycle`. `depends_on` of the initiative shows the status of each
+one. Imbi does not stop work on an initiative that waits.
+
+`health` is for an active initiative with a target date. It is `at_risk`
+when the share of its tickets that are open is more than 20 points larger
+than the share of the time that is left, or when the target date is past
+and a ticket is open. Otherwise it is `on_track`.
+
+### Documents of an initiative
+
+`GET` and `POST` on `/organizations/{org}/initiatives/{key}/documents/`
+list and make documents, such as a specification.
 
 ## Labels
 
@@ -823,6 +915,8 @@ The API is `POST /organizations/{org}/tickets/{short_id}/reopen` with
 - The request fails with 409 while a runner holds the chain of the
   ticket (`chain_pinned`), or while the workflow runs of its earlier
   changes have not all started (`triggers_pending`). Try again later.
+- A ticket in an initiative that is done or cancelled does not reopen
+  (409 `initiative_closed`).
 - A ticket of a swarm run does not reopen (409 `swarm_ticket`), and its
   page shows no **Reopen**. Each action below makes a new ticket:
   - **Retry failed** on the run page, while the run is `running` or

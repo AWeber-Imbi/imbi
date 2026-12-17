@@ -131,8 +131,8 @@ async def _escalate_requests(
 
 async def sweep_once(store: task_store.TicketStore) -> SweepResult:
     """Close stale sessions, escalate overdue requests, expire requests,
-    republish what ClickHouse does not have, and archive complete
-    tasks."""
+    finish interrupted cancels of initiatives, republish what ClickHouse
+    does not have, and archive complete tasks."""
     result = SweepResult()
     if not await _try_sweep_lock():
         return result
@@ -144,6 +144,13 @@ async def sweep_once(store: task_store.TicketStore) -> SweepResult:
         await _escalate_requests(store, result)
     except Exception:  # noqa: BLE001
         LOGGER.warning('Request escalation failed', exc_info=True)
+    for org_id, initiative_id in await store.uncancelled_initiatives():
+        try:
+            await store.cancel_initiative(org_id, initiative_id, _SYSTEM)
+        except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                'Cancel of initiative %s failed', initiative_id, exc_info=True
+            )
     for session in await store.stale_sessions(STALE_SESSION_SECONDS):
         try:
             await store.close_session(

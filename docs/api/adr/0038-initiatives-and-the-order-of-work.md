@@ -44,8 +44,8 @@ belong to. A ticket belongs to one initiative or to none.
   tickets, unless a ticket sets its own.
 
 The PostgreSQL row is the source of truth, because the claim query must
-join it. The graph holds a node with the id only, so that documents can
-attach to an initiative as they do to other entities.
+join it. The graph holds a node with the id, the key, and the name, so that
+documents can attach to an initiative as they do to other entities.
 
 ### Shares count starts
 

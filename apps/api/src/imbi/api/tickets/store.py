@@ -236,6 +236,7 @@ CancelReason = typing.Literal[
     'planner_not_linked',
     'swarm_cancelled',
     'swarm_exit_on_error',
+    'initiative_cancelled',
 ]
 Priority = typing.Literal['low', 'normal', 'high', 'urgent']
 ActorKind = typing.Literal['human', 'agent', 'subagent', 'system']
@@ -256,6 +257,9 @@ ReturnStep = typing.Literal['verify', 'merge']
 MAX_PROGRESS_NOTE_LENGTH = 120
 #: The longest label or role name, after normalization.
 MAX_LABEL_LENGTH = 50
+
+#: The most tickets that :meth:`TicketStore.add_to_initiative` finds.
+MAX_MOVED = 500
 
 #: The event name of a ticket column whose name is not the event name.
 _EVENT_NAMES = {'team_id': 'team'}
@@ -617,15 +621,20 @@ BACKLOG_STATUSES: tuple[Status, ...] = ('held', 'queued', 'open')
 #: numbers the ranks again.
 _MIN_RANK_GAP = 1e-9
 
-#: The projects of task ``t`` (F13), oldest first, as a JSON list of
-#: ``project_id`` and ``project_slug``. Every task row has it.
-PROJECTS: typing.LiteralString = (
+#: The columns of task ``t`` from other tables. Every task row has them.
+#: ``projects``: the projects (F13), oldest first, as a JSON list of
+#: ``project_id`` and ``project_slug``. ``initiative``: the ``key``,
+#: ``name``, ``roles``, and ``status`` of the initiative, or ``NULL``.
+READ_COLUMNS: typing.LiteralString = (
     '(SELECT coalesce(jsonb_agg(jsonb_build_object('
     "'project_id', p.project_id, 'project_slug', p.project_slug)"
     " ORDER BY p.added_at, p.project_id), '[]'::jsonb)"
     ' FROM tickets.ticket_projects AS p'
     ' WHERE p.organization_id = t.organization_id AND p.ticket_id = t.id)'
-    ' AS projects'
+    ' AS projects,'
+    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
+    " 'roles', i.roles, 'status', i.status) FROM tickets.initiatives AS i"
+    ' WHERE i.id = t.initiative_id) AS initiative'
 )
 
 #: The seconds with no heartbeat after which a running agent shows as
@@ -667,9 +676,9 @@ _RUN_STARTED_AT = sql.SQL(
     ' END AS run_started_at'
 )
 
-#: A task row with its projects. Continue it with a WHERE clause.
+#: A task row with its :data:`READ_COLUMNS`. Continue it with a WHERE clause.
 _SELECT_TASKS: typing.LiteralString = (
-    'SELECT t.*, ' + PROJECTS + ' FROM tickets.tickets AS t'  # noqa: S608
+    'SELECT t.*, ' + READ_COLUMNS + ' FROM tickets.tickets AS t'  # noqa: S608
 )
 
 #: The tasks at the other end of the dependencies of a task, with the
@@ -727,6 +736,21 @@ _LINKS: typing.LiteralString = (
     ' WHERE %s::text IS NULL OR l.kind = %s'
     " ORDER BY rtrim(lower(l.url), '/'), down.depth, l.added_at)"
     ' SELECT * FROM closest ORDER BY added_at, url'
+)
+
+#: The tickets with an id in ``%s`` and their descendants that have
+#: another initiative than ``%s``, locked, with the key of theirs.
+_MOVING: typing.LiteralString = (
+    'WITH RECURSIVE down (organization_id, id) AS ('
+    ' SELECT organization_id, id FROM tickets.tickets WHERE id = ANY(%s)'
+    ' UNION SELECT c.organization_id, c.id FROM tickets.tickets AS c'
+    ' JOIN down ON c.organization_id = down.organization_id'
+    ' AND c.parent_id = down.id)'
+    ' SELECT t.id, (SELECT i.key FROM tickets.initiatives AS i'
+    ' WHERE i.id = t.initiative_id) FROM tickets.tickets AS t'
+    ' WHERE t.id IN (SELECT id FROM down)'
+    ' AND t.initiative_id IS DISTINCT FROM %s::uuid'
+    ' ORDER BY t.id FOR UPDATE'
 )
 
 #: A row when the ticket ``%s`` is the ticket ``%s`` or one of its
@@ -795,6 +819,9 @@ CANCELLED_WITH_SESSION = 'cancelled'
 #: ``outcome_reason`` of a task that the workflow reconciler cancels
 #: because its agent step ended.
 STEP_ENDED: CancelReason = 'step_ended'
+
+#: ``outcome_reason`` of a task whose initiative was cancelled.
+INITIATIVE_CANCELLED: CancelReason = 'initiative_cancelled'
 
 
 class TaskNotFound(LookupError):
@@ -890,6 +917,22 @@ class ParentNotFound(LookupError):
     """The parent of a new ticket is not in the organization."""
 
 
+class InitiativeNotFound(LookupError):
+    """The organization has no initiative with the key."""
+
+
+class InitiativeClosed(ValueError):
+    """The initiative is done or cancelled, so no ticket can join it."""
+
+
+class FollowsParent(ValueError):
+    """A ticket with a parent has the initiative of its parent."""
+
+
+class TooManyTickets(ValueError):
+    """The filters match more than :data:`MAX_MOVED` tickets."""
+
+
 class SelfDependency(ValueError):
     """A task cannot depend on itself."""
 
@@ -918,8 +961,9 @@ class ReopenRefused(ValueError):
 
     ``reason`` is ``chain_pinned`` (a runner holds the chain of the
     ticket), ``triggers_pending`` (the workflow runs of an earlier
-    change have not all started), or ``swarm_ticket`` (a swarm run made
-    the ticket; it never reopens).
+    change have not all started), ``swarm_ticket`` (a swarm run made
+    the ticket; it never reopens), or ``initiative_closed`` (its
+    initiative is done or cancelled).
     """
 
     def __init__(self, short_id: str, reason: str) -> None:
@@ -994,6 +1038,9 @@ class NewTask:
     #: ``parent_id``: the origin, the chain, and the projects stay. A
     #: child origin (``task``) takes its parent from the origin.
     parent: str | None = None
+    #: The key of the initiative of the ticket. A ticket with a parent
+    #: gets the initiative of its parent instead.
+    initiative: str | None = None
     #: The JSON Schema of the structured output that the agent must
     #: return. ``None``: the task asks for none.
     output_schema: Row | None = None
@@ -1274,6 +1321,29 @@ _WORKED_BY = (
 )
 
 
+def _owner_filters(
+    conditions: list[sql.Composable],
+    params: list[typing.Any],
+    team_ids: list[str] | None,
+    initiatives: list[str] | None,
+) -> None:
+    """Add the team and the initiative conditions of
+    :func:`_search_filters`."""
+    if team_ids is not None:
+        # An empty list (no team matched) finds no ticket.
+        conditions.append(sql.SQL('team_id = ANY(%s)'))
+        params.append(list(team_ids))
+    if initiatives:
+        conditions.append(
+            sql.SQL(
+                'initiative_id IN (SELECT i.id FROM tickets.initiatives AS i'
+                ' WHERE i.organization_id = t.organization_id'
+                ' AND i.key = ANY(%s))'
+            )
+        )
+        params.append(list(initiatives))
+
+
 def _search_filters(
     organization_id: str,
     statuses: list[Status] | None,
@@ -1290,6 +1360,7 @@ def _search_filters(
     involved: str | None = None,
     handed_off_by: str | None = None,
     worked_by: list[str] | None = None,
+    initiatives: list[str] | None = None,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
@@ -1300,7 +1371,8 @@ def _search_filters(
     person owns and gave to an agent or to a different person.
     ``worked_by`` matches the tickets that one of these agents is
     assigned to or worked in a ticket session, so a ticket that an
-    agent handed off stays in that agent's history.
+    agent handed off stays in that agent's history. ``initiatives``
+    are keys.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
@@ -1339,10 +1411,7 @@ def _search_filters(
     if labels:
         conditions.append(sql.SQL('labels @> %s'))
         params.append(normalize_labels(labels))
-    if team_ids is not None:
-        # An empty list (no team matched) finds no ticket.
-        conditions.append(sql.SQL('team_id = ANY(%s)'))
-        params.append(list(team_ids))
+    _owner_filters(conditions, params, team_ids, initiatives)
     for field, op, values in custom_fields or ():
         if op in ('exists', 'not_exists'):
             not_ = 'NOT ' if op == 'not_exists' else ''
@@ -1540,6 +1609,9 @@ class TicketStore:
                 but does not run.
             TaskNotFound: A prerequisite is not in the organization.
             ParentNotFound: ``task.parent`` is not in the organization.
+            InitiativeNotFound: ``task.initiative`` is not in the
+                organization.
+            InitiativeClosed: It is not active.
 
         """
         task_id = uuid.uuid4()
@@ -1572,6 +1644,16 @@ class TicketStore:
                     )
                     if state not in (None, 'running'):
                         raise ChainNotRunning(task.chain_id)
+                parent_id: uuid.UUID | str | None = (
+                    task.origin_id
+                    if task.origin_kind in CHILD_ORIGIN_KINDS
+                    else parent['id']
+                    if parent
+                    else None
+                )
+                initiative_id, initiative = await _new_initiative(
+                    conn, task, parent_id
+                )
                 # Locked as a close locks them, so a prerequisite that
                 # closes now waits, then sees the new dependency rows.
                 gates = dict(task.requires)
@@ -1596,10 +1678,10 @@ class TicketStore:
                     ' output_schema, parent_id, priority,'
                     ' assignee_kind, assignee, status,'
                     ' type, due_date, labels, roles, team_id, custom_fields,'
-                    ' platform_config_version)'
+                    ' initiative_id, platform_config_version)'
                     ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
                     ' %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
-                    ' %s, %s, %s, %s, %s, %s,'
+                    ' %s, %s, %s, %s, %s, %s, %s,'
                     ' (SELECT max(version) FROM harness.platform_configs'
                     ' WHERE organization_id = %s))',
                     (
@@ -1620,9 +1702,7 @@ class TicketStore:
                         task.budget,
                         task.chain_id or task_id,
                         _jsonb(task.output_schema),
-                        task.origin_id
-                        if task.origin_kind in CHILD_ORIGIN_KINDS
-                        else parent and parent['id'],
+                        parent_id,
                         task.priority,
                         task.assignee_kind,
                         task.assignee,
@@ -1633,6 +1713,7 @@ class TicketStore:
                         pg_json.Jsonb(task.roles),
                         task.team_id,
                         pg_json.Jsonb(task.custom_fields),
+                        initiative_id,
                         task.organization_id,
                     ),
                 )
@@ -1675,6 +1756,9 @@ class TicketStore:
                                 for project_id, project_slug in task.projects
                             ],
                         )
+                # Only when set, so the payload of other tickets stays.
+                if initiative is not None:
+                    event_payload = {**event_payload, 'initiative': initiative}
                 event = await _append_event(
                     conn, task_id, 'ticket.created', event_payload, actor
                 )
@@ -1720,25 +1804,36 @@ class TicketStore:
                     ]
                 if prerequisites:
                     row = await _fetch_task(conn, task_id)
-        except psycopg.errors.UniqueViolation as err:
-            if (
-                err.diag.constraint_name not in ORIGIN_IDEMPOTENCY_KEYS
-                or task.idempotency_key is None
-            ):
-                raise
-            existing = await self.find_by_idempotency_key(
-                task.organization_id,
-                task.origin_kind,
-                task.origin_id,
-                task.idempotency_key,
-            )
-            if existing is None:  # pragma: no cover - the key just collided
+        except (
+            psycopg.errors.UniqueViolation,
+            InitiativeClosed,
+            TaskClosed,
+        ) as err:
+            # While this request waits, one with the same key can make the
+            # task, and then the initiative can close.
+            existing = await self._made_before(task, err)
+            if existing is None:
                 raise
             return existing, False
         await after_commit(row, [event], outbox=outbox)
         for ticket, events in linked:
             await log.publish(ticket, events)
         return row, True
+
+    async def _made_before(self, task: NewTask, err: Exception) -> Row | None:
+        """Return the task that has the idempotency key of ``task``, when
+        ``err`` can come from a second create with that key."""
+        if task.idempotency_key is None or (
+            isinstance(err, psycopg.errors.UniqueViolation)
+            and err.diag.constraint_name not in ORIGIN_IDEMPOTENCY_KEYS
+        ):
+            return None
+        return await self.find_by_idempotency_key(
+            task.organization_id,
+            task.origin_kind,
+            task.origin_id,
+            task.idempotency_key,
+        )
 
     async def get(self, organization_id: str, short_id: str) -> Row | None:
         """Return the task with ``short_id`` in the organization."""
@@ -1797,6 +1892,7 @@ class TicketStore:
         involved: str | None = None,
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
+        initiatives: list[str] | None = None,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -1833,6 +1929,7 @@ class TicketStore:
             involved,
             handed_off_by,
             worked_by,
+            initiatives,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -1853,7 +1950,7 @@ class TicketStore:
             group or '', sql.SQL('created_at DESC, id DESC')
         )
         statement = sql.SQL(
-            'SELECT t.*, ' + PROJECTS + ', {activity},'  # noqa: S608
+            'SELECT t.*, ' + READ_COLUMNS + ', {activity},'  # noqa: S608
             " CASE WHEN t.status <> 'closed' THEN"
             ' (SELECT min(r.opened_at) {open}) END AS blocked_since,'
             ' {run_started_at}'
@@ -1894,6 +1991,7 @@ class TicketStore:
         involved: str | None = None,
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
+        initiatives: list[str] | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -1916,6 +2014,7 @@ class TicketStore:
             involved,
             handed_off_by,
             worked_by,
+            initiatives,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -1965,6 +2064,7 @@ class TicketStore:
         involved: str | None = None,
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
+        initiatives: list[str] | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -1988,6 +2088,7 @@ class TicketStore:
             involved,
             handed_off_by,
             worked_by,
+            initiatives,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)
@@ -2035,7 +2136,7 @@ class TicketStore:
             '{units}, page AS (SELECT x.*, row_number() OVER'
             ' (ORDER BY x.rank, {order}) AS n FROM units AS x {where}'
             ' ORDER BY x.rank, {order} LIMIT %s OFFSET %s)'
-            ' SELECT t.*, {projects}, {activity},'
+            ' SELECT t.*, {read_columns}, {activity},'
             " CASE WHEN t.status <> 'closed' THEN"
             ' (SELECT min(r.opened_at) {open}) END AS blocked_since,'
             ' {run_started_at}, page.unit_key, page.run_id AS unit_run_id,'
@@ -2055,7 +2156,7 @@ class TicketStore:
             units=self._units(conditions),
             order=_UNIT_ORDER,
             where=where,
-            projects=sql.SQL(PROJECTS),
+            read_columns=sql.SQL(READ_COLUMNS),
             activity=_AGENT_ACTIVITY,
             open=_OPEN_REQUESTS,
             run_started_at=_RUN_STARTED_AT,
@@ -2337,7 +2438,7 @@ class TicketStore:
             conn.cursor(row_factory=rows.dict_row) as cursor,
         ):
             await cursor.execute(
-                'SELECT t.*, ' + PROJECTS + ','  # noqa: S608
+                'SELECT t.*, ' + READ_COLUMNS + ','  # noqa: S608
                 ' (SELECT count(*) FROM tickets.budget_ledger'
                 ' AS l WHERE l.ticket_id = t.id) AS ledger_count'
                 ' FROM tickets.tickets AS t'
@@ -2630,6 +2731,79 @@ class TicketStore:
             _CANCEL_TREE_WALKS,
         )
         return cancelled
+
+    async def cancel_initiative(
+        self, organization_id: str, initiative_id: uuid.UUID, actor: Actor
+    ) -> None:
+        """Cancel each open ticket of a cancelled initiative. A ticket
+        with an open session closes when its runner stops; see
+        :meth:`set_control`. No ticket can join the initiative, so one
+        pass finds all of them.
+
+        A second call cancels what an interrupted call left open; the
+        sweeper makes it (:meth:`uncancelled_initiatives`)."""
+        # ponytail: one transaction per ticket, in the request. Move it to
+        # a job when an initiative has thousands of open tickets.
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT short_id FROM tickets.tickets'
+                ' WHERE organization_id = %s AND initiative_id = %s'
+                " AND status <> 'closed'"
+                # Parents first, as in cancel_tree.
+                ' ORDER BY created_at, id',
+                (organization_id, initiative_id),
+            )
+            found = await cursor.fetchall()
+        for (short_id,) in found:
+            with contextlib.suppress(TaskNotFound, TaskClosed):
+                await self._cancel_in_initiative(
+                    organization_id, short_id, initiative_id, actor
+                )
+
+    @_retry_deadlock
+    async def _cancel_in_initiative(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative_id: uuid.UUID,
+        actor: Actor,
+    ) -> None:
+        """Cancel the ticket, unless it left the initiative or the
+        initiative is active again."""
+        async with self._write(organization_id, short_id) as write:
+            if write.task['initiative_id'] != initiative_id:
+                return
+            cursor = await write.conn.execute(
+                'SELECT 1 FROM tickets.initiatives'
+                " WHERE id = %s AND status = 'cancelled' FOR SHARE",
+                (initiative_id,),
+            )
+            if await cursor.fetchone() is None:
+                return
+            if write.task['assignee_kind'] == 'person':
+                await _close(
+                    write, 'cancelled_by_human', INITIATIVE_CANCELLED, actor
+                )
+            else:
+                await _apply_control(
+                    write, 'cancel', actor, short_id, INITIATIVE_CANCELLED
+                )
+
+    async def uncancelled_initiatives(self) -> list[tuple[str, uuid.UUID]]:
+        """Return the organization and the id of each cancelled
+        initiative with an open ticket that has no cancel: its cancel was
+        interrupted. A cancel of the last 5 minutes can still run."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT i.organization_id, i.id FROM tickets.initiatives AS i'
+                " WHERE i.status = 'cancelled'"
+                " AND i.updated_at < NOW() - INTERVAL '5 minutes'"
+                ' AND EXISTS (SELECT 1 FROM tickets.tickets AS t'
+                ' WHERE t.organization_id = i.organization_id'
+                " AND t.initiative_id = i.id AND t.status <> 'closed'"
+                " AND (t.assignee_kind = 'person' OR t.control <> 'cancel'))"
+            )
+            return await cursor.fetchall()
 
     async def _uncancelled_tree(
         self, task: Row, skip_reopened: bool = False
@@ -2942,17 +3116,14 @@ class TicketStore:
             TaskNotFound: No such task.
             TaskClosed: The task is closed.
             RolesChanged: ``roles_read`` is given and the task has other
-                roles now.
+                :func:`effective_roles` now.
             TaskChanged: ``check`` returns false for the locked row.
             TaskClaimed: ``unclaimed`` is set and the agent claimed the
                 task.
 
         """
         async with self._write(organization_id, short_id) as write:
-            if roles_read is not None and (write.task['roles'] or {}) != (
-                roles_read
-            ):
-                raise RolesChanged(short_id)
+            await _check_roles(write, roles_read)
             if check is not None and not check(write.task):
                 raise TaskChanged(short_id)
             if (
@@ -3168,7 +3339,7 @@ class TicketStore:
                 ' SET acknowledged_at = COALESCE(acknowledged_at, NOW()),'
                 ' acknowledged_by = COALESCE(acknowledged_by, %s)'
                 ' WHERE organization_id = %s AND short_id = %s'
-                " AND status = 'closed' RETURNING t.*, " + PROJECTS,
+                " AND status = 'closed' RETURNING t.*, " + READ_COLUMNS,
                 (actor_id, organization_id, short_id),
             )
             if task is not None:
@@ -3652,10 +3823,12 @@ class TicketStore:
         actor: Actor,
     ) -> None:
         """Move the task, with its descendants, under ``parent``, or make
-        it a root when ``parent`` is ``None``.
+        it a root when ``parent`` is ``None``. They get the initiative
+        of the new parent; a new root keeps its initiative.
 
         The ancestors of the new parent are read under an advisory lock
-        on the organization, so two moves at once cannot make a cycle.
+        on the organization (:func:`_lock_trees`), so two moves at once
+        cannot make a cycle.
         Write ``parent.changed`` with the old and new parent. Write no
         event when the parent does not change.
 
@@ -3663,15 +3836,12 @@ class TicketStore:
             TaskNotFound: No such task.
             TaskArchived: The log of the task is archived.
             ParentCycle: The task is ``parent`` or one of its ancestors.
+            InitiativeClosed: The initiative of ``parent`` is not active.
 
         """
         async with self._pool.connection() as conn:
             async with conn.transaction():
-                await conn.execute(
-                    'SELECT pg_advisory_xact_lock('
-                    "hashtextextended('imbi.api.tickets.parent:' || %s, 0))",
-                    (organization_id,),
-                )
+                await _lock_trees(conn, organization_id)
                 tasks = await _lock_tasks(
                     conn,
                     organization_id,
@@ -3691,6 +3861,11 @@ class TicketStore:
                     )
                     if await cursor.fetchone() is not None:
                         raise ParentCycle(short_id)
+                    if new['initiative_id'] not in (
+                        None,
+                        task['initiative_id'],
+                    ):
+                        await _lock_active(conn, new['initiative_id'])
                 old = None
                 if task['parent_id'] is not None:
                     cursor = await conn.execute(
@@ -3709,7 +3884,116 @@ class TicketStore:
                 task = await _update_task(
                     conn, task['id'], {'parent_id': new_id}
                 )
-        await log.publish(task, [event])
+                changed = [(task, [event])]
+                if new is not None:
+                    changed += await _move(
+                        conn,
+                        [task['id']],
+                        new['initiative_id'],
+                        _initiative(new).get('key'),
+                        actor,
+                    )
+        await log.publish_many(changed)
+
+    @_retry_deadlock
+    async def set_initiative(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative: str | None,
+        actor: Actor,
+    ) -> Row:
+        """Move the task, with its descendants, to the initiative with
+        this key, or to no initiative, and return it. Each ticket that
+        changes gets ``initiative.changed`` with the old and new key. A
+        closed task moves too.
+
+        Raises:
+            TaskNotFound: No such task.
+            InitiativeNotFound: No such initiative.
+            InitiativeClosed: The initiative is not active.
+            FollowsParent: The task has a parent, so it can only have
+                the initiative of its parent.
+
+        """
+        async with self._pool.connection() as conn:
+            async with conn.transaction():
+                await _lock_trees(conn, organization_id)
+                new_id = await _initiative_id(
+                    conn, organization_id, initiative
+                )
+                task = await _lock_task(
+                    conn, organization_id, short_id, closed=None
+                )
+                if task['initiative_id'] == new_id:
+                    return task
+                if task['parent_id'] is not None:
+                    raise FollowsParent(short_id)
+                moved = await _move(
+                    conn, [task['id']], new_id, initiative, actor
+                )
+        await log.publish_many(moved)
+        return next(t for t, _ in moved if t['id'] == task['id'])
+
+    @_retry_deadlock
+    async def add_to_initiative(
+        self,
+        organization_id: str,
+        initiative: str,
+        actor: Actor,
+        **filters: typing.Any,
+    ) -> tuple[int, int]:
+        """Move each task that ``filters`` find (see :meth:`search`),
+        with its descendants, to the initiative. Return the number of
+        tickets that moved, and the number that the filters found and
+        that did not, because the parent of the ticket did not move.
+
+        Raises:
+            InitiativeNotFound: No such initiative.
+            InitiativeClosed: The initiative is not active.
+            TooManyTickets: The filters find too many tasks.
+
+        """
+        conditions, params = _search_filters(organization_id, **filters)
+        async with self._pool.connection() as conn:
+            # The search can be slow, so it runs before the locks.
+            async with conn.transaction():
+                new_id = await _initiative_id(
+                    conn, organization_id, initiative
+                )
+            cursor = await conn.execute(
+                sql.SQL(
+                    'SELECT id FROM tickets.tickets AS t WHERE {where}'
+                    ' AND initiative_id IS DISTINCT FROM %s LIMIT %s'
+                ).format(where=sql.SQL(' AND ').join(conditions)),
+                [*params, new_id, MAX_MOVED + 1],
+            )
+            found = [id_ for (id_,) in await cursor.fetchall()]
+            if len(found) > MAX_MOVED:
+                raise TooManyTickets
+            async with conn.transaction():
+                await _lock_trees(conn, organization_id)
+                # It can close during the search.
+                new_id = await _initiative_id(
+                    conn, organization_id, initiative
+                )
+                # Another move can take a ticket there during the search.
+                cursor = await conn.execute(
+                    'SELECT id, parent_id IS NULL FROM tickets.tickets'
+                    ' WHERE id = ANY(%s)'
+                    ' AND initiative_id IS DISTINCT FROM %s',
+                    (found, new_id),
+                )
+                roots = dict(await cursor.fetchall())
+                moved = await _move(
+                    conn,
+                    [id_ for id_, is_root in roots.items() if is_root],
+                    new_id,
+                    initiative,
+                    actor,
+                )
+        await log.publish_many(moved)
+        return len(moved), len(roots.keys() - {t['id'] for t, _ in moved})
 
     async def projects(self, task: Row) -> list[Row]:
         """Return the projects associated with ``task``, oldest first."""
@@ -4712,7 +4996,7 @@ class TicketStore:
                 change, comment, or custom field change have not all
                 started.
             RolesChanged: ``roles_read`` is given and the task has other
-                roles now.
+                :func:`effective_roles` now.
             TaskChanged: ``check`` returns false for the locked row.
 
         """
@@ -4720,8 +5004,7 @@ class TicketStore:
             organization_id, short_id, closed=True
         ) as write:
             task = write.task
-            if roles_read is not None and (task['roles'] or {}) != roles_read:
-                raise RolesChanged(short_id)
+            await _check_roles(write, roles_read)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
             if not reopens(task['origin_kind']):
@@ -4742,6 +5025,13 @@ class TicketStore:
             # makes a claim of the chain wait for this change.
             if await _chain_state(write.conn, task) in PINNED_CHAIN_STATES:
                 raise ReopenRefused(short_id, 'chain_pinned')
+            if task['initiative_id'] is not None:
+                try:
+                    await _lock_active(write.conn, task['initiative_id'])
+                except InitiativeClosed:
+                    raise ReopenRefused(
+                        short_id, 'initiative_closed'
+                    ) from None
             # The ticket starts a new chain at attempt 1, so a claim of
             # it in its old chain has the key of its next claim.
             await write.conn.execute(
@@ -4880,14 +5170,13 @@ class TicketStore:
             WrongAssigneeKind: An agent ticket goes to an agent.
             CancelPending: A cancel waits for the harness.
             RolesChanged: ``roles_read`` is given and the task has other
-                roles now.
+                :func:`effective_roles` now.
             TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(organization_id, short_id) as write:
             task = write.task
-            if roles_read is not None and (task['roles'] or {}) != roles_read:
-                raise RolesChanged(short_id)
+            await _check_roles(write, roles_read)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
             if to.assignee_kind == 'agent' == task['assignee_kind']:
@@ -5704,6 +5993,133 @@ async def _fetch_one(
         return await cursor.fetchone()
 
 
+async def _lock_trees(
+    conn: Conn, organization_id: str, *, shared: bool = False
+) -> None:
+    """Lock the parents and the initiatives of the tickets of the
+    organization against other changes, and against new children. A new
+    child takes the lock ``shared``."""
+    await conn.execute(
+        'SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))'
+        if shared
+        else 'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+        (f'imbi.api.tickets.parent:{organization_id}',),
+    )
+
+
+async def _initiative_id(
+    conn: Conn, organization_id: str, key: str | None
+) -> uuid.UUID | None:
+    if key is None:
+        return None
+    cursor = await conn.execute(
+        'SELECT id FROM tickets.initiatives'
+        ' WHERE organization_id = %s AND key = %s',
+        (organization_id, key),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise InitiativeNotFound(key)
+    await _lock_active(conn, row[0])
+    return typing.cast(uuid.UUID, row[0])
+
+
+async def _new_initiative(
+    conn: Conn, task: NewTask, parent_id: uuid.UUID | str | None
+) -> tuple[uuid.UUID | None, str | None]:
+    """Return the id and the key of the initiative of a new task: that of
+    its parent, else the one that it names."""
+    if parent_id is None:
+        return await _initiative_id(
+            conn, task.organization_id, task.initiative
+        ), task.initiative
+    cursor = await conn.execute(
+        'SELECT initiative_id FROM tickets.tickets WHERE id = %s::uuid',
+        (parent_id,),
+    )
+    row = await cursor.fetchone()
+    if row is None or row[0] is None:
+        return None, None
+    try:
+        return row[0], await _lock_active(conn, row[0])
+    except InitiativeClosed:
+        if task.parent is None:
+            # A cancel of the initiative cancels the parent too.
+            raise TaskClosed(task.origin_id) from None
+        raise
+
+
+async def _lock_active(conn: Conn, initiative_id: uuid.UUID) -> str:
+    """Return the key of the initiative. Its status cannot change until
+    the transaction ends.
+
+    Raises:
+        InitiativeClosed: The initiative is not active.
+
+    """
+    cursor = await conn.execute(
+        'SELECT key, status FROM tickets.initiatives WHERE id = %s FOR SHARE',
+        (initiative_id,),
+    )
+    key, status = await cursor.fetchone() or ('', 'cancelled')
+    if status != 'active':
+        raise InitiativeClosed(key)
+    return str(key)
+
+
+async def _move(
+    conn: Conn,
+    task_ids: list[uuid.UUID],
+    initiative_id: uuid.UUID | None,
+    key: str | None,
+    actor: Actor,
+) -> list[tuple[Row, list[Row]]]:
+    """Give the tasks and their descendants the initiative. Return each
+    task that changed, with its events, to publish after the commit. The
+    caller has the lock of :func:`_lock_trees`. A task whose log is
+    archived is sealed and gets no event.
+
+    The number of statements does not depend on the number of tasks: the
+    lock stops new child tickets in the organization."""
+    cursor = await conn.execute(_MOVING, (task_ids, initiative_id))
+    before: dict[uuid.UUID, str | None] = dict(await cursor.fetchall())
+    if not before:
+        return []
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'UPDATE tickets.tickets AS t SET initiative_id = %s,'  # noqa: S608
+            ' last_seq = last_seq'
+            ' + CASE WHEN log_archived_at IS NULL THEN 1 ELSE 0 END,'
+            ' updated_at = NOW() WHERE id = ANY(%s) RETURNING t.*, '
+            + READ_COLUMNS,
+            (initiative_id, list(before)),
+        )
+        tasks = await cursor.fetchall()
+        logged = [t for t in tasks if t['log_archived_at'] is None]
+        await cursor.execute(
+            'INSERT INTO tickets.events (ticket_id, seq, event_id, type,'
+            ' schema_version, actor_kind, actor_id, channel, at, payload)'
+            " SELECT id, seq, event_id, 'initiative.changed', 1, %s, %s, %s,"
+            ' NOW(), payload FROM unnest(%s::uuid[], %s::bigint[],'
+            ' %s::uuid[], %s::jsonb[]) AS e (id, seq, event_id, payload)'
+            ' RETURNING *',
+            (
+                actor.kind,
+                actor.id,
+                actor.channel,
+                [t['id'] for t in logged],
+                [t['last_seq'] for t in logged],
+                [uuid.uuid4() for _ in logged],
+                [
+                    pg_json.Jsonb({'from': before[t['id']], 'to': key})
+                    for t in logged
+                ],
+            ),
+        )
+        events = {e['ticket_id']: [e] for e in await cursor.fetchall()}
+    return [(t, events.get(t['id'], [])) for t in tasks]
+
+
 async def _lock_parent(conn: Conn, task: NewTask) -> Row | None:
     """Lock and return the parent that ``task.parent`` names, if any.
 
@@ -5715,6 +6131,10 @@ async def _lock_parent(conn: Conn, task: NewTask) -> Row | None:
         ValueError: The origin of ``task`` is a ticket too.
 
     """
+    if task.parent or task.origin_kind in CHILD_ORIGIN_KINDS:
+        # A change of the initiative of the parent waits for this, so it
+        # also finds the new child.
+        await _lock_trees(conn, task.organization_id, shared=True)
     if task.parent is None:
         return None
     if task.origin_kind in CHILD_ORIGIN_KINDS:
@@ -5845,6 +6265,39 @@ def _dependency_payload(relate: _Relate, row: Row) -> abc.Callable[[Row], Row]:
             else 'prerequisite'
         ),
     }
+
+
+def _initiative(task: Row) -> Row:
+    return typing.cast(Row, task.get('initiative') or {})
+
+
+def effective_roles(task: Row) -> dict[str, str]:
+    """Return the people in the roles of the ticket: its own, else those
+    of its initiative (ADR 0038)."""
+    return {
+        **_initiative(task).get('roles', {}),
+        **(task.get('roles') or {}),
+    }
+
+
+async def _check_roles(write: _Write, roles_read: Row | None) -> None:
+    """Raise when the roles of the locked task, with those of its
+    initiative, are not the roles that the caller read."""
+    if roles_read is None:
+        return
+    task = write.task
+    if task['initiative_id'] is not None:
+        # The read of the task can be older than its lock, so read the
+        # roles of the initiative again. They stay until the commit.
+        cursor = await write.conn.execute(
+            'SELECT roles FROM tickets.initiatives WHERE id = %s FOR SHARE',
+            (task['initiative_id'],),
+        )
+        row = await cursor.fetchone()
+        roles: Row = row[0] if row else {}
+        task = {**task, 'initiative': {'roles': roles}}
+    if effective_roles(task) != roles_read:
+        raise RolesChanged(task['short_id'])
 
 
 def _holder(row: Row) -> str | None:
@@ -6073,7 +6526,7 @@ async def _update_task(
 ) -> Row:
     statement = sql.SQL(
         'UPDATE tickets.tickets AS t SET {sets}, updated_at = NOW()'  # noqa: S608
-        ' WHERE id = %s RETURNING t.*, ' + PROJECTS
+        ' WHERE id = %s RETURNING t.*, ' + READ_COLUMNS
     ).format(
         sets=sql.SQL(', ').join(
             sql.SQL('{col} = %s').format(col=sql.Identifier(col))

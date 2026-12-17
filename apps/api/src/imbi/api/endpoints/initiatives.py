@@ -1,0 +1,731 @@
+"""Initiative endpoints (ADR 0038).
+
+An initiative is a named body of work that tickets belong to. A change
+needs the permission of each field that it changes: ``initiative:level``
+for the level, ``initiative:process`` for the guidance and the approval
+setting, and ``initiative:write`` for the rest. To change who holds the
+role that approves is also a change of the approval setting.
+
+Every route needs the caller to be a member of the organization
+(``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
+"""
+
+import asyncio
+import datetime
+import typing
+import uuid
+from collections import abc
+
+import fastapi
+import pydantic
+
+from imbi.api import agent_refs, initiatives, swarms, teams, tickets
+from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import tickets as tickets_api
+from imbi.api.endpoints._helpers import (
+    conflict_on_unique_violation,
+    fetch_or_404,
+)
+from imbi.api.endpoints._pagination import (
+    build_link_header,
+    decode_uuid_cursor,
+    encode_cursor,
+)
+from imbi.api.swarms import service as swarm_service
+from imbi.api.tickets import store as ticket_store
+from imbi.common import graph, labels
+from imbi.common import patch as json_patch
+
+OrgId = organizations.MemberOrgId
+Row = initiatives.Row
+
+initiatives_router = fastapi.APIRouter(tags=['Initiatives'])
+
+ReadAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('initiative:read')),
+]
+WriteAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('initiative:write')),
+]
+
+#: Ticket prefixes that are not the key of an initiative or a team.
+RESERVED_KEYS = frozenset({'T', 'SWARM', 'IMBI'})
+
+#: The permission that a change of a field needs. A field that is not
+#: here needs ``initiative:write``.
+FIELD_PERMISSIONS = {
+    'level': 'initiative:level',
+    'guidance': 'initiative:process',
+    'approval': 'initiative:process',
+}
+
+# --- Schemas -----------------------------------------------------------
+
+
+def _no_nul(value: str) -> str:
+    # PostgreSQL text cannot hold NUL.
+    if '\x00' in value:
+        raise ValueError('the text has a NUL character')
+    return value
+
+
+def _unique(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(values))
+
+
+_Text = typing.Annotated[str, pydantic.AfterValidator(_no_nul)]
+_Slug = typing.Annotated[
+    str,
+    pydantic.StringConstraints(min_length=1, max_length=200),
+    pydantic.AfterValidator(_no_nul),
+]
+
+
+class InitiativeAssignees(pydantic.BaseModel):
+    """The teams, people, and agents that can take the tickets."""
+
+    teams: list[_Slug] = pydantic.Field(
+        default_factory=list[str],
+        max_length=100,
+        description='The slugs of teams of the org.',
+    )
+    people: typing.Annotated[
+        list[pydantic.EmailStr], pydantic.AfterValidator(_unique)
+    ] = pydantic.Field(
+        default_factory=list[pydantic.EmailStr],
+        max_length=100,
+        description='The emails of members of the org.',
+    )
+    agents: list[_Slug] = pydantic.Field(
+        default_factory=list[str],
+        max_length=100,
+        description='The slugs of agents of the org.',
+    )
+
+
+class InitiativeApproval(pydantic.BaseModel):
+    """Who approves the proposals of the PM agent. Neither: nobody. Both:
+    the agent decides, and can pass the decision to the role."""
+
+    agent: _Slug | None = pydantic.Field(
+        default=None, description='The slug of an agent of the org.'
+    )
+    role: str | None = pydantic.Field(
+        default=None,
+        max_length=ticket_store.MAX_LABEL_LENGTH,
+        description='The name of a role of the initiative.',
+    )
+
+    @pydantic.field_validator('role')
+    @classmethod
+    def _role(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not (name := labels.normalize_label(value)):
+            raise ValueError('a role has no letter or digit')
+        return name
+
+
+class InitiativeWrite(pydantic.BaseModel):
+    key: str = pydantic.Field(
+        pattern=r'^[A-Za-z][A-Za-z0-9]{1,9}$',
+        description='The short key, for example ``CSLEAD``: 2 to 10 '
+        'letters and digits. Unique in the org.',
+    )
+    name: _Text = pydantic.Field(min_length=1, max_length=200)
+    description: _Text = pydantic.Field(
+        default='', max_length=tickets_api.MAX_TEXT_LENGTH
+    )
+    level: typing.Literal['low', 'medium', 'high'] = 'medium'
+    kind: typing.Literal['bounded', 'stream'] = pydantic.Field(
+        description='``bounded`` ends and has a target date. ``stream`` '
+        'has no end.'
+    )
+    start_date: datetime.date | None = None
+    target_date: datetime.date | None = None
+    assignees: InitiativeAssignees = pydantic.Field(
+        default_factory=InitiativeAssignees
+    )
+    roles: tickets_api.Roles = pydantic.Field(
+        default_factory=dict[str, pydantic.EmailStr],
+        description='The people in named roles, as {role: email}. Each '
+        'must be in the org.',
+    )
+    guidance: _Text = pydantic.Field(
+        default='',
+        max_length=tickets_api.MAX_TEXT_LENGTH,
+        description='How agents handle the initiative.',
+    )
+    approval: InitiativeApproval = pydantic.Field(
+        default_factory=InitiativeApproval
+    )
+
+    @pydantic.field_validator('key')
+    @classmethod
+    def _upper(cls, value: str) -> str:
+        value = value.upper()
+        if value in RESERVED_KEYS:
+            raise ValueError(f'{value} is a reserved key')
+        return value
+
+    @pydantic.field_validator('name')
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not (value := value.strip()):
+            raise ValueError('the name is blank')
+        return value
+
+    @pydantic.model_validator(mode='after')
+    def _dates(self) -> typing.Self:
+        if (self.kind == 'bounded') != (self.target_date is not None):
+            raise ValueError(
+                'a bounded initiative has a target date, and a stream does not'
+            )
+        if (
+            self.start_date is not None
+            and self.target_date is not None
+            and self.target_date < self.start_date
+        ):
+            raise ValueError('target_date must not be before start_date')
+        return self
+
+
+class InitiativeRef(pydantic.BaseModel):
+    key: str
+    name: str
+    status: initiatives.Status
+
+
+class Initiative(InitiativeWrite):
+    """An initiative. A team or an agent that was deleted shows as its
+    id."""
+
+    id: uuid.UUID
+    status: initiatives.Status
+    #: All the tickets, and those that are not closed.
+    tickets: int
+    open_tickets: int
+    #: What the initiative waits on. Until each one is done, the PM agent
+    #: makes no implementation tickets for it.
+    depends_on: list[InitiativeRef]
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+    @pydantic.computed_field  # type: ignore[prop-decorator]
+    @property
+    def health(self) -> typing.Literal['on_track', 'at_risk'] | None:
+        """``at_risk``: the share of the tickets that are open is more
+        than 20 points larger than the share of the time that is left,
+        or the target date is past and a ticket is open. ``None``: the
+        initiative is a stream or is not active."""
+        if self.target_date is None or self.status != 'active':
+            return None
+        return (
+            'at_risk'
+            if _at_risk(
+                self.open_tickets,
+                self.tickets,
+                self.start_date or self.created_at.date(),
+                self.target_date,
+                datetime.datetime.now(datetime.UTC).date(),
+            )
+            else 'on_track'
+        )
+
+
+def _at_risk(
+    open_tickets: int,
+    tickets: int,
+    start: datetime.date,
+    target: datetime.date,
+    today: datetime.date,
+) -> bool:
+    if not open_tickets:
+        return False
+    if today > target:
+        return True
+    # The target date is a work day too, so it counts as time left.
+    total = (target - start).days + 1
+    left = min((target - today).days + 1, total)
+    # open_tickets / tickets - left / total > 0.2, with no rounding.
+    return 5 * (open_tickets * total - left * tickets) > tickets * total
+
+
+class InitiativeStatusSet(pydantic.BaseModel):
+    status: initiatives.Status
+    open_tickets: int = pydantic.Field(
+        default=0,
+        ge=0,
+        description='For ``cancelled``: the number of open tickets that '
+        'the person saw and agrees to close.',
+    )
+
+
+class InitiativeEvent(pydantic.BaseModel):
+    id: uuid.UUID
+    type: str
+    actor_kind: str
+    actor: str
+    changes: dict[str, typing.Any] = pydantic.Field(
+        description='``{field: {from, to}}``.'
+    )
+    created_at: datetime.datetime
+
+
+# --- Helpers -----------------------------------------------------------
+
+
+def _unprocessable(detail: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(status_code=422, detail=detail)
+
+
+class _Refs(typing.NamedTuple):
+    """The teams, people, and agents that an initiative names."""
+
+    teams: set[str]
+    people: set[str]
+    agents: set[str]
+
+
+def _refs(values: Row) -> _Refs:
+    assignees, approver = values['assignees'], values['approval']['agent']
+    return _Refs(
+        set(assignees['teams']),
+        {*assignees['people'], *values['roles'].values()},
+        {*assignees['agents'], *([approver] if approver else [])},
+    )
+
+
+def _new_refs(values: Row, current: Row) -> _Refs:
+    """The teams, people, and agents that a field of ``values`` names and
+    the same field of ``current`` does not."""
+    new, old = values['assignees'], current['assignees']
+    approver = values['approval']['agent']
+    return _Refs(
+        set(new['teams']) - set(old['teams']),
+        {
+            *(set(new['people']) - set(old['people'])),
+            *(
+                person
+                for role, person in values['roles'].items()
+                if current['roles'].get(role) != person
+            ),
+        },
+        {
+            *(set(new['agents']) - set(old['agents'])),
+            *(
+                [approver]
+                if approver and approver != current['approval']['agent']
+                else []
+            ),
+        },
+    )
+
+
+def _renamed(
+    values: Row, team_names: dict[str, str], agent_names: dict[str, str]
+) -> Row:
+    """Return the values with ids for slugs, or slugs for ids, each
+    one time. A name with no match stays."""
+
+    def swap(names: list[str], to: dict[str, str]) -> list[str]:
+        return list(dict.fromkeys(to.get(name, name) for name in names))
+
+    assignees, approval = values['assignees'], values['approval']
+    return {
+        **values,
+        'assignees': {
+            'teams': swap(assignees['teams'], team_names),
+            'people': assignees['people'],
+            'agents': swap(assignees['agents'], agent_names),
+        },
+        'approval': {
+            **approval,
+            'agent': agent_names.get(approval['agent'], approval['agent']),
+        },
+    }
+
+
+async def _responses(
+    db: graph.Graph, org_id: str, found: list[Row]
+) -> list[Initiative]:
+    """Return the rows with the slugs of the teams and the agents. One
+    that was deleted keeps its id, so that the delete of an agent does
+    not turn an approval by an agent into no approval."""
+    refs = [_refs(row) for row in found]
+    team_refs, agent_slugs = await asyncio.gather(
+        teams.by_id(
+            db, org_id, sorted({team for r in refs for team in r.teams})
+        ),
+        agent_refs.slugs_by_id(
+            db, org_id, {agent for r in refs for agent in r.agents}
+        ),
+    )
+    team_slugs = {key: team['slug'] for key, team in team_refs.items()}
+    return [
+        Initiative.model_validate(_renamed(row, team_slugs, agent_slugs))
+        for row in found
+    ]
+
+
+async def _values(
+    db: graph.Graph,
+    org_slug: str,
+    org_id: str,
+    data: InitiativeWrite,
+    current: Row | None = None,
+) -> Row:
+    """Return the column values of ``data``, with ids for slugs. What
+    the same field of ``current`` names is not checked again: it can be
+    the id of a team or an agent that was deleted, or a person who left.
+
+    Raises:
+        422: A team, a person, or an agent is not in the org.
+
+    """
+    values = data.model_dump()
+    wanted = _refs(values)
+    new = _new_refs(values, current) if current else wanted
+    team_ids, agent_ids, _ = await asyncio.gather(
+        teams.ids_by_slug(db, org_id, sorted(wanted.teams)),
+        agent_refs.ids_by_slug(db, org_id, wanted.agents),
+        organizations.require_members(db, org_slug, new.people),
+    )
+    for kind, missing in (
+        ('Team', new.teams - team_ids.keys()),
+        ('Agent', new.agents - agent_ids.keys()),
+    ):
+        if missing:
+            raise _unprocessable(f'{kind} {min(missing)!r} is not in the org')
+    return _renamed(values, team_ids, agent_ids)
+
+
+def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
+    if not auth.is_admin and not permissions.holds(needed, auth.permissions):
+        raise fastapi.HTTPException(
+            status_code=403, detail=f'A change of {changed} needs {needed}'
+        )
+
+
+def _authorize(
+    auth: permissions.AuthContext, fields: abc.Collection[str]
+) -> None:
+    """Raise 403 unless the caller can change each of ``fields``."""
+    for field in sorted(fields):
+        _require(auth, FIELD_PERMISSIONS.get(field, 'initiative:write'), field)
+    # A limit on agents (ADR 0040).
+    if 'approval' in fields and auth.user is None:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only a person can change the approval setting',
+        )
+
+
+def _actor(auth: permissions.AuthContext) -> initiatives.Actor:
+    return initiatives.Actor(
+        'system' if auth.user is None else 'human', auth.principal_name
+    )
+
+
+def _changes(
+    before: dict[str, typing.Any], after: dict[str, typing.Any]
+) -> dict[str, typing.Any]:
+    return {
+        field: {'from': before.get(field), 'to': value}
+        for field, value in after.items()
+        if before.get(field) != value
+    }
+
+
+def _conflict(key: str) -> typing.ContextManager[None]:
+    return conflict_on_unique_violation(
+        f'The key {key} is in use in the organization'
+    )
+
+
+async def _initiative(db: graph.Graph, org_id: str, key: str) -> Row:
+    return await fetch_or_404(
+        initiatives.get,
+        db,
+        org_id,
+        key.upper(),
+        detail=f'Initiative {key!r} not found',
+    )
+
+
+def _changed_meanwhile() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=409,
+        detail='The initiative changed during the request; read it and '
+        'try again',
+    )
+
+
+async def _response(db: graph.Graph, org_id: str, key: str) -> Initiative:
+    row = await _initiative(db, org_id, key)
+    return (await _responses(db, org_id, [row]))[0]
+
+
+# --- Routes ------------------------------------------------------------
+
+
+@initiatives_router.get('/')
+async def list_initiatives(
+    org_id: OrgId, db: graph.Pool, _: ReadAuth
+) -> list[Initiative]:
+    """Return the initiatives of the organization, by name."""
+    return await _responses(db, org_id, await initiatives.list_all(db, org_id))
+
+
+@initiatives_router.post('/', status_code=201)
+async def create_initiative(
+    org_slug: str,
+    org_id: OrgId,
+    data: InitiativeWrite,
+    db: graph.Pool,
+    auth: WriteAuth,
+) -> Initiative:
+    """Make an initiative.
+
+    Raises:
+        403: The level is not ``medium`` and the caller does not have
+            ``initiative:level``, or there is guidance or an approval
+            setting and the caller does not have ``initiative:process``.
+            Or the caller is not a person and sets the approval.
+        409: The key is in use.
+        422: A team, a person, or an agent is not in the org.
+
+    """
+    _authorize(
+        auth,
+        data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
+    )
+    values = await _values(db, org_slug, org_id, data)
+    with _conflict(data.key):
+        await initiatives.create(
+            db,
+            org_id,
+            values,
+            _actor(auth),
+            _changes({}, data.model_dump(mode='json')),
+        )
+    return await _response(db, org_id, data.key)
+
+
+@initiatives_router.get('/{key}')
+async def get_initiative(
+    org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
+) -> Initiative:
+    """Return the initiative with the key ``key``.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    return await _response(db, org_id, key)
+
+
+@initiatives_router.patch('/{key}')
+async def patch_initiative(
+    org_slug: str,
+    org_id: OrgId,
+    key: str,
+    operations: list[json_patch.PatchOperation],
+    db: graph.Pool,
+    auth: ReadAuth,
+) -> Initiative:
+    """Change an initiative with JSON Patch (RFC 6902).
+
+    The level needs ``initiative:level``, the guidance and the approval
+    setting need ``initiative:process``, and each other field needs
+    ``initiative:write``. To change who holds the role that approves
+    needs both, and a person.
+
+    Raises:
+        400: The patch or its result is not valid.
+        403: The caller cannot change one of the fields.
+        404: No such initiative.
+        409: The key is in use, or the initiative changed during the
+            request.
+        422: A ``test`` operation failed, or a team, a person, or an
+            agent is not in the org.
+
+    """
+    row = await _initiative(db, org_id, key)
+    current = (await _responses(db, org_id, [row]))[0]
+    before = current.model_dump(
+        mode='json', include=set(InitiativeWrite.model_fields)
+    )
+    try:
+        data = InitiativeWrite.model_validate(
+            json_patch.apply_patch(before, operations)
+        )
+    except pydantic.ValidationError as e:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=f'Validation error: {e.errors(include_context=False)}',
+        ) from e
+    changes = _changes(before, data.model_dump(mode='json'))
+    if not changes:
+        return current
+    fields = set(changes)
+    approver = data.approval.role
+    if approver and current.roles.get(approver) != data.roles.get(approver):
+        # Else a caller with only initiative:write could take the role
+        # and approve.
+        fields.add('approval')
+    _authorize(auth, fields)
+    values = await _values(db, org_slug, org_id, data, row)
+    with _conflict(data.key):
+        updated = await initiatives.update(
+            db,
+            row,
+            {field: values[field] for field in changes},
+            _actor(auth),
+            changes,
+        )
+    if updated is None:
+        raise _changed_meanwhile()
+    return await _response(db, org_id, data.key)
+
+
+@initiatives_router.put('/{key}/status')
+async def set_initiative_status(
+    org_id: OrgId,
+    key: str,
+    data: InitiativeStatusSet,
+    db: graph.Pool,
+    store: tickets.Store,
+    swarm_store: swarms.Store,
+    auth: ReadAuth,
+) -> Initiative:
+    """Mark an initiative as done, cancel it, or make it active again.
+
+    A cancel closes each open ticket of the initiative as cancelled, with
+    the reason ``initiative_cancelled``. An agent ticket with an open
+    session closes when its runner stops, so ``open_tickets`` of the
+    result can be more than 0. A new cancel of a cancelled initiative
+    closes the tickets that are open again. To make the initiative active
+    opens no ticket.
+
+    Raises:
+        403: The caller does not have ``initiative:write``, or
+            ``initiative:cancel`` to cancel or to undo a cancel.
+        404: No such initiative.
+        409: ``open_tickets``, with the number in ``open_tickets``: the
+            initiative cannot be done, or more tickets are open than the
+            request agrees to close. Or the status changed during the
+            request.
+
+    """
+    row = await _initiative(db, org_id, key)
+    _require(
+        auth,
+        'initiative:cancel'
+        if 'cancelled' in (data.status, row['status'])
+        else 'initiative:write',
+        'the status',
+    )
+    try:
+        await initiatives.set_status(
+            db, row, data.status, _actor(auth), data.open_tickets
+        )
+    except initiatives.OpenTickets as e:
+        count = int(e.args[0])
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'open_tickets',
+                'message': f'The initiative has {count} open tickets',
+                'open_tickets': count,
+            },
+        ) from e
+    except initiatives.StatusChanged as e:
+        raise _changed_meanwhile() from e
+    if data.status == 'cancelled':
+        # First the swarm runs, so that they start no more tickets.
+        for run in await swarm_store.runs_of_cancelled(row['id']):
+            await swarm_service.cancel(swarm_store, store, run)
+        await store.cancel_initiative(
+            org_id, row['id'], tickets_api.request_actor(auth)
+        )
+    return await _response(db, org_id, key)
+
+
+@initiatives_router.put('/{key}/depends-on/{other}', status_code=204)
+async def add_initiative_dependency(
+    org_id: OrgId, key: str, other: str, db: graph.Pool, auth: WriteAuth
+) -> None:
+    """Make an initiative wait on another initiative.
+
+    Raises:
+        404: No such initiative.
+        409: ``dependency_cycle``: the other initiative waits on this
+            one, or is this one.
+
+    """
+    row, depends_on = await asyncio.gather(
+        _initiative(db, org_id, key), _initiative(db, org_id, other)
+    )
+    try:
+        await initiatives.add_dependency(db, row, depends_on, _actor(auth))
+    except initiatives.DependencyCycle as e:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'dependency_cycle',
+                'message': f'{depends_on["key"]} waits on {row["key"]}',
+            },
+        ) from e
+
+
+@initiatives_router.delete('/{key}/depends-on/{other}', status_code=204)
+async def remove_initiative_dependency(
+    org_id: OrgId, key: str, other: str, db: graph.Pool, auth: WriteAuth
+) -> None:
+    """Stop the wait of an initiative on another initiative.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row, depends_on = await asyncio.gather(
+        _initiative(db, org_id, key), _initiative(db, org_id, other)
+    )
+    await initiatives.remove_dependency(db, row, depends_on, _actor(auth))
+
+
+@initiatives_router.get('/{key}/events')
+async def list_initiative_events(
+    org_id: OrgId,
+    key: str,
+    request: fastapi.Request,
+    response: fastapi.Response,
+    db: graph.Pool,
+    _: ReadAuth,
+    limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> list[InitiativeEvent]:
+    """Return the changes of the initiative, newest first. The ``Link``
+    header has the next page.
+
+    Raises:
+        400: The cursor is not valid.
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    found = await initiatives.events(
+        db, row, limit + 1, decode_uuid_cursor(cursor)
+    )
+    page = found[:limit]
+    following = (
+        encode_cursor(page[-1]['created_at'], str(page[-1]['id']))
+        if len(found) > limit
+        else None
+    )
+    response.headers['Link'] = build_link_header(request, following)
+    return [InitiativeEvent.model_validate(event) for event in page]

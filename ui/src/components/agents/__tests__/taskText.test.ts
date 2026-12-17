@@ -120,6 +120,15 @@ describe('systemText', () => {
     ).toBe('Moved from T-2 to the root')
   })
 
+  it('words a move to another initiative', () => {
+    expect(
+      systemText(event(1, 'initiative.changed', { from: null, to: 'LEADS' })),
+    ).toBe('Moved to initiative LEADS')
+    expect(
+      systemText(event(2, 'initiative.changed', { from: 'LEADS', to: null })),
+    ).toBe('Removed from initiative LEADS')
+  })
+
   it('words a ticket made under a parent', () => {
     expect(systemText(event(1, 'ticket.created', { parent: 'T-2' }))).toBe(
       'Ticket created under T-2',

@@ -2447,7 +2447,7 @@ async def assign_step_ticket(
                 status_code=422, detail={'error': 'ticket_not_found'}
             )
         role = ticket_rows.normalize_label(params.role)
-        roles: dict[str, str] = task['roles'] or {}
+        roles = ticket_rows.effective_roles(task)
         email = roles.get(role)
         result: dict[str, typing.Any] = {
             'task_id': task['short_id'],
@@ -2915,7 +2915,8 @@ async def step_agent_task(
     when the task is made; a repeat that returns the task does not
     check the parent again. A closed parent, or one with a cancel,
     still takes the child: the parent is a relation only, and the run,
-    not the parent, owns the task.
+    not the parent, owns the task. A parent in an initiative that is
+    done or cancelled takes no child (``409``, ``initiative_closed``).
 
     Raises:
         403: ``owner_forbidden``: the owner cannot make agent tasks.

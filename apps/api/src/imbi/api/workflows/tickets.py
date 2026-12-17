@@ -8,6 +8,7 @@ step show them.
 import typing
 
 from imbi.api import settings
+from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
 from imbi.common.workflows.registry import slack
 
@@ -75,7 +76,7 @@ async def attributes(
         'priority': task.get('priority'),
         'due_date': due.isoformat() if (due := task.get('due_date')) else None,
         'labels': task.get('labels'),
-        'roles': task.get('roles'),
+        'roles': ticket_store.effective_roles(task),
         'team': graph.parse_agtype(row.get('team_slug')),
         'custom_fields': task.get('custom_fields'),
         'project_types': (

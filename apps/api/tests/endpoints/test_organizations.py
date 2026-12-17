@@ -18,6 +18,7 @@ from psycopg import sql
 from apps.api.tests import support
 from imbi.api import (
     harness,
+    initiatives,
     model_calls,
     models,
     secret_broker,
@@ -26,6 +27,7 @@ from imbi.api import (
     workflows,
 )
 from imbi.api.endpoints import operations_log
+from imbi.api.endpoints.initiatives import InitiativeWrite
 from imbi.common import graph, relational
 from imbi.common import models as common_models
 
@@ -332,9 +334,10 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
 
     def test_delete_organization(self) -> None:
         """An empty organization is deleted."""
-        # org id, contents, prompt versions, prompts, delete
+        # org id, contents, initiatives, prompt versions, prompts, delete
         self.mock_db.execute.side_effect = [
             [{'id': 'org-1'}],
+            [],
             [],
             [],
             [],
@@ -362,7 +365,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         )
         # The organization's prompts go with it, so that a later
         # organization with the same slug does not get them.
-        prompt_calls = self.mock_db.execute.await_args_list[2:4]
+        prompt_calls = self.mock_db.execute.await_args_list[3:5]
         for call, needle in zip(
             prompt_calls, ('DETACH DELETE v', 'DETACH DELETE p'), strict=True
         ):
@@ -379,6 +382,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         """A delete that matches no node is refused, not reported done."""
         self.mock_db.execute.side_effect = [
             [{'id': 'org-1'}],
+            [],
             [],
             [],
             [],
@@ -527,6 +531,33 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 403, response.text)
         self.mock_db.create.assert_not_called()
+
+    def test_weights_need_initiative_weights(self) -> None:
+        """Create and PATCH have the same gate."""
+        self.admin_user.is_admin = False
+        response = self.client.post(
+            '/organizations/',
+            json={
+                'name': 'Other',
+                'slug': 'other',
+                'initiative_weights': {'high': 9},
+            },
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.mock_db.create.assert_not_called()
+        self.mock_db.match.return_value = [self.test_org]
+        response = self.client.patch(
+            '/organizations/engineering',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/initiative_weights/high',
+                    'value': 9,
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('initiative:weights', response.json()['detail'])
 
     def test_name_patch_keeps_the_stored_swarm_settings(self) -> None:
         self.mock_db.match.return_value = [self.test_org]
@@ -905,6 +936,62 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
             ],
         )
         self.assertEqual(response.status_code, 400, response.text)
+
+    async def test_initiative_weights(self) -> None:
+        """A person with ``initiative:weights`` changes them, and a
+        weight is more than zero."""
+
+        async def patch(path: str, value: object) -> httpx.Response:
+            return await self.client.patch(
+                f'/organizations/{self.org}',
+                json=[{'op': 'replace', 'path': path, 'value': value}],
+            )
+
+        url = f'/organizations/{self.org}'
+        self.assertEqual(
+            (await self.client.get(url)).json()['initiative_weights'],
+            {'low': 1, 'medium': 2, 'high': 4},
+        )
+        response = await patch('/initiative_weights/high', 5.5)
+        self.assertEqual(response.status_code, 200, response.text)
+        # A write that does not name the weights keeps them.
+        response = await patch('/description', 'Other')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            (await self.client.get(url)).json()['initiative_weights'],
+            {'low': 1, 'medium': 2, 'high': 5.5},
+        )
+        for value in (0, -1, 1001, 'x'):
+            response = await patch('/initiative_weights/low', value)
+            self.assertEqual(response.status_code, 400, response.text)
+
+    async def test_initiatives_are_deleted(self) -> None:
+        """An initiative has no delete route, so it does not block the
+        delete of its organization."""
+        values = InitiativeWrite(
+            key='LEADS', name='Leads', kind='stream'
+        ).model_dump()
+        made = await initiatives.create(
+            self.graph,
+            self.org,
+            values,
+            initiatives.Actor('human', self.admin.email),
+            {},
+        )
+        response = await self.client.delete(f'/organizations/{self.org}')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(await initiatives.list_all(self.graph, self.org), [])
+        self.assertEqual(
+            await initiatives.events(self.graph, made, 9, None), []
+        )
+        self.assertEqual(
+            await self.graph.execute(
+                'MATCH (i:Initiative {{id: {id}}}) RETURN i.id AS id',
+                {'id': str(made['id'])},
+                ['id'],
+            ),
+            [],
+        )
 
     async def test_field_groups_round_trip(self) -> None:
         """PATCH stores the field groups in order and GET returns them;

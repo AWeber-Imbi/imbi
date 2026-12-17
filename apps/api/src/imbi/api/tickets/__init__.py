@@ -20,6 +20,7 @@ import fastapi
 
 from imbi.api.tickets import handoffs, log, sweeper
 from imbi.api.tickets.store import (
+    MAX_MOVED,
     SCHEMA,
     Actor,
     CancelPending,
@@ -29,8 +30,11 @@ from imbi.api.tickets.store import (
     ConcurrencyLimit,
     DigestMismatch,
     EventIdConflict,
+    FollowsParent,
     GateCycle,
     HandOff,
+    InitiativeClosed,
+    InitiativeNotFound,
     Link,
     LinkKind,
     NewEvent,
@@ -62,9 +66,11 @@ from imbi.api.tickets.store import (
     TicketHeld,
     TicketStarted,
     TicketStore,
+    TooManyTickets,
     TransitionInvalid,
     Usage,
     WrongAssigneeKind,
+    effective_roles,
 )
 from imbi.common import lifespan, relational
 
@@ -151,6 +157,7 @@ async def _inject_store(
 Store = typing.Annotated[TicketStore, fastapi.Depends(_inject_store)]
 
 __all__ = [
+    'MAX_MOVED',
     'SCHEMA',
     'Actor',
     'CancelPending',
@@ -160,8 +167,11 @@ __all__ = [
     'ConcurrencyLimit',
     'DigestMismatch',
     'EventIdConflict',
+    'FollowsParent',
     'GateCycle',
     'HandOff',
+    'InitiativeClosed',
+    'InitiativeNotFound',
     'Link',
     'LinkKind',
     'NewEvent',
@@ -194,10 +204,12 @@ __all__ = [
     'TicketHeld',
     'TicketStarted',
     'TicketStore',
+    'TooManyTickets',
     'TransitionInvalid',
     'Usage',
     'WrongAssigneeKind',
     'create_pool',
+    'effective_roles',
     'handoffs',
     'initialize',
     'log',

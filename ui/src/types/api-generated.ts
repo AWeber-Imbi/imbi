@@ -7146,6 +7146,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/{key}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiative Documents
+         * @description List the documents attached to an initiative.
+         */
+        get: operations["list_initiative_documents_api_organizations__org_slug__initiatives__key__documents__get"];
+        put?: never;
+        /**
+         * Create Initiative Document
+         * @description Create a document attached to an initiative.
+         */
+        post: operations["create_initiative_document_api_organizations__org_slug__initiatives__key__documents__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/documents/{document_id}/comments": {
         parameters: {
             query?: never;
@@ -7890,6 +7914,39 @@ export interface paths {
          *             ``invalid``).
          */
         post: operations["create_ticket_api_organizations__org_slug__tickets__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/initiative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tickets To Initiative
+         * @description Move every ticket that the ticket list with the same filters finds
+         *     to an initiative, with its descendants, in one action. A ticket that
+         *     is in a different initiative moves too.
+         *
+         *     A ticket with a parent has the initiative of its parent. When its
+         *     parent does not move, it does not move: ``skipped`` counts these.
+         *
+         *     Raises:
+         *         400: A custom field filter is not valid.
+         *         403: The caller is not a member of the org.
+         *         404: No such organization.
+         *         409: ``initiative_closed``.
+         *         422: ``initiative_not_found``, ``filter_required`` (no filter
+         *             is given), or ``too_many_tickets``.
+         */
+        post: operations["add_tickets_to_initiative_api_organizations__org_slug__tickets_initiative_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8997,9 +9054,39 @@ export interface paths {
          *         404: No such task.
          *         409: ``task_archived``: the log of the task is archived.
          *             ``parent_cycle``: the task is the new parent or one of its
-         *             ancestors.
+         *             ancestors. ``initiative_closed``: the initiative of the new
+         *             parent is done or cancelled.
          */
         put: operations["set_ticket_parent_api_organizations__org_slug__tickets__short_id__parent_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/initiative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Agent Task Initiative
+         * @description Move a ticket, with its descendants, to an initiative, or to no
+         *     initiative (ADR 0038). Its id does not change. Each ticket that moves
+         *     gets an ``initiative.changed`` event. A closed ticket moves too.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         *         404: No such task.
+         *         409: ``follows_parent``: the ticket has a parent, so it has the
+         *             initiative of its parent. ``initiative_closed``.
+         *         422: ``initiative_not_found``.
+         */
+        put: operations["set_ticket_initiative_api_organizations__org_slug__tickets__short_id__initiative_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -9949,7 +10036,8 @@ export interface paths {
          *     when the task is made; a repeat that returns the task does not
          *     check the parent again. A closed parent, or one with a cancel,
          *     still takes the child: the parent is a relation only, and the run,
-         *     not the parent, owns the task.
+         *     not the parent, owns the task. A parent in an initiative that is
+         *     done or cancelled takes no child (``409``, ``initiative_closed``).
          *
          *     Raises:
          *         403: ``owner_forbidden``: the owner cannot make agent tasks.
@@ -10436,6 +10524,172 @@ export interface paths {
          *             changed.
          */
         post: operations["resolve_side_effect_api_organizations__org_slug__workflow_runs_side_effects_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiatives
+         * @description Return the initiatives of the organization, by name.
+         */
+        get: operations["list_initiatives_api_organizations__org_slug__initiatives__get"];
+        put?: never;
+        /**
+         * Create Initiative
+         * @description Make an initiative.
+         *
+         *     Raises:
+         *         403: The level is not ``medium`` and the caller does not have
+         *             ``initiative:level``, or there is guidance or an approval
+         *             setting and the caller does not have ``initiative:process``.
+         *             Or the caller is not a person and sets the approval.
+         *         409: The key is in use.
+         *         422: A team, a person, or an agent is not in the org.
+         */
+        post: operations["create_initiative_api_organizations__org_slug__initiatives__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Initiative
+         * @description Return the initiative with the key ``key``.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["get_initiative_api_organizations__org_slug__initiatives__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Initiative
+         * @description Change an initiative with JSON Patch (RFC 6902).
+         *
+         *     The level needs ``initiative:level``, the guidance and the approval
+         *     setting need ``initiative:process``, and each other field needs
+         *     ``initiative:write``. To change who holds the role that approves
+         *     needs both, and a person.
+         *
+         *     Raises:
+         *         400: The patch or its result is not valid.
+         *         403: The caller cannot change one of the fields.
+         *         404: No such initiative.
+         *         409: The key is in use, or the initiative changed during the
+         *             request.
+         *         422: A ``test`` operation failed, or a team, a person, or an
+         *             agent is not in the org.
+         */
+        patch: operations["patch_initiative_api_organizations__org_slug__initiatives__key__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Initiative Status
+         * @description Mark an initiative as done, cancel it, or make it active again.
+         *
+         *     A cancel closes each open ticket of the initiative as cancelled, with
+         *     the reason ``initiative_cancelled``. An agent ticket with an open
+         *     session closes when its runner stops, so ``open_tickets`` of the
+         *     result can be more than 0. A new cancel of a cancelled initiative
+         *     closes the tickets that are open again. To make the initiative active
+         *     opens no ticket.
+         *
+         *     Raises:
+         *         403: The caller does not have ``initiative:write``, or
+         *             ``initiative:cancel`` to cancel or to undo a cancel.
+         *         404: No such initiative.
+         *         409: ``open_tickets``, with the number in ``open_tickets``: the
+         *             initiative cannot be done, or more tickets are open than the
+         *             request agrees to close. Or the status changed during the
+         *             request.
+         */
+        put: operations["set_initiative_status_api_organizations__org_slug__initiatives__key__status_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/depends-on/{other}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add Initiative Dependency
+         * @description Make an initiative wait on another initiative.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         *         409: ``dependency_cycle``: the other initiative waits on this
+         *             one, or is this one.
+         */
+        put: operations["add_initiative_dependency_api_organizations__org_slug__initiatives__key__depends_on__other__put"];
+        post?: never;
+        /**
+         * Remove Initiative Dependency
+         * @description Stop the wait of an initiative on another initiative.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        delete: operations["remove_initiative_dependency_api_organizations__org_slug__initiatives__key__depends_on__other__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiative Events
+         * @description Return the changes of the initiative, newest first. The ``Link``
+         *     header has the next page.
+         *
+         *     Raises:
+         *         400: The cursor is not valid.
+         *         404: No such initiative.
+         */
+        get: operations["list_initiative_events_api_organizations__org_slug__initiatives__key__events_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -13085,7 +13339,9 @@ export interface paths {
          *
          *     Raises:
          *         403: The ``swarm`` settings are not the defaults and the caller
-         *             lacks ``swarm_source:write``.
+         *             lacks ``swarm_source:write``, or the
+         *             ``initiative_weights`` are not the defaults and the caller
+         *             is not a person with ``initiative:weights``.
          *         409: Organization with slug already exists.
          */
         post: operations["create_organization_api_organizations__post"];
@@ -13124,8 +13380,8 @@ export interface paths {
          * Delete Organization
          * @description Delete an empty organization.
          *
-         *     Its memberships, agent tasks, swarms and their runs, workflow runs,
-         *     plugin step calls,
+         *     Its memberships, agent tasks, initiatives, swarms and their runs,
+         *     workflow runs, plugin step calls,
          *     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
          *     prompts, secret grants, and settled secret resolutions go with it.
          *     Its ClickHouse rows stay for ``IMBI_PURGE_GRACE_DAYS``;
@@ -13180,7 +13436,9 @@ export interface paths {
          *             ``slack_team_id``, or the caller lacks
          *             ``release_period:write`` and the patch changes ``timezone``,
          *             or the caller lacks ``swarm_source:write`` and the patch
-         *             changes ``swarm``.
+         *             changes ``swarm``, or the caller is not a person with
+         *             ``initiative:weights`` and the patch changes
+         *             ``initiative_weights``.
          *         404: Organization not found.
          *         409: Slug rename conflicts with existing organization.
          *         422: Patch test operation failed.
@@ -15777,6 +16035,11 @@ export interface components {
              */
             team?: string | null;
             /**
+             * Initiative
+             * @description The key of an initiative of the org. A ticket with a parent has the initiative of its parent.
+             */
+            initiative?: string | null;
+            /**
              * Custom Fields
              * @description The values of the custom fields that the Ticket blueprints of the ticket define (see the tickets schema). Each required field with no default must have a value.
              */
@@ -15861,6 +16124,7 @@ export interface components {
                 [key: string]: string;
             };
             team?: components["schemas"]["TicketTeam"] | null;
+            initiative?: components["schemas"]["TicketInitiative"] | null;
             /**
              * Custom Fields
              * @default {}
@@ -16044,6 +16308,7 @@ export interface components {
                 [key: string]: string;
             };
             team?: components["schemas"]["TicketTeam"] | null;
+            initiative?: components["schemas"]["TicketInitiative"] | null;
             /**
              * Custom Fields
              * @default {}
@@ -16335,6 +16600,7 @@ export interface components {
                 [key: string]: string;
             };
             team?: components["schemas"]["TicketTeam"] | null;
+            initiative?: components["schemas"]["TicketInitiative"] | null;
             /**
              * Custom Fields
              * @default {}
@@ -16759,15 +17025,15 @@ export interface components {
          * @description The vertex a document hangs off of.
          *
          *     ``id`` is the project id, the project-type slug, the user email,
-         *     or the agent slug depending on ``kind``. ``team`` and ``project_types`` are
-         *     only populated for ``kind='project'``.
+         *     the agent slug, or the initiative key depending on ``kind``.
+         *     ``team`` and ``project_types`` are only populated for ``kind='project'``.
          */
         AttachmentRef: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "project" | "project_type" | "user" | "agent";
+            kind: "project" | "project_type" | "user" | "agent" | "initiative";
             /** Id */
             id: string;
             /** Name */
@@ -19218,11 +19484,11 @@ export interface components {
             content: string;
             /**
              * Type
-             * @description Which attachment contexts may use this template: project, user, project_type, or agent documents; global applies everywhere.
+             * @description Which attachment contexts may use this template: project, user, project_type, agent, or initiative documents; global applies everywhere.
              * @default project
              * @enum {string}
              */
-            type: "project" | "global" | "user" | "project_type" | "agent";
+            type: "project" | "global" | "user" | "project_type" | "agent" | "initiative";
             /**
              * Tags
              * @description Tag slugs to attach. Must already exist in the org.
@@ -19264,7 +19530,7 @@ export interface components {
              * @default project
              * @enum {string}
              */
-            type: "project" | "global" | "user" | "project_type" | "agent";
+            type: "project" | "global" | "user" | "project_type" | "agent" | "initiative";
             /**
              * Tags
              * @default []
@@ -19304,7 +19570,7 @@ export interface components {
             /** Content */
             content?: string | null;
             /** Type */
-            type?: ("project" | "global" | "user" | "project_type" | "agent") | null;
+            type?: ("project" | "global" | "user" | "project_type" | "agent" | "initiative") | null;
             /** Tags */
             tags?: string[] | null;
             /** Project Type Slugs */
@@ -20593,6 +20859,251 @@ export interface components {
             url: string;
             /** Service */
             service?: string | null;
+        };
+        /**
+         * Initiative
+         * @description An initiative. A team or an agent that was deleted shows as its
+         *     id.
+         */
+        Initiative: {
+            /**
+             * Key
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Level
+             * @default medium
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+            /**
+             * Kind
+             * @description ``bounded`` ends and has a target date. ``stream`` has no end.
+             * @enum {string}
+             */
+            kind: "bounded" | "stream";
+            /** Start Date */
+            start_date?: string | null;
+            /** Target Date */
+            target_date?: string | null;
+            assignees?: components["schemas"]["InitiativeAssignees"];
+            /**
+             * Roles
+             * @description The people in named roles, as {role: email}. Each must be in the org.
+             */
+            roles?: {
+                [key: string]: string;
+            };
+            /**
+             * Guidance
+             * @description How agents handle the initiative.
+             * @default
+             */
+            guidance: string;
+            approval?: components["schemas"]["InitiativeApproval"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+            /** Tickets */
+            tickets: number;
+            /** Open Tickets */
+            open_tickets: number;
+            /** Depends On */
+            depends_on: components["schemas"]["InitiativeRef"][];
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Health
+             * @description ``at_risk``: the share of the tickets that are open is more
+             *     than 20 points larger than the share of the time that is left,
+             *     or the target date is past and a ticket is open. ``None``: the
+             *     initiative is a stream or is not active.
+             */
+            readonly health: ("on_track" | "at_risk") | null;
+        };
+        /**
+         * InitiativeApproval
+         * @description Who approves the proposals of the PM agent. Neither: nobody. Both:
+         *     the agent decides, and can pass the decision to the role.
+         */
+        InitiativeApproval: {
+            /**
+             * Agent
+             * @description The slug of an agent of the org.
+             */
+            agent?: string | null;
+            /**
+             * Role
+             * @description The name of a role of the initiative.
+             */
+            role?: string | null;
+        };
+        /**
+         * InitiativeAssignees
+         * @description The teams, people, and agents that can take the tickets.
+         */
+        InitiativeAssignees: {
+            /**
+             * Teams
+             * @description The slugs of teams of the org.
+             */
+            teams?: string[];
+            /**
+             * People
+             * @description The emails of members of the org.
+             */
+            people?: string[];
+            /**
+             * Agents
+             * @description The slugs of agents of the org.
+             */
+            agents?: string[];
+        };
+        /** InitiativeEvent */
+        InitiativeEvent: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Type */
+            type: string;
+            /** Actor Kind */
+            actor_kind: string;
+            /** Actor */
+            actor: string;
+            /**
+             * Changes
+             * @description ``{field: {from, to}}``.
+             */
+            changes: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** InitiativeRef */
+        InitiativeRef: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+        };
+        /** InitiativeStatusSet */
+        InitiativeStatusSet: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+            /**
+             * Open Tickets
+             * @description For ``cancelled``: the number of open tickets that the person saw and agrees to close.
+             * @default 0
+             */
+            open_tickets: number;
+        };
+        /**
+         * InitiativeWeights
+         * @description The weight of each initiative level (ADR 0038). The share of an
+         *     initiative is its weight divided by the weights of all the
+         *     initiatives that have ready work.
+         */
+        InitiativeWeights: {
+            /**
+             * Low
+             * @default 1
+             */
+            low: number;
+            /**
+             * Medium
+             * @default 2
+             */
+            medium: number;
+            /**
+             * High
+             * @default 4
+             */
+            high: number;
+        };
+        /** InitiativeWrite */
+        InitiativeWrite: {
+            /**
+             * Key
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Level
+             * @default medium
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+            /**
+             * Kind
+             * @description ``bounded`` ends and has a target date. ``stream`` has no end.
+             * @enum {string}
+             */
+            kind: "bounded" | "stream";
+            /** Start Date */
+            start_date?: string | null;
+            /** Target Date */
+            target_date?: string | null;
+            assignees?: components["schemas"]["InitiativeAssignees"];
+            /**
+             * Roles
+             * @description The people in named roles, as {role: email}. Each must be in the org.
+             */
+            roles?: {
+                [key: string]: string;
+            };
+            /**
+             * Guidance
+             * @description How agents handle the initiative.
+             * @default
+             */
+            guidance: string;
+            approval?: components["schemas"]["InitiativeApproval"];
         };
         /**
          * InstalledPluginResponse
@@ -22481,6 +22992,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -22531,6 +23043,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -29170,6 +29683,36 @@ export interface components {
              */
             cut: number;
         };
+        /** TicketInitiative */
+        TicketInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Roles
+             * @default {}
+             */
+            roles: {
+                [key: string]: string;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+        };
+        /**
+         * TicketInitiativeSet
+         * @description The new initiative of a ticket.
+         */
+        TicketInitiativeSet: {
+            /**
+             * Initiative
+             * @description The key of the initiative. ``null``: no initiative.
+             */
+            initiative: string | null;
+        };
         /** TicketLabelCount */
         TicketLabelCount: {
             /** Name */
@@ -29477,6 +30020,24 @@ export interface components {
             custom_fields: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TicketsInitiativeSet
+         * @description The new initiative of the tickets that the filters find.
+         */
+        TicketsInitiativeSet: {
+            /**
+             * Initiative
+             * @description The key of the initiative.
+             */
+            initiative: string;
+        };
+        /** TicketsMoved */
+        TicketsMoved: {
+            /** Moved */
+            moved: number;
+            /** Skipped */
+            skipped: number;
         };
         /**
          * TodoEnvironment
@@ -31248,6 +31809,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -31310,6 +31872,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -31697,6 +32260,7 @@ export interface components {
              */
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
+            initiative_weights?: components["schemas"]["InitiativeWeights"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -42994,6 +43558,78 @@ export interface operations {
             };
         };
     };
+    list_initiative_documents_api_organizations__org_slug__initiatives__key__documents__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                tag?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_initiative_document_api_organizations__org_slug__initiatives__key__documents__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_document_comment_threads_api_organizations__org_slug__documents__document_id__comments_get: {
         parameters: {
             query?: {
@@ -43291,7 +43927,7 @@ export interface operations {
         parameters: {
             query?: {
                 project_type?: string | null;
-                context?: ("project" | "user" | "project_type" | "agent") | null;
+                context?: ("project" | "user" | "project_type" | "agent" | "initiative") | null;
             };
             header?: never;
             path: {
@@ -44185,12 +44821,19 @@ export interface operations {
     list_tickets_api_organizations__org_slug__tickets__get: {
         parameters: {
             query?: {
+                limit?: number;
+                cursor?: string | null;
+                group?: ("input" | "running" | "paused" | "queued" | "closed") | null;
+                offset?: number;
+                group_by?: "run" | null;
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
@@ -44199,11 +44842,6 @@ export interface operations {
                 handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
-                limit?: number;
-                cursor?: string | null;
-                group?: ("input" | "running" | "paused" | "queued" | "closed") | null;
-                offset?: number;
-                group_by?: "run" | null;
             };
             header?: never;
             path: {
@@ -44284,7 +44922,7 @@ export interface operations {
             };
         };
     };
-    count_tickets_api_organizations__org_slug__tickets_counts_get: {
+    add_tickets_to_initiative_api_organizations__org_slug__tickets_initiative_post: {
         parameters: {
             query?: {
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
@@ -44293,6 +44931,8 @@ export interface operations {
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
@@ -44301,7 +44941,59 @@ export interface operations {
                 handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketsInitiativeSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketsMoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    count_tickets_api_organizations__org_slug__tickets_counts_get: {
+        parameters: {
+            query?: {
                 group_by?: "run" | null;
+                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
+                agent_id?: string[] | null;
+                worked_by?: string[] | null;
+                owner?: string[] | null;
+                assignee?: string[] | null;
+                label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
+                team?: string[] | null;
+                /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
+                filter?: string[] | null;
+                mine?: boolean;
+                involved?: boolean;
+                handed_off?: boolean;
+                swarm_runs?: boolean;
+                q?: string | null;
             };
             header?: never;
             path: {
@@ -44334,12 +45026,15 @@ export interface operations {
     get_ticket_position_api_organizations__org_slug__tickets__short_id__position_get: {
         parameters: {
             query?: {
+                group_by?: "run" | null;
                 status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 worked_by?: string[] | null;
                 owner?: string[] | null;
                 assignee?: string[] | null;
                 label?: string[] | null;
+                /** @description The keys of initiatives. */
+                initiative?: string[] | null;
                 team?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
@@ -44348,12 +45043,11 @@ export interface operations {
                 handed_off?: boolean;
                 swarm_runs?: boolean;
                 q?: string | null;
-                group_by?: "run" | null;
             };
             header?: never;
             path: {
-                org_slug: string;
                 short_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };
@@ -45761,6 +46455,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_ticket_initiative_api_organizations__org_slug__tickets__short_id__initiative_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketInitiativeSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -47521,6 +48251,273 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_initiatives_api_organizations__org_slug__initiatives__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_initiative_api_organizations__org_slug__initiatives__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InitiativeWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_initiative_api_organizations__org_slug__initiatives__key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_initiative_api_organizations__org_slug__initiatives__key__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_initiative_status_api_organizations__org_slug__initiatives__key__status_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InitiativeStatusSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    add_initiative_dependency_api_organizations__org_slug__initiatives__key__depends_on__other__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                other: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    remove_initiative_dependency_api_organizations__org_slug__initiatives__key__depends_on__other__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                other: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_initiative_events_api_organizations__org_slug__initiatives__key__events_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeEvent"][];
+                };
             };
             /** @description Validation Error */
             422: {

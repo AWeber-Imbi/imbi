@@ -88,6 +88,7 @@ name = [
   "DocumentTemplate",
   "Environment",
   "IdentityConnection",
+  "Initiative",
   "Integration",
   "LinkDefinition",
   "MCPServer",
@@ -206,6 +207,13 @@ attributes = ["slug"]
 [[vlabel_indexes]]
 vlabel = "Environment"
 attributes = ["org_id", "slug"]
+unique = true
+
+# An ``Initiative`` node has only the id of its row in
+# ``tickets.initiatives`` (ADR 0038).
+[[vlabel_indexes]]
+vlabel = "Initiative"
+attributes = ["id"]
 unique = true
 
 # ``ReleasePeriod`` slugs are unique per organization, like ``Tag``.

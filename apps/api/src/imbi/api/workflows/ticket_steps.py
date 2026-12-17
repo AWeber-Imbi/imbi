@@ -425,7 +425,7 @@ async def _plan(
         # None clears a role.
         roles = {r: e for r, e in {**known, **sent}.items() if e is not None}
         changes['roles'] = roles
-        roles_read = known
+        roles_read = ticket_rows.effective_roles(task)
     if params.due_date is not None:
         try:
             changes['due_date'] = (
@@ -525,13 +525,14 @@ async def _target(
     ``roles`` are the roles of the ticket after the update."""
     keys = [normalize_label(role) for role in spec.roles]
     read: dict[str, str] = task['roles'] or {}
+    effective = ticket_rows.effective_roles({**task, 'roles': roles})
     to: ticket_store.HandOff | None = None
     # The roles up to the first one with a person: a later role does
     # not choose the target.
     inspected: list[str] = []
     for key in keys:
         inspected.append(key)
-        if email := roles.get(key):
+        if email := effective.get(key):
             to = await _person(db, org_slug, email)
             break
     if to is None and spec.email:
@@ -663,7 +664,6 @@ async def _apply(
     # The checks compare the locked rows with the row that the plan
     # read, not with a row that a reopen returned.
     planned = progress.task
-    read: dict[str, str] = dict(planned['roles'] or {})
     # A reopen gives the ticket to the target, unless the target comes
     # from a role change that has not committed yet: then a person
     # ticket reopens to its person, and the hand-off after the field
@@ -685,7 +685,9 @@ async def _apply(
             early.to
             if early
             else await _keep(caller.db, caller.org_slug, planned),
-            roles_read=read if from_role else None,
+            roles_read=(
+                ticket_rows.effective_roles(planned) if from_role else None
+            ),
             check=_all(
                 _reopen_check(planned, early),
                 _owner_check(early)
@@ -720,7 +722,11 @@ async def _apply(
         # The reopen gave the ticket to the target under its checks.
         # Another write could undo a change of assignee made since.
         return
-    roles_read = plan.roles if from_role else None
+    roles_read = (
+        ticket_rows.effective_roles({**planned, 'roles': plan.roles})
+        if from_role
+        else None
+    )
     if target.to.assignee_kind == 'agent' and _same_assignee(
         progress.task, target.to
     ):
@@ -870,7 +876,7 @@ def _output(
         custom_fields=task.get('custom_fields') or {},
         assignee=task['assignee'],
         assignee_kind=task['assignee_kind'],
-        roles=task['roles'] or {},
+        roles=ticket_rows.effective_roles(task),
         labels=list(task['labels'] or []),
         changed=progress.changed,
         handed_off=None if params.hand_off is None else progress.handed_off,

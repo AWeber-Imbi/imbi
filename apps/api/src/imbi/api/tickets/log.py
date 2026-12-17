@@ -268,6 +268,22 @@ async def publish(
         )
 
 
+async def publish_many(changed: list[tuple[Row, list[Row]]]) -> None:
+    """Publish the events of many tasks in one send; see
+    :func:`publish`."""
+    events = [event_row(task, e) for task, events in changed for e in events]
+    if not events:
+        return
+    try:
+        await iggy.publish_rows(EVENTS_STREAM, EVENTS_TOPIC, events)
+    except Exception:  # noqa: BLE001 - the sweep publishes the rows again
+        LOGGER.warning(
+            '%d ticket events: publish failed; the sweep retries it',
+            len(events),
+            exc_info=True,
+        )
+
+
 async def archived_events(
     task: Row, after_seq: int, limit: int, until_seq: int | None = None
 ) -> list[Row]:

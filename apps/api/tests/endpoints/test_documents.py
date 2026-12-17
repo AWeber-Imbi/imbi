@@ -113,6 +113,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
             'pt': pt,
             'u': u,
             'ag': ag,
+            'ini': None,
             'ptype_names': ptype_names or [],
             'tags': tags or [],
             'comment_count': comment_count,
