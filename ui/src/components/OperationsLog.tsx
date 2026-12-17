@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
@@ -172,11 +172,16 @@ export function OperationsLog({
   // `?entry=` is the open entry. A link to one scrolls to it.
   const openId = params.get('entry') ?? undefined
   const scrolledTo = useRef<string>(undefined)
+  // The linked entry that was not in the feed. It stays above the log when
+  // it enters the feed, so that the reader does not lose it.
+  const [linkedId, setLinkedId] = useState<string>()
   const openIdRef = useRef(openId)
   useEffect(() => {
     openIdRef.current = openId
     // A later link to the same entry scrolls again.
     if (!openId) scrolledTo.current = undefined
+    // A later click on the same entry in the feed shows it only there.
+    setLinkedId((id) => (id === openId ? id : undefined))
   }, [openId])
   // Stable dispatcher — lets memoised row components compare props by
   // reference without creating a new closure per row per render.
@@ -420,15 +425,12 @@ export function OperationsLog({
     overscan: 8,
   })
 
+  // An empty feed counts as loaded: the filters can remove all its entries.
+  const isFeedRead = !!data || isError
+
   // Scroll to and expand a highlighted entry once items are loaded.
   useEffect(() => {
-    if (
-      !openId ||
-      scrolledTo.current === openId ||
-      isLoading ||
-      virtualItems.length === 0
-    )
-      return
+    if (!openId || scrolledTo.current === openId || !isFeedRead) return
 
     // Direct match: single entry or the latestEntry of a release group.
     let idx = virtualItems.findIndex(
@@ -451,9 +453,12 @@ export function OperationsLog({
     // An entry that is not in the feed shows above the log
     // (OperationsLogLinkedEntry), so do not scroll when its page loads.
     scrolledTo.current = openId
-    if (idx === -1) return
+    if (idx === -1) {
+      setLinkedId(openId)
+      return
+    }
     virtualizer.scrollToIndex(idx, { align: 'start' })
-  }, [openId, virtualItems, items, isLoading, virtualizer])
+  }, [openId, virtualItems, items, isFeedRead, virtualizer])
 
   // Pull the next page as soon as the virtualizer renders within a few
   // rows of the end of the current list. Replaces the prior eager loop
@@ -660,21 +665,18 @@ export function OperationsLog({
               </div>
             )}
 
-            {!isLoading &&
-              openId &&
-              // Not loaded, or removed by a filter or by the grouping.
-              !virtualItems.some((vi) => vi.kind !== 'header' && vi.isOpen) && (
-                <OperationsLogLinkedEntry
-                  agentMap={agentMap}
-                  environmentsBySlug={environmentsBySlug}
-                  id={openId}
-                  onToggle={toggleOpen}
-                  orgSlug={orgSlug}
-                  performerDisplayNames={performerDisplayNames}
-                  projectsBySlug={projectsBySlug}
-                  projectSlug={projectSlug}
-                />
-              )}
+            {!isLoading && openId && openId === linkedId && (
+              <OperationsLogLinkedEntry
+                agentMap={agentMap}
+                environmentsBySlug={environmentsBySlug}
+                id={openId}
+                onToggle={toggleOpen}
+                orgSlug={orgSlug}
+                performerDisplayNames={performerDisplayNames}
+                projectsBySlug={projectsBySlug}
+                projectSlug={projectSlug}
+              />
+            )}
 
             {!isLoading &&
               !isError &&

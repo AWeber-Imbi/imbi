@@ -1,8 +1,8 @@
 import { MemoryRouter } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { OperationsLog } from '../OperationsLog'
 
@@ -29,6 +29,24 @@ vi.mock('@/components/agents/agentQueries', () => ({
   useAgentLookup: () => ({ agentMap: new Map() }),
 }))
 
+const feed = vi.hoisted(() => ({ loaded: true }))
+const scrollToIndex = vi.hoisted(() => vi.fn())
+
+// Every row is in the window, and the scroll is a spy.
+vi.mock('@tanstack/react-virtual', () => ({
+  useWindowVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => 0,
+    getVirtualItems: () =>
+      Array.from({ length: count }, (_, index) => ({
+        index,
+        key: index,
+        start: 0,
+      })),
+    measureElement: () => {},
+    scrollToIndex,
+  }),
+}))
+
 // Three deploys of one release to one environment: the grouped view keeps
 // only the first and the last.
 vi.mock('@/hooks/useInfiniteOperationsLog', () => {
@@ -45,7 +63,7 @@ vi.mock('@/hooks/useInfiniteOperationsLog', () => {
   const data = { entries: [entry('new', 1), entry('mid', 2), entry('old', 3)] }
   return {
     useInfiniteOperationsLog: () => ({
-      data,
+      data: feed.loaded ? data : undefined,
       hasNextPage: false,
       isError: false,
       isLoading: false,
@@ -54,23 +72,43 @@ vi.mock('@/hooks/useInfiniteOperationsLog', () => {
 })
 
 vi.mock('../operations-log/OperationsLogFeedItem', () => ({
-  OperationsLogFeedItem: () => null,
+  OperationsLogFeedItem: ({
+    toggleOpen,
+    vi: item,
+  }: {
+    toggleOpen: (id: string) => void
+    vi: { id?: string; isOpen?: boolean }
+  }) =>
+    item.id ? (
+      <button aria-expanded={item.isOpen} onClick={() => toggleOpen(item.id!)}>
+        Row {item.id}
+      </button>
+    ) : null,
 }))
 
 vi.mock('../operations-log/OperationsLogLinkedEntry', () => ({
   OperationsLogLinkedEntry: ({ id }: { id: string }) => <p>Linked {id}</p>,
 }))
 
-const show = (query: string) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+const show = (query: string) => {
+  const client = new QueryClient()
+  const ui = () => (
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[`/operations-log${query}`]}>
         <OperationsLog showSummary={false} />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  const { rerender } = render(ui())
+  return () => rerender(ui())
+}
 
 describe('OperationsLog linked entry', () => {
+  beforeEach(() => {
+    feed.loaded = true
+    scrollToIndex.mockClear()
+  })
+
   it.each([
     ['a filter removes it', '?entry=new&type=Restarted', 'new'],
     ['the grouping removes it', '?entry=mid', 'mid'],
@@ -86,6 +124,33 @@ describe('OperationsLog linked entry', () => {
       show(query)
       await screen.findByText(/End of log/)
       expect(screen.queryByText(/^Linked/)).not.toBeInTheDocument()
+      expect(scrollToIndex).toHaveBeenCalledOnce()
     },
   )
+
+  it('keeps the entry above the log when it enters the feed', async () => {
+    show('?entry=new&type=Restarted')
+    await screen.findByText('Linked new')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    const row = await screen.findByRole('button', { name: 'Row new' })
+    expect(screen.getByText('Linked new')).toBeInTheDocument()
+    expect(scrollToIndex).not.toHaveBeenCalled()
+
+    // Closed and then opened in the feed, it shows only there.
+    fireEvent.click(row)
+    expect(screen.queryByText('Linked new')).not.toBeInTheDocument()
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByText('Linked new')).not.toBeInTheDocument()
+  })
+
+  it('waits for the first page before it looks for the entry', async () => {
+    feed.loaded = false
+    const update = show('?entry=new')
+    feed.loaded = true
+    update()
+    await screen.findByRole('button', { name: 'Row new' })
+    expect(screen.queryByText(/^Linked/)).not.toBeInTheDocument()
+    expect(scrollToIndex).toHaveBeenCalledOnce()
+  })
 })
