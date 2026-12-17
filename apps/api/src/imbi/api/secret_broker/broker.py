@@ -919,7 +919,7 @@ async def _write(
         return []
     # A runner renews the model key every few minutes, also while the task
     # waits for a person. Only a refusal or a failure is news on the task.
-    if event.purpose == model_key.PURPOSE and result == 'succeeded':
+    if row.get('reference') == model_key.REFERENCE and result == 'succeeded':
         return []
     written = await task_store.append_event(
         conn,

@@ -1369,6 +1369,25 @@ class ModelKeyTestCase(secret_support.SecretCase):
             ],
         )
 
+    async def test_same_purpose_on_a_binding_writes_task_events(self) -> None:
+        """Only the reserved reference is quiet, not its purpose."""
+        reference = 'secret://production/other/token'
+        binding = await self.add_binding(
+            reference=reference, allowed_delivery_modes=['file_descriptor']
+        )
+        await self.add_grant(
+            [binding['id']],
+            purposes=['model_inference'],
+            delivery_modes=['file_descriptor'],
+        )
+        await self.broker.create_resolution(
+            self.context(), self.model_request(reference=reference)
+        )
+        self.assertEqual(
+            [(e['action'], e['result']) for e in await self.task_events()],
+            [('created', 'succeeded')],
+        )
+
     async def test_refusal_and_failure_write_task_events(self) -> None:
         self.ai_provider['credentials_encrypted'] = None
         with self.assertRaises(providers.BrokerError):
