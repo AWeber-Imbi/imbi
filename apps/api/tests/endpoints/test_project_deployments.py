@@ -4960,6 +4960,27 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual('27f2f81', kwargs['committish'])
 
+    async def test_build_only_release_gates_the_tagged_commit(
+        self,
+    ) -> None:
+        db = mock.AsyncMock()
+        db.execute = mock.AsyncMock(return_value=[])
+        refused = fastapi.HTTPException(status_code=409)
+        with (
+            mock.patch(
+                f'{_MODULE}.stage_approvals.assert_approved',
+                mock.AsyncMock(side_effect=refused),
+            ) as gate,
+            mock.patch(
+                f'{_MODULE}._announce_release', mock.AsyncMock()
+            ) as announce,
+            self.assertRaises(fastapi.HTTPException),
+        ):
+            await self._complete(db)
+        announce.assert_not_awaited()
+        self.assertEqual(gate.await_args.args[2:], (None, [self.tagged.sha]))
+        self.assertEqual(gate.await_args.kwargs['new_tag'], '2.45.3')
+
     async def test_an_agreeing_tag_writes_nothing(self) -> None:
         self.tagged.sha = '3c1ea7bfedcba'
         db = mock.AsyncMock()
@@ -5812,6 +5833,7 @@ class PromotedTagSyncTestCase(unittest.IsolatedAsyncioTestCase):
         self.enqueue = self._patch(
             'commit_sync_queue.enqueue_commit_sync', return_value=True
         )
+        self._patch('stage_approvals.assert_approved', return_value=None)
 
     def _patch(self, target: str, **kwargs: typing.Any) -> mock.AsyncMock:
         patcher = mock.patch(f'{_MODULE}.{target}', mock.AsyncMock(**kwargs))

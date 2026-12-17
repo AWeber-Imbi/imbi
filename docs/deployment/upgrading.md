@@ -92,10 +92,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    to `tickets.tickets`, and `record_only` to `tickets.initiatives`. A stage
    that waits for a fact moves the tickets each minute. To compare it with the
    workflows that do this now, first select **Only record** in the process.
-5. Run `imbi-api setup-clickhouse` before you deploy. It adds the column
-   `head_sha` to `pull_requests`. Until a pull request syncs again, an approval
-   of it does not count while it is open. A gate now refuses a deployment or a
-   release that has a change with no approval.
+5. Before you deploy, run `imbi-api setup-clickhouse` from the image of the
+   new release, in a one-off container with the environment of imbi-api. It
+   adds the column `head_sha` to `pull_requests`. An approval of an open pull
+   request that Imbi stored before the pull request synced again does not
+   count: approve the pull request again after it syncs. A gate now refuses a
+   deployment or a release that has a change with no approval.
 
 ## 2.87.0
 

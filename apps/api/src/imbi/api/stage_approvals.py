@@ -140,8 +140,10 @@ def _ships_by_time(target: Target, row: Row) -> bool:
             or row['head_sha'] == target.sha
             or bool(row['head_ref'] and row['head_ref'] == target.branch)
         )
-    return row['at'] > target.since and (
-        target.at is None or row['at'] <= target.at
+    # A merge with no known time ships: the check fails closed.
+    return row['at'] == initiative_facts.NEVER or (
+        row['at'] > target.since
+        and (target.at is None or row['at'] <= target.at)
     )
 
 
@@ -337,19 +339,19 @@ async def _target(
 
 
 async def agent_record(
-    request: fastapi.Request,
-    project_id: str,
-    db: graph.Pool,
-    env_slug: str | None = None,
+    request: fastapi.Request, project_id: str, db: graph.Pool
 ) -> None:
     """A dependency of the routes that record a release or a deployment.
 
     The check trusts these records for what a place has now. So an agent
     records nothing there while a change of the project needs an approval.
+    The environment comes from the path only: a release names none.
     """
     scheme, _, token = request.headers.get('authorization', '').partition(' ')
     if scheme.lower() == 'bearer' and core.is_agent_api_token(token.strip()):
-        await assert_approved(db, project_id, env_slug, [])
+        await assert_approved(
+            db, project_id, request.path_params.get('env_slug'), []
+        )
 
 
 @contextlib.asynccontextmanager

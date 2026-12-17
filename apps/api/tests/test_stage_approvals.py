@@ -242,7 +242,12 @@ class ApprovalTestCase(ProcessTestCase):
             ('Bearer agent', True),
             ('Bearer person', False),
         ):
-            request = mock.Mock(headers={'authorization': token})
+            # A query parameter cannot choose the environment.
+            request = mock.Mock(
+                headers={'authorization': token},
+                path_params={'env_slug': 'production'},
+                query_params={'env_slug': 'bogus'},
+            )
             with (
                 self.subTest(token=token),
                 mock.patch.object(
@@ -250,7 +255,7 @@ class ApprovalTestCase(ProcessTestCase):
                 ),
             ):
                 call = stage_approvals.agent_record(
-                    request, self.project_id, self.graph, 'production'
+                    request, self.project_id, self.graph
                 )
                 if refused:
                     self.sha = None
@@ -258,6 +263,28 @@ class ApprovalTestCase(ProcessTestCase):
                         await call
                 else:
                     await call
+
+    async def test_a_merge_with_no_known_time_ships(self) -> None:
+        del self.times[MERGE]
+        self.pr['merged_at'] = None
+        await self.refuses('review', 'approve')
+
+    async def test_an_agent_release_record_checks_the_release(self) -> None:
+        request = mock.Mock(
+            headers={'authorization': 'Bearer agent'},
+            path_params={},
+            query_params={'env_slug': 'bogus'},
+        )
+        with (
+            mock.patch.object(core, 'is_agent_api_token', lambda _: True),
+            mock.patch.object(
+                stage_approvals, 'assert_approved', mock.AsyncMock()
+            ) as gate,
+        ):
+            await stage_approvals.agent_record(
+                request, self.project_id, self.graph
+            )
+        gate.assert_awaited_once_with(self.graph, self.project_id, None, [])
 
     async def test_git_tells_what_ships(self) -> None:
         # Git, not the times of the commits: TARGET has a date from

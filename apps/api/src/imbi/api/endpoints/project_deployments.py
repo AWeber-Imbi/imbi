@@ -5980,6 +5980,17 @@ async def complete_promote_build(
     )
 
     if not deploy:
+        # The build can have tagged a commit with more changes. The tag
+        # exists now, but Imbi does not finish or announce the release.
+        await stage_approvals.assert_approved(
+            db,
+            project_id,
+            None,
+            [tagged.sha if tagged is not None else tag],
+            new_tag=tag,
+            built=True,
+            contains=_contains(db, org_slug, project_id),
+        )
         LOGGER.info(
             'release-promote finished build-only release %s for project %s',
             tag,
@@ -6040,6 +6051,7 @@ async def complete_promote_build(
         project_id,
         to_environment,
         [tagged.sha if tagged is not None else tag],
+        new_tag=tag,
         built=True,
         contains=_contains(db, org_slug, project_id),
     )
