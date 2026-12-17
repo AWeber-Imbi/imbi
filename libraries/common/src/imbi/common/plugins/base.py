@@ -1741,6 +1741,35 @@ class DeploymentCapability(CapabilityHandler):
         del ctx, credentials, number, reviewers
         raise NotImplementedError
 
+    async def set_commit_status(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        sha: str,
+        *,
+        state: typing.Literal['pending', 'success'],
+        context: str,
+        description: str,
+        target_url: str | None = None,
+    ) -> None:
+        """Set the status ``context`` of a commit on the remote, with a
+        link to ``target_url``.
+
+        Optional, with the same errors as :meth:`request_reviewers`.
+        """
+        del ctx, credentials, sha, state, context, description, target_url
+        raise NotImplementedError
+
+    async def requires_status(
+        self, ctx: PluginContext, credentials: dict[str, str], context: str
+    ) -> typing.Literal['required', 'any_source', 'not_required']:
+        """Whether a merge to the default branch waits for the status
+        ``context``. ``required``: only from the credentials of the plugin.
+        ``any_source``: from each token that can write statuses. Optional.
+        """
+        del ctx, credentials, context
+        raise NotImplementedError
+
     async def list_workflows(
         self,
         ctx: PluginContext,

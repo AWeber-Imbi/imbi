@@ -1,7 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { getInitiative, listInitiatives, listPoolShares } from '@/api/endpoints'
+import {
+  getInitiative,
+  listInitiativeMergeChecks,
+  listInitiatives,
+  listPoolShares,
+} from '@/api/endpoints'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -95,6 +100,17 @@ export function useInitiatives(orgSlug: string, enabled = true) {
 }
 
 /** The shares of a team (a slug), or of all the agents, for 30 days. */
+/** The repositories of an initiative where GitHub can merge before an
+ * approval. */
+export function useMergeChecks(orgSlug: string, key: string) {
+  const canRead = useHasPermission('initiative:read', orgSlug)
+  return useQuery({
+    enabled: !!orgSlug && canRead,
+    queryFn: ({ signal }) => listInitiativeMergeChecks(orgSlug, key, signal),
+    queryKey: queryKeys.initiatives(orgSlug, key, 'merge-checks'),
+  })
+}
+
 export function usePoolShares(orgSlug: string, team?: string) {
   const canRead = useHasPermission('initiative:read', orgSlug)
   return useQuery({

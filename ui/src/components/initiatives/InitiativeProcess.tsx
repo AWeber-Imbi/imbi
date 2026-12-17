@@ -24,8 +24,14 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useEnvironments, useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { projectPath } from '@/lib/project-path'
 import { slugify } from '@/lib/utils'
-import type { Initiative, InitiativeStage, PatchOperation } from '@/types'
+import type {
+  Initiative,
+  InitiativeStage,
+  MergeCheck,
+  PatchOperation,
+} from '@/types'
 
 import {
   emptyRoles,
@@ -33,6 +39,7 @@ import {
   labelOf,
   useInitiativeMutation,
   useInitiatives,
+  useMergeChecks,
 } from './initiativeData'
 import { InitiativePicker } from './parts'
 import {
@@ -59,6 +66,17 @@ const draftOf = ({
   record_only,
   stages,
 })
+
+/** Why GitHub does not wait for the approval in a repository. */
+const PROBLEMS: Record<NonNullable<MergeCheck['problem']>, string> = {
+  any_source:
+    'the check imbi/approval has no source, so each token that can set commit statuses can pass it. Select the GitHub App of Imbi as its source.',
+  no_permission:
+    'the GitHub App of Imbi cannot set commit statuses. Give it Commit statuses: Read and write.',
+  not_required:
+    'the default branch does not require the check imbi/approval. Add it to a rule, with the GitHub App of Imbi as its source.',
+  unsupported: 'its plugin cannot set a check on a pull request.',
+}
 
 /** The guidance and the stages of an initiative (ADR 0039). */
 export function InitiativeProcess({
@@ -119,6 +137,10 @@ export function InitiativeProcess({
   const disabled = !canWrite || save.isPending
   const errors = stageErrors(stages)
   const empty = emptyRoles({ roles: initiative.roles, stages })
+  const { data: checks = [] } = useMergeChecks(orgSlug, initiative.key)
+  const unchecked = checks.flatMap((c) =>
+    c.problem ? [{ ...c, problem: c.problem }] : [],
+  )
   const gone = saved.stages
     .map((s) => s.stage)
     .filter((name) => !stages.some((s) => s.stage === name))
@@ -151,6 +173,23 @@ export function InitiativeProcess({
         <Alert title="Nobody has these roles" variant="warning">
           {empty.join(', ')}. A decision waits until a person has its role.
           Other work goes to the owner of the ticket. Set the roles in Settings.
+        </Alert>
+      )}
+      {unchecked.length > 0 && (
+        <Alert title="GitHub can merge before the approval" variant="warning">
+          <ul className="flex flex-col gap-1">
+            {unchecked.map((c) => (
+              <li key={c.project_id}>
+                <Link
+                  className="font-medium hover:underline"
+                  to={projectPath({ id: c.project_id, slug: c.slug })}
+                >
+                  {c.name}
+                </Link>
+                : {PROBLEMS[c.problem]}
+              </li>
+            ))}
+          </ul>
         </Alert>
       )}
       {canWrite && (

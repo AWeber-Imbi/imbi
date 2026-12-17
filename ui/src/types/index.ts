@@ -1386,7 +1386,6 @@ export type Initiative = Schemas['Initiative']
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
 export type InitiativeNumbers = Schemas['InitiativeNumbers']
-
 export type InitiativeStage = Schemas['InitiativeStage']
 
 export type InitiativeWrite = Schemas['InitiativeWrite']
@@ -1479,6 +1478,8 @@ export type MCPServerTestResult = Schemas['MCPServerTestResult']
 export type MCPServerUpdate = Schemas['MCPServerUpdate']
 
 export type MemberInvite = Schemas['MemberInvite']
+
+export type MergeCheck = Schemas['MergeCheck']
 
 export type MfaSetup = Schemas['MFASetupResponse']
 

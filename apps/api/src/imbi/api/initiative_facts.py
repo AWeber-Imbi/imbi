@@ -37,7 +37,8 @@ OPTIONAL MATCH (p)-[:TYPE]->(pt:ProjectType)
 WITH p, collect(coalesce(pt.deployable, false)) AS deployable,
      collect(coalesce(pt.releasable, false)) AS releasable
 OPTIONAL MATCH (p)-[:DEPLOYED_IN]->(e:Environment)
-RETURN p.id AS id, p.delivery_mode AS mode, deployable, releasable,
+RETURN p.id AS id, p.name AS name, p.slug AS slug,
+       p.delivery_mode AS mode, deployable, releasable,
        collect(e.slug) AS environments
 """
 
@@ -200,6 +201,29 @@ async def repositories(project_id: str) -> set[str]:
     return {row['repository'] for row in rows}
 
 
+async def projects_of(
+    db: graph.Graph, org_slug: str, ids: abc.Iterable[str]
+) -> dict[str, Row]:
+    """The projects that are in the organization, by id."""
+    return {
+        str(project['id']): project
+        for project in await _graph_rows(
+            db,
+            _PROJECTS,
+            {'org_slug': org_slug, 'ids': sorted(ids)},
+            [
+                'id',
+                'name',
+                'slug',
+                'mode',
+                'deployable',
+                'releasable',
+                'environments',
+            ],
+        )
+    }
+
+
 async def _read(
     db: graph.Graph,
     org_slug: str,
@@ -216,15 +240,7 @@ async def _read(
         return work
     rows = await pull_requests(urls)
     ids = sorted({row['project_id'] for row in rows})
-    projects = {
-        str(project['id']): project
-        for project in await _graph_rows(
-            db,
-            _PROJECTS,
-            {'org_slug': org_slug, 'ids': ids},
-            ['id', 'mode', 'deployable', 'releasable', 'environments'],
-        )
-    }
+    projects = await projects_of(db, org_slug, ids)
     # A project that did not sync the merge yet does not hide it.
     rows = sorted(
         (row for row in rows if row['project_id'] in projects),

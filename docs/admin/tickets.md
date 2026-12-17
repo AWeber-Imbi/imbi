@@ -772,6 +772,37 @@ found. The rule is the same for people, agents, workflows, and service accounts.
 Imbi finds the tickets by their linked pull requests. It does not stop a
 change that no ticket links, or a deployment that does not go through Imbi.
 
+#### A gate stops the merge
+
+GitHub controls the merge, so Imbi reports a gate before a stage that waits for
+`merged` as the commit status `imbi/approval` of each open pull request. The
+status is pending while a gate waits for its decision, and success after it.
+Imbi sends it each minute when it changes, with a link to the ticket that
+waits.
+
+After the first gate, each open pull request of the repository gets the status,
+also one that no ticket links. Then GitHub can require it:
+
+1. In the repository settings, open **Rules** > **Rulesets**, and add a branch
+   ruleset for the default branch.
+2. Select **Require status checks to pass**, and add `imbi/approval`.
+3. As the source of the check, select the GitHub App of Imbi. Then an agent or
+   a person cannot set the status.
+
+The **Process** tab shows a warning for each repository of the initiative where
+the default branch does not require the check, where the check has no source,
+and where the GitHub App of Imbi cannot set commit statuses. Imbi looks again
+each 10 minutes while a repository has a problem, and each 6 hours after.
+
+Imbi checks only the default branch. A pull request to a different branch gets
+the status, but GitHub waits for it only when a rule of that branch requires it.
+
+When no gate needs the check and the repository does not require it, Imbi
+stops to send it.
+
+A merge queue tests a different commit, so it does not get the status. Do not
+require the check in a merge queue.
+
 #### Subtickets
 
 Subtickets that a person makes follow the process too. The tickets that an

@@ -173,6 +173,7 @@ import type {
   MCPServerTestResult,
   MCPServerUpdate,
   MemberInvite,
+  MergeCheck,
   MfaSetup,
   MfaStatus,
   OperationsLogFilters,
@@ -4706,6 +4707,18 @@ export const getInitiativeNumbers = (
   apiClient.get<InitiativeNumbers>(
     `${initiativePath(orgSlug, key)}/numbers`,
     { days },
+    signal,
+  )
+
+/** The repositories where a gate before the merge does not hold. */
+export const listInitiativeMergeChecks = (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<MergeCheck[]>(
+    `${initiativePath(orgSlug, key)}/merge-checks`,
+    undefined,
     signal,
   )
 

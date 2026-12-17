@@ -1302,6 +1302,7 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('tickets', 'tickets'),
     ('tickets', 'ticket_prefixes'),
     ('tickets', 'initiatives'),
+    ('tickets', 'merge_checks'),
     ('tickets', 'share_pools'),
     ('tickets', 'ticket_id_sequences'),
     ('workflow_runtime', 'plugin_step_calls'),

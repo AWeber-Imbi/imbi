@@ -1294,3 +1294,20 @@ columns = ["id"]
 [[tables.indexes]]
 name = "initiative_events_initiative_idx"
 columns = ["organization_id", "initiative_id", "created_at", "id"]
+
+# The check of the gates before a merge, for each project whose pull
+# requests had one. `sent` is what the remote has, by the key of the pull
+# request: the commit, the state, and the description.
+[[tables]]
+name = "merge_checks"
+
+[tables.columns]
+project_id = "TEXT NOT NULL"
+organization_id = "TEXT NOT NULL"
+initiative_ids = "UUID[] NOT NULL DEFAULT '{}'"
+problem = "TEXT"
+sent = "JSONB NOT NULL DEFAULT '{}'::jsonb"
+checked_at = "TIMESTAMP WITH TIME ZONE NOT NULL"
+
+[tables.primary_key]
+columns = ["project_id"]
