@@ -69,6 +69,8 @@ REFUSED_MODULES = frozenset(
         'imbi.api.endpoints.iggy_connectors',
         'imbi.api.endpoints.local_auth',
         'imbi.api.endpoints.mcp_servers',
+        # The memory tool of the harness applies the paths of the agent.
+        'imbi.api.endpoints.memory',
         'imbi.api.endpoints.mfa',
         'imbi.api.endpoints.oauth_metadata',
         'imbi.api.endpoints.roles',

@@ -20,11 +20,17 @@ period: an ``Upload`` node that has no organization (``org_id``) and
 that no object value names (see :mod:`imbi.api.upload_orgs`), or an
 attachment whose ticket is deleted. It deletes the S3 objects of the
 upload, then the node.
+
+It also deletes the agent memory of deleted projects, teams, and agents,
+with the same grace period. A user delete removes the memory of the
+person at once, because a new account can have the same email. This
+operation removes what an edit wrote during the delete.
 """
 
 import typing
 
-from imbi.api import clickhouse_orgs, models, storage, upload_orgs
+from imbi.api import clickhouse_orgs, memory, models, storage, upload_orgs
+from imbi.api.memory import subjects
 from imbi.common import clickhouse, graph
 
 
@@ -86,6 +92,7 @@ async def purge(db: graph.Graph, grace_days: int) -> int:
     deleted = 0
     for kind in KINDS:
         deleted += await _purge_kind(db, kind, grace_days)
+    deleted += await _purge_memory(db, grace_days)
     return deleted + await _purge_uploads(db, grace_days)
 
 
@@ -131,6 +138,26 @@ async def _delete(db: graph.Graph, kind: Kind, ids: list[str]) -> int:
         deleted += await clickhouse_orgs.delete_rows(
             table, where, {'ids': ids}
         )
+    return deleted
+
+
+async def _purge_memory(db: graph.Graph, grace_days: int) -> int:
+    rows = await memory.fetch(
+        db,
+        "SELECT DISTINCT split_part(path, '/', 1) || '/'"
+        " || split_part(path, '/', 2) || '/' AS folder FROM memory.files",
+    )
+    gone = sorted(await subjects.deleted(db, {r['folder'] for r in rows}))
+    async with db.pool.connection() as conn:
+        await conn.execute(_FORGET, ('memory', gone))
+        await conn.execute(_RECORD, ('memory', gone))
+        cursor = await conn.execute(_DUE, ('memory', grace_days))
+        due = {str(row[0]) for row in await cursor.fetchall()}
+    deleted = 0
+    # A second graph read just before the delete, as in _delete.
+    for folder in sorted(await subjects.deleted(db, due)):
+        async with db.pool.connection() as conn:
+            deleted += await memory.purge(conn, None, folder)
     return deleted
 
 

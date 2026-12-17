@@ -4,7 +4,7 @@ Date: 2026-12-01
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -49,10 +49,19 @@ Every folder belongs to one organization. Nothing crosses
 organizations. Tickets get no folder: a ticket's history already holds
 what its sessions learned.
 
+People and agents use these paths. Imbi stores the id of the project, team,
+or agent in place of its slug, so a new slug keeps the memory, and a new
+project that gets an old slug does not.
+
+The `orphan-purge` operation removes the memory of a deleted project, team,
+or agent after its grace period. A user delete removes the memory of that
+person at once, because a new account can have the same email.
+
 Each folder has an `index.md` that Imbi builds from the title and
 description of each file. No one edits it, so it is always current.
 
-There is no limit on the number of files or their length. The index and a
+There is no limit on the number of files. A file can have 256 Ki characters,
+which is a technical limit and far more than a topic needs. The index and a
 limit on the memory block keep a session's context small (see Reading).
 
 Memory files are data, not instructions. Agents read them as quoted
@@ -72,8 +81,8 @@ is one OKF bundle.
 - After its `stale_after` time, a file stays, and the index marks it as
   stale. A reader must check it before use.
 - The revisions are the source of truth for the author and the trust. Imbi
-  adds `generated` and `x-imbi-trust` when it gives a file to a reader or
-  exports it. It ignores these keys and `verified` in an edit, because an
+  adds `generated` and `x-imbi-trust` when it exports a file, and gives them
+  to other readers beside the text. It ignores these keys and `verified` in an edit, because an
   agent could otherwise say that a person confirmed its text.
 - Imbi can export the memory of an organization, or one folder, as a bundle.
   The permissions for a read apply.
@@ -98,8 +107,9 @@ whose date has passed.
 
 Each edit writes a revision with the author, the source (a person, an
 agent session with its agent and ticket, or a workflow run with its
-workflow and node), the trust of the source, and the diff. Imbi sets
-the trust, never the agent:
+workflow and node), the trust of the source, and the result. Imbi
+calculates the diff from the revision before. Imbi sets the trust, never
+the agent:
 
 - `person`: the person the file is about wrote it, directly or through
   an agent that relays their words.
@@ -111,6 +121,14 @@ the trust, never the agent:
 Edits take effect at once. There is no confirmation step. People see
 every revision on the Memory tab and revert the ones they disagree
 with. A write must name the version it read; a stale write gets `409`.
+
+Each line has the trust of the edit that wrote it, and the trust of a file
+is the lowest trust of its lines. An agent that changes an `external` line
+does not raise its trust.
+
+A revert undoes one revision and keeps later edits of other lines. When a
+later edit changed the same lines, the revert gets `409`. A delete is also
+a revision, so a person can revert it.
 
 ### Reading
 
@@ -200,12 +218,19 @@ Two PostgreSQL tables:
 - `memory.files`: organization, path, content, version, updated_at,
   unique on organization and path. Imbi builds `index.md` from these
   rows and does not store it.
-- `memory.revisions`: file, version, diff, author, source, trust, at.
+- `memory.revisions`: file, version, content, author, source, trust, at.
+  A revision keeps the full content, because a revert and a diff then need
+  no other revision. The files are small.
 
 Imbi splits each file into chunks and stores them in
 `public.embeddings` under a new node label. It rebuilds them on each
-edit, so `search` uses the configured embedding model and HNSW index. The
-match by exact words uses PostgreSQL full text search on the same chunks.
+edit, so `search` uses the configured embedding model. The match by exact
+words uses PostgreSQL full text search on the same chunks.
+
+`search` compares the question with each chunk that the caller can read,
+and does not use the HNSW index. The index finds the nearest chunks of the
+full table first, and a filter after it can leave none. An organization
+with more than about 100,000 chunks needs an index.
 
 ## Consequences
 

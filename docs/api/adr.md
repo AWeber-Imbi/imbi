@@ -619,7 +619,7 @@ Lets a prompt belong to an organization, so that an organization can override an
 
 #### [ADR 0036: Agent Memory](adr/0036-agent-memory.md)
 
-*Date: 2026-12-01 | Status: Proposed*
+*Date: 2026-12-01 | Status: Accepted*
 
 Lets agents, workflows, and people keep knowledge about a person, project, team, or organization between sessions, as a folder of markdown files for each subject that people can see, edit, and revert.
 

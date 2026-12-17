@@ -12,7 +12,7 @@ import psycopg
 import pydantic
 from psycopg import sql
 
-from imbi.api import settings, upload_orgs
+from imbi.api import memory, settings, upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -68,6 +68,7 @@ from .integration_workflow_steps import integration_workflow_steps_router
 from .integrations import integrations_router
 from .link_definitions import link_definitions_router
 from .mcp_servers import mcp_servers_router
+from .memory import memory_router
 from .operations_log import (
     operations_log_org_router,
     operations_log_project_router,
@@ -426,6 +427,10 @@ org_router.include_router(
 org_router.include_router(
     initiatives_router,
     prefix='/initiatives',
+)
+org_router.include_router(
+    memory_router,
+    prefix='/memory',
 )
 org_router.include_router(
     swarms_router,
@@ -1335,7 +1340,8 @@ async def delete_organization(
     Its memberships, agent tasks, initiatives, swarms and their runs,
     workflow runs, plugin step calls,
     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
-    prompts, secret grants, and settled secret resolutions go with it.
+    prompts, agent memory, secret grants, and settled secret
+    resolutions go with it.
     Its ClickHouse rows stay for ``IMBI_PURGE_GRACE_DAYS``;
     then the ``org-purge`` maintenance operation deletes them. It
     deletes only rows that have the organization ID, in the tables of
@@ -1413,6 +1419,7 @@ async def delete_organization(
                     'Delete these first.'
                 ),
             )
+        await memory.purge(conn, org_id, '')
         for table in _ORG_OWNED_TABLES:
             await conn.execute(
                 sql.SQL('DELETE FROM {} WHERE organization_id = %s').format(

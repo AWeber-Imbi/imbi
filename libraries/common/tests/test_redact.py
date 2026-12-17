@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from imbi.common import redact
@@ -98,3 +99,66 @@ class ScrubTests(unittest.TestCase):
         scrubbed = redact.scrub('Authorization: token ' + 'f' * 40)
         self.assertEqual('Authorization: token [redacted]', scrubbed)
         self.assertEqual('token expired', redact.scrub('token expired'))
+
+
+class FindCredentialTests(unittest.TestCase):
+    def test_finds(self) -> None:
+        for text in (
+            'password: hunter2',
+            'Password: `hunter2`',
+            '**Password:** hunter2',
+            '- db password = x',
+            'password: hunter2 for staging',
+            "api_key: 'two words'",
+            'export SENTRY_AUTH_TOKEN=abc',
+            'AWS_SECRET_ACCESS_KEY=abc/def',
+            'client-secret: abc',
+            'Authorization: Bearer abcdefgh12345678',
+            'postgres://imbi:hunter2@db/imbi',
+            'ghp_' + 'a1' * 18,
+            'AKIA' + 'A1' * 8,
+            '-----BEGIN RSA PRIVATE KEY-----',
+            'Token: ask the owner; password=hunter2',
+            'The token: see vault, then password: hunter2',
+            'DB_PASS=hunter2',
+            'PASSWORD_PROD=hunter2',
+            'password: "it\'s-a-secret-9"',
+            'password: $uperS3cret!',
+            'xapp-1-A1B2C3D4E5-1234',
+            'https://hooks.slack.com/services/T0/B0/abc',
+        ):
+            with self.subTest(text=text):
+                self.assertIsNotNone(redact.find_credential(text))
+
+    def test_prose_passes(self) -> None:
+        for text in (
+            'basic usage of the bearer token scheme',
+            'The password is in the vault.',
+            'Password: ask the owner of the project',
+            'Token: expires each day, so make a new one',
+            'GH_TOKEN=$GH_TOKEN gh pr list',
+            'password: <your password>',
+            'token: secret://dev/github_app',
+            'max_tokens: 4096',
+            'max_token: 4096',
+            'Token: 90 days',
+            'Secret: AWS SSM parameter store',
+            'Access key: GitHub App installation',
+            'token = get_token()',
+            'password = os.environ["X"]',
+            'token: https://docs.example.com/tokens',
+            'Secret key: `BILLING_KEY` in SSM',
+            'token_type: bearer',
+            'api_key: none',
+            'postgres://imbi:$PASSWORD@db/imbi',
+            'See https://example.com:8080/a@b',
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(redact.find_credential(text))
+
+    def test_long_text_is_fast(self) -> None:
+        """Each text took seconds with a pattern that goes back."""
+        started = time.perf_counter()
+        for part in ('eyJ-', 'token: a ', 'basic a', '://a:', 'a_pass'):
+            redact.find_credential(part * (100_000 // len(part)))
+        self.assertLess(time.perf_counter() - started, 2)

@@ -25,7 +25,7 @@ import fastapi
 import httpx
 from valkey import asyncio as valkey
 
-from imbi.api import cves
+from imbi.api import cves, memory
 from imbi.api.auth import permissions, principals
 from imbi.api.maintenance import log
 from imbi.api.scoring import queue as score_queue
@@ -1113,6 +1113,9 @@ async def enumerate_embeddable_nodes(db: graph.Graph) -> list[str]:
     """Every ``Label:node_id`` whose model declares embeddable fields."""
     items: list[str] = []
     for node_type in graph.embeddable_node_types():
+        # Not a graph node.
+        if node_type is memory.MemoryFile:
+            continue
         label = node_type.__name__
         rows = await db.execute(
             f'MATCH (n:{label}) RETURN n.id AS id', {}, ['id']
@@ -1122,7 +1125,10 @@ async def enumerate_embeddable_nodes(db: graph.Graph) -> list[str]:
             for node_id in (graph.parse_agtype(row.get('id')) for row in rows)
             if node_id
         )
-    return items
+    return items + [
+        f'{memory.MemoryFile.__name__}{_REINDEX_ITEM_SEPARATOR}{file_id}'
+        for file_id in await memory.file_ids(db)
+    ]
 
 
 async def execute_search_reindex(
@@ -1158,9 +1164,12 @@ async def execute_search_reindex(
             label=label,
         )
     try:
-        embedded = await _search_index.index(
-            db, node_type, node_id, raise_on_error=True
-        )
+        if node_type is memory.MemoryFile:
+            embedded = await memory.reindex(db, node_id, raise_on_error=True)
+        else:
+            embedded = await _search_index.index(
+                db, node_type, node_id, raise_on_error=True
+            )
     except Exception as exc:
         LOGGER.exception('search-reindex failed for %s', item_id)
         raise MaintenanceItemFailed(

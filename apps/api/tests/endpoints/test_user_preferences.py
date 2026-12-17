@@ -9,7 +9,7 @@ import uuid
 import httpx
 
 from apps.api.tests import support
-from imbi.api import models, preferences, workflows
+from imbi.api import memory, models, preferences, workflows
 from imbi.common import graph
 
 _URL = '/users/me/preferences/slack_home'
@@ -23,8 +23,10 @@ class UserPreferencesTestCase(support.SharedAppAsyncTestCase):
         self.email = f'prefs-{uuid.uuid4().hex[:10]}@example.com'
         await graph.initialize()
         await preferences.initialize()
-        # DELETE /users/{email} also deletes the user's workflow stars.
+        # DELETE /users/{email} also deletes the user's workflow stars
+        # and memory.
         await workflows.initialize()
+        await memory.initialize()
         self.graph = graph.Graph()
         await self.graph.open()
         self.addAsyncCleanup(self._cleanup)

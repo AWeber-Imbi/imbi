@@ -1,0 +1,53 @@
+# Agent memory (ADR 0036).
+#
+# A path names the subject by its graph id, and not by its slug
+# (`projects/<id>/releases.md`), so that a new slug keeps the memory, and
+# a new project with the slug of a deleted one does not get it. A person
+# is named by email.
+
+[[tables]]
+name = "files"
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+path = "TEXT NOT NULL"
+# NULL: the file is deleted. The row stays, so that a person can revert
+# the delete.
+content = "TEXT"
+# The trust of the revision that wrote each line of `content`.
+line_trust = "TEXT[] NOT NULL"
+# The frontmatter that the index shows: type, title, description, tags,
+# and stale_after.
+meta = "JSONB NOT NULL"
+version = "INTEGER NOT NULL"
+updated_at = "TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "files_path_key"
+columns = ["organization_id", "path"]
+unique = true
+
+# One row per edit. The API makes the diff from the content of the
+# revision and of the one before.
+[[tables]]
+name = "revisions"
+constraints = [
+  "FOREIGN KEY (file_id) REFERENCES memory.files (id) ON DELETE CASCADE",
+]
+
+[tables.columns]
+file_id = "UUID NOT NULL"
+version = "INTEGER NOT NULL"
+content = "TEXT"
+line_trust = "TEXT[] NOT NULL"
+author = "TEXT NOT NULL"
+source = "JSONB NOT NULL"
+trust = "TEXT NOT NULL"
+at = "TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["file_id", "version"]

@@ -597,6 +597,21 @@ _Avoid_: two-factor authentication, 2FA
 An integration used to sign in to Imbi.
 _Avoid_: auth provider, SSO provider
 
+## Memory
+
+**Memory**:
+A folder of memory files about one subject: a person, a project, a team or the organization. Each agent also has a folder of its own. Agents, workflows and people read and edit it.
+
+**Memory File**:
+A markdown file about one topic in a memory.
+_Avoid_: document
+
+**Memory Revision**:
+One edit of a memory file, with its author, source and trust. A person can revert it.
+
+**Trust**:
+Who a line of memory came from: the person it is about, another member, an agent, or a source outside Imbi.
+
 ## Documents
 
 **Document**:

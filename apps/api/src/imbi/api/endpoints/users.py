@@ -9,7 +9,7 @@ import fastapi
 import psycopg
 import pydantic
 
-from imbi.api import models, preferences
+from imbi.api import memory, models, preferences
 from imbi.api.auth import organizations as organizations_auth
 from imbi.api.auth import password, permissions
 from imbi.api.endpoints import _helpers
@@ -1042,6 +1042,7 @@ async def delete_user(
                 detail=f'User with email {email!r} not found',
             )
         await preferences.delete_user(conn, email)
+        await memory.purge(conn, None, f'people/{email}/')
         # Stars are keyed by email: a new account with the same email
         # must not get the stars of the deleted account.
         await conn.execute(

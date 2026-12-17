@@ -1426,6 +1426,7 @@ dev = [
     { name = "types-croniter" },
     { name = "types-jsonschema" },
     { name = "types-nanoid" },
+    { name = "types-pyyaml" },
     { name = "watchfiles" },
 ]
 dist = [
@@ -1486,6 +1487,7 @@ dev = [
     { name = "types-croniter", specifier = ">=6.0" },
     { name = "types-jsonschema", specifier = ">=4.26" },
     { name = "types-nanoid", specifier = ">=2.0.0.20260408" },
+    { name = "types-pyyaml", specifier = ">=6.0.12" },
     { name = "watchfiles" },
 ]
 dist = [
@@ -1528,6 +1530,7 @@ dependencies = [
     { name = "pydantic", extra = ["email"] },
     { name = "pyotp" },
     { name = "python-multipart" },
+    { name = "pyyaml" },
     { name = "qrcode" },
     { name = "sentry-sdk" },
     { name = "slack-sdk" },
@@ -1580,6 +1583,7 @@ requires-dist = [
     { name = "pydantic", extras = ["email"] },
     { name = "pyotp", specifier = ">=2.9.0" },
     { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "qrcode", specifier = ">=8.0" },
     { name = "sentry-sdk", specifier = ">=2.48.0,<3" },
     { name = "sentry-sdk", marker = "extra == 'sentry'" },
@@ -4609,6 +4613,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/6b/9a/a9719ba0866c76c378d9ced7c59f76d98da987e8c971f2102aefbefd694b/types_nanoid-2.0.0.20260508.tar.gz", hash = "sha256:4ab493a2bc6dea7aa3c9671e2cb32ed0ed8f6419250a98ec533d49bc619302d7", size = 7351, upload-time = "2026-05-08T04:48:54.25Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9d/18/5a305d16ca4d43ce04c63a2c89b2da14de3b555f546d7f31b167a7f2ed55/types_nanoid-2.0.0.20260508-py3-none-any.whl", hash = "sha256:d6d3098c075ac1ba8e9e010e20605ffadf7a3870022eb19517868dc7566579c9", size = 8604, upload-time = "2026-05-08T04:48:53.257Z" },
+]
+
+[[package]]
+name = "types-pyyaml"
+version = "6.0.12.20261206"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/31/dd/e2571f7849bb0c7f9ce9f0808cce71474d88a270d9144096acb060102c11/types_pyyaml-6.0.12.20261206.tar.gz", hash = "sha256:1acf26554738b7149f32e6ee4337cbee0ac2223d385f8369fdfb0c2c6b70a44e", size = 19114, upload-time = "2026-12-06T09:35:27.316Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fe/99/a59d343930592abb2e520c22d5c4538e71f62772cfe0f94b8d9061ffed9d/types_pyyaml-6.0.12.20261206-py3-none-any.whl", hash = "sha256:ff9edf01ca2e513a10bfee745e6be045dc4e835491ecb4b2c55b583bfc6675a6", size = 21375, upload-time = "2026-12-06T09:35:26.401Z" },
 ]
 
 [[package]]
