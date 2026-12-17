@@ -282,8 +282,15 @@ class GateTests(ProcessTestCase):
     ) -> None:
         self.act_as_user()
         await self.patch('LEADS', stages=self.table[1:2])
-        first, lead, last = [await self.person_ticket() for _ in range(3)]
-        for ticket, needs in ((lead, first), (last, lead)):
+        found = [await self.person_ticket() for _ in range(3)]
+        # The release of ``lead`` comes first and also releases ``last``.
+        first, lead, last = [
+            row['short_id']
+            for row in sorted(
+                [await self.task_row(t) for t in found], key=lambda r: r['id']
+            )
+        ]
+        for ticket, needs in ((lead, first), (last, first), (last, lead)):
             await self.store.add_dependency(
                 self.org, ticket, needs, ACTOR, gates=True
             )

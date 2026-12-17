@@ -6002,6 +6002,11 @@ async def _release_dependents(
         dependents = await cursor.fetchall()
     released: list[_Write] = []
     for dependent in dependents:
+        if released:
+            # The end of an earlier one can have released it.
+            dependent = await _fetch_task(conn, dependent['id'])
+            if dependent['status'] != 'held':
+                continue
         # A person's close of the prerequisite is not their own change
         # of the dependent: its release counts in the lineage cap.
         write = _Write(conn, dependent, own=False)
@@ -7198,7 +7203,9 @@ async def _check_leave(conn: Conn, task_ids: list[uuid.UUID]) -> None:
         tasks = await cursor.fetchall()
         await cursor.execute(
             'SELECT id, stages FROM tickets.initiatives'
-            " WHERE id = ANY(%s) AND stages <> '[]'::jsonb",
+            " WHERE id = ANY(%s) AND stages <> '[]'::jsonb"
+            # A change of the process waits for the move.
+            ' ORDER BY id FOR SHARE',
             (list({t['initiative_id'] for t in tasks}),),
         )
         tables = {i['id']: i['stages'] for i in await cursor.fetchall()}
