@@ -16,6 +16,7 @@ import type { Initiative, InitiativeStage, Ticket } from '@/types'
 import { GateActions } from '../GateActions'
 import { emptyRoles } from '../initiativeData'
 import { InitiativeProcess } from '../InitiativeProcess'
+import { StageLine } from '../StageLine'
 import { blankStage, holderOf, removeStage, stageErrors } from '../stageTable'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
@@ -257,6 +258,43 @@ describe('GateActions', () => {
     })
     expect(screen.queryByText('other actions')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('shows no actions and offers a retry when the process fails', async () => {
+    vi.mocked(getInitiative).mockRejectedValue(new Error('down'))
+    held.email = 'ada@example.com'
+    render(
+      <>
+        <StageLine
+          orgSlug="acme"
+          task={
+            {
+              assignee: null,
+              custom_fields: { stage: 'build' },
+              initiative: { key: 'LEADS' },
+              status: 'queued',
+            } as unknown as Ticket
+          }
+        />
+        <GateActions
+          initiative="LEADS"
+          orgSlug="acme"
+          shortId="T-1"
+          stage="build"
+        >
+          other actions
+        </GateActions>
+      </>,
+    )
+    const retry = await screen.findByRole(
+      'button',
+      { name: 'Try again' },
+      { timeout: 5000 },
+    )
+    expect(screen.queryByText('other actions')).toBeNull()
+    vi.mocked(getInitiative).mockResolvedValue(leads)
+    fireEvent.click(retry)
+    expect(await screen.findByText('other actions')).toBeInTheDocument()
   })
 
   it('keeps the other actions in a stage that is no gate', async () => {

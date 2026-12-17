@@ -103,7 +103,7 @@ export function usePoolShares(orgSlug: string, team?: string) {
 /**
  * The stage of a ticket in the process of its initiative. `undefined`: the
  * ticket follows no process, or the person cannot read initiatives. `null`:
- * not known yet.
+ * not known yet, also when the request failed.
  */
 export function useProcessStage(
   orgSlug: string,
@@ -111,11 +111,11 @@ export function useProcessStage(
   name: unknown,
 ) {
   const canRead = useHasPermission('initiative:read', orgSlug)
-  const { data, isLoading } = useInitiative(
+  const { data, isError, isLoading } = useInitiative(
     orgSlug,
     canRead && name && key ? key : '',
   )
-  if (isLoading) return null
+  if (isLoading || (isError && !data)) return null
   const stages = data?.stages ?? []
   const at = stages.findIndex((s) => s.stage === name)
   if (at < 0) return undefined

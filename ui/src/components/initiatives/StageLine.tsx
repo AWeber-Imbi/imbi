@@ -1,10 +1,16 @@
 import { Link } from 'react-router-dom'
 
+import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
 import type { Ticket } from '@/types'
 
-import { initiativePath, labelOf, useProcessStage } from './initiativeData'
+import {
+  initiativePath,
+  labelOf,
+  useInitiative,
+  useProcessStage,
+} from './initiativeData'
 
 /** Where a ticket is in its process, and who must decide. */
 export function StageLine({
@@ -14,11 +20,19 @@ export function StageLine({
   orgSlug: string
   task: Pick<Ticket, 'assignee' | 'custom_fields' | 'initiative' | 'status'>
 }) {
-  const process = useProcessStage(
-    orgSlug,
-    task.status === 'closed' ? null : task.initiative?.key,
-    task.custom_fields.stage,
-  )
+  const key = task.status === 'closed' ? null : task.initiative?.key
+  const process = useProcessStage(orgSlug, key, task.custom_fields.stage)
+  // The same request as the stage: the actions wait for it.
+  const loaded = useInitiative(orgSlug, process === null ? (key ?? '') : '')
+  if (process === null && loaded.isError && !loaded.data)
+    return (
+      <div className="text-warning flex items-center gap-2 text-sm">
+        Imbi could not load the process of this ticket.
+        <Button onClick={() => loaded.refetch()} size="sm" variant="outline">
+          Try again
+        </Button>
+      </div>
+    )
   if (!process || !task.initiative) return null
   const { at, stage, stages } = process
   const role = stage.approver?.role
