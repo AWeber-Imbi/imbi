@@ -329,7 +329,7 @@ function AddHint() {
         pull request
       </span>
       <span>
-        <span className="text-primary font-mono">T-…</span> ticket
+        <span className="text-primary font-mono">CSLEAD-…</span> ticket
       </span>
       <span>
         <span className="text-primary font-mono">slug</span> project
@@ -467,7 +467,7 @@ function AddLinkBar({
             addUrl.reset()
             relate.reset()
           }}
-          placeholder="Paste a URL, a ticket ID like T-33016, or a project slug"
+          placeholder="Paste a URL, a ticket ID like CSLEAD-12, or a project slug"
           value={text}
         />
         {(!target || target.kind === 'url') && (

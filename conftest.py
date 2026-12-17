@@ -21,6 +21,17 @@ import pytest
 from psycopg import sql
 
 
+def _clear_posthog_env(
+    env: typing.MutableMapping[str, str] = os.environ,
+) -> None:
+    """Drop inherited POSTHOG_* variables so local tests send no telemetry."""
+    for key in [k for k in env if k.startswith('POSTHOG_')]:
+        env.pop(key, None)
+
+
+_clear_posthog_env()
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_sessionstart() -> None:
     # After pytest-cov starts in the worker (also at session start),

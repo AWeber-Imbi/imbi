@@ -65,8 +65,16 @@ describe('formatWait and logWidth', () => {
 describe('targetsLine', () => {
   it('writes hours and days', () => {
     expect(
-      targetsLine({ answer: 4, go_no_go: 168, review: 24, ship: 24 }),
-    ).toBe('answer 4 hours · review 1 day · ship 1 day · go / no-go 7 days')
+      targetsLine({
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      }),
+    ).toBe(
+      'answer 4 hours · review 1 day · ship 1 day · go / no-go 7 days · high level ×0.5 · low level ×2',
+    )
   })
 })
 

@@ -245,7 +245,11 @@ export function TakeButton({
       <Button
         disabled={take.isPending}
         onClick={() =>
-          take.mutate({ assignee: email, assignee_kind: 'person' })
+          take.mutate({
+            assignee: email,
+            assignee_kind: 'person',
+            only_unassigned: true,
+          })
         }
         size="sm"
         title="Assign this ticket to me"

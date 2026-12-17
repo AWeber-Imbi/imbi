@@ -67,7 +67,7 @@ class WaitingTests(test_agent_tasks.AgentTaskTestCase):
                 " SET expires_at = NOW() - interval '1 second'"
                 " WHERE title = 'Expired'"
             )
-        # T-3 for the caller (by email in another case); T-4 for another.
+        # IMBI-1 for the caller (by email in another case); IMBI-2 for another.
         for assignee in (self.email, self.member):
             response = await self.client.post(
                 self.url(),
@@ -82,21 +82,21 @@ class WaitingTests(test_agent_tasks.AgentTaskTestCase):
         async with self.pool.connection() as conn:
             await conn.execute(
                 'UPDATE tickets.tickets SET assignee = upper(assignee)'
-                " WHERE organization_id = %s AND short_id = 'T-3'",
+                " WHERE organization_id = %s AND short_id = 'IMBI-1'",
                 (self.org,),
             )
-        # T-5 fails; T-6 is held by it; T-7 is held by open T-1.
+        # T-3 fails; T-4 is held by it; T-5 is held by open T-1.
         await self.create_task()
         await self.store.set_outcome(
-            self.org, 'T-5', 'failed_external', 'down', self.agent
+            self.org, 'T-3', 'failed_external', 'down', self.agent
         )
-        await self.create_task(requires=[{'short_id': 'T-5', 'gates': True}])
+        await self.create_task(requires=[{'short_id': 'T-3', 'gates': True}])
         await self.create_task(requires=[{'short_id': 'T-1', 'gates': True}])
         self.assertEqual(
             [
                 t['status']
                 for t in (await self.client.get(self.url())).json()
-                if t['short_id'] in ('T-6', 'T-7')
+                if t['short_id'] in ('T-4', 'T-5')
             ],
             ['held', 'held'],
         )
@@ -109,10 +109,10 @@ class WaitingTests(test_agent_tasks.AgentTaskTestCase):
         self.assertEqual(
             body['requests'][0]['ticket_title'], 'Look at the build'
         )
-        self.assertEqual([t['short_id'] for t in body['assigned']], ['T-3'])
+        self.assertEqual([t['short_id'] for t in body['assigned']], ['IMBI-1'])
         self.assertEqual(
             [(t['short_id'], t['failed']) for t in body['held']],
-            [('T-6', ['T-5'])],
+            [('T-4', ['T-3'])],
         )
         self.assertEqual(body['count'], 3)
         # The badge reads the count only.

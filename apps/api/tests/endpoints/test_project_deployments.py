@@ -1213,6 +1213,39 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['commits_considered'], 0)
 
+    def test_draft_release_notes_names_the_imbi_tickets(self) -> None:
+        """A key in a commit body is an Imbi ticket when it exists."""
+        commits = [
+            project_deployments.Commit(
+                sha='bbb',
+                short_sha='bbb',
+                message='Fix the login (T-3)',
+                body='Closes CSLEAD-12 and ABC-4.',
+            )
+        ]
+        self.mock_db.pool = mock.MagicMock()
+        only = mock.AsyncMock(return_value={'T-3', 'CSLEAD-12'})
+        with (
+            mock.patch(
+                f'{_MODULE}._commits_through',
+                new=mock.AsyncMock(return_value=commits),
+            ),
+            mock.patch(f'{_MODULE}.shipped.only_tickets', new=only),
+            testclient.TestClient(self.test_app) as client,
+        ):
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments/'
+                'draft-release-notes',
+                json={'base_sha': '', 'head_sha': 'bbb'},
+            )
+        self.assertEqual(response.status_code, 200)
+        only.assert_awaited_once_with(
+            self.mock_db.pool, 'org-1', ['ABC-4', 'CSLEAD-12', 'T-3']
+        )
+        call = self.mock_anthropic.complete_json.call_args
+        prompt = call.args[0] if call.args else call.kwargs.get('prompt', '')
+        self.assertIn('Imbi ticket keys: CSLEAD-12, T-3\n', prompt)
+
     def test_draft_release_notes_includes_sbom_changes(self) -> None:
         """The SBOMs of the last tag and the head commit are diffed."""
         release_id_for = mock.AsyncMock(side_effect=['rel-base', 'rel-head'])

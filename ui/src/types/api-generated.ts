@@ -2339,6 +2339,38 @@ export interface paths {
         patch: operations["patch_team_api_organizations__org_slug__teams__slug__patch"];
         trace?: never;
     };
+    "/api/organizations/{org_slug}/teams/{slug}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Team Key
+         * @description Return the key of a team, the prefix of the ids of its tickets.
+         *
+         *     Raises:
+         *         404: No such team.
+         */
+        get: operations["get_team_key_api_organizations__org_slug__teams__slug__key_get"];
+        /**
+         * Set Team Key
+         * @description Set the key of a team. The tickets that it has keep their ids.
+         *
+         *     Raises:
+         *         404: No such team.
+         *         409: An initiative or another team has the key, or tickets use
+         *             the key that the team has.
+         */
+        put: operations["set_team_key_api_organizations__org_slug__teams__slug__key_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/teams/{slug}/members": {
         parameters: {
             query?: never;
@@ -7808,13 +7840,44 @@ export interface paths {
          *     the releases of its project, and the values of its summary fields
          *     (``summary_fields``), and the newest hand-off that gave it to the
          *     caller, with its note, who made it and when (``handoff``; ``None``
-         *     when none did). ``targets`` are the stage targets of
-         *     the organization, in hours. A caller that is not a person has none.
+         *     when none did). ``targets`` are the targets of the
+         *     organization, in hours, with the factors of the initiative levels
+         *     (``by_level``); ``target_hours`` of a ticket has its factor. A
+         *     caller that is not a person has none.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
          */
         get: operations["list_ticket_todo_api_organizations__org_slug__tickets_todo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Work Next
+         * @description The first ticket in the order of work that the caller can start:
+         *     an open ticket that is assigned to them, or that has no assignee and
+         *     is of one of their teams or of no team. Nothing is assigned; the
+         *     caller decides to take it. A caller that is not a person has none.
+         *
+         *     A ticket in no initiative counts only when it has a rank: else it
+         *     waits on the go or no-go decision of its owner.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         */
+        get: operations["get_work_next_api_organizations__org_slug__tickets_next_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8171,7 +8234,7 @@ export interface paths {
         };
         /**
          * Get Agent Task
-         * @description Get a task by its short id (``T-<n>``).
+         * @description Get a task by its short id (``T-12``).
          *
          *     The service account of the task's agent can read its own task.
          */
@@ -8516,7 +8579,8 @@ export interface paths {
          *             (``agent_ticket``), has an open session (``session_open``),
          *             has a pinned chain (``chain_pinned``), or a cancel is not
          *             done yet. The agent is disabled. Another person took the
-         *             unassigned ticket first (``ticket_changed``).
+         *             unassigned ticket first, or ``only_unassigned`` is true and
+         *             the ticket has an assignee (``ticket_changed``).
          *         422: The agent or the person is not in the org.
          */
         post: operations["hand_off_ticket_api_organizations__org_slug__tickets__short_id__hand_off_post"];
@@ -8605,14 +8669,16 @@ export interface paths {
          * Rank Ticket
          * @description Move a ticket in the backlog: right after the backlog ticket
          *     ``after``, or first. The backlog is the tickets that have not
-         *     started (``held``, ``queued``, ``open``): ranked ones by rank, then
-         *     the others newest first. Unranked tickets down to ``after`` get
-         *     ranks too, so the order that a person saw stays.
+         *     started (``held``, ``queued``, ``open``), in the order of work. The
+         *     rank decides the order in an initiative; the initiatives in a pool
+         *     take turns. Unranked tickets down to ``after`` get ranks too, so the
+         *     order that a person saw stays.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
          *         404: No such task.
-         *         409: The task is closed.
+         *         409: The task is closed, or ``placed_by_person``: the caller is
+         *             an agent and a person placed the ticket.
          *         422: ``after`` is not a backlog ticket of the org.
          */
         post: operations["rank_ticket_api_organizations__org_slug__tickets__short_id__rank_post"];
@@ -8624,7 +8690,8 @@ export interface paths {
          *     Raises:
          *         403: The caller is not a member of the org.
          *         404: No such task.
-         *         409: The task is closed.
+         *         409: The task is closed, or ``placed_by_person``: the caller is
+         *             an agent and a person placed the ticket.
          */
         delete: operations["unrank_ticket_api_organizations__org_slug__tickets__short_id__rank_delete"];
         options?: never;
@@ -8835,6 +8902,32 @@ export interface paths {
          *         503: The request could not be sent to the slackbot.
          */
         post: operations["start_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ticket Place
+         * @description Explain the place of a ticket in the order of work: its place in
+         *     the pool and in its initiative, the due and the actual share of the
+         *     initiative, what the ticket waits on, and who placed it.
+         *
+         *     Raises:
+         *         404: No such ticket.
+         *         409: ``not_in_backlog``: the ticket started or is closed.
+         */
+        get: operations["get_ticket_place_api_organizations__org_slug__tickets__short_id__place_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9929,12 +10022,12 @@ export interface paths {
          *         404: No such workflow, run, or step.
          *         409: The step is not a running create_ticket step,
          *             ``task_key_conflict``, ``owner_forbidden`` (the owner of an
-         *             agent ticket cannot make agent tickets), or
-         *             ``agent_disabled``.
+         *             agent ticket cannot make agent tickets),
+         *             ``agent_disabled``, or ``initiative_closed``.
          *         422: ``owner_not_member``, ``assignee_not_member``,
          *             ``agent_not_found``, ``invalid_due_date``, ``invalid_params``,
-         *             ``role_not_member``, ``project_not_found``, or
-         *             ``custom_fields_invalid``.
+         *             ``role_not_member``, ``project_not_found``,
+         *             ``initiative_not_found``, or ``custom_fields_invalid``.
          */
         post: operations["create_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__create_ticket_post"];
         delete?: never;
@@ -10562,6 +10655,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/pool-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pool Shares
+         * @description Return how the starts of a pool split across the initiatives, the
+         *     most starts first: the people of ``team`` (a slug), or with no team,
+         *     all the agents. An initiative is in the list when it got a start in
+         *     the last ``days`` days, or has a ticket that is ready.
+         *
+         *     Raises:
+         *         404: No such team.
+         */
+        get: operations["list_pool_shares_api_organizations__org_slug__initiatives_pool_shares_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Initiative Numbers
+         * @description Return the share of the starts in each pool, the tickets done,
+         *     the cost, and the time in each stage.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["get_initiative_numbers_api_organizations__org_slug__initiatives__key__numbers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/initiatives/{key}": {
         parameters: {
             query?: never;
@@ -10595,8 +10738,8 @@ export interface paths {
          *         400: The patch or its result is not valid.
          *         403: The caller cannot change one of the fields.
          *         404: No such initiative.
-         *         409: The key is in use, or the initiative changed during the
-         *             request.
+         *         409: The key is in use, tickets use the key that the initiative
+         *             has, or the initiative changed during the request.
          *         422: A ``test`` operation failed, or a team, a person, or an
          *             agent is not in the org.
          */
@@ -19631,6 +19774,18 @@ export interface components {
              */
             tags: string[];
         };
+        /** DoneOfDay */
+        DoneOfDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Agents */
+            agents: number;
+            /** People */
+            people: number;
+        };
         /**
          * DraftReleaseNotesRequest
          * @description Body for ``POST /deployments/draft-release-notes``.
@@ -20868,7 +21023,7 @@ export interface components {
         Initiative: {
             /**
              * Key
-             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org among the initiatives and the teams. It is the prefix of the ids of new tickets, and it cannot change after a ticket uses it. Do not use the key of a project in another tracker.
              */
             key: string;
             /** Name */
@@ -20923,6 +21078,8 @@ export interface components {
             tickets: number;
             /** Open Tickets */
             open_tickets: number;
+            /** Cost Total */
+            cost_total: string;
             /** Depends On */
             depends_on: components["schemas"]["InitiativeRef"][];
             /** Created By */
@@ -21010,6 +21167,60 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * InitiativeNumbers
+         * @description ``pools`` and ``done`` are for the days from ``start`` to ``end``,
+         *     in UTC, with both. A day with nothing is not in a list.
+         */
+        InitiativeNumbers: {
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Pools */
+            pools: components["schemas"]["InitiativePool"][];
+            /**
+             * Done
+             * @description The tickets that closed as done, by who had them.
+             */
+            done: components["schemas"]["DoneOfDay"][];
+            /**
+             * Costs
+             * @description The 100 tickets that cost the most. ``null``: the caller has no ``ticket:read``.
+             */
+            costs: components["schemas"]["TicketCost"][] | null;
+            /**
+             * Stages
+             * @description The time in each stage, from the ticket log. ``null``: the log did not answer.
+             */
+            stages: components["schemas"]["StageTime"][] | null;
+        };
+        /**
+         * InitiativePool
+         * @description The part of one pool that the initiative got.
+         */
+        InitiativePool: {
+            team: components["schemas"]["TicketTeam"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "agents" | "team";
+            /** Starts */
+            starts: number;
+            /** Actual Share */
+            actual_share: number | null;
+            /** Due Share */
+            due_share: number | null;
+            /** By Day */
+            by_day: components["schemas"]["StartsOfDay"][];
+        };
         /** InitiativeRef */
         InitiativeRef: {
             /** Key */
@@ -21058,12 +21269,18 @@ export interface components {
              * @default 4
              */
             high: number;
+            /**
+             * No Initiative
+             * @default medium
+             * @enum {string}
+             */
+            no_initiative: "low" | "medium" | "high";
         };
         /** InitiativeWrite */
         InitiativeWrite: {
             /**
              * Key
-             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org among the initiatives and the teams. It is the prefix of the ids of new tickets, and it cannot change after a ticket uses it. Do not use the key of a project in another tracker.
              */
             key: string;
             /** Name */
@@ -21388,6 +21605,23 @@ export interface components {
         LabelUpdate: {
             /** Version */
             version: number;
+        };
+        /** LaneInitiative */
+        LaneInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
         };
         /**
          * LatestDeployment
@@ -23658,6 +23892,32 @@ export interface components {
              * @default []
              */
             runners: components["schemas"]["RunnerResponse"][];
+        };
+        /**
+         * PoolShare
+         * @description What one initiative got of the starts of a pool.
+         */
+        PoolShare: {
+            initiative: components["schemas"]["LaneInitiative"] | null;
+            /** Starts */
+            starts: number;
+            /**
+             * Actual Share
+             * @description The part of the starts in the period, from 0 to 1. ``null``: the pool started nothing.
+             */
+            actual_share: number | null;
+            /**
+             * Due Share
+             * @description The part that the weight gives it now. ``null``: it has no ticket that is ready.
+             */
+            due_share: number | null;
+        };
+        /** PoolShares */
+        PoolShares: {
+            /** Days */
+            days: number;
+            /** Shares */
+            shares: components["schemas"]["PoolShare"][];
         };
         /** PoolUpdate */
         PoolUpdate: {
@@ -28083,7 +28343,7 @@ export interface components {
         };
         /**
          * StageTargets
-         * @description The hours that a ticket can wait on a person in each To do stage
+         * @description The hours that a ticket can wait on a person for each To do action
          *     before it is late.
          */
         StageTargets: {
@@ -28107,6 +28367,22 @@ export interface components {
              * @default 168
              */
             go_no_go: number;
+            by_level?: components["schemas"]["TargetFactors"];
+        };
+        /** StageTime */
+        StageTime: {
+            /** Stage */
+            stage: string;
+            /**
+             * Tickets
+             * @description The tickets that were in the stage.
+             */
+            tickets: number;
+            /**
+             * Hours
+             * @description The average time that a ticket spent in it.
+             */
+            hours: number;
         };
         /**
          * StaleSideEffect
@@ -28146,6 +28422,21 @@ export interface components {
             } | null;
             /** Retryable */
             retryable: boolean;
+        };
+        /** StartsOfDay */
+        StartsOfDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Starts */
+            starts: number;
+            /**
+             * Total
+             * @description The starts of the whole pool.
+             */
+            total: number;
         };
         /** StatsResponse */
         StatsResponse: {
@@ -29397,6 +29688,29 @@ export interface components {
             } | null;
         };
         /**
+         * TargetFactors
+         * @description The number that multiplies a To do target for a ticket in an
+         *     initiative of each level. A ticket in no initiative keeps the
+         *     target.
+         */
+        TargetFactors: {
+            /**
+             * Low
+             * @default 2
+             */
+            low: number;
+            /**
+             * Medium
+             * @default 1
+             */
+            medium: number;
+            /**
+             * High
+             * @default 0.5
+             */
+            high: number;
+        };
+        /**
          * TaskHighlight
          * @description A field of a task that the text query matched.
          */
@@ -29472,6 +29786,27 @@ export interface components {
             organization: components["schemas"]["Organization-Output"];
             /** Slack Channel */
             slack_channel?: string | null;
+        };
+        /**
+         * TeamKey
+         * @description The key of a team, which is the prefix of its ticket ids.
+         */
+        TeamKey: {
+            /** Key */
+            key?: string | null;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+        };
+        /** TeamKeySet */
+        TeamKeySet: {
+            /**
+             * Key
+             * @description ``null``: the team has no key, and its tickets get another prefix.
+             */
+            key: string | null;
         };
         /**
          * TeamMembership
@@ -29593,6 +29928,15 @@ export interface components {
              */
             created_at: string;
         };
+        /** TicketCost */
+        TicketCost: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Cost Total */
+            cost_total: string;
+        };
         /**
          * TicketDependencySet
          * @description The kind of a dependency.
@@ -29672,6 +30016,12 @@ export interface components {
              * @description For a person: when that person closes the ticket as done, it returns to its owner for this step instead of closing.
              */
             return_step?: ("verify" | "merge") | null;
+            /**
+             * Only Unassigned
+             * @description Refuse with ``ticket_changed`` when the ticket has an assignee, also for its owner.
+             * @default false
+             */
+            only_unassigned: boolean;
         };
         /** TicketHistory */
         TicketHistory: {
@@ -29769,6 +30119,63 @@ export interface components {
              * @description The short id of the new parent. ``null`` makes the ticket a root.
              */
             parent: string | null;
+        };
+        /**
+         * TicketPlace
+         * @description Why a ticket is where it is in the order of work (ADR 0038).
+         */
+        TicketPlace: {
+            /**
+             * Pool
+             * @description Who takes the ticket: the agents of the organization, or the people of its team.
+             * @enum {string}
+             */
+            pool: "agents" | "team";
+            /**
+             * Position
+             * @description The place in the pool, from 1. A ticket that a runner has does not count.
+             */
+            position: number;
+            /**
+             * Place
+             * @description The place among the tickets of the same initiative in the pool, from 1.
+             */
+            place: number;
+            /**
+             * Critical
+             * @description A Critical ticket goes before the initiatives take turns, and does not use the share of its initiative.
+             */
+            critical: boolean;
+            /**
+             * Level
+             * @description The level of the initiative, or of the tickets with no initiative.
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+            /** Weight */
+            weight: number;
+            /**
+             * Due Share
+             * @description The part of the starts that the initiative must get, from 0 to 1. ``null``: it has no ticket in the pool that takes a turn.
+             */
+            due_share: number | null;
+            /**
+             * Actual Share
+             * @description The part of the starts in the pool for 30 days that the initiative got. ``null``: the pool started nothing yet.
+             */
+            actual_share: number | null;
+            /**
+             * Waits On
+             * @description The short ids of the prerequisites that hold the ticket.
+             */
+            waits_on: string[];
+            /** Backlog Rank */
+            backlog_rank: number | null;
+            /**
+             * Rank Placed By
+             * @description Who gave the ticket its rank. ``null``: it has no rank, or nobody placed this ticket itself.
+             */
+            rank_placed_by: ("person" | "agent") | null;
         };
         /** TicketProgressNote */
         TicketProgressNote: {
@@ -30888,6 +31295,39 @@ export interface components {
              * @enum {string}
              */
             secret: "webhook" | "edge";
+        };
+        /** WorkNextInitiative */
+        WorkNextInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+        };
+        /**
+         * WorkNextResponse
+         * @description ``ticket`` is ``None`` when the caller can start no ticket.
+         */
+        WorkNextResponse: {
+            ticket?: components["schemas"]["WorkNextTicket"] | null;
+        };
+        /** WorkNextTicket */
+        WorkNextTicket: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Priority */
+            priority: string;
+            /** Assignee */
+            assignee?: string | null;
+            /** Owner */
+            owner: string;
+            initiative?: components["schemas"]["WorkNextInitiative"] | null;
         };
         /** Workflow */
         Workflow: {
@@ -35427,6 +35867,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_team_key_api_organizations__org_slug__teams__slug__key_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamKey"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_team_key_api_organizations__org_slug__teams__slug__key_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamKeySet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamKey"];
                 };
             };
             /** @description Validation Error */
@@ -44818,6 +45326,37 @@ export interface operations {
             };
         };
     };
+    get_work_next_api_organizations__org_slug__tickets_next_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkNextResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_tickets_api_organizations__org_slug__tickets__get: {
         parameters: {
             query?: {
@@ -46089,6 +46628,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_ticket_place_api_organizations__org_slug__tickets__short_id__place_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketPlace"];
                 };
             };
             /** @description Validation Error */
@@ -48324,6 +48895,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_pool_shares_api_organizations__org_slug__initiatives_pool_shares_get: {
+        parameters: {
+            query?: {
+                team?: string | null;
+                days?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoolShares"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_initiative_numbers_api_organizations__org_slug__initiatives__key__numbers_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeNumbers"];
                 };
             };
             /** @description Validation Error */

@@ -96,6 +96,7 @@ __all__ = [
     'Tag',
     'TagFormat',
     'TagRecord',
+    'TargetFactors',
     'Team',
     'User',
     'WebhookIntegrationEdge',
@@ -628,14 +629,31 @@ class FieldGroup(pydantic.BaseModel):
     label: str = pydantic.Field(min_length=1, max_length=64)
 
 
+#: A factor of an initiative level on the To do targets.
+TargetFactor = typing.Annotated[
+    float, pydantic.Field(gt=0, le=100, allow_inf_nan=False)
+]
+
+
+class TargetFactors(pydantic.BaseModel):
+    """The number that multiplies a To do target for a ticket in an
+    initiative of each level. A ticket in no initiative keeps the
+    target."""
+
+    low: TargetFactor = 2
+    medium: TargetFactor = 1
+    high: TargetFactor = 0.5
+
+
 class StageTargets(pydantic.BaseModel):
-    """The hours that a ticket can wait on a person in each To do stage
+    """The hours that a ticket can wait on a person for each To do action
     before it is late."""
 
     answer: int = pydantic.Field(default=4, ge=1)
     review: int = pydantic.Field(default=24, ge=1)
     ship: int = pydantic.Field(default=24, ge=1)
     go_no_go: int = pydantic.Field(default=168, ge=1)
+    by_level: TargetFactors = pydantic.Field(default_factory=TargetFactors)
 
     @pydantic.model_validator(mode='before')
     @classmethod
@@ -645,6 +663,8 @@ class StageTargets(pydantic.BaseModel):
             return json.loads(value)
         return value
 
+
+InitiativeLevel = typing.Literal['low', 'medium', 'high']
 
 #: A weight of an initiative level.
 InitiativeWeight = typing.Annotated[
@@ -660,6 +680,8 @@ class InitiativeWeights(pydantic.BaseModel):
     low: InitiativeWeight = 1
     medium: InitiativeWeight = 2
     high: InitiativeWeight = 4
+    #: The level of the tickets that have no initiative.
+    no_initiative: InitiativeLevel = 'medium'
 
     @pydantic.model_validator(mode='before')
     @classmethod
@@ -702,7 +724,7 @@ class Organization(Node):
     swarm: SwarmSettings = pydantic.Field(default_factory=SwarmSettings)
     #: The project field groups, in display order.
     field_groups: list[FieldGroup] = []
-    #: The To do stage targets of the organization.
+    #: The To do targets of the organization, by action.
     stage_targets: StageTargets = pydantic.Field(default_factory=StageTargets)
     #: The weights of the initiative levels.
     initiative_weights: InitiativeWeights = pydantic.Field(

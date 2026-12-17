@@ -51,6 +51,16 @@ const AgentsPage = lazy(() =>
 const TicketsPage = lazy(() =>
   import('./pages/TicketsPage').then((m) => ({ default: m.TicketsPage })),
 )
+const InitiativesPage = lazy(() =>
+  import('./pages/InitiativesPage').then((m) => ({
+    default: m.InitiativesPage,
+  })),
+)
+const InitiativePage = lazy(() =>
+  import('./pages/InitiativePage').then((m) => ({
+    default: m.InitiativePage,
+  })),
+)
 const LogsPage = lazy(() =>
   import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
 )
@@ -143,6 +153,11 @@ function App() {
                       path="/documents/:subId?/:subAction?"
                     />
                     <Route element={<GraphPage />} path="/graph/:tab?" />
+                    <Route element={<InitiativesPage />} path="/initiatives" />
+                    <Route
+                      element={<InitiativePage />}
+                      path="/initiatives/:key/:tab?/:subId?/:subAction?"
+                    />
                     <Route element={<LogsPage />} path="/logs" />
                     <Route element={<PackagesPage />} path="/packages/:tab?" />
                     <Route element={<PromptsPage />} path="/prompts" />

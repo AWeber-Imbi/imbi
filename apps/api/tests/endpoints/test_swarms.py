@@ -690,7 +690,7 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.status_code, 403, response.text)
         self.permissions.add('project:read')
         await self.start()
-        planner = await self.store.get(self.org, 'T-2')
+        planner = await self.store.get(self.org, 'SWARM-1')
         assert planner is not None
         self.assertEqual(planner['origin']['accountable'], self.email)
         self.assertEqual(planner['origin']['plugins'], [])
@@ -740,7 +740,7 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['started_by'], self.email)
         self.assertEqual(response.json()['accountable'], self.email)
-        planner = await self.store.get(self.org, 'T-2')
+        planner = await self.store.get(self.org, 'SWARM-1')
         assert planner is not None
         self.assertEqual(planner['origin']['accountable'], self.email)
 
@@ -795,7 +795,7 @@ class RunTests(SwarmTestCase):
         response = await self.start()
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['started_by'], admin)
-        planner = await self.store.get(self.org, 'T-2')
+        planner = await self.store.get(self.org, 'SWARM-1')
         assert planner is not None
         self.assertEqual(planner['origin']['accountable'], admin)
 
@@ -842,10 +842,10 @@ class RunTests(SwarmTestCase):
         run = response.json()
         self.assertEqual(run['state'], 'selecting')
         self.assertEqual(run['accountable'], self.email)
-        planner = await self.store.get(self.org, 'T-2')
+        planner = await self.store.get(self.org, 'SWARM-1')
         assert planner is not None
         self.assertEqual(str(planner['id']), run['planner_ticket_id'])
-        self.assertEqual(run['planner_ticket_short_id'], 'T-2')
+        self.assertEqual(run['planner_ticket_short_id'], 'SWARM-1')
         self.assertEqual(planner['origin_kind'], 'swarm_run')
         self.assertIsNone(planner['prompt_version'])
         self.assertEqual(planner['team_id'], self.team_id)
@@ -856,10 +856,10 @@ class RunTests(SwarmTestCase):
         self.assertEqual([t['short_id'] for t in response.json()], ['T-1'])
         response = await self.client.get(self.url() + '?swarm_runs=true')
         self.assertEqual(
-            {t['short_id'] for t in response.json()}, {'T-1', 'T-2'}
+            {t['short_id'] for t in response.json()}, {'T-1', 'SWARM-1'}
         )
 
-        response = await self.runner('GET', 'T-2', '')
+        response = await self.runner('GET', 'SWARM-1', '')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['kind'], 'swarm_planner')
@@ -873,14 +873,14 @@ class RunTests(SwarmTestCase):
 
         response = await self.runner(
             'POST',
-            'T-2',
+            'SWARM-1',
             '/selections',
             {'rows': [{'project_id': 'not-a-candidate', 'selected': True}]},
         )
         self.assertEqual(response.status_code, 422, response.text)
-        await self.selected('T-2', done=False)
+        await self.selected('SWARM-1', done=False)
         # A repeat changes nothing.
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         run = await self.run_row(run['id'])
         self.assertEqual(run['state'], 'running')
         project_runs = await self.project_runs(run['id'])
@@ -892,7 +892,7 @@ class RunTests(SwarmTestCase):
         assert ticket is not None
         self.assertEqual(ticket['origin']['task_kind'], 'swarm')
         self.assertEqual(ticket['origin']['accountable'], self.email)
-        planner = await self.store.get(self.org, 'T-2')
+        planner = await self.store.get(self.org, 'SWARM-1')
         assert planner is not None
         self.assertEqual(ticket['parent_id'], planner['id'])
         self.assertEqual(
@@ -923,13 +923,13 @@ class RunTests(SwarmTestCase):
         # run controls it, so a cancel of the planner does not reach it.
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         active = next(
             p
             for p in await self.project_runs(run['id'])
             if p['state'] == 'active'
         )
-        response = await self.client.post(self.url('T-2/cancel'))
+        response = await self.client.post(self.url('SWARM-1/cancel'))
         self.assertEqual(response.status_code, 200, response.text)
         ticket = await self.store.get(self.org, active['short_id'])
         assert ticket is not None
@@ -941,7 +941,7 @@ class RunTests(SwarmTestCase):
         self.permissions |= {'initiative:read', 'initiative:cancel'}
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         row = await initiatives.create(
             self.graph,
             self.org,
@@ -954,7 +954,7 @@ class RunTests(SwarmTestCase):
         self.addAsyncCleanup(self._drop_initiative, row['id'])
         await self.store.set_initiative(
             self.org,
-            'T-2',
+            'SWARM-1',
             'LEADS',
             ticket_store.Actor('human', self.email, 'web'),
         )
@@ -1041,7 +1041,7 @@ class RunTests(SwarmTestCase):
     async def test_one_open_project_run_per_project(self) -> None:
         await self.active_swarm()
         first = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         second = (await self.start()).json()
         planner = await self.swarms.run(self.org, uuid.UUID(second['id']))
         assert planner is not None
@@ -1081,7 +1081,7 @@ class RunTests(SwarmTestCase):
         run = (await self.start(target={'all_projects': True})).json()
         response = await self.runner(
             'POST',
-            'T-2',
+            'SWARM-1',
             '/selections',
             {'rows': [{'project_id': self.project_id, 'selected': True}]},
         )
@@ -1090,7 +1090,7 @@ class RunTests(SwarmTestCase):
         )
         response = await self.runner(
             'PUT',
-            'T-2',
+            'SWARM-1',
             '/candidates',
             {'project_ids': [self.project_id, self.project2]},
         )
@@ -1108,8 +1108,8 @@ class RunTests(SwarmTestCase):
         ticket, from one read for all the tickets."""
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
-        ticket = await self.store.get(self.org, 'T-3')
+        await self.selected('SWARM-1')
+        ticket = await self.store.get(self.org, 'SWARM-2')
         assert ticket is not None
         notices = {
             run['planner_ticket_id']: 'The selection failed: 405',
@@ -1128,7 +1128,10 @@ class RunTests(SwarmTestCase):
             self.assertEqual(len(reader.await_args.args[1]), 2)
             self.assertEqual(
                 {p['short_id']: p['last_notice'] for p in project_runs},
-                {'T-3': 'FileNotFoundError: workflow/Analyze', 'T-4': None},
+                {
+                    'SWARM-2': 'FileNotFoundError: workflow/Analyze',
+                    'SWARM-3': None,
+                },
             )
             async with self.pool.connection() as conn:
                 await conn.execute(
@@ -1145,7 +1148,7 @@ class RunTests(SwarmTestCase):
         and the notices are not read."""
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         async with self.pool.connection() as conn:
             await conn.execute(
                 "UPDATE swarms.runs SET state = 'failed',"
@@ -1191,7 +1194,7 @@ class RunTests(SwarmTestCase):
     async def test_pause_resume_and_cancel(self) -> None:
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         response = await self.client.post(
             f'{self.base}/bump/runs/{run["id"]}/pause'
         )
@@ -1238,7 +1241,7 @@ class RunTests(SwarmTestCase):
         run = (
             await self.start(options={'concurrency': 1, 'exit_on_error': True})
         ).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         (active,) = [
             p for p in await self.project_runs(run['id']) if p['short_id']
         ]
@@ -1280,7 +1283,7 @@ class RunTests(SwarmTestCase):
         self.addCleanup(patcher.stop)
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         base = f'{self.base}/bump/runs/{run["id"]}'
         await self.client.post(f'{base}/pause')
         # A second pause changes no state and sends no notice.
@@ -1321,7 +1324,7 @@ class RunTests(SwarmTestCase):
         response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         await self.client.post(f'{self.base}/bump/runs/{run["id"]}/pause')
         await self.client.post(f'{self.base}/bump/runs/{run["id"]}/resume')
         for project_run in await self.project_runs(run['id']):
@@ -1359,7 +1362,7 @@ class RunTests(SwarmTestCase):
         response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         await self.graph.execute(
             'MATCH (t:Team {{id: {id}}}) DETACH DELETE t RETURN 1 AS ok',
             {'id': self.team_id},
@@ -1404,7 +1407,7 @@ class RunTests(SwarmTestCase):
     async def test_retry_failed_keeps_branch_heads(self) -> None:
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         project_runs = await self.project_runs(run['id'])
         first = project_runs[0]
         sha = 'a' * 40
@@ -1417,7 +1420,7 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.status_code, 204, response.text)
         response = await self.runner(
             'PUT',
-            'T-2',
+            'SWARM-1',
             '/branch-heads',
             {'branch': 'x', 'head': None, 'by': 'delete'},
         )
@@ -1499,7 +1502,7 @@ class WorkspaceTests(SwarmTestCase):
                 | options
             )
         ).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         return run['id'], await self.project_runs(run['id'])
 
     def action(self, run_id: str, project_run: Row, name: str) -> str:
@@ -1926,7 +1929,7 @@ class WorkspaceTests(SwarmTestCase):
         response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
         run_id = (await self.start(options={'concurrency': 2})).json()['id']
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         first, second = await self.project_runs(run_id)
         response = await self.runner(
             'PUT',
@@ -1983,7 +1986,7 @@ class LostPodTests(SwarmTestCase):
     async def test_a_reported_write_interrupts_the_project_run(self) -> None:
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         written, clean = await self.project_runs(run['id'])
         response = await self.runner(
             'POST',
@@ -2063,7 +2066,7 @@ class LostPodTests(SwarmTestCase):
     ) -> None:
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         short_id = (await self.project_runs(run['id']))[0]['short_id']
         ticket = await self.store.get(self.org, short_id)
         assert ticket is not None
@@ -2089,7 +2092,7 @@ class LostPodTests(SwarmTestCase):
     ) -> None:
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         short_id = (await self.project_runs(run['id']))[0]['short_id']
         ticket = await self.store.get(self.org, short_id)
         assert ticket is not None
@@ -2131,7 +2134,7 @@ class LostPodTests(SwarmTestCase):
     ) -> None:
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         short_id = (await self.project_runs(run['id']))[0]['short_id']
         ticket = await self.store.get(self.org, short_id)
         assert ticket is not None
@@ -2165,7 +2168,7 @@ class LostPodTests(SwarmTestCase):
     ) -> None:
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         short_id = (await self.project_runs(run['id']))[0]['short_id']
         ticket = await self.store.get(self.org, short_id)
         assert ticket is not None
@@ -2202,7 +2205,7 @@ class LostPodTests(SwarmTestCase):
     ) -> None:
         await self.active_swarm()
         run = (await self.start()).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         short_id = (await self.project_runs(run['id']))[0]['short_id']
         ticket = await self.store.get(self.org, short_id)
         assert ticket is not None
@@ -2229,7 +2232,7 @@ class RaceTests(SwarmTestCase):
         run = (await self.start(options=options)).json()
         response = await self.runner(
             'PUT',
-            'T-2',
+            'SWARM-1',
             '/candidates',
             {'project_ids': [self.project_id, self.project2]},
         )
@@ -2335,7 +2338,7 @@ class RaceTests(SwarmTestCase):
             },
         )
         self.assertEqual(response.status_code, 200, response.text)
-        body = (await self.runner('GET', 'T-2', '')).json()
+        body = (await self.runner('GET', 'SWARM-1', '')).json()
         self.assertEqual(body['files'], {'prompts/a.md': 'checked'})
         self.assertIs(
             body['definition']['github']['create_pull_request'], True
@@ -2435,7 +2438,7 @@ class RaceTests(SwarmTestCase):
                 (run['planner_ticket_id'],),
             )
         await self.close(
-            'T-2',
+            'SWARM-1',
             outcome='failed_external',
             outcome_reason='model_not_configured',
         )
@@ -2451,7 +2454,8 @@ class RaceTests(SwarmTestCase):
         planner = response.json()['planner_ticket_id']
         self.assertNotEqual(planner, str(run['planner_ticket_id']))
         self.assertEqual(
-            (await self.ticket('T-3'))['origin']['task_kind'], 'swarm_planner'
+            (await self.ticket('SWARM-2'))['origin']['task_kind'],
+            'swarm_planner',
         )
 
     async def test_a_write_after_a_requeue_is_refused(self) -> None:
@@ -2771,7 +2775,7 @@ class MinorRuleTests(SwarmTestCase):
     async def test_branch_head_matches_its_source(self) -> None:
         await self.active_swarm()
         run = (await self.start(options={'concurrency': 2})).json()
-        await self.selected('T-2')
+        await self.selected('SWARM-1')
         short_id = (await self.project_runs(run['id']))[0]['short_id']
         for body, status in (
             ({'branch': 'b', 'head': 'a' * 40, 'by': 'delete'}, 422),

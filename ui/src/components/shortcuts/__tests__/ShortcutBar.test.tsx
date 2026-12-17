@@ -228,9 +228,13 @@ describe('Customize shortcut bar', () => {
       await screen.findByRole('button', { name: 'Customize shortcut bar' }),
     )
     await screen.findByRole('button', { name: 'Pin Teams' })
+    // The catalog shows the first matches only, so search for each page.
+    const search = screen.getByLabelText('Search pages and projects')
+    fireEvent.change(search, { target: { value: 'Deployments' } })
     expect(
       screen.getByRole('button', { name: 'Pin Deployments' }),
     ).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'Errors' } })
     expect(screen.queryByRole('button', { name: 'Pin Errors' })).toBeNull()
   })
 })

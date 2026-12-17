@@ -12,6 +12,7 @@ Every route needs the caller to be a member of the organization
 
 import asyncio
 import datetime
+import decimal
 import typing
 import uuid
 from collections import abc
@@ -21,9 +22,9 @@ import pydantic
 
 from imbi.api import agent_refs, initiatives, swarms, teams, tickets
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import teams as teams_api
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
-    conflict_on_unique_violation,
     fetch_or_404,
 )
 from imbi.api.endpoints._pagination import (
@@ -32,8 +33,9 @@ from imbi.api.endpoints._pagination import (
     encode_cursor,
 )
 from imbi.api.swarms import service as swarm_service
+from imbi.api.tickets import numbers, order, prefixes
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph, labels
+from imbi.common import graph, labels, models
 from imbi.common import patch as json_patch
 
 OrgId = organizations.MemberOrgId
@@ -49,9 +51,6 @@ WriteAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission('initiative:write')),
 ]
-
-#: Ticket prefixes that are not the key of an initiative or a team.
-RESERVED_KEYS = frozenset({'T', 'SWARM', 'IMBI'})
 
 #: The permission that a change of a field needs. A field that is not
 #: here needs ``initiative:write``.
@@ -129,16 +128,12 @@ class InitiativeApproval(pydantic.BaseModel):
 
 
 class InitiativeWrite(pydantic.BaseModel):
-    key: str = pydantic.Field(
-        pattern=r'^[A-Za-z][A-Za-z0-9]{1,9}$',
-        description='The short key, for example ``CSLEAD``: 2 to 10 '
-        'letters and digits. Unique in the org.',
-    )
+    key: prefixes.Key
     name: _Text = pydantic.Field(min_length=1, max_length=200)
     description: _Text = pydantic.Field(
         default='', max_length=tickets_api.MAX_TEXT_LENGTH
     )
-    level: typing.Literal['low', 'medium', 'high'] = 'medium'
+    level: models.InitiativeLevel = 'medium'
     kind: typing.Literal['bounded', 'stream'] = pydantic.Field(
         description='``bounded`` ends and has a target date. ``stream`` '
         'has no end.'
@@ -161,14 +156,6 @@ class InitiativeWrite(pydantic.BaseModel):
     approval: InitiativeApproval = pydantic.Field(
         default_factory=InitiativeApproval
     )
-
-    @pydantic.field_validator('key')
-    @classmethod
-    def _upper(cls, value: str) -> str:
-        value = value.upper()
-        if value in RESERVED_KEYS:
-            raise ValueError(f'{value} is a reserved key')
-        return value
 
     @pydantic.field_validator('name')
     @classmethod
@@ -207,6 +194,8 @@ class Initiative(InitiativeWrite):
     #: All the tickets, and those that are not closed.
     tickets: int
     open_tickets: int
+    #: The cost of the agents that worked its tickets, in US dollars.
+    cost_total: decimal.Decimal
     #: What the initiative waits on. Until each one is done, the PM agent
     #: makes no implementation tickets for it.
     depends_on: list[InitiativeRef]
@@ -273,6 +262,94 @@ class InitiativeEvent(pydantic.BaseModel):
         description='``{field: {from, to}}``.'
     )
     created_at: datetime.datetime
+
+
+class LaneInitiative(InitiativeRef):
+    level: models.InitiativeLevel
+
+
+class PoolShare(pydantic.BaseModel):
+    """What one initiative got of the starts of a pool."""
+
+    #: ``None``: the tickets with no initiative.
+    initiative: LaneInitiative | None
+    starts: int
+    actual_share: float | None = pydantic.Field(
+        description='The part of the starts in the period, from 0 to 1. '
+        '``null``: the pool started nothing.'
+    )
+    due_share: float | None = pydantic.Field(
+        description='The part that the weight gives it now. ``null``: it '
+        'has no ticket that is ready.'
+    )
+
+
+class PoolShares(pydantic.BaseModel):
+    days: int
+    shares: list[PoolShare]
+
+
+class StartsOfDay(pydantic.BaseModel):
+    day: datetime.date
+    starts: int
+    total: int = pydantic.Field(description='The starts of the whole pool.')
+
+
+class InitiativePool(pydantic.BaseModel):
+    """The part of one pool that the initiative got."""
+
+    #: ``None``: the agents, or the people when ``kind`` is ``team``.
+    team: tickets_api.TicketTeam | None
+    kind: typing.Literal['agents', 'team']
+    starts: int
+    actual_share: float | None
+    due_share: float | None
+    by_day: list[StartsOfDay]
+
+
+class DoneOfDay(pydantic.BaseModel):
+    day: datetime.date
+    agents: int
+    people: int
+
+
+class TicketCost(pydantic.BaseModel):
+    short_id: str
+    title: str
+    cost_total: decimal.Decimal
+
+
+class StageTime(pydantic.BaseModel):
+    stage: str
+    tickets: int = pydantic.Field(
+        description='The tickets that were in the stage.'
+    )
+    hours: float = pydantic.Field(
+        description='The average time that a ticket spent in it.'
+    )
+
+
+class InitiativeNumbers(pydantic.BaseModel):
+    """``pools`` and ``done`` are for the days from ``start`` to ``end``,
+    in UTC, with both. A day with nothing is not in a list."""
+
+    start: datetime.date
+    end: datetime.date
+    pools: list[InitiativePool]
+    done: list[DoneOfDay] = pydantic.Field(
+        description='The tickets that closed as done, by who had them.'
+    )
+    costs: list[TicketCost] | None = pydantic.Field(
+        description='The 100 tickets that cost the most. ``null``: the '
+        'caller has no ``ticket:read``.'
+    )
+    stages: list[StageTime] | None = pydantic.Field(
+        description='The time in each stage, from the ticket log. ``null``: '
+        'the log did not answer.'
+    )
+
+
+Days = typing.Annotated[int, fastapi.Query(ge=1, le=365)]
 
 
 # --- Helpers -----------------------------------------------------------
@@ -403,8 +480,12 @@ async def _values(
     return _renamed(values, team_ids, agent_ids)
 
 
+def _holds(auth: permissions.AuthContext, needed: str) -> bool:
+    return auth.is_admin or permissions.holds(needed, auth.permissions)
+
+
 def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
-    if not auth.is_admin and not permissions.holds(needed, auth.permissions):
+    if not _holds(auth, needed):
         raise fastapi.HTTPException(
             status_code=403, detail=f'A change of {changed} needs {needed}'
         )
@@ -438,12 +519,6 @@ def _changes(
         for field, value in after.items()
         if before.get(field) != value
     }
-
-
-def _conflict(key: str) -> typing.ContextManager[None]:
-    return conflict_on_unique_violation(
-        f'The key {key} is in use in the organization'
-    )
 
 
 async def _initiative(db: graph.Graph, org_id: str, key: str) -> Row:
@@ -504,7 +579,7 @@ async def create_initiative(
         data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
     )
     values = await _values(db, org_slug, org_id, data)
-    with _conflict(data.key):
+    with teams_api.key_conflicts(data.key):
         await initiatives.create(
             db,
             org_id,
@@ -513,6 +588,121 @@ async def create_initiative(
             _changes({}, data.model_dump(mode='json')),
         )
     return await _response(db, org_id, data.key)
+
+
+# A key has no hyphen, so this path is not the path of an initiative.
+@initiatives_router.get('/pool-shares')
+async def list_pool_shares(
+    org_id: OrgId,
+    db: graph.Pool,
+    _: ReadAuth,
+    team: str | None = None,
+    days: Days = order.SHARE_DAYS,
+) -> PoolShares:
+    """Return how the starts of a pool split across the initiatives, the
+    most starts first: the people of ``team`` (a slug), or with no team,
+    all the agents. An initiative is in the list when it got a start in
+    the last ``days`` days, or has a ticket that is ready.
+
+    Raises:
+        404: No such team.
+
+    """
+    pool = order.AGENTS
+    if team is not None:
+        ids = await teams.ids_by_slug(db, org_id, [team])
+        if team not in ids:
+            raise fastapi.HTTPException(
+                status_code=404, detail=f'Team {team!r} not found'
+            )
+        pool = order.team_pool(ids[team])
+    async with db.pool.connection() as conn:
+        starts = await order.starts(conn, org_id, pool, days)
+        backlog = await order.Backlog.read(
+            conn, org_id, people_only=team is not None
+        )
+        due = backlog.due(pool)
+        refs = await initiatives.refs(conn, org_id, [*starts, *due])
+    total = sum(starts.values())
+    shares = [
+        PoolShare(
+            initiative=LaneInitiative.model_validate(refs[key])
+            if key
+            else None,
+            starts=starts.get(key, 0),
+            actual_share=starts.get(key, 0) / total if total else None,
+            due_share=due.get(key),
+        )
+        for key in starts | due
+    ]
+    shares.sort(key=lambda share: (-share.starts, -(share.due_share or 0)))
+    return PoolShares(days=days, shares=shares)
+
+
+@initiatives_router.get('/{key}/numbers')
+async def get_initiative_numbers(
+    org_id: OrgId, key: str, db: graph.Pool, auth: ReadAuth, days: Days = 30
+) -> InitiativeNumbers:
+    """Return the share of the starts in each pool, the tickets done,
+    the cost, and the time in each stage.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    lane = order.lane_key(row['id'])
+    async with db.pool.connection() as conn:
+        by_day = await numbers.starts_by_day(conn, org_id, row['id'], days)
+        backlog = await order.Backlog.read(conn, org_id)
+        done = await numbers.done_by_day(conn, org_id, row['id'], days)
+        costs = (
+            await numbers.costs(conn, org_id, row['id'])
+            if _holds(auth, 'ticket:read')
+            else None
+        )
+        tickets = await numbers.tickets_in_stages(conn, org_id, row['id'])
+    names, stages = await asyncio.gather(
+        teams.by_id(
+            db,
+            org_id,
+            [
+                team
+                for pool in {*by_day, *backlog.pools}
+                if (team := order.team_of(pool))
+            ],
+        ),
+        numbers.stages(org_id, tickets),
+    )
+    pools: list[Row] = []
+    for pool in sorted({*by_day, *backlog.pools}):
+        found = by_day.get(pool, [])
+        starts = sum(day['starts'] for day in found)
+        total = sum(day['total'] for day in found)
+        due = backlog.due(pool).get(lane)
+        if not starts and due is None:
+            continue
+        pools.append(
+            {
+                'team': names.get(order.team_of(pool) or ''),
+                'kind': 'agents' if pool == order.AGENTS else 'team',
+                'starts': starts,
+                'actual_share': starts / total if total else None,
+                'due_share': due,
+                'by_day': found,
+            }
+        )
+    first = order.since(days).date()
+    return InitiativeNumbers.model_validate(
+        {
+            'start': first,
+            'end': first + datetime.timedelta(days=days - 1),
+            'pools': pools,
+            'done': done,
+            'costs': costs,
+            'stages': stages,
+        }
+    )
 
 
 @initiatives_router.get('/{key}')
@@ -548,8 +738,8 @@ async def patch_initiative(
         400: The patch or its result is not valid.
         403: The caller cannot change one of the fields.
         404: No such initiative.
-        409: The key is in use, or the initiative changed during the
-            request.
+        409: The key is in use, tickets use the key that the initiative
+            has, or the initiative changed during the request.
         422: A ``test`` operation failed, or a team, a person, or an
             agent is not in the org.
 
@@ -579,7 +769,7 @@ async def patch_initiative(
         fields.add('approval')
     _authorize(auth, fields)
     values = await _values(db, org_slug, org_id, data, row)
-    with _conflict(data.key):
+    with teams_api.key_conflicts(data.key):
         updated = await initiatives.update(
             db,
             row,

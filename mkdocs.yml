@@ -214,6 +214,7 @@ nav:
               - 0038 Initiatives and the Order of Work: api/adr/0038-initiatives-and-the-order-of-work.md
               - 0039 Initiative Processes and Gates: api/adr/0039-initiative-processes-and-gates.md
               - 0040 PM Agent: api/adr/0040-pm-agent.md
+              - 0041 Ticket Prefixes: api/adr/0041-ticket-prefixes.md
           - Library:
               - 0001 Library Extraction: common/adr/0001-imbi-common-library-extraction.md
               - 0002 Lifespan Composition: common/adr/0002-lifespan-composition.md

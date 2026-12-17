@@ -23,16 +23,18 @@ from imbi.common.workflows.registry import deployment_recorded
 
 LOGGER = logging.getLogger(__name__)
 
-#: An Imbi ticket key, such as ``T-12``, in a title or a branch.
+#: Text with the form of a ticket key, such as ``CSLEAD-12``, in a title
+#: or a branch. Other trackers use the same form.
 _TICKET_KEY = re.compile(
-    r'(?<![A-Za-z0-9])T-(\d+)(?![A-Za-z0-9])', re.IGNORECASE
+    r'(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,18})(?![A-Za-z0-9])'
 )
 
 
 def ticket_keys(*texts: str | None) -> list[str]:
-    """Return the sorted ``T-<n>`` keys in ``texts``, upper case."""
+    """Return the sorted possible ticket keys in ``texts``, upper case.
+    :func:`only_tickets` keeps the keys of tickets."""
     found = {
-        f'T-{int(match.group(1))}'
+        f'{match.group(1).upper()}-{int(match.group(2))}'
         for text in texts
         if text
         for match in _TICKET_KEY.finditer(text)
@@ -40,9 +42,26 @@ def ticket_keys(*texts: str | None) -> list[str]:
     return sorted(found, key=key_order)
 
 
-def key_order(key: str) -> tuple[int, str]:
-    """The sort key of a ticket key: by number."""
-    return int(key.partition('-')[2]), key
+async def only_tickets(
+    pool: store.Pool, organization_id: str, keys: abc.Iterable[str]
+) -> set[str]:
+    """Return the ``keys`` that are tickets of the organization."""
+    wanted = list(keys)
+    if not wanted:
+        return set()
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            'SELECT short_id FROM tickets.tickets'
+            ' WHERE organization_id = %s AND short_id = ANY(%s)',
+            (organization_id, wanted),
+        )
+        return {str(row[0]) for row in await cursor.fetchall()}
+
+
+def key_order(key: str) -> tuple[str, int]:
+    """The sort key of a ticket key: by prefix, then by number."""
+    prefix, _, number = key.partition('-')
+    return prefix, int(number)
 
 
 def all_ticket_keys(
@@ -114,6 +133,17 @@ class PullRequests:
         linked = await self._linked_tickets(
             organization_id, [str(r['url']) for r in rows]
         )
+        tickets = await only_tickets(
+            self._pool,
+            organization_id,
+            ticket_keys(
+                *(
+                    t
+                    for r in rows
+                    for t in (str(r['title']), r.get('head_ref'))
+                )
+            ),
+        )
         return [
             {
                 'url': str(r['url']),
@@ -123,7 +153,9 @@ class PullRequests:
                 'author': str(r['author']),
                 'merged_by': str(r.get('merged_by') or ''),
                 'ticket_keys': sorted(
-                    set(ticket_keys(str(r['title']), r.get('head_ref')))
+                    tickets.intersection(
+                        ticket_keys(str(r['title']), r.get('head_ref'))
+                    )
                     | linked.get(_link_url(str(r['url'])), set()),
                     key=key_order,
                 ),

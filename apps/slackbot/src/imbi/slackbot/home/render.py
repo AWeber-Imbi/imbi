@@ -297,12 +297,14 @@ def _attention_item(
 
 
 def _my_tickets(data: Row, links: _Links, _now: datetime.datetime) -> Part:
-    def order(t: Row) -> tuple[int, float, str]:
+    def order(t: Row) -> tuple[bool, float, int, str]:
+        # As Imbi orders the tickets of an initiative (ADR 0038).
         priority = t.get('priority') or 'normal'
         rank = t.get('backlog_rank')
         return (
-            PRIORITIES.index(priority) if priority in PRIORITIES else 2,
+            priority != 'urgent',
             float(rank) if rank is not None else float('inf'),
+            PRIORITIES.index(priority) if priority in PRIORITIES else 2,
             str(t.get('created_at') or ''),
         )
 

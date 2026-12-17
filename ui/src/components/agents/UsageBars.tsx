@@ -5,6 +5,8 @@ import { formatDay } from './agentUsage'
 export interface UsageSeries {
   color: string
   key: string
+  /** Name the series to show its value in the tooltip. */
+  label?: string
   values: number[]
 }
 
@@ -70,7 +72,10 @@ export function UsageBars({
             {days.map((day, i) => (
               <IconTooltip
                 key={day}
-                label={`${formatDay(day)} · ${format(totals[i])}${line ? ` · ${line.values[i]} runs` : ''}`}
+                label={`${formatDay(day)} · ${format(totals[i])}${line ? ` · ${line.values[i]} runs` : ''}${series
+                  .filter((s) => s.label)
+                  .map((s) => ` · ${s.label} ${format(s.values[i])}`)
+                  .join('')}`}
               >
                 <div className="flex h-full flex-1 flex-col-reverse gap-px">
                   {series.map(

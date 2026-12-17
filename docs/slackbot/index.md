@@ -162,7 +162,7 @@ you in Imbi, in the organization of the Slack workspace:
 | Section | What it shows |
 |---|---|
 | Needs attention | Incidents on the projects of your teams, agent requests on your tickets, held tickets, critical advisories on packages that your teams' projects deploy, and workflow runs that you started that failed or are stuck. |
-| My tickets | Person tickets assigned to you that are not closed, by priority, then rank. |
+| My tickets | Person tickets assigned to you that are not closed, urgent first, then by rank, then by priority. |
 | Pull requests | Open pull requests that wait on your review, and your open pull requests. You must connect GitHub in Imbi (*Settings*). |
 | Merged, not deployed | Your pull requests merged in the last 90 days that are not in production. |
 | Release drift | Projects of your teams with commits since the latest tag. |

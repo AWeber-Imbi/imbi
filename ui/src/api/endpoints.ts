@@ -150,6 +150,10 @@ import type {
   IdentityConnectionStartResponse,
   IggyTopics,
   IncidentResult,
+  Initiative,
+  InitiativeEvent,
+  InitiativeNumbers,
+  InitiativeWrite,
   Integration,
   IntegrationCreate,
   IntegrationUpdate,
@@ -184,6 +188,7 @@ import type {
   PluginEntity,
   PluginEntityCreate,
   PluginPackage,
+  PoolShares,
   ProblemPackagesResponse,
   Project,
   ProjectCreate,
@@ -221,6 +226,7 @@ import type {
   TagFormat,
   Team,
   TeamCreate,
+  TeamKey,
   TeamMember,
   Ticket,
   TicketAttachment,
@@ -240,6 +246,7 @@ import type {
   TicketReopen,
   TicketResolve,
   TicketRetry,
+  TicketsMoved,
   TicketStatus,
   TicketStatusSet,
   TicketSubject,
@@ -251,6 +258,7 @@ import type {
   UserResponse,
   Webhook,
   WebhookCreate,
+  WorkNext,
 } from '@/types'
 import type {
   AddReplyBody,
@@ -2291,6 +2299,23 @@ export const setDefaultAIModel = (
     slug,
   })
 
+// The key of a team is the prefix of its ticket ids (ADR 0041). `null`
+// gives the key back.
+const teamKeyPath = (orgSlug: string, teamSlug: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/teams/${encodeURIComponent(teamSlug)}/key`
+
+export const getTeamKey = (
+  orgSlug: string,
+  teamSlug: string,
+  signal?: AbortSignal,
+) => apiClient.get<TeamKey>(teamKeyPath(orgSlug, teamSlug), undefined, signal)
+
+export const setTeamKey = (
+  orgSlug: string,
+  teamSlug: string,
+  key: null | string,
+) => apiClient.put<TeamKey>(teamKeyPath(orgSlug, teamSlug), { key })
+
 // Prompt CMS. A prompt is addressed by `namespace/slug`; versions are
 // immutable, and labels are movable pointers to one version.
 // With an organization, the routes under
@@ -2784,6 +2809,25 @@ export const createAgentDocument = (
     `/organizations/${encodeURIComponent(orgSlug)}/agents/${encodeURIComponent(agentSlug)}/documents/`,
     data,
   )
+
+// Documents attached to an initiative.
+export const listInitiativeDocuments = (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+): Promise<Document[]> =>
+  listAllDocuments(
+    `${initiativePath(orgSlug, key)}/documents/`,
+    undefined,
+    signal,
+  )
+
+export const createInitiativeDocument = (
+  orgSlug: string,
+  key: string,
+  data: DocumentCreate,
+) =>
+  apiClient.post<Document>(`${initiativePath(orgSlug, key)}/documents/`, data)
 
 // Documents attached to a project type.
 export const createProjectTypeDocument = (
@@ -4339,7 +4383,7 @@ export const getAgentToolCatalog = (
 export const restoreAgentVersion = (orgSlug: string, slug: string, n: number) =>
   apiClient.post<Agent>(`${agentPath(orgSlug, slug)}/versions/${n}/restore`)
 
-// Tickets (ADR 0020, ADR 0028). A ticket is addressed by its short id (`T-<n>`).
+// Tickets (ADR 0020, ADR 0028). A ticket is addressed by its short id (`T-12`).
 const ticketsApiPath = (orgSlug: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/tickets`
 
@@ -4360,6 +4404,8 @@ export interface TicketListParams {
   group_by?: 'run'
   /** Tickets the caller handed to an agent or a different person. */
   handed_off?: boolean
+  /** Tickets of one of these initiatives, by key. */
+  initiative?: string[]
   /** Tickets the caller owns or is the person assignee of. */
   involved?: boolean
   /** Tickets with every one of these labels. */
@@ -4417,7 +4463,11 @@ export const listAllTickets = async (
   }
 }
 
-/** The tickets that wait on the caller, by stage, in the order to do them. */
+/** The first ticket in the order of work that the caller can start. */
+export const getWorkNext = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<WorkNext>(`${ticketsApiPath(orgSlug)}/next`, undefined, signal)
+
+/** The tickets that wait on the caller, by action, in the order to do them. */
 export const listTicketTodo = (orgSlug: string, signal?: AbortSignal) =>
   apiClient.get<TicketTodo>(
     `${ticketsApiPath(orgSlug)}/todo`,
@@ -4552,6 +4602,120 @@ export const updateTicket = (
   shortId: string,
   body: TicketUpdate,
 ) => apiClient.patch<Ticket>(ticketPath(orgSlug, shortId), body)
+
+/** Move a ticket, with its subtickets, to an initiative or to none. */
+export const setTicketInitiative = (
+  orgSlug: string,
+  shortId: string,
+  initiative: null | string,
+) =>
+  apiClient.put<Ticket>(`${ticketPath(orgSlug, shortId)}/initiative`, {
+    initiative,
+  })
+
+/** Move each ticket that the filters find to an initiative. */
+export const addTicketsToInitiative = (
+  orgSlug: string,
+  initiative: string,
+  filters: TicketListParams,
+) =>
+  apiClient.post<TicketsMoved>(
+    `${ticketsApiPath(orgSlug)}/initiative`,
+    { initiative },
+    undefined,
+    { ...filters },
+  )
+
+const initiativePath = (orgSlug: string, key: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/initiatives/${encodeURIComponent(key)}`
+
+export const listInitiatives = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<Initiative[]>(initiativePath(orgSlug, ''), undefined, signal)
+
+export const createInitiative = (orgSlug: string, body: InitiativeWrite) =>
+  apiClient.post<Initiative>(initiativePath(orgSlug, ''), body)
+
+export const getInitiative = (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+) => apiClient.get<Initiative>(initiativePath(orgSlug, key), undefined, signal)
+
+export const patchInitiative = (
+  orgSlug: string,
+  key: string,
+  operations: PatchOperation[],
+) => apiClient.patch<Initiative>(initiativePath(orgSlug, key), operations)
+
+/**
+ * Change the status. For `cancelled`, `openTickets` is the number of open
+ * tickets that the person agreed to close; with more open, the API
+ * refuses with `open_tickets`.
+ */
+export const setInitiativeStatus = (
+  orgSlug: string,
+  key: string,
+  status: Initiative['status'],
+  openTickets = 0,
+) =>
+  apiClient.put<Initiative>(`${initiativePath(orgSlug, key)}/status`, {
+    open_tickets: openTickets,
+    status,
+  })
+
+export const addInitiativeDependency = (
+  orgSlug: string,
+  key: string,
+  other: string,
+) =>
+  apiClient.put<void>(
+    `${initiativePath(orgSlug, key)}/depends-on/${encodeURIComponent(other)}`,
+  )
+
+export const removeInitiativeDependency = (
+  orgSlug: string,
+  key: string,
+  other: string,
+) =>
+  apiClient.delete<void>(
+    `${initiativePath(orgSlug, key)}/depends-on/${encodeURIComponent(other)}`,
+  )
+
+export const getInitiativeNumbers = (
+  orgSlug: string,
+  key: string,
+  days: number,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<InitiativeNumbers>(
+    `${initiativePath(orgSlug, key)}/numbers`,
+    { days },
+    signal,
+  )
+
+/** How the starts of a team, or of all the agents, split. */
+export const listPoolShares = (
+  orgSlug: string,
+  team?: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<PoolShares>(
+    initiativePath(orgSlug, 'pool-shares'),
+    { team },
+    signal,
+  )
+
+/** The latest changes of an initiative, newest first. */
+export const listInitiativeEvents = (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<InitiativeEvent[]>(
+    `${initiativePath(orgSlug, key)}/events`,
+    undefined,
+    signal,
+  )
 
 /** Set or clear the short progress note of a person ticket. */
 export const setTicketProgressNote = (

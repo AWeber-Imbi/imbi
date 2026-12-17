@@ -24,11 +24,11 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
-import type { TicketTodoItem } from '@/types'
+import type { TicketTodoItem, WorkNext } from '@/types'
 
-import { useHandedOffTickets, useTodo } from './queries'
+import { useHandedOffTickets, useTodo, useWorkNext } from './queries'
 import { RankPanel } from './RankPanel'
-import { HandedOffActions, TodoActions } from './TodoActions'
+import { HandedOffActions, TodoActions, WorkNextAction } from './TodoActions'
 import {
   formatWait,
   handedOff,
@@ -56,6 +56,9 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   const me = user?.email?.toLowerCase() ?? ''
   const todo = useTodo(orgSlug, canRead)
   const owned = useHandedOffTickets(orgSlug, canRead)
+  // A late ticket comes first; only then is there time for other work.
+  const late = !todo.data || todo.data.tickets.some(isLate)
+  const workNext = useWorkNext(orgSlug, canRead && !late)
   const [stage, setStage] = useState<'all' | Stage>('all')
   const [ranking, setRanking] = useState<null | string>(null)
 
@@ -122,6 +125,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
         </>
       )}
 
+      {!late && workNext.data?.ticket && (
+        <WorkNextLine orgSlug={orgSlug} t={workNext.data.ticket} />
+      )}
+
       {rest.length > 0 && (
         <>
           <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-2.5">
@@ -139,7 +146,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                     #
                   </TableHead>
                   <TableHead className={`${head} w-32`}>Waited</TableHead>
-                  <TableHead className={`${head} w-28`}>Stage</TableHead>
+                  <TableHead className={`${head} w-28`}>Action</TableHead>
                   <TableHead className={`${head} w-[28%]`}>Ticket</TableHead>
                   <TableHead className={head}>What to do</TableHead>
                   <TableHead className={`${head} w-82.5 pr-4.5 text-right`}>
@@ -154,13 +161,13 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                       <TableCell className="text-tertiary p-0 py-2.5 pr-2.5 pl-4.5 text-right align-[inherit] tabular-nums">
                         {rest.indexOf(t) + 2}
                       </TableCell>
-                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                      <TableCell className="p-0 p-2.5 align-[inherit]">
                         <Waited t={t} />
                       </TableCell>
-                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                      <TableCell className="p-0 p-2.5 align-[inherit]">
                         <StageMark stage={t.stage} />
                       </TableCell>
-                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                      <TableCell className="p-0 p-2.5 align-[inherit]">
                         <TicketTitle orgSlug={orgSlug} t={t} />
                         <SummaryChips
                           className="ml-1.5 align-text-bottom"
@@ -168,7 +175,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                         />
                         <Meta orgSlug={orgSlug} t={t} />
                       </TableCell>
-                      <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                      <TableCell className="p-0 p-2.5 align-[inherit]">
                         <WhatToDo me={me} orgSlug={orgSlug} t={t} />
                       </TableCell>
                       <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
@@ -212,7 +219,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                 <TableCell className="w-32 p-0 py-2.5 pl-4.5 align-[inherit]">
                   <Waited t={t} />
                 </TableCell>
-                <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                <TableCell className="p-0 p-2.5 align-[inherit]">
                   <TicketTitle orgSlug={orgSlug} t={t} />
                   <SummaryChips
                     className="ml-1.5 align-text-bottom"
@@ -261,7 +268,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                   <TableCell className="text-secondary p-0 py-2.5 pl-4.5 align-[inherit]">
                     {others[i - 1]?.group === group ? '' : group}
                   </TableCell>
-                  <TableCell className="p-0 px-2.5 py-2.5 align-[inherit]">
+                  <TableCell className="p-0 p-2.5 align-[inherit]">
                     <TicketTitle orgSlug={orgSlug} t={t} />
                     <SummaryChips
                       className="ml-1.5 align-text-bottom"
@@ -278,7 +285,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                         ` · ${t.projects.map((p) => p.project_slug).join(' · ')}`}
                     </div>
                   </TableCell>
-                  <TableCell className="p-0 px-2.5 py-2.5 align-[inherit] text-[13px]">
+                  <TableCell className="p-0 p-2.5 align-[inherit] text-[13px]">
                     {t.assignee_kind === 'agent' ? 'An agent' : t.assignee}{' '}
                     <span className="text-tertiary">
                       {statusLabel(t).toLowerCase()}
@@ -398,7 +405,7 @@ function Filters({
   ]
   return (
     <SegmentedControl
-      ariaLabel="Filter by stage"
+      ariaLabel="Filter by action"
       onValueChange={(v) => onPick(v as 'all' | Stage)}
       value={value}
     >
@@ -612,5 +619,36 @@ function WhatToDo({
         </div>
       )}
     </>
+  )
+}
+
+/** The first ticket that the user can start, when nothing is late. */
+function WorkNextLine({
+  orgSlug,
+  t,
+}: {
+  orgSlug: string
+  t: NonNullable<WorkNext['ticket']>
+}) {
+  return (
+    <section
+      aria-label="Work next"
+      className="border-border bg-card flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-5.5 py-3"
+    >
+      <p className="text-overline text-tertiary uppercase">Work next</p>
+      <p className="min-w-0 flex-1 text-[13.5px]">
+        <Link
+          className="text-primary font-medium hover:underline"
+          to={ticketsPath(orgSlug, t.short_id)}
+        >
+          {t.short_id} {t.title}
+        </Link>
+        <span className="text-tertiary">
+          {t.initiative && ` · ${t.initiative.name} (${t.initiative.level})`}
+          {t.assignee ? ' · yours' : ' · unassigned'}
+        </span>
+      </p>
+      <WorkNextAction orgSlug={orgSlug} t={t} />
+    </section>
   )
 }

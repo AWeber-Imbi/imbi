@@ -49,7 +49,9 @@ class TicketKeysTestCase(unittest.TestCase):
         )
 
     def test_no_key_inside_a_word_or_number(self) -> None:
-        self.assertEqual(shipped.ticket_keys('ABT-12 PT-9', 'T-12x T-'), [])
+        self.assertEqual(
+            shipped.ticket_keys('ABT-12 PT-9', 'T-12x T-'), ['ABT-12', 'PT-9']
+        )
 
     def test_leading_zeros_are_one_key(self) -> None:
         self.assertEqual(shipped.ticket_keys('T-007', 't-7'), ['T-7'])
@@ -588,7 +590,7 @@ class FactsTestCase(_WorkflowTestCase):
             },
             {
                 'pr_number': 43,
-                'title': 'Bump a dependency',
+                'title': 'Bump ABC-12',
                 'url': 'https://github.com/example/web/pull/43',
                 'author': 'dependabot[bot]',
                 'head_ref': '',
@@ -596,6 +598,8 @@ class FactsTestCase(_WorkflowTestCase):
             },
         ]
         await self._ticket('T-40', url.upper() + '/')
+        for short_id in ('T-3', 'T-12'):
+            await self._ticket(short_id, None)
         payload = await self.facts.payload(self._row())
         self.assertEqual(
             payload,
@@ -622,7 +626,8 @@ class FactsTestCase(_WorkflowTestCase):
                     {
                         'url': 'https://github.com/example/web/pull/43',
                         'number': 43,
-                        'title': 'Bump a dependency',
+                        # Not a ticket of the organization.
+                        'title': 'Bump ABC-12',
                         'branch': '',
                         'author': 'dependabot[bot]',
                         'merged_by': '',

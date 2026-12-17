@@ -38,6 +38,7 @@ import {
   Plus,
   RotateCw,
   Search,
+  Target,
   UserRoundX,
 } from 'lucide-react'
 import {
@@ -52,10 +53,11 @@ import { ApiError } from '@/api/client'
 import {
   getProjectsSlim,
   getTicketPosition,
-  getTicketSchema,
   listTicketLabels,
   rankTicket,
 } from '@/api/endpoints'
+import { AddToInitiativeDialog } from '@/components/initiatives/AddToInitiativeDialog'
+import { useInitiatives } from '@/components/initiatives/initiativeData'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -115,23 +117,16 @@ import {
   TASK_PAGE,
   ticketPageQuery,
   useTicketCounts,
+  useTicketFilterSchema,
   useTicketGroupPages,
 } from './taskQueries'
 import { SEARCH_MATCH, useMatchHighlight } from './taskSearch'
 import { ProjectMark, TaskUnitRow } from './TaskUnitRow'
 import { GROUP_SAYS } from './taskUnits'
 import { DueDate, normalizeLabel, TypeIcon } from './ticketAttributes'
+import { SHORT_ID } from './ticketLinkTarget'
 import { useStoredState } from './useStoredState'
 import { useVirtualRows } from './virtualRows'
-
-/**
- * A short id: an old link (`/agents/tasks/<short id>`) has no org.
- * It stays with the redirect in App.tsx.
- */
-const SHORT_ID = /^T-\d+$/
-
-/** The schema params of any ticket: only its `filterable` is read. */
-const ANY_TICKET = { label: [], priority: 'normal', type: 'task' }
 
 /** The inbox search text, kept for the browser tab as the filters are. */
 const STORED_TEXT = 'imbi.tickets.search'
@@ -148,6 +143,8 @@ export function TasksPage() {
     slug?: string
     tab?: string
   }>()
+  // An old link (`/agents/tasks/<short id>`) has no org. This stays with
+  // the redirect in App.tsx.
   const legacy = SHORT_ID.test(params.slug ?? '')
   const taskOrg = legacy ? undefined : params.slug
   const shortId = legacy ? params.slug : params.action
@@ -267,6 +264,23 @@ export function TicketsSplit({
       </Group>
     </div>
   )
+}
+
+/** The text of an inbox with no tickets. */
+function emptyText(
+  q: string | undefined,
+  filters: TaskFilters,
+  canCreate: boolean,
+) {
+  const active = activeCount(filters)
+  if (!q && active === 0)
+    return canCreate
+      ? 'No tickets yet. Create one with New ticket.'
+      : 'No tickets yet.'
+  // The filter that the page starts with.
+  if (!q && active === 1 && filters.assignees.join() === ME)
+    return 'You have no tickets. Remove the Assignee filter to see all tickets.'
+  return 'No tickets match.'
 }
 
 const ROWS = { one: '# row', other: '# rows' }
@@ -471,6 +485,7 @@ function TaskInbox({
     setAllFilters(projectId ? { ...next, projects: allFilters.projects } : next)
   const { user } = useAuth()
   const [creating, setCreating] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [collapsed, setCollapsed] = useStoredState<InboxGroupId[]>(
     'imbi.tasks.collapsed',
     [],
@@ -489,11 +504,7 @@ function TaskInbox({
   const canCreate = useHasPermission('ticket:create', orgSlug)
   const canRank = useHasPermission('ticket:manage', orgSlug)
   const q = useDebouncedValue(text.trim(), 250) || undefined
-  const { data: schema } = useQuery({
-    queryFn: ({ signal }) => getTicketSchema(orgSlug, ANY_TICKET, signal),
-    queryKey: queryKeys.ticketSchema(orgSlug, ANY_TICKET),
-    staleTime: 60_000,
-  })
+  const { data: schema } = useTicketFilterSchema(orgSlug)
   // A field in an old link that the list cannot filter on now would
   // make every list request fail with 400, so it is not sent.
   const filterable = schema?.filterable?.map((f) => f.field)
@@ -507,6 +518,7 @@ function TaskInbox({
     assignee: nonEmpty(filters.assignees.filter((a) => a !== ME)),
     filter: nonEmpty(fieldFilters({ ...filters, fields })),
     group_by: byRun ? ('run' as const) : undefined,
+    initiative: nonEmpty(filters.initiatives),
     label: nonEmpty(filters.labels),
     mine: filters.assignees.includes(ME),
     owner: nonEmpty(
@@ -659,6 +671,7 @@ function TaskInbox({
             .sort((a, b) => a.slug.localeCompare(b.slug)),
     [filters.projects, projectId, projectList],
   )
+  const { data: initiatives = [] } = useInitiatives(orgSlug)
   // The menu offers only the fields with a fixed set of values.
   const customFields = useMemo(
     () =>
@@ -869,6 +882,19 @@ function TaskInbox({
                 </Link>
               </Button>
             </IconTooltip>
+            {canRank && filtered && total > 0 && initiatives.length > 0 && (
+              <IconTooltip label="Add these tickets to an initiative">
+                <Button
+                  aria-label="Add these tickets to an initiative"
+                  className="border-input size-8 shrink-0"
+                  onClick={() => setAdding(true)}
+                  size="icon"
+                  variant="outline"
+                >
+                  <Target />
+                </Button>
+              </IconTooltip>
+            )}
             {canCreate && (
               <IconTooltip label="New ticket">
                 <Button
@@ -887,6 +913,7 @@ function TaskInbox({
         agents={agents}
         customFields={customFields}
         filters={filters}
+        initiatives={initiatives}
         labels={topLabels.map((l) => l.name)}
         me={user?.email}
         onChange={setFilters}
@@ -939,11 +966,7 @@ function TaskInbox({
         )}
         {counts.data && !error && total === 0 && (
           <p className="text-tertiary p-6 text-center text-sm">
-            {!q && !filtered
-              ? canCreate
-                ? 'No tickets yet. Create one with New ticket.'
-                : 'No tickets yet.'
-              : 'No tickets match.'}
+            {emptyText(q, filters, canCreate)}
           </p>
         )}
         <div
@@ -1031,6 +1054,15 @@ function TaskInbox({
         onClose={() => setCreating(false)}
         projectId={projectId}
       />
+      {adding && (
+        <AddToInitiativeDialog
+          // With one row per run, the total is not a number of tickets.
+          count={byRun ? undefined : total}
+          filters={{ ...params, group_by: undefined }}
+          onClose={() => setAdding(false)}
+          orgSlug={orgSlug}
+        />
+      )}
     </>
   )
 }
@@ -1159,7 +1191,7 @@ function TaskRow({
           ) : isUnassigned(task) ? (
             <span
               aria-hidden
-              className="text-tertiary border-secondary flex size-5 items-center justify-center rounded-full border border-dashed"
+              className="border-secondary text-tertiary flex size-5 items-center justify-center rounded-full border border-dashed"
             >
               <UserRoundX className="size-3" />
             </span>

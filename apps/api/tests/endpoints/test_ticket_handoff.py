@@ -137,11 +137,11 @@ class HandOffTests(HandOffTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertIsNone(response.json()['budget'])
-        response = await self.to_agent('T-2')
+        response = await self.to_agent('IMBI-1')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(decimal.Decimal(response.json()['budget']), 1)
         self.assertEqual(
-            (await self.types('T-2'))[-2:], ['handed_off', 'state.changed']
+            (await self.types('IMBI-1'))[-2:], ['handed_off', 'state.changed']
         )
 
     async def test_agent_budget_caps_the_ticket(self) -> None:
@@ -402,9 +402,9 @@ class HandOffTests(HandOffTestCase):
             await conn.execute(
                 'UPDATE tickets.tickets SET assignee = %s WHERE short_id = %s'
                 ' AND organization_id = %s',
-                (self.email.upper(), 'T-2', self.org),
+                (self.email.upper(), 'IMBI-1', self.org),
             )
-        response = await self.to_person('T-2')
+        response = await self.to_person('IMBI-1')
         self.assertEqual(response.status_code, 200, response.text)
         self.permissions = {'ticket:manage'}
         response = await self.to_person()
@@ -474,6 +474,21 @@ class HandOffTests(HandOffTestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
         self.assertEqual((await self.task_row())['assignee'], self.member)
+
+    async def test_only_unassigned_stops_a_manager_too(self) -> None:
+        await self.to_person(assignee=self.member)
+        self.permissions = {'ticket:read', 'ticket:manage'}
+        response = await self.to_person(
+            assignee=self.email, only_unassigned=True
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual((await self.task_row())['assignee'], self.member)
+        await self.to_person(assignee=None)
+        response = await self.to_person(
+            assignee=self.email, only_unassigned=True
+        )
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def test_agent_target_needs_create(self) -> None:
         await self.to_person()

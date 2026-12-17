@@ -65,6 +65,10 @@ export const queryKeys = {
   environments: (orgSlug: string) => ['environments', orgSlug] as const,
   harnessPools: (orgSlug: string) => ['harnessPools', orgSlug] as const,
   identityPlugins: (orgSlug: string) => ['identity-plugins', orgSlug] as const,
+  // Without a key: every initiative of the org. Also the prefix of the
+  // list, of one initiative, and of its events.
+  initiatives: (orgSlug: string, ...rest: string[]) =>
+    ['initiatives', orgSlug, ...rest] as const,
   integration: (orgSlug: string, slug: string) =>
     ['integration', orgSlug, slug] as const,
   integrations: (orgSlug: string) => ['integrations', orgSlug] as const,
@@ -126,6 +130,8 @@ export const queryKeys = {
   swarmSources: (orgSlug: string, ...rest: string[]) =>
     ['swarmSources', orgSlug, ...rest] as const,
   tags: (orgSlug: string) => ['tags', orgSlug] as const,
+  teamKey: (orgSlug: string, teamSlug: string) =>
+    ['teamKey', orgSlug, teamSlug] as const,
   teams: (orgSlug: string) => ['teams', orgSlug] as const,
   // Without a short id: the prefix for every task of the org.
   ticket: (orgSlug: string, ...shortId: string[]) =>

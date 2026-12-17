@@ -399,7 +399,7 @@ class StepAgentTask(agent_step.TicketAttributes):
     """The attributes of :class:`agent_step.TicketAttributes` are set
     when the task is closed."""
 
-    #: The short id, ``T-<n>``.
+    #: The short id, for example ``T-12``.
     task_id: str
     status: str
     outcome: str | None
@@ -1037,7 +1037,7 @@ async def _pinned_agent_ids(
 
 
 #: A rendered parent ticket: a short id, as ``slack_step.TICKET`` takes.
-_SHORT_ID = re.compile(r'T-[0-9]+')
+_SHORT_ID = re.compile(slack_step.SHORT_ID)
 
 
 def _parent_ticket(
@@ -2634,12 +2634,12 @@ async def create_step_ticket(
         404: No such workflow, run, or step.
         409: The step is not a running create_ticket step,
             ``task_key_conflict``, ``owner_forbidden`` (the owner of an
-            agent ticket cannot make agent tickets), or
-            ``agent_disabled``.
+            agent ticket cannot make agent tickets),
+            ``agent_disabled``, or ``initiative_closed``.
         422: ``owner_not_member``, ``assignee_not_member``,
             ``agent_not_found``, ``invalid_due_date``, ``invalid_params``,
-            ``role_not_member``, ``project_not_found``, or
-            ``custom_fields_invalid``.
+            ``role_not_member``, ``project_not_found``,
+            ``initiative_not_found``, or ``custom_fields_invalid``.
 
     """
     step = await _running_step(store, runs, org_id, slug, run_id, node_id)

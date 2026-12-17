@@ -64,6 +64,21 @@ RETURN DISTINCT a.id AS id
 """
 
 
+_OF_MEMBER_QUERY: typing.LiteralString = """
+MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(t:Team)
+      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
+RETURN DISTINCT t.id AS id
+"""
+
+
+async def ids_of_member(db: graph.Graph, org_id: str, email: str) -> list[str]:
+    """The ids of the teams of the org that the user is a member of."""
+    records = await db.execute(
+        _OF_MEMBER_QUERY, {'email': email, 'org_id': org_id}, ['id']
+    )
+    return [str(graph.parse_agtype(r['id'])) for r in records]
+
+
 async def is_member(
     db: graph.Graph, auth: permissions.AuthContext, team_id: str
 ) -> bool:
@@ -99,3 +114,26 @@ async def owns_agents(
         ['id'],
     )
     return len(records) == len(ids)
+
+
+_OWNERS_QUERY: typing.LiteralString = """
+MATCH (p:Project)-[:OWNED_BY]->(t:Team)
+      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
+WHERE p.id IN {ids}
+RETURN DISTINCT t.id AS id
+"""
+
+
+async def only_owner(
+    db: graph.Graph, org_id: str, project_ids: list[str]
+) -> str | None:
+    """Return the id of the team that owns all the projects, or ``None``
+    when more than one team owns them."""
+    if not project_ids:
+        return None
+    records = await db.execute(
+        _OWNERS_QUERY, {'org_id': org_id, 'ids': project_ids}, ['id']
+    )
+    if len(records) != 1:
+        return None
+    return str(graph.parse_agtype(records[0]['id']))

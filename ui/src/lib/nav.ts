@@ -18,6 +18,7 @@ import {
   Rocket,
   ScrollText,
   Server,
+  Target,
   Users,
   Workflow,
 } from 'lucide-react'
@@ -225,6 +226,15 @@ const ALL_PAGES: NavPage[] = [
     zone: 'work',
   },
   {
+    gate: { anyPermission: ['initiative:read'] },
+    icon: Target,
+    id: 'initiatives',
+    label: 'Initiatives',
+    note: 'The bodies of work that tickets belong to',
+    path: '/initiatives',
+    zone: 'work',
+  },
+  {
     icon: Rocket,
     id: 'deployments',
     label: 'Deployments',
@@ -342,6 +352,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   org('Access', 'members', 'Members', 'organization:members:manage'),
   org('Access', 'service-accounts', 'Service accounts', 'service_account:read'),
   org('Delivery', 'environments', 'Environments', 'environment:read'),
+  org('Delivery', 'order-of-work', 'Order of work', 'initiative:read'),
   org('Delivery', 'release-periods', 'Release periods', 'release_period:read'),
   org('Catalog model', 'project-types', 'Project types', 'project_type:read'),
   org('Catalog model', 'blueprints', 'Blueprints', 'blueprint:read'),

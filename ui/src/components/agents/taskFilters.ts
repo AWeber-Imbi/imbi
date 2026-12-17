@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 
@@ -19,6 +19,21 @@ export const TASK_STATES: { label: string; value: TicketStatus }[] = [
   { label: 'Closed', value: 'closed' },
 ]
 
+/** The schema params of any ticket: only its `filterable` is read. */
+export const ANY_TICKET = { label: [], priority: 'normal', type: 'task' }
+
+/** Every status of a ticket that is not closed. */
+export const OPEN_STATUSES: TicketStatus[] = [
+  'held',
+  'queued',
+  'running',
+  'paused',
+  'open',
+  'in_progress',
+  'needs_review',
+  'blocked',
+]
+
 /** A custom field that the list can filter on, and its values. */
 export interface FilterField {
   label: string
@@ -31,6 +46,8 @@ export interface TaskFilters {
   assignees: string[]
   /** Custom fields: tickets with one of the values of each field. */
   fields: Record<string, string[]>
+  /** Tickets of one of these initiatives, by key. */
+  initiatives: string[]
   /** Tickets with every one of these labels. */
   labels: string[]
   owners: string[]
@@ -46,6 +63,7 @@ export const NO_FILTERS: TaskFilters = {
   agents: [],
   assignees: [],
   fields: {},
+  initiatives: [],
   labels: [],
   owners: [],
   projects: [],
@@ -59,6 +77,7 @@ export function activeCount(filters: TaskFilters): number {
     [
       filters.agents,
       filters.assignees,
+      filters.initiatives,
       filters.labels,
       filters.owners,
       filters.projects,
@@ -99,6 +118,7 @@ export function readFilters(search: string): TaskFilters {
     agents: unique(params.getAll('agent')),
     assignees: unique(params.getAll('assignee')),
     fields,
+    initiatives: unique(params.getAll('initiative')),
     labels: unique(params.getAll('label')),
     owners: unique(params.getAll('owner')),
     projects: unique(params.getAll('project')),
@@ -123,6 +143,7 @@ const KEYS = [
   'agent',
   'assignee',
   'filter',
+  'initiative',
   'label',
   'owner',
   'project',
@@ -133,14 +154,17 @@ const KEYS = [
 
 const STORED_FILTERS = 'imbi.tickets.filters'
 
+const DEFAULT_FILTERS = `?assignee=${ME}`
+
 /**
  * The inbox filters, which live in the address, so a link, Back, and
  * Forward all change them. A link, a tab in the task pane, or a page
  * load goes to a path with no filter query; that keeps the last filters
  * (in session storage, so a link from another page or a reload keeps
- * them too) and puts them back in the address. Back or Forward to such
- * a path clears them. A page load is also a POP, but its location key
- * is `default`.
+ * them too) and puts them back in the address. The first visit in a
+ * browser tab starts with the user's own tickets; cleared filters stay
+ * cleared. Back or Forward to such a path clears them. A page load is
+ * also a POP, but its location key is `default`.
  *
  * The inbox of one project (`inProject`) has no Project filter: its
  * address carries none, and the stored one, which the filters returned
@@ -154,18 +178,21 @@ export function useTaskFilters(inProject = false) {
   // `default`, so it keeps the last filters instead of clearing them.
   const inAddress =
     hasFilters(search) || (navigation === 'POP' && key !== 'default')
-  const stored = session.getItem(STORED_FILTERS) ?? ''
+  // Session storage can be blocked or full. Without this, the default
+  // would come back when the user removes the last filter.
+  const last = useRef<string>(undefined)
+  const stored =
+    last.current ?? session.getItem(STORED_FILTERS) ?? DEFAULT_FILTERS
   const filters = useMemo(() => {
     const read = readFilters(inAddress ? search : stored)
     return inProject
       ? { ...read, projects: readFilters(stored).projects }
       : read
   }, [inAddress, inProject, search, stored])
-  const remember = useCallback(
-    (next: TaskFilters) =>
-      session.setItem(STORED_FILTERS, writeFilters('', next)),
-    [],
-  )
+  const remember = useCallback((next: TaskFilters) => {
+    last.current = writeFilters('', next)
+    session.setItem(STORED_FILTERS, last.current)
+  }, [])
   useEffect(() => remember(filters), [filters, remember])
   const shown = useCallback(
     (next: TaskFilters) => (inProject ? { ...next, projects: [] } : next),
@@ -198,6 +225,7 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const state of filters.states) params.append('state', state)
   for (const agent of filters.agents) params.append('agent', agent)
   for (const assignee of filters.assignees) params.append('assignee', assignee)
+  for (const key of filters.initiatives) params.append('initiative', key)
   for (const label of filters.labels) params.append('label', label)
   for (const owner of filters.owners) params.append('owner', owner)
   for (const team of filters.teams) params.append('team', team)

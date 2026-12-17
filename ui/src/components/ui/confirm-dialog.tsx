@@ -13,6 +13,7 @@ import {
 import { buttonVariants } from './button'
 
 interface ConfirmDialogProps {
+  cancelLabel?: string
   confirmLabel?: string
   description?: string
   onCancel: () => void
@@ -22,6 +23,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({
+  cancelLabel = 'Cancel',
   confirmLabel = 'Delete',
   description = 'This action cannot be undone.',
   onCancel,
@@ -56,7 +58,9 @@ export function ConfirmDialog({
           )}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={onCancel}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel onClick={onCancel}>
+            {cancelLabel}
+          </AlertDialogCancel>
           <AlertDialogAction
             className={buttonVariants({ variant: 'destructive' })}
             onClick={onConfirm}

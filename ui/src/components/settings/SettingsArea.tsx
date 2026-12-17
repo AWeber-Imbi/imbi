@@ -15,6 +15,7 @@ import { LinkDefinitionManagement } from '@/components/admin/LinkDefinitionManag
 import { MaintenanceManagement } from '@/components/admin/MaintenanceManagement'
 import { McpServerManagement } from '@/components/admin/McpServerManagement'
 import { MemberManagement } from '@/components/admin/MemberManagement'
+import { OrderOfWorkSettings } from '@/components/admin/OrderOfWorkSettings'
 import { OrganizationManagement } from '@/components/admin/OrganizationManagement'
 import { PluginsManagement } from '@/components/admin/PluginsManagement'
 import { ProjectTypeManagement } from '@/components/admin/ProjectTypeManagement'
@@ -71,6 +72,7 @@ export const SETTINGS_COMPONENTS: Record<string, ComponentType> = {
   'mcp-servers': McpServerManagement,
   members: MemberManagement,
   oauth: AuthProvidersManagement,
+  'order-of-work': OrderOfWorkSettings,
   organizations: OrganizationManagement,
   plugins: PluginsManagement,
   'project-types': ProjectTypeManagement,

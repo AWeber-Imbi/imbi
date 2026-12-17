@@ -4,7 +4,8 @@ A **ticket** is one piece of work for one [agent](agents.md) or one
 person (a [person ticket](#person-tickets)). Before
 release A of [ADR 0028](../api/adr/0028-tasks-become-tickets.md), a
 ticket was named an "agent task". Each ticket has a short id, for
-example `T-42`. The id is unique in the organization.
+example `T-42` or `CSLEAD-12`. The id is unique in the organization and
+never changes. See [Ticket ids](#ticket-ids).
 
 A ticket has:
 
@@ -77,6 +78,32 @@ system supplies a reason (`step_ended`, `swarm_cancelled`,
 `initiative_cancelled`), the ticket records that
 reason in both cases.
 
+## Ticket ids
+
+The id of a ticket has a prefix and a number. The ticket gets it when it is
+made, and keeps it when it moves to another initiative or team (ADR 0041).
+The first row that matches gives the prefix:
+
+| The ticket | Prefix |
+|---|---|
+| Is made by a swarm run | `SWARM` |
+| Is made by an agent or a workflow under another ticket | `T` |
+| Is made in an initiative | The key of the initiative |
+| Is made for a team that has a key | The key of the team |
+| Is made by a person, for a person or for nobody, on projects that one team owns, and the team has a key | The key of that team |
+| Is made by a person, for a person or for nobody | `IMBI` |
+| Is another ticket | `T` |
+
+To give a team a key, open **Settings** > **General** > **Teams** under the
+organization, open the team, and set **Ticket key** (needs `team:update`).
+You cannot change the key after a ticket uses it.
+
+Do not use the key of a project in another tracker, such as Jira. Imbi would
+read `PSE-12` in a pull request as its own ticket when both exist.
+
+GitHub makes a link from an id only when the repository has an autolink
+reference for the prefix. Add one for each key that you use.
+
 ## Outcomes
 
 A closed ticket has an outcome and, for all outcomes except `done_acted`, a
@@ -147,8 +174,8 @@ A person ticket starts **Open**. Its assignee, or a person with
 The ticket page has no button for `needs_review`. Ticket workflows set
 it with the `status` of an [Update ticket](workflows.md#update-ticket)
 step, for example when the pull requests of a ticket wait on its
-person's review. A ticket in `needs_review` is in the **Review** stage
-of its person's To do list from the moment it moved there.
+person's review. A ticket in `needs_review` has the action **Review**
+in its person's To do list from the moment it moved there.
 
 The outcome of a person ticket is `done_acted`, `done_nothing_to_act_on`,
 `superseded`, or `cancelled_by_human`. Pause, resume, cancel, and retry
@@ -321,6 +348,7 @@ In the **New ticket** dialog:
    [Custom fields](#custom-fields).
 7. Optional: expand **Owner** to make another person the owner (needs
    `ticket:manage`), **Team** to set the team that owns the work,
+   **Initiative** to put the ticket in an [initiative](#initiatives),
    **Roles** to put people in named roles, or
    **Relations** to set a parent and prerequisites. A prerequisite is
    gating by default: clear **Gating** to make it information only.
@@ -476,9 +504,39 @@ them as data, not instructions.
 
 ## Initiatives
 
-A ticket belongs to one initiative or to none (ADR 0038). This release has
-the API only. Use `initiative` with the key of the initiative when you
-create a ticket. To change it later, you need `ticket:manage`:
+A ticket belongs to one initiative or to none (ADR 0038). **Work** >
+**Initiatives** lists the initiatives of the organization. Select one to
+see its tabs:
+
+| Tab | What it shows |
+|---|---|
+| Overview | The progress, the description, the level, the health, who takes the tickets, what it waits on, and the latest changes |
+| Tickets | The open tickets. **Show in Tickets** opens all its tickets on the **Tickets** page |
+| Board | The open tickets, in a column for each stage. See [Ticket board](#ticket-board) |
+| Documents | The documents of the initiative, such as a specification |
+| Numbers | The starts, the tickets done, the agent cost, and the time in each stage. See [Numbers of an initiative](#numbers-of-an-initiative) |
+| Settings | The fields of the initiative, and what it waits on |
+
+To make an initiative, click **New initiative** (needs `initiative:write`).
+A **Bounded** initiative ends and has a target date. A **Stream** has no
+end. A change of the level needs `initiative:level`. Webhook
+rules and workflow steps name an initiative by its key. If you change the
+key, change it there too. You cannot change the key after a ticket is made
+in the initiative, because the key is the start of the id of the ticket.
+See [Ticket ids](#ticket-ids).
+
+To put a ticket in an initiative:
+
+- In the **New ticket** dialog, expand **Initiative**.
+- On the **Overview** tab of a ticket, select the **Initiative**.
+- To add many tickets, filter the ticket list, then click **Add these
+  tickets to an initiative** above the list. It moves the tickets that
+  the filters find, also those in a different initiative. It skips a
+  ticket with a parent that the filters do not find, because a child
+  moves only with its parent.
+
+In the API, use `initiative` with the key of the initiative when you create
+a ticket. To change it later, you need `ticket:manage`:
 
 ```http
 PUT /organizations/{org}/tickets/{short_id}/initiative
@@ -521,6 +579,11 @@ GET /organizations/{org}/tickets/?initiative=CSLEAD
 ```
 
 ### Close an initiative
+
+On the page of an initiative, click **Mark as done** when no ticket is
+open, or **Cancel initiative**. Before a cancel, Imbi tells you how many
+open tickets it closes. To keep a ticket, first move it to a different
+initiative. **Make active** opens the initiative again.
 
 An initiative is `active`, `done`, or `cancelled`. `open_tickets` and
 `tickets` of the initiative give the number of its tickets:
@@ -583,19 +646,123 @@ GET /organizations/{org}/tickets/labels?q=ap
 GET /organizations/{org}/tickets/?label=api&label=web
 ```
 
-## Backlog order
+## The order of work
 
-The **Queued** group on the Tickets page is the backlog: tickets that have
-not started (**Held**, **Queued**, and **Open**). Ranked tickets come
-first, in rank order; unranked tickets follow, newest first. Priority does
-not change the order.
+The backlog is the tickets that have not started (**Held**, **Queued**, and
+**Open**): the **Queued** group on the Tickets page. Agent runners take
+tickets in the same order that this group shows (ADR 0038):
 
-With `ticket:manage`, drag a ticket in the **Queued** group to set the
-order. A drop on the top half of a row puts the ticket before that row; on
-the bottom half, after it. **Move to top** on the ticket's **Overview**
-does the same without a drag. When you drop a ticket after an unranked
-ticket, the unranked tickets above it get ranks too, so the order that
-you saw stays.
+1. Critical tickets (priority `urgent`), whatever their initiative.
+2. The initiatives take turns. Each one gets a share of the starts: its
+   weight divided by the weights of all the initiatives that have ready
+   tickets. The weights are 1 for Low, 2 for Medium, and 4 for High. The
+   tickets with no initiative take turns as one Medium initiative.
+3. In an initiative: ranked tickets first, in rank order. Then the
+   priority (high, normal, low), then the oldest.
+4. Held tickets, and tickets whose agent is disabled, because they cannot
+   start.
+
+The agents of an organization are one pool, and the people of each team are
+a pool. The initiatives take turns in each pool. A start is a ticket that a
+runner takes, or a person ticket that moves from **Open** to
+**In progress**. Only the first start counts: not a new claim after a lost
+runner, and not a ticket that was blocked and continues. The start of a
+Critical ticket does not use the share of its initiative. A list with
+tickets of more than one pool keeps the order of each pool, and puts the
+pools together by rank, then priority, then age.
+
+A runner skips a ticket that it cannot run, for example because the agent is
+at its task limit, and takes the next one. The **Queued** group does not show
+this. When runners serve more than one organization, the organizations take
+turns.
+
+Set the weights, and the level of the tickets with no initiative, in
+**Settings** > **Order of work**, or in `initiative_weights` of the
+organization. This needs `initiative:weights`:
+
+```http
+PATCH /organizations/{org}
+```
+
+```json
+[{"op": "replace", "path": "/initiative_weights",
+  "value": {"low": 1, "medium": 2, "high": 4, "no_initiative": "medium"}}]
+```
+
+### Ticket board
+
+The **Board** tab of an initiative and of a team shows the open tickets of
+that initiative or team. It has one column for each value of the custom
+field `stage`, and the column **No stage**. The tickets that a person
+ranked are first, then the newest. To get the columns, add a [`Ticket` blueprint](blueprints.md) with a
+property `stage` that has an `enum`.
+
+To change the stage of a ticket, you need `ticket:manage`:
+
+- **Mouse:** drag the card to a column.
+- **Keyboard:** move the focus to the handle of the card and press Space.
+  Press the left or the right arrow to choose the column, then Space to set
+  it. Escape cancels.
+
+If Imbi refuses the change, the card goes back and shows the reason.
+
+### Numbers of an initiative
+
+The **Numbers** tab of an initiative shows the last 7, 30, or 90 days:
+
+- **Starts per day** in each pool that works on it, with the part that the
+  initiative got and the part that its level gives it now. A Critical
+  ticket does not use the share, so it does not count.
+- **Tickets done per day**, by agents and by people.
+
+It also shows the agent cost of the initiative, the 100 tickets that cost
+the most, and the average time of a ticket in each **Stage**. The time in a
+stage comes from the custom field `stage` of the tickets.
+
+The list of initiatives shows the share of the agents for 30 days. The page
+of a team shows how the starts of its people split. Imbi counts starts from
+the release that adds these numbers, so the first days have none.
+
+```http
+GET /organizations/{org}/initiatives/{key}/numbers?days=30
+GET /organizations/{org}/initiatives/pool-shares?team=platform&days=30
+```
+
+### Work next
+
+When nothing in **To do** is past its target, **Home** shows **Work next**:
+the first ticket in the order of work that you can start. It is an open
+ticket that you have, or an unassigned ticket of one of your teams or of no
+team. **Take and start** gives it to you and starts it. Imbi gives you no
+ticket that you did not take.
+
+A parked ticket is not in **Work next**. A ticket with no initiative is there
+only when it has a rank, because its owner must first decide to do it.
+
+```http
+GET /organizations/{org}/tickets/next
+```
+
+### To do targets
+
+A target is the hours that a ticket can wait on a person before it is late.
+The level of the ticket's initiative multiplies the target: High halves it,
+Low doubles it, and Medium does not change it. Set the targets and the
+factors in **Settings** > **Order of work**, or in `stage_targets` of the
+organization:
+
+```json
+[{"op": "replace", "path": "/stage_targets/by_level",
+  "value": {"low": 2, "medium": 1, "high": 0.5}}]
+```
+
+### Change the order
+
+With `ticket:manage`, drag a ticket in the **Queued** group to set its rank.
+A drop on the top half of a row puts the ticket before that row; on the
+bottom half, after it. **Move to top** on the ticket's **Overview** does the
+same without a drag. When you drop a ticket after an unranked ticket, the
+unranked tickets above it get ranks too, so the order that you saw stays.
 
 ```http
 POST /organizations/{org}/tickets/{short_id}/rank
@@ -605,10 +772,34 @@ POST /organizations/{org}/tickets/{short_id}/rank
 {"after": "T-12"}
 ```
 
-`"after": null` puts the ticket first. The change writes a
-`rank.changed` event. Agent runners do not use the rank: they take the
-queued ticket with the highest priority (urgent, high, normal, then low),
-then the oldest.
+`"after": null` puts the ticket first in its initiative. A rank does not
+change the turns of the initiatives. When `after` is a ticket of another
+initiative in the same pool, the ticket goes after the closest ticket above
+`after` that is in its own initiative. The change writes a `rank.changed`
+event.
+
+The place that a person gives to a ticket stays until a person changes it.
+An agent that tries to move the ticket gets `409` with `placed_by_person`.
+
+### Why a ticket is where it is
+
+```http
+GET /organizations/{org}/tickets/{short_id}/place
+```
+
+| Field | Meaning |
+|---|---|
+| `pool` | `agents`, or `team` for a person ticket |
+| `position` | The place in the pool, from 1. A ticket that a runner has is in the list, but does not count |
+| `place` | The place among the tickets of the same initiative in the pool |
+| `critical` | The ticket goes before the initiatives take turns |
+| `level`, `weight` | The level of the initiative and its weight |
+| `due_share` | The part of the starts that the initiative must get, from 0 to 1 |
+| `actual_share` | The part of the starts in the pool that it got in the last 30 days |
+| `waits_on` | The prerequisites that hold the ticket |
+| `backlog_rank`, `rank_placed_by` | The rank, and who gave it: `person` or `agent` |
+
+A ticket that started or is closed gives `409` with `not_in_backlog`.
 
 ## Triggers
 
@@ -660,6 +851,9 @@ Webhooks**:
     For a fixed text, use a quoted CEL string. `custom_fields` is
     optional. It maps a custom field name to a CEL expression, for example
     `{"severity": "'sev2'", "repository": "payload.repository.name"}`.
+    `initiative` is optional. It is the key of the initiative that each
+    ticket joins, for example `CSL`. When that initiative is done or
+    cancelled, the rule makes no ticket.
     `delivery_id_selector` is optional. It is a JSON pointer to the delivery id. The default is
     `/metadata/delivery_id`, the id that the integration reads from the
     request. See [Delivery ids](../gateway/index.md#delivery-ids).
@@ -703,14 +897,18 @@ four groups:
 |---|---|
 | Human input required | Tickets with an open request, also paused tickets with an open request. The oldest request is first |
 | Running | Running tickets, and paused tickets without an open request |
-| Queued | The backlog: tickets that have not started, in backlog order. See [Backlog order](#backlog-order) |
+| Queued | The backlog: tickets that have not started, in the [order of work](#the-order-of-work) |
 | Recently closed | Closed tickets, newest first |
 
+- The page starts with **Assignee is Me**, so it shows only your tickets.
+  To see all tickets, remove this filter. The browser tab keeps your filters;
+  a new tab starts with **Assignee is Me** again. A link with filters uses
+  its own filters.
 - The filter field matches the title, the id, the agent, and the project.
-- **State**, **Assignee**, **Owner**, **Agent**, **Label**, and **Team** filter the
-  list. Each custom field with a fixed set of values (an enum or a
-  boolean) is also a filter. **My
-  tickets** shows only your tickets.
+  It searches only the tickets that the filters show.
+- **State**, **Assignee**, **Owner**, **Agent**, **Initiative**, **Label**, and
+  **Team** filter the list. Each custom field with a fixed set of values (an enum or a
+  boolean) is also a filter.
 - A ticket with a priority other than **Normal** shows its priority. A bug
   or a feature shows an icon for its type. A due date shows in amber when
   it is two days away or less, and in red when it is past.
@@ -790,7 +988,7 @@ of the ticket.
 
 | Tab | What it shows |
 |---|---|
-| Overview | The description, the Markdown custom fields, the latest todo list, the owner, the priority, the team, the custom fields, the budget, the cost, the tokens, the prompt version, and the outcome |
+| Overview | The description, the Markdown custom fields, the latest todo list, the owner, the priority, the team, the initiative, the custom fields, the budget, the cost, the tokens, the prompt version, and the outcome |
 | Input required | The requests of the agent. See [Answer a request](#answer-a-request) |
 | Activity | The events of the ticket, as a conversation, as a trajectory of every event, or as statistics for each turn. See [Read the activity](#read-the-activity) |
 | Signals and checks | The latest report of each check, with its value, baseline, and verdict. The tab count shows the failing checks |
@@ -1010,7 +1208,7 @@ field adds each type. The text that you enter decides the type:
 | Text | Type |
 |---|---|
 | `https://…` | A pull request or a reference. See [Links](#links) |
-| `T-…` | A ticket |
+| `T-…`, `CSLEAD-…` | A ticket |
 | Other text | A project, by name or slug |
 
 **Related tickets**: enter the ID of the ticket, select the relation, then
@@ -1126,7 +1324,7 @@ rule.
 A ticket has a list of attached files. Imbi keeps the content in the S3
 bucket and serves it through the API. The key of a file is
 `organizations/{org_id}/tickets/{id}/attachments/{attachment}/{filename}`,
-where `{id}` is the ticket number, such as `T-1000`.
+where `{id}` is the ticket id, such as `T-1000`.
 
 - The owner, the assignee, and a person with `ticket:manage` attach and
   remove files on the **Attachments** tab, or with the API.

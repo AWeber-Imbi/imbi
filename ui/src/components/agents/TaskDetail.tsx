@@ -40,6 +40,7 @@ import {
   setTicketPriority,
   updateTicket,
 } from '@/api/endpoints'
+import { TicketInitiativeField } from '@/components/initiatives/TicketInitiativeField'
 import { BlueprintFields } from '@/components/ProjectAttributesSection'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -597,6 +598,16 @@ function OverviewTab({
         />
       ) : (
         (task.team?.name ?? '—')
+      ),
+    },
+    {
+      name: 'Initiative',
+      value: (
+        <TicketInitiativeField
+          editable={editable}
+          orgSlug={orgSlug}
+          task={task}
+        />
       ),
     },
     { name: 'Started', value: new Date(task.created_at).toLocaleString() },

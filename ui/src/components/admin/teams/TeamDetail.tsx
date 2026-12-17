@@ -39,6 +39,8 @@ import { TEAM_BASE_FIELDS_SET } from '@/lib/constants'
 import { extractDynamicFields } from '@/lib/utils'
 import type { Team } from '@/types'
 
+import { TeamKeyField } from './TeamKeyField'
+
 interface TeamDetailProps {
   onBack: () => void
   onEdit: () => void
@@ -164,6 +166,16 @@ export function TeamDetail({ onBack, onEdit, team }: TeamDetailProps) {
               <div className="mt-1">
                 <DefaultModelSelect
                   className="w-64"
+                  orgSlug={team.organization.slug}
+                  teamSlug={team.slug}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="text-secondary text-sm">Ticket key</div>
+              <div className="mt-1">
+                <TeamKeyField
+                  key={`${team.organization.slug}/${team.slug}`}
                   orgSlug={team.organization.slug}
                   teamSlug={team.slug}
                 />

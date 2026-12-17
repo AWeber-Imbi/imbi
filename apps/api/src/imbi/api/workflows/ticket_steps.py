@@ -154,8 +154,8 @@ def key_pattern(short_id: str) -> str:
     ``T-12`` but not ``T-123`` or ``XT-12``, in any case, as the
     ``deployment_recorded`` and ``release_recorded`` triggers read
     keys."""
-    number = int(short_id.partition('-')[2])
-    return rf'(?i)(^|[^A-Za-z0-9])T-0*{number}([^A-Za-z0-9]|$)'
+    prefix, _, number = short_id.partition('-')
+    return rf'(?i)(^|[^A-Za-z0-9]){prefix}-0*{int(number)}([^A-Za-z0-9]|$)'
 
 
 def _state(row: dict[str, typing.Any]) -> get_step.PullRequestState:
@@ -1076,6 +1076,7 @@ async def _checked(
             title=params.title,
             description=params.description,
             project_ids=[params.project] if params.project else [],
+            initiative=params.initiative,
             priority=params.priority,
             type=params.type,
             due_date=due_date,
@@ -1140,9 +1141,11 @@ async def create(
         409: ``task_key_conflict``: a ticket with the key that the
             workflow did not make. ``owner_forbidden``: the owner of an
             agent ticket cannot make agent tickets. ``agent_disabled``.
+            ``initiative_closed``.
         422: See :func:`_checked`, ``prerequisite_not_found``,
-            ``team_not_found``, or ``custom_fields_invalid`` (the Ticket
-            blueprints, as the create route checks them).
+            ``team_not_found``, ``initiative_not_found``, or
+            ``custom_fields_invalid`` (the Ticket blueprints, as the
+            create route checks them).
 
     """
     found = await caller.tasks.find_by_idempotency_key(
@@ -1169,7 +1172,10 @@ async def create(
                 caller.actor,
             )
         except fastapi.HTTPException as e:
-            if e.status_code == http.HTTPStatus.CONFLICT:
+            if e.status_code == http.HTTPStatus.CONFLICT and not (
+                # It has its own code: ``initiative_closed``.
+                isinstance(e.detail, dict)
+            ):
                 # The agent was disabled after the check.
                 raise _conflict('agent_disabled', str(e.detail)) from e
             raise

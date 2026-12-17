@@ -235,10 +235,13 @@ You can also add a membership from the user page. Under
 
 ### Deactivate a user
 
-In the user list, click the **Active** badge of the user. The badge changes
-to **Inactive**. The user cannot sign in or use the API. Imbi keeps the
-data and the history of the user. To activate the user again, click the
-badge again.
+In the user list, click the **Active** badge of the user. The user becomes
+inactive and cannot sign in or use the API. Imbi keeps the data and the
+history of the user.
+
+The user list hides inactive users. To see them, turn on
+**Show inactive users** above the table. To activate a user again, click
+the **Inactive** badge of the user.
 
 ### Platform administrators
 
@@ -285,6 +288,8 @@ remove members.
    wait past an agent's response SLA. Empty uses the team slug. See
    [Slack](../slackbot/index.md#answer-a-ticket-that-needs-input).
 5. Click **Create Team**.
+6. Optional: open the team and set **Ticket key**, the start of the ids of
+   its tickets. See [Ticket ids](tickets.md#ticket-ids).
 
 ### Change the members of a team
 

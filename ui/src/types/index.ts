@@ -1381,6 +1381,14 @@ export interface IncidentView {
   url: string
 }
 
+export type Initiative = Schemas['Initiative']
+
+export type InitiativeEvent = Schemas['InitiativeEvent']
+
+export type InitiativeNumbers = Schemas['InitiativeNumbers']
+
+export type InitiativeWrite = Schemas['InitiativeWrite']
+
 export type InviteResult = Schemas['InviteResult']
 
 // Admin local-auth (password login) toggle.
@@ -1611,6 +1619,8 @@ export interface PluginVertexLabel {
     nav_label?: null | string
   }
 }
+
+export type PoolShares = Schemas['PoolShares']
 
 // `deprecated` is surfaced on the neighbour summary by the relationships
 // endpoint so the UI can flag deprecated dependencies.
@@ -1891,6 +1901,8 @@ export interface TeamCreate {
   slug: string
 }
 
+export type TeamKey = Schemas['TeamKey']
+
 // `TeamMember` has no generated counterpart.
 export interface TeamMember {
   avatar_url?: null | string
@@ -1928,7 +1940,8 @@ export type TicketEvent = Schemas['AgentTaskEventResponse']
 
 export type TicketFilterable = Schemas['FilterableAttribute']
 
-export type TicketHandOff = Schemas['TicketHandOff']
+export type TicketHandOff = Omit<Schemas['TicketHandOff'], 'only_unassigned'> &
+  Partial<Pick<Schemas['TicketHandOff'], 'only_unassigned'>>
 
 export type TicketLabel = Schemas['TicketLabelCount']
 
@@ -1953,6 +1966,8 @@ export type TicketResolve = Schemas['AgentTaskRequestResolve']
 
 export type TicketRetry = Schemas['AgentTaskRetry']
 
+export type TicketsMoved = Schemas['TicketsMoved']
+
 export type TicketStatus = Ticket['status']
 
 export type TicketStatusSet = Schemas['TicketStatusSet']
@@ -1964,7 +1979,6 @@ export type TicketSummaryField = Schemas['SummaryField']
 
 // The To do list of the caller: the tickets that wait on them, in order.
 export type TicketTodo = Schemas['TodoResponse']
-
 export type TicketTodoItem = Schemas['TodoTicket']
 
 export type TicketType = Ticket['type']
@@ -2024,3 +2038,5 @@ export type WebhookCreate = Schemas['WebhookCreate']
 export type WebhookRule = Schemas['WebhookRuleResponse']
 
 export type WebhookSignature = Schemas['WebhookSignature']
+
+export type WorkNext = Schemas['WorkNextResponse']

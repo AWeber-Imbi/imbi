@@ -81,7 +81,8 @@ Runners pull work. imbi-api does not push it.
 1. A runner registers with the pool credential. It gets a runner
    credential and an executor credential.
 2. It long-polls `POST /harness/runners/{id}/claim`. imbi-api gives it the
-   queued task with the highest priority (then the oldest) that it can
+   next queued task in the
+   [order of work](../admin/tickets.md#the-order-of-work) that it can
    run: the agent is enabled and under its `max_concurrent_tasks`, the
    pool serves the organization, and the runner has every label that the
    agent requires.

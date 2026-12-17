@@ -75,16 +75,55 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.86.0
 
 1. After you deploy, run `imbi-api setup-permissions`. It adds the
    permissions of initiatives (ADR 0038). Each person role can view
    initiatives, and the Developer role can create and edit them. Only the
    Administrator role can set a level, change the guidance and the
    approval setting, cancel an initiative, or change the weights of the
-   levels. This release has the API only.
-2. At the first start, Imbi adds the column `initiative_id` and its
-   foreign key to `tickets.tickets`. There is no step for you.
+   levels. The weights are in **Settings** > **Order of work**.
+2. At the first start, Imbi adds the columns `initiative_id` and
+   `rank_placed_by`, and a foreign key, to `tickets.tickets`. When all the
+   pods have the new release, an agent can no longer move a ticket that a
+   person ranked. For the ranks from before the upgrade, Imbi finds the
+   person in the `rank.changed` events. A ticket with a rank and no such
+   event stays free for agents to move. For a rank that a person sets on
+   an old pod during the rollout, restart one pod after the rollout.
+3. Behavior change: agent runners follow the backlog rank, which they
+   ignored before. They take Critical (`urgent`) tickets first. Then the
+   initiatives take turns, and the tickets with no initiative take turns as
+   one initiative. Inside each, ranked tickets go first in rank order, then
+   the others by priority and age. Look at the **Queued** group before you
+   deploy: a ticket with an old rank now goes before a ticket of the same
+   initiative, or with no initiative, that has a high priority and no rank.
+4. Behavior change: the **Queued** group shows this calculated order. Inside
+   an initiative, tickets with no rank are by priority, then oldest first.
+   Before, they were newest first. A runner skips a ticket that it cannot
+   start, for example because its agent is at the task limit.
+5. Tickets in an initiative do not ask for a go or no-go decision in To do.
+   The level of the initiative changes the To do targets of its tickets:
+   High halves them, and Low doubles them.
+6. **Home** shows **Work next** when nothing in To do is past its target.
+7. At the first start, Imbi adds the table `tickets.starts`. The share of
+   an initiative over time starts from this release.
+8. Before you set `initiative` on a **Create ticket** step or on the
+   `create_ticket` webhook action, deploy imbi-api, imbi-workflows, and
+   imbi-gateway.
+9. Behavior change: new tickets get ids with other prefixes than `T`
+   (ADR 0041). A ticket that a person makes for a person or for nobody is
+   `IMBI-<n>`, the tickets of a swarm run are `SWARM-<n>`, and a ticket in
+   an initiative starts with the key of the initiative. Tickets that exist
+   keep their ids. See [Ticket ids](../admin/tickets.md#ticket-ids).
+    - Before you deploy, find the tools that expect `T-<n>`, such as GitHub
+      autolink references and scripts, and add the other prefixes.
+    - Deploy all the Imbi services. A workflow step or a link preview of the
+      previous release does not accept the new ids.
+    - Choose the keys of initiatives and teams with care: a key cannot
+      change after a ticket uses it.
+10. Behavior change: the Tickets page starts with the **Assignee is Me**
+    filter. A person removes the filter to see all tickets. Tell the people
+    who use the page to look at the work of a team.
 
 ## 2.85.0
 

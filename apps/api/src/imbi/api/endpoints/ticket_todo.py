@@ -1,6 +1,7 @@
 """The To do list of the caller: the tickets that wait on them.
 
-Each ticket is in one stage, the first that applies:
+Each ticket asks for one action (``stage`` in the API), the first that
+applies:
 
 - ``answer``: a ticket that the caller owns has an open request. The
   clock starts when the oldest open request opened.
@@ -28,9 +29,9 @@ for a go / no-go decision.
 
 Other tickets (ranked, in progress, running) do not wait on the caller
 and are left out. Tickets are ordered by the design rule: ``(urgent ?
-1e6 : 0) + hours waited / stage target x (dependents ? 2 : 1)``, most
-first. ``held`` has no target and follows the other stages, oldest
-first.
+1e6 : 0) + hours waited / target x (dependents ? 2 : 1)``, most first.
+The level of the initiative of a ticket changes its target (PRD D11).
+``held`` has no target and follows the other actions, oldest first.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api import tickets
+from imbi.api import teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects, pull_requests
 from imbi.api.tickets import custom_fields
@@ -125,8 +126,9 @@ class TodoTicket(pydantic.BaseModel):
     #: When the stage clock started.
     since: datetime.datetime
     waited_hours: float
+    #: The target of the action, changed by the level of the initiative.
     #: ``None`` for ``held``.
-    target_hours: int | None = None
+    target_hours: float | None = None
     #: The sort key; ``None`` for ``held``.
     score: float | None = None
     #: Open tickets that depend on this one.
@@ -154,6 +156,28 @@ class TodoTicket(pydantic.BaseModel):
 class TodoResponse(pydantic.BaseModel):
     targets: models.StageTargets
     tickets: list[TodoTicket]
+
+
+class WorkNextInitiative(pydantic.BaseModel):
+    key: str
+    name: str
+    level: models.InitiativeLevel
+
+
+class WorkNextTicket(pydantic.BaseModel):
+    short_id: str
+    title: str
+    priority: str
+    #: ``None``: no one has the ticket, and the caller can take it.
+    assignee: str | None = None
+    owner: str
+    initiative: WorkNextInitiative | None = None
+
+
+class WorkNextResponse(pydantic.BaseModel):
+    """``ticket`` is ``None`` when the caller can start no ticket."""
+
+    ticket: WorkNextTicket | None = None
 
 
 _ORG_QUERY: typing.LiteralString = """
@@ -328,6 +352,8 @@ def _classify(
     if (
         row['status'] in ('open', 'queued')
         and row['backlog_rank'] is None
+        # The plan of the initiative is the decision (PRD D7).
+        and row['initiative_id'] is None
         and PARKED_LABEL not in row['labels']
     ):
         return 'go_no_go', row['assigned_since']
@@ -369,8 +395,10 @@ async def list_ticket_todo(
     the releases of its project, and the values of its summary fields
     (``summary_fields``), and the newest hand-off that gave it to the
     caller, with its note, who made it and when (``handoff``; ``None``
-    when none did). ``targets`` are the stage targets of
-    the organization, in hours. A caller that is not a person has none.
+    when none did). ``targets`` are the targets of the
+    organization, in hours, with the factors of the initiative levels
+    (``by_level``); ``target_hours`` of a ticket has its factor. A
+    caller that is not a person has none.
 
     Raises:
         403: The caller is not a member of the org.
@@ -427,7 +455,7 @@ async def list_ticket_todo(
             shipped_in[pr.url] = index
             if index is not None:
                 pr.release_version = tagged[pr.project_id][index][1]
-    target_by_stage: dict[Stage, int | None] = {
+    target_by_stage: dict[Stage, float | None] = {
         'answer': targets.answer,
         'review': targets.review,
         'verify': targets.review,
@@ -446,6 +474,8 @@ async def list_ticket_todo(
         stage, since = classified
         waited = max((now - since).total_seconds() / 3600, 0.0)
         target = target_by_stage[stage]
+        if target is not None and row['initiative_level']:
+            target *= getattr(targets.by_level, row['initiative_level'])
         score = None
         if target is not None:
             score = (_URGENT if row['priority'] == 'urgent' else 0) + (
@@ -528,3 +558,39 @@ async def list_ticket_todo(
         )
     found.sort(key=_order)
     return TodoResponse(targets=targets, tickets=found)
+
+
+@ticket_todo_router.get('/next', response_model=WorkNextResponse)
+async def get_work_next(
+    org_id: organizations.MemberOrgId,
+    store: tickets.Store,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:read')),
+    ],
+) -> WorkNextResponse:
+    """The first ticket in the order of work that the caller can start:
+    an open ticket that is assigned to them, or that has no assignee and
+    is of one of their teams or of no team. Nothing is assigned; the
+    caller decides to take it. A caller that is not a person has none.
+
+    A ticket in no initiative counts only when it has a rank: else it
+    waits on the go or no-go decision of its owner.
+
+    Raises:
+        403: The caller is not a member of the org.
+
+    """
+    if auth.user is None:
+        return WorkNextResponse()
+    email = auth.user.email
+    row = await store.work_next(
+        org_id,
+        email,
+        await teams.ids_of_member(db, org_id, email),
+        PARKED_LABEL,
+    )
+    if row is None:
+        return WorkNextResponse()
+    return WorkNextResponse(ticket=WorkNextTicket.model_validate(row))

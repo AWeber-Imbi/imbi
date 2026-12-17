@@ -17,6 +17,7 @@ resolutions and outcomes there (I9, N9); that projection was removed
 because ticket closes are not operational events.
 """
 
+import datetime
 import decimal
 import logging
 import typing
@@ -139,6 +140,21 @@ WHERE organization_id = {{organization_id:String}}
   AND type = 'turn'
   AND JSONExtractString(payload, 'kind') = 'warning'
 GROUP BY ticket_id
+"""  # noqa: S608 - EVENTS is a constant
+
+#: The changes of one custom field, oldest first. An event of the custom
+#: fields holds all of them, before and after.
+_FIELD_CHANGES_QUERY = f"""
+SELECT ticket_id, at,
+       JSONExtractString(payload, 'from', {{field:String}}) AS before,
+       JSONExtractString(payload, 'to', {{field:String}}) AS after
+FROM {EVENTS}
+WHERE organization_id = {{organization_id:String}}
+  AND ticket_id IN (SELECT id FROM ticket_ids)
+  AND type = 'custom_fields.changed'
+  AND before != after
+ORDER BY ticket_id, seq
+LIMIT 1 BY ticket_id, seq
 """  # noqa: S608 - EVENTS is a constant
 
 _EVENT_COUNTS_QUERY = f"""
@@ -355,6 +371,42 @@ async def last_archived_agent_turn(task: Row) -> str | None:
         },
     )
     return str(rows[0]['body']) if rows else None
+
+
+class FieldChange(typing.NamedTuple):
+    """A change of a custom field with text; ``''`` is no value."""
+
+    at: datetime.datetime
+    before: str
+    after: str
+
+
+async def field_changes(
+    organization_id: str, ticket_ids: list[str], field: str
+) -> dict[str, list[FieldChange]] | None:
+    """Return the changes of the custom field ``field``, oldest first, by
+    ticket id. ``None``: ClickHouse did not answer."""
+    if not ticket_ids:
+        return {}
+    try:
+        rows = await clickhouse.query(
+            _FIELD_CHANGES_QUERY,
+            {'organization_id': organization_id, 'field': field},
+            tables={'ticket_ids': ticket_ids},
+        )
+    except Exception:  # noqa: BLE001 - the caller shows the rest
+        LOGGER.warning('The changes of %s did not load', field, exc_info=True)
+        return None
+    found: dict[str, list[FieldChange]] = {}
+    for row in rows:
+        found.setdefault(str(row['ticket_id']), []).append(
+            FieldChange(
+                clickhouse.as_utc(row['at']),
+                str(row['before']),
+                str(row['after']),
+            )
+        )
+    return found
 
 
 async def last_notices(
