@@ -121,6 +121,7 @@ import { getIcon, useIconRegistryVersion } from '@/lib/icons'
 import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { treatNotFoundAsNull } from '@/lib/queryHelpers'
+import { queryKeys } from '@/lib/queryKeys'
 import { sanitizeHttpUrl, sortEnvironments } from '@/lib/utils'
 import type { LatestDeployment, LifecyclePreviewEntry, Project } from '@/types'
 
@@ -510,13 +511,18 @@ export function ProjectDetail({
       // events, score trends/breakdown, plugins, schema, …) — every
       // query whose key carries this project id. Org-level lookups
       // (link defs, scoring policies, identity plugins) are left alone.
-      await queryClient.invalidateQueries({
-        predicate: (q) => q.queryKey.includes(project.id),
-      })
+      // The Tickets tab keys its queries by the org, with the project id
+      // inside the params, so the org's ticket queries reload too.
+      await Promise.all([
+        queryClient.invalidateQueries({
+          predicate: (q) => q.queryKey.includes(project.id),
+        }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.tickets(orgSlug) }),
+      ])
     } finally {
       setIsRefreshing(false)
     }
-  }, [queryClient, project.id])
+  }, [queryClient, orgSlug, project.id])
   const handleRunTerminal = useCallback(
     (runId: string) => {
       // Invalidate the originating project's release cache rather than
