@@ -943,7 +943,8 @@ columns = ["id"]
 name = "deleted_model_spend_ai_model_idx"
 columns = ["ai_model_id", "recorded_at"]
 
-# One counter per organization for `T-<n>` short ids.
+# One counter per organization for `T-<n>` short ids. The other
+# prefixes are in `ticket_prefixes`.
 [[tables]]
 name = "ticket_id_sequences"
 
@@ -1179,6 +1180,26 @@ unique = true
 name = "initiatives_organization_id_id_key"
 columns = ["organization_id", "id"]
 unique = true
+
+# The prefixes of ticket ids, except `T`, and their counters (ADR 0041).
+# A reserved prefix has no owner. The row of a team that is gone stays
+# when tickets use its key, so an id never repeats.
+[[tables]]
+name = "ticket_prefixes"
+constraints = [
+  "CONSTRAINT ticket_prefixes_initiative_id_key UNIQUE (initiative_id)",
+  "CONSTRAINT ticket_prefixes_team_id_key UNIQUE (team_id)",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+prefix = "TEXT NOT NULL"
+initiative_id = "UUID REFERENCES tickets.initiatives (id) ON DELETE SET NULL"
+team_id = "TEXT"
+last_value = "BIGINT NOT NULL DEFAULT 0"
+
+[tables.primary_key]
+columns = ["organization_id", "prefix"]
 
 # The turns of the initiatives in each pool of workers (ADR 0038): all
 # the agents, or the people of one team. `state` is `shares.Turns`.

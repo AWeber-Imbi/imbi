@@ -16,10 +16,13 @@ CHANNEL_ID = re.compile(r'^[CG][A-Z0-9]{8,}$')
 #: not a channel id fails the step with ``invalid_params``.
 _CHANNEL = rf'^(?:[CG][A-Z0-9]{{8,}}|{graph.REFERENCE})$'
 
+#: The short id of a ticket: its prefix (ADR 0041) and its number.
+SHORT_ID = r'[A-Z][A-Z0-9]{0,9}-[0-9]+'
+
 #: The short id of an agent task (a ticket, ADR 0028), or one plain
 #: reference. A rendered reference that
 #: is not a short id fails the step with ``invalid_params``.
-TICKET = rf'^(?:T-[0-9]+|{graph.REFERENCE})$'
+TICKET = rf'^(?:{SHORT_ID}|{graph.REFERENCE})$'
 
 #: An email address, or one plain reference. A rendered reference that
 #: is not an email address fails the step with ``invalid_params``.

@@ -656,9 +656,10 @@ runs, unless its dedupe key makes the second a duplicate.
 
 Each pull request has `url`, `number`, `title`, `branch` (the head
 branch), `author` and `merged_by` (GitHub logins), and `ticket_keys`.
-The `ticket_keys` of a pull request are each `T-<n>` in its title or
+The `ticket_keys` of a pull request are each ticket id in its title or
 its branch (any case, written upper case), and the tickets that link
-the pull request, with their ancestors. Imbi does not read the
+the pull request, with their ancestors. Imbi ignores text such as `ABC-12`
+that is not a ticket of the organization. Imbi does not read the
 description of the pull request.
 
 Imbi does not store the parents of a commit, so the pull requests are the

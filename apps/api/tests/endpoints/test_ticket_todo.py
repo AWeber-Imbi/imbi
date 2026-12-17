@@ -142,7 +142,7 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
             " WHERE organization_id = %s AND short_id = 'T-8'",
             self.org,
         )
-        response = await self.client.post(  # T-9: person go / no-go
+        response = await self.client.post(  # IMBI-1: person go / no-go
             self.url(),
             json={
                 'assignee_kind': 'person',
@@ -173,7 +173,7 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
                 'T-3': 'ship',
                 'T-4': 'go_no_go',
                 'T-6': 'held',
-                'T-9': 'go_no_go',
+                'IMBI-1': 'go_no_go',
             },
         )
         rows = {t['short_id']: t for t in body['tickets']}

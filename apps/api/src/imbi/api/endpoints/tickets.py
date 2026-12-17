@@ -2210,40 +2210,46 @@ async def make_task(
     budget = assignee.budget
     agent_version = assignee.agent_version
     prompt_version = assignee.prompt_version
+    task = tickets.NewTask(
+        organization_id=org_id,
+        agent_id=assignee.agent_id,
+        agent_version=agent_version,
+        prompt_version=prompt_version,
+        service_account_id=assignee.service_account_id,
+        projects=projects,
+        title=data.title,
+        description=data.description,
+        origin_kind=origin.kind,
+        origin_id=origin.id,
+        origin=origin.record,
+        idempotency_key=key,
+        owner=owner,
+        budget=budget,
+        output_schema=output_schema,
+        parent=parent,
+        initiative=data.initiative,
+        priority=data.priority,
+        assignee_kind=data.assignee_kind,
+        assignee=data.assignee,
+        requires=[(r.short_id.upper(), r.gates) for r in data.requires],
+        type=data.type,
+        due_date=data.due_date,
+        labels=data.labels,
+        roles=data.roles,
+        team_id=team,
+        custom_fields=values,
+    )
+    if team is None and data.initiative is None and task.for_people:
+        task = dataclasses.replace(
+            task,
+            project_team_id=await teams.only_owner(
+                db, org_id, [id_ for id_, _ in projects]
+            ),
+        )
     try:
         with initiative_errors():
             return await store.create(
-                tickets.NewTask(
-                    organization_id=org_id,
-                    agent_id=assignee.agent_id,
-                    agent_version=agent_version,
-                    prompt_version=prompt_version,
-                    service_account_id=assignee.service_account_id,
-                    projects=projects,
-                    title=data.title,
-                    description=data.description,
-                    origin_kind=origin.kind,
-                    origin_id=origin.id,
-                    origin=origin.record,
-                    idempotency_key=key,
-                    owner=owner,
-                    budget=budget,
-                    output_schema=output_schema,
-                    parent=parent,
-                    initiative=data.initiative,
-                    priority=data.priority,
-                    assignee_kind=data.assignee_kind,
-                    assignee=data.assignee,
-                    requires=[
-                        (r.short_id.upper(), r.gates) for r in data.requires
-                    ],
-                    type=data.type,
-                    due_date=data.due_date,
-                    labels=data.labels,
-                    roles=data.roles,
-                    team_id=team,
-                    custom_fields=values,
-                ),
+                task,
                 actor,
                 {
                     'title': data.title,
@@ -2856,7 +2862,7 @@ async def read_ticket_feed(
 async def get_agent_task(
     task: ReadableTask, store: tickets.Store
 ) -> dict[str, typing.Any]:
-    """Get a task by its short id (``T-<n>``).
+    """Get a task by its short id (``T-12``).
 
     The service account of the task's agent can read its own task.
     """

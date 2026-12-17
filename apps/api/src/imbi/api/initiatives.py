@@ -14,6 +14,7 @@ import psycopg
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
+from imbi.api.tickets import prefixes
 from imbi.common import graph, relational
 
 type Row = dict[str, typing.Any]
@@ -174,6 +175,9 @@ async def create(
             raise relational.OrganizationDeleted(
                 f'Organization {org_id} was deleted'
             )
+        await prefixes.claim(
+            conn, org_id, row['key'], initiative_id=initiative_id
+        )
         await _event(conn, row, 'created', actor, changes)
         return row
 
@@ -194,6 +198,7 @@ async def update(
     checked its permissions against that read.
 
     Raises:
+        prefixes.KeyLocked: Tickets use the key.
         psycopg.errors.UniqueViolation: The key is in use.
 
     """
@@ -217,6 +222,13 @@ async def update(
             [*values.values(), current['id'], current['updated_at']],
         )
         if row is not None:
+            if 'key' in values:
+                await prefixes.claim(
+                    conn,
+                    row['organization_id'],
+                    row['key'],
+                    initiative_id=row['id'],
+                )
             await _event(conn, row, 'updated', actor, changes)
             if 'key' in values or 'name' in values:
                 await execute(

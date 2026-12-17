@@ -226,6 +226,7 @@ import type {
   TagFormat,
   Team,
   TeamCreate,
+  TeamKey,
   TeamMember,
   Ticket,
   TicketAttachment,
@@ -2298,6 +2299,23 @@ export const setDefaultAIModel = (
     slug,
   })
 
+// The key of a team is the prefix of its ticket ids (ADR 0041). `null`
+// gives the key back.
+const teamKeyPath = (orgSlug: string, teamSlug: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/teams/${encodeURIComponent(teamSlug)}/key`
+
+export const getTeamKey = (
+  orgSlug: string,
+  teamSlug: string,
+  signal?: AbortSignal,
+) => apiClient.get<TeamKey>(teamKeyPath(orgSlug, teamSlug), undefined, signal)
+
+export const setTeamKey = (
+  orgSlug: string,
+  teamSlug: string,
+  key: null | string,
+) => apiClient.put<TeamKey>(teamKeyPath(orgSlug, teamSlug), { key })
+
 // Prompt CMS. A prompt is addressed by `namespace/slug`; versions are
 // immutable, and labels are movable pointers to one version.
 // With an organization, the routes under
@@ -4365,7 +4383,7 @@ export const getAgentToolCatalog = (
 export const restoreAgentVersion = (orgSlug: string, slug: string, n: number) =>
   apiClient.post<Agent>(`${agentPath(orgSlug, slug)}/versions/${n}/restore`)
 
-// Tickets (ADR 0020, ADR 0028). A ticket is addressed by its short id (`T-<n>`).
+// Tickets (ADR 0020, ADR 0028). A ticket is addressed by its short id (`T-12`).
 const ticketsApiPath = (orgSlug: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/tickets`
 

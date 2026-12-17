@@ -2339,6 +2339,38 @@ export interface paths {
         patch: operations["patch_team_api_organizations__org_slug__teams__slug__patch"];
         trace?: never;
     };
+    "/api/organizations/{org_slug}/teams/{slug}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Team Key
+         * @description Return the key of a team, the prefix of the ids of its tickets.
+         *
+         *     Raises:
+         *         404: No such team.
+         */
+        get: operations["get_team_key_api_organizations__org_slug__teams__slug__key_get"];
+        /**
+         * Set Team Key
+         * @description Set the key of a team. The tickets that it has keep their ids.
+         *
+         *     Raises:
+         *         404: No such team.
+         *         409: An initiative or another team has the key, or tickets use
+         *             the key that the team has.
+         */
+        put: operations["set_team_key_api_organizations__org_slug__teams__slug__key_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/teams/{slug}/members": {
         parameters: {
             query?: never;
@@ -8202,7 +8234,7 @@ export interface paths {
         };
         /**
          * Get Agent Task
-         * @description Get a task by its short id (``T-<n>``).
+         * @description Get a task by its short id (``T-12``).
          *
          *     The service account of the task's agent can read its own task.
          */
@@ -10706,8 +10738,8 @@ export interface paths {
          *         400: The patch or its result is not valid.
          *         403: The caller cannot change one of the fields.
          *         404: No such initiative.
-         *         409: The key is in use, or the initiative changed during the
-         *             request.
+         *         409: The key is in use, tickets use the key that the initiative
+         *             has, or the initiative changed during the request.
          *         422: A ``test`` operation failed, or a team, a person, or an
          *             agent is not in the org.
          */
@@ -20991,7 +21023,7 @@ export interface components {
         Initiative: {
             /**
              * Key
-             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org among the initiatives and the teams. It is the prefix of the ids of new tickets, and it cannot change after a ticket uses it. Do not use the key of a project in another tracker.
              */
             key: string;
             /** Name */
@@ -21248,7 +21280,7 @@ export interface components {
         InitiativeWrite: {
             /**
              * Key
-             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org.
+             * @description The short key, for example ``CSLEAD``: 2 to 10 letters and digits. Unique in the org among the initiatives and the teams. It is the prefix of the ids of new tickets, and it cannot change after a ticket uses it. Do not use the key of a project in another tracker.
              */
             key: string;
             /** Name */
@@ -29756,6 +29788,27 @@ export interface components {
             slack_channel?: string | null;
         };
         /**
+         * TeamKey
+         * @description The key of a team, which is the prefix of its ticket ids.
+         */
+        TeamKey: {
+            /** Key */
+            key?: string | null;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+        };
+        /** TeamKeySet */
+        TeamKeySet: {
+            /**
+             * Key
+             * @description ``null``: the team has no key, and its tickets get another prefix.
+             */
+            key: string | null;
+        };
+        /**
          * TeamMembership
          * @description Team membership for API responses.
          */
@@ -35814,6 +35867,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_team_key_api_organizations__org_slug__teams__slug__key_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamKey"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_team_key_api_organizations__org_slug__teams__slug__key_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamKeySet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamKey"];
                 };
             };
             /** @description Validation Error */

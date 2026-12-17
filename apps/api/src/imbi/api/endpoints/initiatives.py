@@ -22,9 +22,9 @@ import pydantic
 
 from imbi.api import agent_refs, initiatives, swarms, teams, tickets
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import teams as teams_api
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
-    conflict_on_unique_violation,
     fetch_or_404,
 )
 from imbi.api.endpoints._pagination import (
@@ -33,7 +33,7 @@ from imbi.api.endpoints._pagination import (
     encode_cursor,
 )
 from imbi.api.swarms import service as swarm_service
-from imbi.api.tickets import numbers, order
+from imbi.api.tickets import numbers, order, prefixes
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, labels, models
 from imbi.common import patch as json_patch
@@ -51,9 +51,6 @@ WriteAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission('initiative:write')),
 ]
-
-#: Ticket prefixes that are not the key of an initiative or a team.
-RESERVED_KEYS = frozenset({'T', 'SWARM', 'IMBI'})
 
 #: The permission that a change of a field needs. A field that is not
 #: here needs ``initiative:write``.
@@ -131,11 +128,7 @@ class InitiativeApproval(pydantic.BaseModel):
 
 
 class InitiativeWrite(pydantic.BaseModel):
-    key: str = pydantic.Field(
-        pattern=r'^[A-Za-z][A-Za-z0-9]{1,9}$',
-        description='The short key, for example ``CSLEAD``: 2 to 10 '
-        'letters and digits. Unique in the org.',
-    )
+    key: prefixes.Key
     name: _Text = pydantic.Field(min_length=1, max_length=200)
     description: _Text = pydantic.Field(
         default='', max_length=tickets_api.MAX_TEXT_LENGTH
@@ -163,14 +156,6 @@ class InitiativeWrite(pydantic.BaseModel):
     approval: InitiativeApproval = pydantic.Field(
         default_factory=InitiativeApproval
     )
-
-    @pydantic.field_validator('key')
-    @classmethod
-    def _upper(cls, value: str) -> str:
-        value = value.upper()
-        if value in RESERVED_KEYS:
-            raise ValueError(f'{value} is a reserved key')
-        return value
 
     @pydantic.field_validator('name')
     @classmethod
@@ -536,12 +521,6 @@ def _changes(
     }
 
 
-def _conflict(key: str) -> typing.ContextManager[None]:
-    return conflict_on_unique_violation(
-        f'The key {key} is in use in the organization'
-    )
-
-
 async def _initiative(db: graph.Graph, org_id: str, key: str) -> Row:
     return await fetch_or_404(
         initiatives.get,
@@ -600,7 +579,7 @@ async def create_initiative(
         data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
     )
     values = await _values(db, org_slug, org_id, data)
-    with _conflict(data.key):
+    with teams_api.key_conflicts(data.key):
         await initiatives.create(
             db,
             org_id,
@@ -759,8 +738,8 @@ async def patch_initiative(
         400: The patch or its result is not valid.
         403: The caller cannot change one of the fields.
         404: No such initiative.
-        409: The key is in use, or the initiative changed during the
-            request.
+        409: The key is in use, tickets use the key that the initiative
+            has, or the initiative changed during the request.
         422: A ``test`` operation failed, or a team, a person, or an
             agent is not in the org.
 
@@ -790,7 +769,7 @@ async def patch_initiative(
         fields.add('approval')
     _authorize(auth, fields)
     values = await _values(db, org_slug, org_id, data, row)
-    with _conflict(data.key):
+    with teams_api.key_conflicts(data.key):
         updated = await initiatives.update(
             db,
             row,

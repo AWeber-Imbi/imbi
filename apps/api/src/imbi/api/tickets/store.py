@@ -36,7 +36,13 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api import blueprint_attributes
-from imbi.api.tickets import announce, code_channel, handoffs, log
+from imbi.api.tickets import (
+    announce,
+    code_channel,
+    handoffs,
+    log,
+    prefixes,
+)
 from imbi.api.tickets import order as backlog_order
 from imbi.common import relational
 from imbi.common.labels import (
@@ -1070,11 +1076,30 @@ class NewTask:
     roles: Row = dataclasses.field(default_factory=dict[str, typing.Any])
     #: The id of the team node of the ticket. ``None``: no team.
     team_id: str | None = None
+    #: The id of the team that owns all its projects. Its key is the
+    #: prefix of the ticket id when the ticket has no team. See
+    #: :mod:`imbi.api.tickets.prefixes`.
+    project_team_id: str | None = None
     #: The values of the custom fields, checked against the ``Ticket``
     #: blueprints (:mod:`imbi.api.tickets.custom_fields`).
     custom_fields: Row = dataclasses.field(
         default_factory=dict[str, typing.Any]
     )
+
+    @property
+    def by_swarm(self) -> bool:
+        """Whether a swarm run makes the ticket."""
+        return self.origin_kind == SWARM_RUN_ORIGIN
+
+    @property
+    def for_people(self) -> bool:
+        """Whether a person makes the ticket for a person or for nobody
+        yet. A workflow that a person started is not a person."""
+        return (
+            self.assignee_kind == 'person'
+            and self.origin_kind == 'human'
+            and 'workflow_run_id' not in self.origin
+        )
 
 
 LinkKind = typing.Literal['pull_request', 'reference']
@@ -1679,7 +1704,13 @@ class TicketStore:
                     for p in prerequisites
                 ):
                     status = 'held'
-                short_id = await _next_short_id(conn, task.organization_id)
+                short_id = await prefixes.next_short_id(
+                    conn,
+                    task,
+                    initiative_id,
+                    initiative,
+                    child=parent_id is not None,
+                )
                 await conn.execute(
                     'INSERT INTO tickets.tickets (id, organization_id,'
                     ' short_id, agent_id, agent_version, prompt_version,'
@@ -6703,28 +6734,6 @@ async def _session_open(
     )
     row = await cursor.fetchone()
     return bool(row and row[0])
-
-
-async def _next_short_id(
-    conn: psycopg.AsyncConnection[typing.Any], organization_id: str
-) -> str:
-    """Take the next ``T-<n>`` of the organization.
-
-    The row lock holds until the transaction ends, so a rollback returns
-    the number.
-    """
-    cursor = await conn.execute(
-        'INSERT INTO tickets.ticket_id_sequences'
-        ' (organization_id, last_value) VALUES (%s, 1)'
-        ' ON CONFLICT (organization_id) DO UPDATE'
-        ' SET last_value = ticket_id_sequences.last_value + 1'
-        ' RETURNING last_value',
-        (organization_id,),
-    )
-    row = await cursor.fetchone()
-    if row is None:  # pragma: no cover - RETURNING always yields a row
-        raise RuntimeError('task id sequence returned no row')
-    return f'T-{row[0]}'
 
 
 #: An escaped backslash (kept) or a JSON ``\u0000`` escape.

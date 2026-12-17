@@ -114,3 +114,26 @@ async def owns_agents(
         ['id'],
     )
     return len(records) == len(ids)
+
+
+_OWNERS_QUERY: typing.LiteralString = """
+MATCH (p:Project)-[:OWNED_BY]->(t:Team)
+      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
+WHERE p.id IN {ids}
+RETURN DISTINCT t.id AS id
+"""
+
+
+async def only_owner(
+    db: graph.Graph, org_id: str, project_ids: list[str]
+) -> str | None:
+    """Return the id of the team that owns all the projects, or ``None``
+    when more than one team owns them."""
+    if not project_ids:
+        return None
+    records = await db.execute(
+        _OWNERS_QUERY, {'org_id': org_id, 'ids': project_ids}, ['id']
+    )
+    if len(records) != 1:
+        return None
+    return str(graph.parse_agtype(records[0]['id']))
