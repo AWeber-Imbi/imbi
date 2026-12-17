@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 
+import { FACTS } from '@/components/initiatives/stageTable'
 import { isRecord } from '@/lib/json'
 import type { TicketEvent, TicketStatus } from '@/types'
 
@@ -119,6 +120,10 @@ export function systemText(
       return 'Session opened'
     case 'stage.decided':
       return `${p.override ? 'Override: ' : ''}${p.decision === 'yes' ? 'Yes' : 'No'} to ${p.stage}`
+    case 'stage.deploy_failed':
+      return `The deployment to ${p.environment} failed`
+    case 'stage.observed':
+      return observedText(p)
     case 'state.changed':
       return stateText(String(p.from), String(p.to), p.reason)
     case 'task.created':
@@ -201,6 +206,20 @@ function holderId(side: unknown): null | string {
 
 function listText(values: string[] | undefined): string {
   return values?.length ? values.join(', ') : 'none'
+}
+
+/** Where a fact moved a ticket, or would move it. */
+function observedText(p: TicketEvent['payload']): string {
+  const [kind, env] = String(p.fact).split(':')
+  const fact = FACTS[kind as keyof typeof FACTS] + (env ? ` to ${env}` : '')
+  const gates = ((p.gates ?? []) as string[]).join(', ')
+  return [
+    `${words(String(p.from ?? 'start'))} → ${p.to ? words(String(p.to)) : 'done'}: ${fact}`,
+    gates && `. No decision yet for ${gates}`,
+    p.record_only && '. Only recorded',
+  ]
+    .filter(Boolean)
+    .join('')
 }
 
 function stateText(from: string, to: string, reason: unknown): string {

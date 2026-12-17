@@ -39,6 +39,11 @@ export function emptyRoles({
   ]
 }
 
+/** The stages that its tickets follow: none while Imbi only records. */
+export const processOf = (
+  initiative?: Pick<Initiative, 'record_only' | 'stages'>,
+) => (initiative?.record_only ? [] : (initiative?.stages ?? []))
+
 /** The page of the initiative `key`, on `tab` when given. */
 export const initiativePath = (key: string, ...tab: string[]) =>
   ['/initiatives', ...[key, ...tab].map(encodeURIComponent)].join('/')
@@ -116,7 +121,7 @@ export function useProcessStage(
     canRead && name && key ? key : '',
   )
   if (isLoading || (isError && !data)) return null
-  const stages = data?.stages ?? []
+  const stages = processOf(data)
   const at = stages.findIndex((s) => s.stage === name)
   if (at < 0) return undefined
   const stage = stages[at]

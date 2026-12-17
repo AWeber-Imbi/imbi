@@ -127,10 +127,6 @@ async def read(
     ).model_dump(mode='json')
 
 
-def _link_url(url: str) -> str:
-    return url.lower().rstrip('/')
-
-
 def _from_url(url: str) -> dict[str, typing.Any]:
     match = _PR_URL.match(url)
     return {
@@ -179,7 +175,9 @@ async def pull_requests(
     # the stored row of each one.
     linked: dict[str, str] = {}
     for link in await tasks.links(org_id, task['id'], 'pull_request'):
-        linked.setdefault(_link_url(str(link['url'])), str(link['url']))
+        linked.setdefault(
+            ticket_rows.url_key(str(link['url'])), str(link['url'])
+        )
     links = list(linked.values())[:MAX_PULL_REQUESTS]
     project_ids = [
         str(graph.parse_agtype(row['id']))
@@ -211,7 +209,7 @@ async def pull_requests(
                 ' LIMIT 1 BY lower(url) LIMIT {limit:UInt32}',
                 {
                     'pattern': key_pattern(task['short_id']),
-                    'urls': [_link_url(url) for url in links],
+                    'urls': [ticket_rows.url_key(url) for url in links],
                     'limit': MAX_PULL_REQUESTS,
                 },
                 project_ids=[(p,) for p in project_ids],
@@ -232,7 +230,7 @@ async def pull_requests(
         _environments(db, rows), _project_environments(db, rows)
     )
     found: dict[str, dict[str, typing.Any]] = {
-        _link_url(url): {
+        ticket_rows.url_key(url): {
             **_from_url(url),
             'state': None,
             'environments': [],
@@ -242,7 +240,7 @@ async def pull_requests(
     }
     for row in rows:
         merged_at = _merged_at(row)
-        key = _link_url(str(row['url']))
+        key = ticket_rows.url_key(str(row['url']))
         found[key] = {
             **_from_url(str(row['url'])),
             'number': int(row['pr_number']),
@@ -301,7 +299,7 @@ async def _environments(
                 and deployment_nodes.started_at(state.current) >= at
             }
         )
-        reached[_link_url(str(row['url']))] = slugs
+        reached[ticket_rows.url_key(str(row['url']))] = slugs
     return reached
 
 
@@ -337,7 +335,7 @@ async def _project_environments(
         union: dict[str, tuple[int, bool]] = {}
         for project in _projects_of(row):
             union.update(by_project.get(project, {}))
-        chains[_link_url(str(row['url']))] = [
+        chains[ticket_rows.url_key(str(row['url']))] = [
             {'slug': slug, 'terminal': terminal}
             for slug, (_, terminal) in sorted(
                 union.items(), key=lambda item: (item[1][0], item[0])
@@ -359,6 +357,7 @@ _WRITE_ERRORS: dict[type[Exception], str] = {
     ticket_store.TaskChanged: 'ticket_changed',
     ticket_store.TaskOpen: 'not_closed',
     stages.GateOpen: 'gate_open',
+    stages.StageRefused: 'stage_refused',
 }
 
 

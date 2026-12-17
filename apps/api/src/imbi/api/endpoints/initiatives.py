@@ -22,6 +22,7 @@ import pydantic
 
 from imbi.api import agent_refs, initiatives, swarms, teams, tickets
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import projects
 from imbi.api.endpoints import teams as teams_api
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
@@ -60,6 +61,7 @@ FIELD_PERMISSIONS = {
     'guidance': 'initiative:process',
     'approval': 'initiative:process',
     'stages': 'initiative:process',
+    'record_only': 'initiative:process',
 }
 
 #: The fields that only a person can change: they say who approves.
@@ -68,6 +70,7 @@ _PERSON_FIELDS = {
     'approval': 'the approval setting',
     'guidance': 'the guidance',
     'stages': 'the stages',
+    'record_only': 'the setting that only records',
 }
 
 # --- Schemas -----------------------------------------------------------
@@ -167,16 +170,29 @@ class InitiativeStage(pydantic.BaseModel):
         max_length=10_000,
         description='What the holder must do.',
     )
-    exit: typing.Literal['finished', 'decision'] = pydantic.Field(
+    exit: typing.Literal['finished', 'decision', 'fact'] = pydantic.Field(
         default='finished',
         description='``finished``: the ticket moves on when its holder '
         'reports that the work is done. ``decision``: it moves on when the '
-        'approver says yes.',
+        'approver says yes. ``fact``: it moves on when Imbi sees ``fact``.',
+    )
+    fact: ticket_stages.Fact | None = pydantic.Field(
+        default=None,
+        description='For ``fact``: what is true for every pull request of '
+        'the ticket and its subtickets. A project that does not deploy is '
+        'done when it releases, and one that does not release when the '
+        'pull request merges.',
+    )
+    environment: _Slug | None = pydantic.Field(
+        default=None,
+        description='For the fact ``deployed``: the slug of an environment '
+        'of the org.',
     )
     holder: StageHolder = pydantic.Field(
         default_factory=StageHolder,
-        description='For ``finished``. The approver holds the ticket of a '
-        'decision.',
+        description='For ``finished`` and ``fact``. The approver holds the '
+        'ticket of a decision. With no holder, the owner has the ticket '
+        'while it waits for a fact.',
     )
     approver: InitiativeApproval = pydantic.Field(
         default_factory=InitiativeApproval,
@@ -197,10 +213,14 @@ class InitiativeStage(pydantic.BaseModel):
         if self.exit == 'decision':
             if holders:
                 raise ValueError('the approver holds a decision')
-        elif holders != 1:
+        elif holders > 1 or (not holders and self.exit == 'finished'):
             raise ValueError('the holder is an agent, a team, or roles')
         elif self.on_no or any(self.approver.model_dump().values()):
             raise ValueError('only a decision has an approver and on_no')
+        if (self.exit == 'fact') != (self.fact is not None):
+            raise ValueError('only the exit fact has a fact')
+        if (self.fact == 'deployed') != (self.environment is not None):
+            raise ValueError('only the fact deployed has an environment')
         return self
 
 
@@ -258,6 +278,11 @@ class InitiativeWrite(pydantic.BaseModel):
         max_length=ticket_stages.MAX_STAGES,
         description='The stages of the process, in order. Empty: the '
         'tickets follow no process.',
+    )
+    record_only: bool = pydantic.Field(
+        default=False,
+        description='Imbi does not use the stages. It only records in the '
+        'activity of each ticket where a fact would move it.',
     )
 
     @pydantic.field_validator('name')
@@ -479,6 +504,12 @@ def _refs(values: Row) -> _Refs:
     )
 
 
+def _environments(values: Row) -> set[str]:
+    """The environments that the stages wait for."""
+    table: list[Row] = values.get('stages') or []
+    return {env for s in table if (env := s.get('environment'))}
+
+
 def _process_refs(values: Row) -> _Refs:
     """The teams and the agents that the approval setting and the stages
     name."""
@@ -591,10 +622,16 @@ async def _values(
     the id of a team or an agent that was deleted, or a person who left.
 
     Raises:
-        422: A team, a person, or an agent is not in the org.
+        422: A team, a person, an agent, or an environment is not in the
+            org.
 
     """
     values = data.model_dump()
+    environments = _environments(values) - _environments(current or {})
+    if environments:
+        await projects._validate_env_slugs(  # pyright: ignore[reportPrivateUsage]
+            db, org_slug, sorted(environments)
+        )
     wanted = _refs(values)
     new = _new_refs(values, current) if current else wanted
     team_ids, agent_ids, _ = await asyncio.gather(
@@ -920,7 +957,7 @@ async def patch_initiative(
         )
     if updated is None:
         raise _changed_meanwhile()
-    if 'stages' in fields:
+    if fields & {'stages', 'record_only'}:
         await store.restage(
             org_id, row['id'], row, tickets_api.request_actor(auth)
         )

@@ -15,6 +15,7 @@ from collections import abc
 
 from psycopg import rows as pg_rows
 
+from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import store
 from imbi.common import clickhouse
 from imbi.common import deployments as deployment_nodes
@@ -89,10 +90,6 @@ def text(value: typing.Any) -> str | None:
     return None if parsed is None or parsed == '' else str(parsed)
 
 
-def _link_url(url: str) -> str:
-    return url.lower().rstrip('/')
-
-
 class PullRequests:
     """Reads the pull requests merged between two commits from
     ClickHouse, and the tickets that link them from Postgres."""
@@ -156,7 +153,7 @@ class PullRequests:
                     tickets.intersection(
                         ticket_keys(str(r['title']), r.get('head_ref'))
                     )
-                    | linked.get(_link_url(str(r['url'])), set()),
+                    | linked.get(ticket_rows.url_key(str(r['url'])), set()),
                     key=key_order,
                 ),
             }
@@ -244,11 +241,11 @@ class PullRequests:
                 ' JOIN tickets.tickets AS t'
                 '   ON t.organization_id = up.organization_id'
                 '  AND t.id = up.id',
-                (organization_id, [_link_url(url) for url in urls]),
+                (organization_id, [ticket_rows.url_key(url) for url in urls]),
             )
             found: dict[str, set[str]] = {}
             for entry in await cursor.fetchall():
-                found.setdefault(_link_url(entry['url']), set()).add(
+                found.setdefault(ticket_rows.url_key(entry['url']), set()).add(
                     str(entry['short_id']).upper()
                 )
             return found

@@ -45,13 +45,14 @@ import datetime
 import itertools
 import logging
 import uuid
+from collections import abc
 
-from imbi.api import swarms, tickets
+from imbi.api import initiative_facts, swarms, tickets
 from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as task_store
 from imbi.api.workflows import deployment_trigger, release_trigger
 from imbi.api.workflows import runs as run_store
-from imbi.common import valkey
+from imbi.common import graph, valkey
 from imbi.common.workflows import history, runtime
 
 LOGGER = logging.getLogger(__name__)
@@ -281,6 +282,7 @@ async def sweep_once(
     deployments: deployment_trigger.DeploymentTrigger | None = None,
     swarm_store: swarms.SwarmStore | None = None,
     releases: release_trigger.ReleaseTrigger | None = None,
+    db: abc.Callable[[], graph.Graph | None] | None = None,
 ) -> SweepResult:
     """Republish what ClickHouse does not have and archive complete runs.
 
@@ -290,7 +292,9 @@ async def sweep_once(
     ``deployments``, start the missed runs of finished deployments, and
     with ``releases``, those of releases of releasable projects.
     With ``tasks`` and ``swarm_store``, cancel the swarm runs of
-    ``run_swarm`` steps that ended.
+    ``run_swarm`` steps that ended. With ``tasks`` and ``db``, move the
+    tickets of initiatives by their facts (:mod:`imbi.api.
+    initiative_facts`).
     """
     result = SweepResult()
     if not await _try_sweep_lock():
@@ -316,6 +320,11 @@ async def sweep_once(
                 LOGGER.warning(
                     'ticket_state_changed retry failed', exc_info=True
                 )
+        if db is not None and (found := db()) is not None:
+            try:
+                await initiative_facts.reconcile(found, tasks)
+            except Exception:  # noqa: BLE001 -- the next round tries again
+                LOGGER.warning('Initiative facts failed', exc_info=True)
     await _retry_outboxes(deployments, releases)
     after: tuple[str, uuid.UUID] | None = None
     while page := await store.unarchived(after, PAGE_SIZE):
@@ -338,6 +347,7 @@ async def run_sweeper(
     deployments: deployment_trigger.DeploymentTrigger | None = None,
     swarm_store: swarms.SwarmStore | None = None,
     releases: release_trigger.ReleaseTrigger | None = None,
+    db: abc.Callable[[], graph.Graph | None] | None = None,
 ) -> None:
     """Sweep every :data:`SWEEP_INTERVAL_SECONDS` until ``stop`` is set.
 
@@ -353,7 +363,7 @@ async def run_sweeper(
             return
         try:
             await sweep_once(
-                store, tasks, trigger, deployments, swarm_store, releases
+                store, tasks, trigger, deployments, swarm_store, releases, db
             )
         except Exception:  # noqa: BLE001
             LOGGER.warning('Workflow run sweep failed', exc_info=True)

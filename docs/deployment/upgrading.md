@@ -88,6 +88,10 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 3. The guidance of an initiative now replaces the base prompt of the
    organization for the agents that work its tickets. Before, Imbi only
    kept it. Examine the initiatives that have guidance.
+4. At the first start, Imbi adds the columns `facts` and `skipped_gates`
+   to `tickets.tickets`, and `record_only` to `tickets.initiatives`. A stage
+   that waits for a fact moves the tickets each minute. To compare it with the
+   workflows that do this now, first select **Only record** in the process.
 
 ## 2.87.0
 

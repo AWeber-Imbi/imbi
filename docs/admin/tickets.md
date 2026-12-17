@@ -590,11 +590,12 @@ To change it, open the **Process** tab of the initiative:
 
 1. Write the **Guidance**. It replaces the base prompt of the organization for
    each agent that works a ticket of the initiative.
-2. Click **Add stage**. Give the stage a name, and select **Work** or
-   **Decision**.
+2. Click **Add stage**. Give the stage a name, and select **Work**,
+   **Decision**, or **Fact**.
 3. For **Work**, select who does it: an agent, a team, or a role. For
    **Decision**, select the agent, the role, or both, and where a ticket goes
-   after a no.
+   after a no. For **Fact**, select what Imbi waits for, and who has the ticket
+   in the meantime.
 4. Click **Save process**. If a different person changed the process since you
    opened it, Imbi refuses the save. Load the page again.
 
@@ -615,9 +616,12 @@ In the API, `guidance` is text, and `stages` is the table, in order:
    "instructions": "Find the cause and write it down."},
   {"stage": "decide", "exit": "decision",
    "approver": {"role": "product-owner"}},
-  {"stage": "build", "exit": "finished", "holder": {"agent": "builder"}},
+  {"stage": "build", "exit": "fact", "fact": "pr_ready",
+   "holder": {"agent": "builder"}},
   {"stage": "review", "exit": "decision", "on_no": "build",
-   "approver": {"agent": "reviewer", "role": "product-owner"}}
+   "approver": {"agent": "reviewer", "role": "product-owner"}},
+  {"stage": "production", "exit": "fact", "fact": "deployed",
+   "environment": "production"}
 ]}]
 ```
 
@@ -625,8 +629,10 @@ In the API, `guidance` is text, and `stages` is the table, in order:
 |---|---|
 | `stage` | The name. It becomes the `stage` custom field of the ticket. A `Ticket` blueprint does not have to declare it |
 | `instructions` | What the holder must do. An agent reads it after the guidance |
-| `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes |
-| `holder` | For `finished`: an `agent`, a `team`, or `roles`. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
+| `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes. `fact`: the ticket moves on when Imbi sees the `fact` |
+| `fact` | For `fact`: `pr_ready`, `merged`, `released`, or `deployed`. See [Facts](#facts-move-a-ticket) |
+| `environment` | For the fact `deployed`: the slug of an environment |
+| `holder` | For `finished` and `fact`: an `agent`, a `team`, or `roles`. With no holder, the owner has the ticket while it waits for a fact. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
 | `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent gets the ticket and can ask the person in the role. That person can also decide while the agent does not work on the ticket. With neither, the ticket moves on at once |
 | `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes. After three noes of an agent at the gate, a person decides, so a loop of agents has a limit |
 
@@ -683,6 +689,48 @@ ticket that waits at a gate goes to the new approver. If you remove the
 approver of a gate, its tickets go on to the next stage. After the last stage,
 they close as done when no prerequisite holds them. While an agent works on a
 ticket, the ticket goes to its new holder when that work ends.
+
+#### Facts move a ticket
+
+Each minute, Imbi looks at the pull requests that are linked to a ticket and
+to its subtickets. A stage with the exit `fact` ends when the fact is true for
+all of them:
+
+| Fact | It is true when |
+|---|---|
+| `pr_ready` | Each pull request is open and not a draft, or is merged |
+| `merged` | Each pull request is merged |
+| `released` | Each project has a release that is newer than the merge. A project that does not release is ready after the merge |
+| `deployed` | Each project serves the merge in the environment. A project that does not deploy there is ready after its release, or after the merge |
+
+A pull request that closed with no merge does not count. While Imbi does not
+know a pull request, no fact is true. When a ticket has no pull request, a
+fact does not move it.
+
+- Only a change moves a ticket. After a no sends a ticket back to a stage that
+  waits for `pr_ready`, the pull request that is ready does not finish the
+  stage again. The agent must finish its work, or a new pull request must
+  become ready.
+- Nobody can report a fact. To close such a ticket as done returns `409` with
+  `stage_refused`.
+- Work can merge or deploy before its approval. Then the stage shows where the
+  work is, and the ticket shows the decision that it still needs. The ticket
+  goes to that approver before it closes.
+- After a rollback, the ticket goes back to the stage of the deployment, and
+  its holder gets a message.
+- When a deployment of the work fails, the holder gets one message for each
+  deployment.
+
+Imbi compares the times of commits to find out whether a deployment has a
+merge. A release branch that does not have the merge, but has a newer commit,
+looks as if it has it.
+
+To try a table before you use it, select **Only record** (`record_only`). The
+tickets then follow no process. The activity of each ticket shows where a fact
+would move it, and which decisions it would not have. When you clear the
+setting, each open ticket enters the process.
+
+#### Subtickets
 
 Subtickets that a person makes follow the process too. The tickets that an
 agent, a workflow step, or a swarm makes as a part of other work do not.

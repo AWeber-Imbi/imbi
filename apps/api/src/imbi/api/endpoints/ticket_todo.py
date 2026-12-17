@@ -144,6 +144,8 @@ class TodoTicket(pydantic.BaseModel):
     initiative: str | None = None
     #: The stage of the ticket in the process of its initiative.
     process_stage: str | None = None
+    #: See the ticket.
+    skipped_gates: list[str] | None = None
     projects: list[TodoProject]
     pull_requests: list[TodoPullRequest]
     #: The releases of the project by environment, in pipeline order;
@@ -547,6 +549,7 @@ async def list_ticket_todo(
                 return_step=row['return_step'],
                 progress_note=row['progress_note'],
                 initiative=initiative.get('key'),
+                skipped_gates=row['skipped_gates'],
                 process_stage=stages.current(row)
                 if tickets.in_process(row)
                 else None,

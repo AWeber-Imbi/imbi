@@ -117,6 +117,19 @@ describe('hand-off events', () => {
     )
   })
 
+  it('says where a fact moved the ticket, and past which gates', () => {
+    const observed = {
+      fact: 'deployed:production',
+      from: 'build',
+      gates: ['review'],
+      record_only: true,
+      to: null,
+    }
+    expect(systemText(event(1, 'stage.observed', observed), nameOf)).toBe(
+      'Build → done: the work is deployed to production. No decision yet for review. Only recorded',
+    )
+  })
+
   it('names the new owner', () => {
     expect(
       systemText(

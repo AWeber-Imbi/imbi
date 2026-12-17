@@ -234,6 +234,7 @@ export function TodoActions({
           key="gate"
           orgSlug={orgSlug}
           shortId={id}
+          skipped={t.skipped_gates}
           stage={t.process_stage}
         >
           <MutationAction

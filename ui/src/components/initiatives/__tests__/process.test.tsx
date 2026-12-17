@@ -32,6 +32,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   decideTicketStage: vi.fn(),
   getInitiative: vi.fn(),
   listAgents: vi.fn(async () => []),
+  listEnvironments: vi.fn(async () => []),
   listInitiatives: vi.fn(),
   listTeams: vi.fn(async () => []),
   overrideTicketStage: vi.fn(),
@@ -123,6 +124,7 @@ describe('InitiativeProcess', () => {
       expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
         { op: 'test', path: '/guidance', value: 'Be brief.' },
         { op: 'test', path: '/stages', value: TABLE },
+        { op: 'test', path: '/record_only', value: false },
         {
           op: 'replace',
           path: '/stages',
@@ -144,6 +146,28 @@ describe('InitiativeProcess', () => {
     const decide = screen.getByRole('radiogroup', { name: /decide/ })
     fireEvent.click(within(decide).getByRole('radio', { name: 'Decision' }))
     expect(role).toHaveValue('product-owner')
+  })
+
+  it('waits for a deployment to an environment', async () => {
+    vi.mocked(patchInitiative).mockResolvedValue(leads)
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    const build = screen.getByRole('radiogroup', { name: /build/ })
+    fireEvent.click(within(build).getByRole('radio', { name: 'Fact' }))
+    fireEvent.click(screen.getByLabelText(/Only record/))
+    fireEvent.click(screen.getByRole('button', { name: 'Save process' }))
+    await waitFor(() => expect(patchInitiative).toHaveBeenCalled())
+    const operations = vi.mocked(patchInitiative).mock.calls[0][2]
+    expect(operations).toContainEqual({
+      op: 'replace',
+      path: '/record_only',
+      value: true,
+    })
+    expect(JSON.stringify(operations)).toContain('merged')
+    expect(
+      stageErrors([
+        { ...blankStage(), exit: 'fact', fact: 'deployed', stage: 'live' },
+      ]),
+    ).toEqual(['Choose an environment.'])
   })
 
   it('shows the stage of the link', () => {
@@ -247,6 +271,23 @@ describe('GateActions', () => {
         stage: 'decide',
       }),
     )
+  })
+
+  it('closes after a yes at a gate that a fact skipped', async () => {
+    held.email = 'ada@example.com'
+    render(
+      <GateActions
+        initiative="LEADS"
+        orgSlug="acme"
+        shortId="T-1"
+        skipped={['decide']}
+        stage="decide"
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes' }))
+    expect(
+      screen.getByRole('button', { name: 'Close it as done' }),
+    ).toBeInTheDocument()
   })
 
   it('gives other people nothing at a gate', async () => {

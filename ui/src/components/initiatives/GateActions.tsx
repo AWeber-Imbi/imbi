@@ -28,6 +28,7 @@ export function GateActions({
   initiative,
   orgSlug,
   shortId,
+  skipped,
   stage: name,
 }: {
   /** Decides when the stage has no role. */
@@ -37,6 +38,8 @@ export function GateActions({
   initiative?: null | string
   orgSlug: string
   shortId: string
+  /** The gates that a fact moved the ticket past. */
+  skipped?: null | string[]
   stage: unknown
 }) {
   const { user } = useAuth()
@@ -45,7 +48,11 @@ export function GateActions({
   if (process === null) return null
   if (!process || !isGate(process.stage)) return children
   const { approver = assignee, next, stage } = process
-  const forward = next ? `Go to ${labelOf(next.stage)}` : 'Close it as done'
+  // The work after a skipped gate is done: only the decisions are left.
+  const isSkipped = skipped?.includes(stage.stage)
+  const left = skipped?.find((s) => s !== stage.stage)
+  const to = isSkipped ? left : next?.stage
+  const forward = to ? `Go to ${labelOf(to)}` : 'Close it as done'
   const decide = (decision: 'no' | 'yes') => (note: string) =>
     decideTicketStage(orgSlug, shortId, {
       decision,

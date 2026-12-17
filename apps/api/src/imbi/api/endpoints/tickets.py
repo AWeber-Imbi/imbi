@@ -718,6 +718,9 @@ class AgentTaskDetail(AgentTaskResponse):
     #: The run whose agent or ``create_ticket`` step made the ticket.
     #: Only the route of one ticket sets it.
     workflow_run: TicketWorkflowRun | None = None
+    #: The gates of its process that a fact moved it past. It gets their
+    #: decisions before it closes (ADR 0039).
+    skipped_gates: list[str] | None = None
 
 
 class AgentTaskListItem(AgentTaskDetail):

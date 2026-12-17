@@ -37,6 +37,14 @@ DECISION_SCHEMA: Row = {
 
 Decision = typing.Literal['yes', 'no']
 
+#: What Imbi sees that moves a ticket on.
+Fact = typing.Literal['pr_ready', 'merged', 'released', 'deployed']
+
+#: The facts that are true for the work of a ticket, by :func:`fact_key`.
+#: ``False``: nothing of it is released or deployed there, because its
+#: projects are not.
+type Facts = abc.Mapping[str, bool]
+
 
 class StageRefused(ValueError):
     """The process of the ticket does not permit the move."""
@@ -78,6 +86,74 @@ def is_gate(stage: Row) -> bool:
 def passes(stage: Row) -> bool:
     """Whether a ticket goes past the stage at once."""
     return stage['exit'] == 'decision' and not is_gate(stage)
+
+
+def fact_key(stage: Row) -> str | None:
+    """The fact that the stage waits for, such as ``merged`` or
+    ``deployed:production``."""
+    # ponytail: the slug of the environment, so a stage waits for ever
+    # after a rename. Use the id when that occurs.
+    if stage['exit'] != 'fact':
+        return None
+    if stage['fact'] == 'deployed':
+        return f'deployed:{stage["environment"]}'
+    return str(stage['fact'])
+
+
+def seen(table: abc.Sequence[Row], at: int, known: abc.Container[str]) -> bool:
+    """Whether a ticket goes past the stage because its fact is already
+    true. A ready pull request does not count: the stage can ask for more
+    work on it, until it is merged."""
+    key = fact_key(table[at])
+    return bool(key) and ('merged' if key == 'pr_ready' else key) in known
+
+
+def follow(
+    table: abc.Sequence[Row],
+    at: int,
+    known: abc.Container[str],
+    facts: Facts,
+) -> int | None:
+    """The stage that the facts put a ticket in that is in the place
+    ``at`` (:func:`place`), if they move it. ``known``: the facts that
+    were true the last time.
+
+    Only a change moves it. After a no, the pull request is still merged,
+    and the ticket must stay where the no sent it. A ready pull request
+    does not move a ticket out of an earlier stage. A fact that is only
+    true because it does not apply does not move it past a gate."""
+    keys = [fact_key(stage) or '' for stage in table]
+    if 'merged' in facts:
+        for i, key in enumerate(keys[: max(at, 0)]):
+            if key.startswith('deployed:') and key in known:
+                if key not in facts:
+                    return i  # A rollback.
+    to, gate = None, False
+    for i in range(max(at, 0), len(table)):
+        key = keys[i]
+        gate = gate or is_gate(table[i])
+        if (
+            key in facts
+            and key not in known
+            and (key != 'pr_ready' or i == at)
+            and (facts[key] or not gate)
+        ):
+            to, gate = i + 1, False
+    return to
+
+
+def skipped(table: abc.Sequence[Row], task: Row) -> set[int]:
+    """The gates that a fact moved the ticket past, and that still have
+    an approver."""
+    names: list[str] = task['skipped_gates'] or []
+    return {at for name in names if (at := gate_at(table, name)) is not None}
+
+
+def place(table: abc.Sequence[Row], task: Row) -> int:
+    """The place of the ticket. At a gate that it skipped, the work is
+    done, so it is at the end of the table."""
+    at = index(table, current(task))
+    return len(table) if at in skipped(table, task) else at
 
 
 def gate_at(table: abc.Sequence[Row], stage: str | None) -> int | None:
