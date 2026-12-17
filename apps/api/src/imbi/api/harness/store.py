@@ -680,6 +680,10 @@ class HarnessStore:
                 " WHERE id = %s AND state = 'busy' RETURNING id",
                 (runner_id,),
             )
+            # A new claim of the chain waits, or is visible to the check.
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtext(%s))', (_CLAIM_LOCK,)
+            )
             # Also for a fenced runner, but not when a later attempt of
             # the chain started: the work then got its start.
             if chain.get('counted') is not None and not await _fetch_one(
