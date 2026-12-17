@@ -1435,7 +1435,7 @@ give an agent context in `hand_off.note` instead.
 | Parameter | What to enter |
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
-| `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
+| `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid`. In an initiative with a [process](tickets.md#the-process-of-an-initiative), the process says which stages there are. The step can only report that the work of a stage is finished: it moves the ticket to the next stage, and never past a gate. Otherwise it changes nothing and takes the `Stage refused` port |
 | `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
 | `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
@@ -1478,7 +1478,8 @@ The step takes the `Nobody` port when `hand_off` matches no one: no role
 has a person, no other field names someone, and `fallback_owner` and
 `fallback_unassigned` are `false`. The other changes are still made. It takes the `Not found` port
 when the organization has no such ticket, and `Stage refused` when
-`stage_from` does not allow the current stage. Otherwise it takes
+`stage_from` does not allow the current stage, or the process of the
+initiative does not allow the new one. Otherwise it takes
 `Updated`, also when nothing changed.
 
 Errors:
@@ -1491,6 +1492,8 @@ Errors:
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
 | `initiative_closed` | The ticket cannot reopen: its initiative is done or cancelled |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
+| `gate_open` | The ticket waits for the approver of its stage |
+| `stage_refused` | The process did not allow the stage, after the step made a different change |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
 | `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` or `agent_id` hand-off, or a reopen that keeps an agent) the owner changed. Start the run again |
 | `not_closed` | Someone else reopened the ticket while the step ran |
@@ -1512,7 +1515,7 @@ A workflow with this step needs `ticket:manage` to activate, and
 **Output:** `task_id`, `stage`, `status` (the status after the step), `custom_fields`, `assignee`, `assignee_kind`, `roles`,
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
-`stage_refused` (`true` when `stage_from` did not allow the current stage),
+`stage_refused` (`true` when `stage_from` did not allow the current stage, or the process did not allow the new one),
 `status_refused` (`true` when the ticket refused `status`),
 and `error` (`null` unless the step failed after a change).
 

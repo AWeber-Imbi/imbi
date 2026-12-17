@@ -572,7 +572,14 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'initiative:process',
         'initiative',
         'process',
-        'Change the guidance and the approval setting of an initiative',
+        'Change the guidance, the stages, and the approval setting of an '
+        'initiative',
+    ),
+    (
+        'initiative:override',
+        'initiative',
+        'override',
+        'Move a ticket past the approver of a stage, with a reason',
     ),
     (
         'initiative:cancel',

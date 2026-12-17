@@ -75,6 +75,19 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+1. After you deploy, run `imbi-api setup-permissions`. It adds
+   `initiative:override`, which lets an administrator move a ticket past the
+   approver of a stage (ADR 0039). Only the Administrator role gets it.
+2. At the first start, Imbi adds the columns `stages` to
+   `tickets.initiatives` and `approves` to `tickets.sessions`. Set the stages
+   of an initiative only when all the pods have the new release: a pod of the
+   earlier release does not stop a ticket at a gate.
+3. The guidance of an initiative now replaces the base prompt of the
+   organization for the agents that work its tickets. Before, Imbi only
+   kept it. Examine the initiatives that have guidance.
+
 ## 2.87.0
 
 1. Deploy imbi-api and imbi-slackbot at the same time. A request or a

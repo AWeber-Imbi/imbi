@@ -580,6 +580,77 @@ that finds 500 tickets or less, and at least one filter is necessary.
 GET /organizations/{org}/tickets/?initiative=CSLEAD
 ```
 
+### The process of an initiative
+
+An initiative can have a **process** (ADR 0039): guidance for agents, and a
+table of stages that Imbi moves its tickets through. With no stages, the
+tickets follow no process.
+
+`guidance` replaces the base prompt of the organization for each agent that
+works a ticket of the initiative. `stages` is the table, in order:
+
+```json
+[{"op": "replace", "path": "/stages", "value": [
+  {"stage": "triage", "exit": "finished", "holder": {"agent": "triage"},
+   "instructions": "Find the cause and write it down."},
+  {"stage": "decide", "exit": "decision",
+   "approver": {"role": "product-owner"}},
+  {"stage": "build", "exit": "finished", "holder": {"agent": "builder"}},
+  {"stage": "review", "exit": "decision", "on_no": "build",
+   "approver": {"agent": "reviewer", "role": "product-owner"}}
+]}]
+```
+
+| Field | What to enter |
+|---|---|
+| `stage` | The name. It becomes the `stage` custom field of the ticket. A `Ticket` blueprint does not have to declare it |
+| `instructions` | What the holder must do. An agent reads it after the guidance |
+| `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes |
+| `holder` | For `finished`: an `agent`, a `team`, or `roles`. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
+| `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent decides first and can ask the person in the role. With neither, the ticket moves on at once |
+| `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes |
+
+When the ticket leaves the last stage, it closes as done. When an agent
+fails, its ticket goes to the owner as **Needs review**. In each stage, the
+ticket can use the task budget of the agent of that stage.
+
+A stage with an approver is a **gate**. Nothing moves the ticket past it,
+hands it to somebody else, or closes it as done before the decision. The
+response is `409` with `gate_open`. These rules apply to people, agents, and
+workflows:
+
+- Only the person who has the role in the initiative can decide. A role with
+  the same name on the ticket does not count. If nobody has the role, the
+  ticket waits with no assignee.
+- An agent cannot approve a ticket that it worked on. The person in the role
+  decides, or, with no role, the owner.
+- A person can always cancel the ticket, or move it back to an earlier stage.
+- To change `stages` or `guidance`, or who has a role that approves, you must
+  be a person with `initiative:process`. You also need it to take a ticket out of an
+  initiative before its last gate.
+
+To decide:
+
+```http
+POST /organizations/{org}/tickets/{short_id}/decision
+```
+
+```json
+{"stage": "decide", "decision": "yes", "note": "Build the small version"}
+```
+
+An administrator (`initiative:override`) can move the ticket past a gate with
+`POST .../override` and a `reason`. The activity of the ticket shows it as an
+override. `POST .../stage` moves the ticket to an earlier stage, or to a later
+one when no gate is in the way.
+
+When you change the table, each open ticket keeps its stage. If you remove
+that stage, the ticket goes to the nearest earlier stage that is left. A
+ticket that waits at a gate goes to the new approver.
+
+Subtickets that a person makes follow the process too. The tickets that an
+agent, a workflow step, or a swarm makes as a part of other work do not.
+
 ### Close an initiative
 
 On the page of an initiative, click **Mark as done** when no ticket is

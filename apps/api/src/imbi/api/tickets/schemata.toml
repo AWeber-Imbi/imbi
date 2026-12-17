@@ -795,6 +795,9 @@ opened_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 heartbeat_at = "TIMESTAMP WITH TIME ZONE"
 closed_at = "TIMESTAMP WITH TIME ZONE"
 close_reason = "TEXT"
+# The agent approved a stage of a process (ADR 0039). Each other session
+# is work on the ticket, and an agent cannot approve its own work.
+approves = "BOOLEAN NOT NULL DEFAULT FALSE"
 
 [tables.primary_key]
 columns = ["id"]
@@ -1162,6 +1165,8 @@ assignees = "JSONB NOT NULL"
 roles = "JSONB NOT NULL"
 guidance = "TEXT NOT NULL"
 approval = "JSONB NOT NULL"
+# The stage table of the process (ADR 0039). Empty: no process.
+stages = "JSONB NOT NULL DEFAULT '[]'"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"

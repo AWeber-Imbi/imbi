@@ -311,7 +311,8 @@ it.
 | `initiative:read` | View initiatives | yes | yes | yes | yes |  |  |  |  |  |
 | `initiative:write` | Create and edit initiatives | yes | yes |  |  |  |  |  |  |  |
 | `initiative:level` | Set the level of an initiative | yes |  |  |  |  |  |  |  |  |
-| `initiative:process` | Change the guidance and the approval setting of an initiative | yes |  |  |  |  |  |  |  |  |
+| `initiative:process` | Change the guidance, the stages, and the approval setting of an initiative | yes |  |  |  |  |  |  |  |  |
+| `initiative:override` | Move a ticket past the approver of a stage, with a reason | yes |  |  |  |  |  |  |  |  |
 | `initiative:cancel` | Cancel an initiative | yes |  |  |  |  |  |  |  |  |
 | `initiative:weights` | Change the weights of the initiative levels | yes |  |  |  |  |  |  |  |  |
 | `workflow:read` | View workflows, their versions, and their runs | yes | yes | yes | yes |  |  |  |  |  |

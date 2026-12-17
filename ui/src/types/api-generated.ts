@@ -8005,7 +8005,9 @@ export interface paths {
          *         400: A custom field filter is not valid.
          *         403: The caller is not a member of the org.
          *         404: No such organization.
-         *         409: ``initiative_closed``.
+         *         409: ``initiative_closed``, or ``gate_open``: a ticket would leave
+         *             a process before its approval, and the caller has no
+         *             ``initiative:process``.
          *         422: ``initiative_not_found``, ``filter_required`` (no filter
          *             is given), or ``too_many_tickets``.
          */
@@ -8274,7 +8276,9 @@ export interface paths {
          *         409: The task is closed, its roles changed while this
          *             request checked them (``roles_changed``), the caller is no
          *             longer its owner or assignee (``ticket_changed``), or the
-         *             agent claimed it (``ticket_claimed``).
+         *             agent claimed it (``ticket_claimed``). For a new ``stage`` on
+         *             a ticket that follows a process: ``gate_open``,
+         *             ``stage_refused``, or ``session_open``.
          *         422: A person in ``roles`` is not in the org, ``team`` is not
          *             a team of the org (``team_not_found``), or a custom field
          *             is not valid (``custom_fields_invalid``; only the sent
@@ -8522,7 +8526,8 @@ export interface paths {
          *     ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
          *     ``closed`` with an ``outcome`` from every status. A ``held`` ticket
          *     opens when its gating prerequisites are done. The assignee makes
-         *     these changes; other people need ``ticket:manage``.
+         *     these changes; other people need ``ticket:manage``. In a process, a
+         *     close as done moves the ticket to its next stage.
          *
          *     Raises:
          *         403: The caller is not a person, or is not the assignee and has
@@ -8530,7 +8535,8 @@ export interface paths {
          *         404: No such task.
          *         409: The task is closed (``Task ... is closed``), is an agent
          *             ticket (``agent_ticket``), or cannot move from its status
-         *             (``transition_invalid``).
+         *             (``transition_invalid``). It waits for an approver
+         *             (``gate_open``).
          */
         post: operations["set_ticket_status_api_organizations__org_slug__tickets__short_id__status_post"];
         delete?: never;
@@ -8578,9 +8584,11 @@ export interface paths {
          *         409: The task is closed, is an agent ticket and goes to an agent
          *             (``agent_ticket``), has an open session (``session_open``),
          *             has a pinned chain (``chain_pinned``), or a cancel is not
-         *             done yet. The agent is disabled. Another person took the
-         *             unassigned ticket first, or ``only_unassigned`` is true and
-         *             the ticket has an assignee (``ticket_changed``).
+         *             done yet. It waits for an approver, and the request names
+         *             somebody else (``gate_open``). The agent is disabled.
+         *             Another person took the unassigned ticket first, or
+         *             ``only_unassigned`` is true and the ticket has an assignee
+         *             (``ticket_changed``).
          *         422: The agent or the person is not in the org.
          */
         post: operations["hand_off_ticket_api_organizations__org_slug__tickets__short_id__hand_off_post"];
@@ -8625,6 +8633,99 @@ export interface paths {
          *         422: The assignee is not in the org.
          */
         post: operations["reopen_ticket_api_organizations__org_slug__tickets__short_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Ticket Stage
+         * @description Move a ticket to another stage of its process (ADR 0039).
+         *
+         *     The holder of the stage gets the ticket with the note. A ticket can go
+         *     back to each earlier stage, and then passes the gates after it again.
+         *     It can go forward when no gate is in the way. The owner and the
+         *     assignee make this change; other people need ``ticket:manage``.
+         *
+         *     Raises:
+         *         403: The caller is not a person, or has no permission.
+         *         404: No such task.
+         *         409: The task is closed, or its initiative has no process
+         *             (``stage_changed``). ``gate_open``: an approver must decide
+         *             first. ``session_open``: an agent works the ticket.
+         *         422: ``stage_unknown``.
+         */
+        post: operations["move_ticket_stage_api_organizations__org_slug__tickets__short_id__stage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Ticket Stage
+         * @description Answer for a ticket that waits for an approver (ADR 0039).
+         *
+         *     Only the person who holds the role that approves the stage can answer.
+         *     The roles of the initiative say who that is; a role of the ticket does
+         *     not count. A yes moves the ticket on. A no moves it to the stage that
+         *     the process names, or closes it.
+         *
+         *     Raises:
+         *         403: The caller does not hold the role (``not_approver``).
+         *         404: No such task.
+         *         409: The task is closed, or does not wait at this stage
+         *             (``stage_changed``). ``session_open``: an agent works it.
+         */
+        post: operations["decide_ticket_stage_api_organizations__org_slug__tickets__short_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Override Ticket Stage
+         * @description Move a ticket past its approver, as an administrator (ADR 0039).
+         *
+         *     The log of the ticket records this as an override with its reason, not
+         *     as a decision of the role.
+         *
+         *     Raises:
+         *         403: The caller is not a person with ``initiative:override``.
+         *         404: No such task.
+         *         409: The task is closed, or does not wait at this stage
+         *             (``stage_changed``). ``session_open``: an agent works it.
+         */
+        post: operations["override_ticket_stage_api_organizations__org_slug__tickets__short_id__override_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9148,7 +9249,9 @@ export interface paths {
          *         409: ``task_archived``: the log of the task is archived.
          *             ``parent_cycle``: the task is the new parent or one of its
          *             ancestors. ``initiative_closed``: the initiative of the new
-         *             parent is done or cancelled.
+         *             parent is done or cancelled. ``gate_open``: the task would
+         *             leave a process before its approval, and the caller has no
+         *             ``initiative:process``.
          */
         put: operations["set_ticket_parent_api_organizations__org_slug__tickets__short_id__parent_put"];
         post?: never;
@@ -9177,6 +9280,8 @@ export interface paths {
          *         404: No such task.
          *         409: ``follows_parent``: the ticket has a parent, so it has the
          *             initiative of its parent. ``initiative_closed``.
+         *             ``gate_open``: the ticket would leave a process before its
+         *             approval, and the caller has no ``initiative:process``.
          *         422: ``initiative_not_found``.
          */
         put: operations["set_ticket_initiative_api_organizations__org_slug__tickets__short_id__initiative_put"];
@@ -10642,9 +10747,10 @@ export interface paths {
          *
          *     Raises:
          *         403: The level is not ``medium`` and the caller does not have
-         *             ``initiative:level``, or there is guidance or an approval
-         *             setting and the caller does not have ``initiative:process``.
-         *             Or the caller is not a person and sets the approval.
+         *             ``initiative:level``, or there is guidance, a stage, or an
+         *             approval setting and the caller does not have
+         *             ``initiative:process``. Or the caller is not a person and sets
+         *             the approval or the stages.
          *         409: The key is in use.
          *         422: A team, a person, or an agent is not in the org.
          */
@@ -10729,10 +10835,16 @@ export interface paths {
          * Patch Initiative
          * @description Change an initiative with JSON Patch (RFC 6902).
          *
-         *     The level needs ``initiative:level``, the guidance and the approval
-         *     setting need ``initiative:process``, and each other field needs
-         *     ``initiative:write``. To change who holds the role that approves
-         *     needs both, and a person.
+         *     The level needs ``initiative:level``, the guidance, the stages, and the
+         *     approval setting need ``initiative:process``, and each other field
+         *     needs ``initiative:write``. To change who holds a role that approves
+         *     needs both, and a person. Only a person changes the stages and the
+         *     approval setting.
+         *
+         *     After a change of the stages, each open ticket keeps its stage. When
+         *     its stage is gone, it goes to the nearest earlier one, or to the first
+         *     stage when there is none. A ticket that waits for an approver who
+         *     changed goes to the new one.
          *
          *     Raises:
          *         400: The patch or its result is not valid.
@@ -21067,6 +21179,11 @@ export interface components {
             guidance: string;
             approval?: components["schemas"]["InitiativeApproval"];
             /**
+             * Stages
+             * @description The stages of the process, in order. Empty: the tickets follow no process.
+             */
+            stages?: components["schemas"]["InitiativeStage"][];
+            /**
              * Id
              * Format: uuid
              */
@@ -21235,6 +21352,39 @@ export interface components {
              */
             status: "active" | "done" | "cancelled";
         };
+        /**
+         * InitiativeStage
+         * @description A stage of the process of an initiative (ADR 0039).
+         */
+        InitiativeStage: {
+            /**
+             * Stage
+             * @description The value of the ``stage`` custom field of a ticket.
+             */
+            stage: string;
+            /**
+             * Instructions
+             * @description What the holder must do.
+             * @default
+             */
+            instructions: string;
+            /**
+             * Exit
+             * @description ``finished``: the ticket moves on when its holder reports that the work is done. ``decision``: it moves on when the approver says yes.
+             * @default finished
+             * @enum {string}
+             */
+            exit: "finished" | "decision";
+            /** @description For ``finished``. The approver holds the ticket of a decision. */
+            holder?: components["schemas"]["StageHolder"];
+            /** @description For ``decision``. Neither an agent nor a role: the ticket moves on at once. */
+            approver?: components["schemas"]["InitiativeApproval"];
+            /**
+             * On No
+             * @description For ``decision``: the earlier stage that a ticket goes to after a no. ``null``: it closes.
+             */
+            on_no?: string | null;
+        };
         /** InitiativeStatusSet */
         InitiativeStatusSet: {
             /**
@@ -21323,6 +21473,11 @@ export interface components {
              */
             guidance: string;
             approval?: components["schemas"]["InitiativeApproval"];
+            /**
+             * Stages
+             * @description The stages of the process, in order. Empty: the tickets follow no process.
+             */
+            stages?: components["schemas"]["InitiativeStage"][];
         };
         /**
          * InstalledPluginResponse
@@ -28344,6 +28499,28 @@ export interface components {
             directories: components["schemas"]["SourceDirectory"][];
         };
         /**
+         * StageHolder
+         * @description Who holds the ticket in a stage: an agent, a team, or the first of
+         *     the roles that a person has.
+         */
+        StageHolder: {
+            /**
+             * Agent
+             * @description The slug of an agent of the org.
+             */
+            agent?: string | null;
+            /**
+             * Team
+             * @description The slug of a team of the org. Any member can take the ticket.
+             */
+            team?: string | null;
+            /**
+             * Roles
+             * @description Roles of the ticket or the initiative, in order.
+             */
+            roles?: string[];
+        };
+        /**
          * StageTargets
          * @description The hours that a ticket can wait on a person for each To do action
          *     before it is late.
@@ -29940,6 +30117,27 @@ export interface components {
             cost_total: string;
         };
         /**
+         * TicketDecision
+         * @description The answer of an approver.
+         */
+        TicketDecision: {
+            /**
+             * Stage
+             * @description The stage that the person decides.
+             */
+            stage: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "yes" | "no";
+            /**
+             * Note
+             * @description Why, for the new holder of the ticket.
+             */
+            note?: string | null;
+        };
+        /**
          * TicketDependencySet
          * @description The kind of a dependency.
          */
@@ -30112,6 +30310,16 @@ export interface components {
             kind: "pull_request" | "reference";
         };
         /**
+         * TicketOverride
+         * @description A yes of an administrator in place of the approver.
+         */
+        TicketOverride: {
+            /** Stage */
+            stage: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * TicketParentSet
          * @description The new parent of a ticket.
          */
@@ -30252,6 +30460,19 @@ export interface components {
              * @description The Slack channel id.
              */
             channel_id: string;
+        };
+        /**
+         * TicketStageSet
+         * @description A move of a ticket to another stage of its process.
+         */
+        TicketStageSet: {
+            /** Stage */
+            stage: string;
+            /**
+             * Note
+             * @description Why, for the new holder of the ticket.
+             */
+            note?: string | null;
         };
         /**
          * TicketStatusSet
@@ -46283,6 +46504,114 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TicketReopen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    move_ticket_stage_api_organizations__org_slug__tickets__short_id__stage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketStageSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    decide_ticket_stage_api_organizations__org_slug__tickets__short_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    override_ticket_stage_api_organizations__org_slug__tickets__short_id__override_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketOverride"];
             };
         };
         responses: {
