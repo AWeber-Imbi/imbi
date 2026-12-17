@@ -3,10 +3,12 @@ list, and the place of a ticket, against the live Postgres that
 ``root:services`` boots."""
 
 import collections
+import random
 import typing
 from unittest import mock
 
 from apps.api.tests.endpoints import test_harness, test_initiatives
+from imbi.api import tickets
 from imbi.api.tickets import order
 from imbi.api.tickets import store as ticket_store
 
@@ -160,6 +162,36 @@ class ClaimOrderTests(OrderTestCase):
         self.assertEqual(shown[:2], [new, old])
         self.assertEqual(await self.take_all(), shown)
 
+    async def test_the_rank_compares_critical_tickets(self) -> None:
+        first = await self.ticket('LOW', priority='urgent')
+        second = await self.ticket('LOW', priority='urgent')
+        moved = await self.ticket('HIGH', priority='urgent')
+        await self.rank(moved, first)
+        self.assertEqual(await self.queued(), [first, moved, second])
+
+    async def test_equal_levels_that_joined_at_different_times(self) -> None:
+        for _ in range(5):
+            await self.ticket('MEDIUM')
+        first = await self.take()
+        # This one joins one turn behind.
+        for _ in range(5):
+            await self.ticket()
+        expected = await self.queued()
+        taken = await self.take_all()
+        self.assertEqual(taken, expected)
+        self.assertNotIn(first, taken)
+
+    async def test_random_levels_and_starts(self) -> None:
+        pick = random.Random(7)
+        for _ in range(6):
+            for _ in range(pick.randint(2, 6)):
+                await self.ticket(pick.choice(['LOW', 'MEDIUM', 'HIGH', None]))
+            for _ in range(pick.randint(1, 3)):
+                expected = await self.queued()
+                self.assertEqual(await self.take(), next(iter(expected), None))
+        expected = await self.queued()
+        self.assertEqual(await self.take_all(), expected)
+
     async def test_a_failed_response_gives_the_start_back(self) -> None:
         low, _ = await self.ticket('LOW'), await self.ticket('LOW')
         high = await self.ticket('HIGH')
@@ -216,6 +248,30 @@ class ClaimOrderTests(OrderTestCase):
                 )
                 self.assertEqual(len(turns), 2)
             self.assertEqual(await self.take(pool), expected)
+
+    async def test_a_rank_from_before_the_upgrade(self) -> None:
+        ranked, beside = await self.ticket(), await self.ticket()
+        await self.rank(beside, None)
+        await self.rank(ranked, None)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET rank_placed_by = NULL'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            # An agent made the last change of this one.
+            await conn.execute(
+                "UPDATE tickets.events SET actor_kind = 'agent'"
+                " WHERE type = 'rank.changed' AND ticket_id = (SELECT id"
+                ' FROM tickets.tickets WHERE organization_id = %s'
+                ' AND short_id = %s)',
+                (self.org, beside),
+            )
+        await tickets.initialize()
+        self.assertEqual(
+            (await self.place(ranked))['rank_placed_by'], 'person'
+        )
+        self.assertIsNone((await self.place(beside))['rank_placed_by'])
 
     async def _weights(self, org: str) -> typing.Any:
         async with self.pool.connection() as conn:

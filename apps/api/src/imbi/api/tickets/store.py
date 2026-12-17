@@ -6844,7 +6844,8 @@ async def _ranked_above(
     initiative, and the pools with each other, but not two initiatives in
     one pool, which take turns. So when ``after`` is of another
     initiative, the anchor is the closest ticket above it that the rank
-    can compare. The same is true of Critical and held tickets.
+    can compare. Critical and held tickets take no turns, so the rank
+    compares those of all initiatives.
 
     Raises:
         TaskNotFound: ``after`` is not a backlog task of the org.
@@ -6870,8 +6871,11 @@ async def _ranked_above(
         raise TaskNotFound(after)
     task = task or others[end - 1]
     above = [r for r in others[:end] if r['band'] == task['band']]
-    while above and (
-        above[-1]['pool'] == task['pool']
+    # Critical and held tickets take no turns, so they compare by rank.
+    while (
+        above
+        and task['band'] == 1
+        and above[-1]['pool'] == task['pool']
         and above[-1]['initiative_id'] != task['initiative_id']
     ):
         above.pop()

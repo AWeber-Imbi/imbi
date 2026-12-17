@@ -359,6 +359,8 @@ class Backlog:
             ' round((s.counter + (l.place - 1) / s.weight)::numeric, 9),'
             # Equal: the lane that started least recently goes first.
             ' CASE WHEN l.place > 1 THEN -1 / s.weight END NULLS FIRST,'
+            # Of two equal weights, the one with fewer starts before.
+            ' CASE WHEN l.band = 1 THEN l.place END,'
             ' s.since, l.age) AS position'
             ' FROM (SELECT b.*, row_number() OVER (PARTITION BY b.pool,'
             ' b.initiative_id, b.band ORDER BY b.age) AS place'

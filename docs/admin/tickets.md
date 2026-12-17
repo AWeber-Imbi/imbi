@@ -604,13 +604,14 @@ a pool. The initiatives take turns in each pool. A start is a ticket that a
 runner takes, or a person ticket that moves from **Open** to
 **In progress**. Only the first start counts: not a new claim after a lost
 runner, and not a ticket that was blocked and continues. The start of a
-Critical ticket does not use the share of its initiative. A list with tickets of more than one pool keeps the order of
-each pool, and puts the pools together by rank, then priority, then age.
+Critical ticket does not use the share of its initiative. A list with
+tickets of more than one pool keeps the order of each pool, and puts the
+pools together by rank, then priority, then age.
 
 A runner skips a ticket that it cannot run, for example because the agent is
 at its task limit, and takes the next one. The **Queued** group does not show
-this. When
-runners serve more than one organization, the organizations take turns.
+this. When runners serve more than one organization, the organizations take
+turns.
 
 Set the weights, and the level of the tickets with no initiative, in
 `initiative_weights` of the organization. This needs `initiative:weights`:
