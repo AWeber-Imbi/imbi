@@ -5,6 +5,7 @@ import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketLink, TicketProject, TicketRelated } from '@/types'
 
+import { TicketHrefProvider } from '../agentsNav'
 import { TaskDetail } from '../TaskDetail'
 import { EVENT_POLL_MS } from '../taskQueries'
 import { TicketLinksTab } from '../TaskRelations'
@@ -207,6 +208,17 @@ describe('Ticket links', () => {
     expect(
       screen.getByRole('link', { name: 'Tree: 3 of 4 tickets open' }),
     ).toHaveAttribute('href', '/tickets/acme/T-4')
+  })
+
+  it('links tickets in the inbox that shows the ticket', async () => {
+    render(
+      <TicketHrefProvider value={(_org, ...ticket) => `/p/${ticket.join('/')}`}>
+        <TicketLinksTab orgSlug="acme" task={task()} />
+      </TicketHrefProvider>,
+    )
+    expect(
+      await screen.findByRole('link', { name: 'Tree: 3 of 4 tickets open' }),
+    ).toHaveAttribute('href', '/p/T-4')
   })
 
   it.each([

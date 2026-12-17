@@ -30,6 +30,17 @@ describe('owner filter', () => {
   })
 })
 
+describe('project filter', () => {
+  it('keeps the project ids in the address and counts them', () => {
+    const filters = { ...NO_FILTERS, projects: ['p-1', 'p-2'] }
+    const search = writeFilters('', filters)
+    expect(search).toBe('?project=p-1&project=p-2')
+    expect(readFilters(search).projects).toEqual(['p-1', 'p-2'])
+    expect(activeCount(filters)).toBe(1)
+    expect(writeFilters(search, NO_FILTERS)).toBe('')
+  })
+})
+
 describe('fieldFilters', () => {
   it('sends a value with a comma as eq, and keeps it in the address', () => {
     const filters = {

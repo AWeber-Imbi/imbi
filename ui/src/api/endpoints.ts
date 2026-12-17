@@ -4414,6 +4414,8 @@ export interface TicketListParams {
   mine?: boolean
   offset?: number
   owner?: string[]
+  /** Tickets associated with one of these projects, by id. */
+  project_id?: string[]
   q?: string
   status?: TicketStatus[]
   /** Also list the tickets of swarm runs (ADR 0029). */

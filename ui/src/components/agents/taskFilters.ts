@@ -51,6 +51,8 @@ export interface TaskFilters {
   /** Tickets with every one of these labels. */
   labels: string[]
   owners: string[]
+  /** Tickets associated with one of these projects, by id. */
+  projects: string[]
   states: TicketStatus[]
   /** Also list the tickets of swarm runs (ADR 0029). */
   swarmRuns: boolean
@@ -64,6 +66,7 @@ export const NO_FILTERS: TaskFilters = {
   initiatives: [],
   labels: [],
   owners: [],
+  projects: [],
   states: [],
   swarmRuns: false,
   teams: [],
@@ -77,6 +80,7 @@ export function activeCount(filters: TaskFilters): number {
       filters.initiatives,
       filters.labels,
       filters.owners,
+      filters.projects,
       filters.states,
       filters.teams,
       ...Object.values(filters.fields),
@@ -117,6 +121,7 @@ export function readFilters(search: string): TaskFilters {
     initiatives: unique(params.getAll('initiative')),
     labels: unique(params.getAll('label')),
     owners: unique(params.getAll('owner')),
+    projects: unique(params.getAll('project')),
     states: TASK_STATES.map((s) => s.value).filter((s) => states.has(s)),
     swarmRuns: params.get('swarm_runs') === '1',
     teams: unique(params.getAll('team')),
@@ -141,6 +146,7 @@ const KEYS = [
   'initiative',
   'label',
   'owner',
+  'project',
   'state',
   'swarm_runs',
   'team',
@@ -159,8 +165,12 @@ const DEFAULT_FILTERS = `?assignee=${ME}`
  * browser tab starts with the user's own tickets; cleared filters stay
  * cleared. Back or Forward to such a path clears them. A page load is
  * also a POP, but its location key is `default`.
+ *
+ * The inbox of one project (`inProject`) has no Project filter: its
+ * address carries none, and the stored one, which the filters returned
+ * carry, stays as the Tickets page set it.
  */
-export function useTaskFilters() {
+export function useTaskFilters(inProject = false) {
   const { hash, key, pathname, search, state } = useLocation()
   const navigate = useNavigate()
   const navigation = useNavigationType()
@@ -171,33 +181,37 @@ export function useTaskFilters() {
   // Session storage can be blocked or full. Without this, the default
   // would come back when the user removes the last filter.
   const last = useRef<string>(undefined)
-  const filters = useMemo(
-    () =>
-      readFilters(
-        inAddress
-          ? search
-          : (last.current ??
-              session.getItem(STORED_FILTERS) ??
-              DEFAULT_FILTERS),
-      ),
-    [inAddress, search],
-  )
+  const stored =
+    last.current ?? session.getItem(STORED_FILTERS) ?? DEFAULT_FILTERS
+  const filters = useMemo(() => {
+    const read = readFilters(inAddress ? search : stored)
+    return inProject
+      ? { ...read, projects: readFilters(stored).projects }
+      : read
+  }, [inAddress, inProject, search, stored])
   const remember = useCallback((next: TaskFilters) => {
     last.current = writeFilters('', next)
     session.setItem(STORED_FILTERS, last.current)
   }, [])
   useEffect(() => remember(filters), [filters, remember])
+  const shown = useCallback(
+    (next: TaskFilters) => (inProject ? { ...next, projects: [] } : next),
+    [inProject],
+  )
   const go = useCallback(
     (next: TaskFilters) =>
       navigate(
-        { hash, pathname, search: writeFilters(search, next) },
+        { hash, pathname, search: writeFilters(search, shown(next)) },
         { replace: true, state },
       ),
-    [hash, navigate, pathname, search, state],
+    [hash, navigate, pathname, search, shown, state],
   )
   useEffect(() => {
-    if (!inAddress && activeCount(filters) > 0) go(filters)
-  }, [filters, go, inAddress])
+    // A Project parameter in a project inbox address is ignored, so it
+    // comes out, or ticket links would carry it.
+    const ignored = inProject && new URLSearchParams(search).has('project')
+    if (ignored || (!inAddress && activeCount(shown(filters)) > 0)) go(filters)
+  }, [filters, go, inAddress, inProject, search, shown])
   const setFilters = useCallback(
     (next: TaskFilters) => {
       remember(next)
@@ -218,6 +232,7 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const label of filters.labels) params.append('label', label)
   for (const owner of filters.owners) params.append('owner', owner)
   for (const team of filters.teams) params.append('team', team)
+  for (const project of filters.projects) params.append('project', project)
   for (const filter of fieldFilters(filters)) params.append('filter', filter)
   if (filters.swarmRuns) params.set('swarm_runs', '1')
   const text = params.toString()

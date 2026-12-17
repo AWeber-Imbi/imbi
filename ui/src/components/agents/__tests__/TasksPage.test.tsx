@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
+import { ProjectTicketsTab } from '@/components/project/ProjectTicketsTab'
 import { LegacyTasksRedirect } from '@/pages/LegacyTasksRedirect'
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketListItem } from '@/types'
@@ -24,12 +25,14 @@ vi.mock('@/api/endpoints', () => ({
   createTicket: vi.fn(),
   deleteTicket: vi.fn(),
   getAgentToolCatalog: vi.fn(),
+  getProjectListItem: vi.fn(),
   getProjectsSlim: vi.fn(),
   getTicket: vi.fn(),
   getTicketPosition: vi.fn(),
   getTicketSchema: vi.fn(() => Promise.resolve({ sections: [] })),
   listAdminUsers: vi.fn(),
   listAgents: vi.fn(),
+  listInitiatives: vi.fn(() => Promise.resolve([])),
   listTeams: vi.fn(() => Promise.resolve([])),
   listTicketEvents: vi.fn(),
   listTickets: vi.fn(),
@@ -236,6 +239,171 @@ describe('Tasks', () => {
       'href',
       '/tickets/acme/T-4',
     )
+  })
+
+  it('lists the tickets of a project in its Tickets tab', async () => {
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    expect((await screen.findByText('Busy')).closest('a')).toHaveAttribute(
+      'href',
+      '/projects/widget/p-1/tickets/T-4',
+    )
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+    expect(endpoints.listTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+  })
+
+  it('filters the inbox by project', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { archived: false, id: 'p-9', slug: 'widget' },
+    ] as never)
+    renderAt('/tickets?project=p-9')
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-9'] }),
+      expect.anything(),
+    )
+    expect(await screen.findByText('Project is')).toBeInTheDocument()
+    expect(screen.getByText('widget')).toBeInTheDocument()
+    // A new list query does not read the projects again.
+    fireEvent.click(screen.getByRole('button', { name: 'Show swarm runs' }))
+    await waitFor(() =>
+      expect(endpoints.countTickets).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ swarm_runs: true }),
+        expect.anything(),
+      ),
+    )
+    expect(endpoints.getProjectsSlim).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a selected archived project in the Project menu', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { archived: false, id: 'p-9', slug: 'widget' },
+    ] as never)
+    vi.mocked(endpoints.getProjectListItem).mockResolvedValue({
+      archived: true,
+      id: 'p-8',
+      slug: 'legacy',
+    } as never)
+    renderAt('/tickets?project=p-8')
+    await screen.findByText('Busy')
+    expect(await screen.findByText('legacy')).toBeInTheDocument()
+    expect(endpoints.getProjectListItem).toHaveBeenCalledWith(
+      'acme',
+      'p-8',
+      expect.anything(),
+    )
+    expect(endpoints.getProjectListItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the Project filter out of a project Tickets tab', async () => {
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets?project=p-9')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+    expect(endpoints.countTickets).not.toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-9'] }),
+      expect.anything(),
+    )
+    expect(screen.queryByText('Project is')).not.toBeInTheDocument()
+    expect(endpoints.getProjectsSlim).not.toHaveBeenCalled()
+    // No count for a filter the tab does not show.
+    expect(screen.getByRole('button', { name: 'Filter' })).toHaveTextContent(
+      /^Filter$/,
+    )
+  })
+
+  it('keeps the Project filter of the Tickets page in a project tab', async () => {
+    window.sessionStorage.setItem('imbi.tickets.filters', '?project=p-2')
+    window.history.pushState(
+      {},
+      '',
+      '/projects/widget/p-1/tickets?state=running',
+    )
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'], status: ['running'] }),
+      expect.anything(),
+    )
+    expect(window.sessionStorage.getItem('imbi.tickets.filters')).toBe(
+      '?state=running&project=p-2',
+    )
+    expect(window.location.search).toBe('?state=running')
+  })
+
+  it('drops a Project parameter from a project tab address', async () => {
+    window.sessionStorage.setItem('imbi.tickets.filters', '?project=p-2')
+    window.history.pushState(
+      {},
+      '',
+      '/projects/widget/p-1/tickets?project=p-9&state=running',
+    )
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    await waitFor(() => expect(window.location.search).toBe('?state=running'))
+    expect(window.sessionStorage.getItem('imbi.tickets.filters')).toBe(
+      '?state=running&project=p-2',
+    )
+  })
+
+  it('offers the initiative action in a project tab without filters', async () => {
+    vi.mocked(endpoints.listInitiatives).mockResolvedValue([
+      { key: 'I-1', name: 'Launch' },
+    ] as never)
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(
+      await screen.findByRole('button', {
+        name: 'Add these tickets to an initiative',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('shows the summary fields of a row as chips', async () => {

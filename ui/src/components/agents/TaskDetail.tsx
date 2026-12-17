@@ -77,7 +77,7 @@ import { AgentActivityIcon } from './AgentActivityIcon'
 import { formatMoney } from './agentDraft'
 import { useAgentList } from './agentQueries'
 import { agentReport } from './agentReport'
-import { agentsPath, ticketsPath } from './agentsNav'
+import { agentsPath, useTicketHref } from './agentsNav'
 import { ConversationTab } from './ConversationTab'
 import type { RevealState } from './conversationTurns'
 import { HandOffControl, TakeButton } from './HandOffControl'
@@ -181,6 +181,7 @@ export function TaskDetail({
   tab?: string
 }) {
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const { hash, search } = useLocation()
   const task = useTicket(orgSlug, shortId)
   useAssistantPageContext(
@@ -227,8 +228,8 @@ export function TaskDetail({
     if (tab === undefined) {
       navigate(
         linked
-          ? `${ticketsPath(orgSlug, shortId, 'trajectory')}${search}${hash}`
-          : `${ticketsPath(orgSlug, shortId, lastTab)}${search}`,
+          ? `${ticketHref(orgSlug, shortId, 'trajectory')}${search}${hash}`
+          : `${ticketHref(orgSlug, shortId, lastTab)}${search}`,
         { replace: true },
       )
       return
@@ -239,7 +240,7 @@ export function TaskDetail({
         (tab === 'activity' || tab === 'conversation' || tab === 'actions'))
     if (!old) return
     navigate(
-      `${ticketsPath(orgSlug, shortId, 'trajectory')}${search}${linked ? hash : ''}`,
+      `${ticketHref(orgSlug, shortId, 'trajectory')}${search}${linked ? hash : ''}`,
       { replace: true },
     )
   }, [hash, lastTab, navigate, orgSlug, search, shortId, tab])
@@ -309,17 +310,17 @@ export function TaskDetail({
       ? lastView
       : null
   const current: TabKey = view ? 'activity' : (route as TabKey)
-  const go = (key: RouteKey) => navigate(ticketsPath(orgSlug, shortId, key))
+  const go = (key: RouteKey) => navigate(ticketHref(orgSlug, shortId, key))
   const showInConversation = (seq: number) =>
-    navigate(ticketsPath(orgSlug, shortId, 'conversation'), {
+    navigate(ticketHref(orgSlug, shortId, 'conversation'), {
       state: { revealSeq: seq } satisfies RevealState,
     })
   const inspectInTrajectory = (seq: number) => {
     if (tab !== 'conversation')
-      navigate(`${ticketsPath(orgSlug, shortId, 'conversation')}${search}`, {
+      navigate(`${ticketHref(orgSlug, shortId, 'conversation')}${search}`, {
         replace: true,
       })
-    navigate(`${ticketsPath(orgSlug, shortId, 'trajectory')}#e${seq}`)
+    navigate(`${ticketHref(orgSlug, shortId, 'trajectory')}#e${seq}`)
   }
 
   return (
@@ -400,7 +401,7 @@ export function TaskDetail({
               onShowInConversation={showInConversation}
               onShowInTrajectory={(seq) =>
                 navigate(
-                  `${ticketsPath(orgSlug, shortId, 'trajectory')}#e${seq}`,
+                  `${ticketHref(orgSlug, shortId, 'trajectory')}#e${seq}`,
                 )
               }
               task={t}
@@ -902,13 +903,14 @@ function parseRoute(raw: unknown): RouteKey | undefined {
 function TaskDelete({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
   const canDelete = useHasPermission('ticket:delete', orgSlug)
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const [confirm, setConfirm] = useState(false)
   const queryClient = useQueryClient()
   // Navigate before the refresh, so the deleted task is not read again.
   const remove = useMutation({
     mutationFn: () => deleteTicket(orgSlug, task.short_id),
     onSuccess: () => {
-      navigate(ticketsPath())
+      navigate(ticketHref())
       queryClient.removeQueries({
         queryKey: queryKeys.ticket(orgSlug, task.short_id),
       })
@@ -1095,6 +1097,7 @@ function TaskHeader({
 function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
   const canCreate = useHasPermission('ticket:create', orgSlug)
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -1114,7 +1117,7 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.tickets(orgSlug),
       })
-      navigate(ticketsPath(orgSlug, copy.short_id))
+      navigate(ticketHref(orgSlug, copy.short_id))
     },
   })
   // A 400 or 422 means the API did not make the task, so the note

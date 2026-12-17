@@ -186,6 +186,7 @@ that the tab needs.
 | **Pull Requests (N)** | The project has a lifecycle plugin | Pull requests. N is the number of open ones |
 | **Relationships (N)** | Always | Dependencies between projects. See [Relationships](#relationships) |
 | **Score History** | Always | See [Score History](operations-log-and-scoring.md#score-history-tab) |
+| **Tickets** | Always; disabled without permission to read tickets | The ticket inbox, with only the tickets associated with this project. The open ticket stays in the project |
 | Stethoscope icon | Always | The [Doctor](doctor.md) |
 | Gear icon | Always | **Project Settings** |
 

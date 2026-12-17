@@ -88,7 +88,7 @@ import { cn } from '@/lib/utils'
 import type { Agent, TicketListItem, TicketType } from '@/types'
 
 import { useAgentList } from './agentQueries'
-import { ticketsPath } from './agentsNav'
+import { useTicketHref } from './agentsNav'
 import { detectSource, titleFrom } from './newTask'
 import { type Priority, PriorityPicker } from './priority'
 import { ProjectPicker } from './ProjectPicker'
@@ -128,12 +128,16 @@ export function NewTaskDialog({
   agent,
   isOpen,
   onClose,
+  projectId,
 }: {
   agent?: Agent
   isOpen: boolean
   onClose: () => void
+  /** A project to associate the ticket with. */
+  projectId?: string
 }) {
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const queryClient = useQueryClient()
   const { selectedOrganization } = useOrganization()
   const { user } = useAuth()
@@ -178,7 +182,7 @@ export function NewTaskDialog({
     setType('task')
     setPriority('normal')
     setDue('')
-    setProjectIds([])
+    setProjectIds(projectId ? [projectId] : [])
     setLabels([])
     setOwner('')
     setTeam('')
@@ -188,7 +192,7 @@ export function NewTaskDialog({
     setRoles([])
     setParent(null)
     setRequires([])
-  }, [agent, isOpen])
+  }, [agent, isOpen, projectId])
 
   // The Run button of an agent keeps its agent.
   const { data: agentList = [] } = useAgentList(
@@ -297,7 +301,7 @@ export function NewTaskDialog({
         queryKey: queryKeys.tickets(orgSlug),
       })
       onClose()
-      navigate(ticketsPath(orgSlug, task.short_id))
+      navigate(ticketHref(orgSlug, task.short_id))
     },
   })
   const { reset } = create

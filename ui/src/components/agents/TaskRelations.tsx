@@ -53,7 +53,7 @@ import type {
 } from '@/types'
 
 import { useAgentList } from './agentQueries'
-import { ticketsPath } from './agentsNav'
+import { useTicketHref } from './agentsNav'
 import { assigneeOf, statusKind, statusLabel } from './taskEvents'
 import {
   errorMessage,
@@ -647,6 +647,7 @@ function HeldBy({
   orgSlug: string
   requires: TicketRelated[]
 }) {
+  const ticketHref = useTicketHref()
   const holding = requires.filter((t) => t.gates && statusKind(t) !== 'success')
   if (!holding.length) return null
   return (
@@ -655,7 +656,7 @@ function HeldBy({
       {holding.map((t, i) => (
         <span key={t.short_id}>
           {i > 0 && ', '}
-          <Link className="font-mono" to={ticketsPath(orgSlug, t.short_id)}>
+          <Link className="font-mono" to={ticketHref(orgSlug, t.short_id)}>
             {t.short_id}
           </Link>
         </span>
@@ -862,8 +863,9 @@ function RelatedRow({
   pending: boolean
   row: TicketRow
 }) {
+  const ticketHref = useTicketHref()
   const t = row.task
-  const to = ticketsPath(orgSlug, t.short_id)
+  const to = ticketHref(orgSlug, t.short_id)
   return (
     <LinkRow
       added={
@@ -968,12 +970,13 @@ function TreeState({
   orgSlug: string
   relations: TicketRelations
 }) {
+  const ticketHref = useTicketHref()
   if (tree.tickets < 2) return null
   return (
     <IconTooltip label={`Root: ${tree.root_short_id} ${tree.root_title}`}>
       <Link
         className="text-secondary text-xs hover:underline"
-        to={ticketsPath(orgSlug, tree.root_short_id)}
+        to={ticketHref(orgSlug, tree.root_short_id)}
       >
         Tree: {tree.open} of {tree.tickets} tickets open
       </Link>
@@ -993,6 +996,7 @@ function UrlRow({
   orgSlug: string
   pending: boolean
 }) {
+  const ticketHref = useTicketHref()
   const href = sanitizeHttpUrl(l.url)
   const name = l.title ?? l.url
   const isPr = l.kind === 'pull_request'
@@ -1034,7 +1038,7 @@ function UrlRow({
               · {isPr ? 'opened by' : 'from'} child ticket{' '}
               <Link
                 className="font-mono hover:underline"
-                to={ticketsPath(orgSlug, l.via)}
+                to={ticketHref(orgSlug, l.via)}
               >
                 {l.via}
               </Link>

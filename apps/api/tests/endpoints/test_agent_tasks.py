@@ -971,6 +971,22 @@ class ReadTaskTests(AgentTaskTestCase):
         self.assertEqual(await self.list_ids(q=self.project_id), ['T-2'])
         self.assertEqual(await self.list_ids(q='%'), [])
 
+    async def test_project_filter(self) -> None:
+        self.assertEqual(
+            await self.list_ids(project_id=self.project_id), ['T-2']
+        )
+        self.assertEqual(await self.list_ids(project_id='unknown'), [])
+        counts = await self.client.get(
+            self.url('counts'), params={'project_id': self.project_id}
+        )
+        self.assertEqual(sum(counts.json().values()), 1, counts.text)
+        for short_id, status in (('T-2', 200), ('T-1', 404)):
+            response = await self.client.get(
+                self.url(f'{short_id}/position'),
+                params={'project_id': self.project_id},
+            )
+            self.assertEqual(response.status_code, status, response.text)
+
     async def test_text_query_highlights(self) -> None:
         def highlights() -> typing.Any:
             return [task['highlights'] for task in found]

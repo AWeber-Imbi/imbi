@@ -1,3 +1,5 @@
+import { createContext, useContext } from 'react'
+
 import { Bot, Boxes, type LucideIcon, Workflow } from 'lucide-react'
 
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -74,10 +76,21 @@ const SETTINGS_IDS: Partial<Record<AgentsSection, string>> = {
   'swarm-sources': 'swarm-sources',
 }
 
+/**
+ * The address of the ticket inbox, or of a ticket in it, as
+ * {@link ticketsPath} takes its parts. An inbox shown inside another
+ * page (a project's Tickets tab) keeps its tickets in that page.
+ */
+export type TicketHref = (...rest: string[]) => string
+
 /** The tickets page (ADR 0028): `/tickets[/<org slug>/<short id>[/<tab>]]`. */
 export function ticketsPath(...rest: string[]): string {
   return ['/tickets', ...rest.map(encodeURIComponent)].join('/')
 }
+
+const TicketHrefContext = createContext<TicketHref>(ticketsPath)
+
+export const TicketHrefProvider = TicketHrefContext.Provider
 
 /** The {@link AGENTS_NAV} pages that the current user can open. */
 export function useAgentsNav(): AgentsNavItem[] {
@@ -92,4 +105,9 @@ export function useAgentsNav(): AgentsNavItem[] {
       hasPermission(user, item.permission, selectedOrganization?.slug)
     )
   })
+}
+
+/** The {@link TicketHref} of the inbox that shows the ticket. */
+export function useTicketHref(): TicketHref {
+  return useContext(TicketHrefContext)
 }
