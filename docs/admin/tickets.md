@@ -624,6 +624,8 @@ workflows:
   ticket waits with no assignee.
 - An agent cannot approve a ticket that it worked on. The person in the role
   decides, or, with no role, the owner.
+- When the approver is an agent with no role, the owner can decide only after
+  the agent asks for a person or fails.
 - A person can always cancel the ticket, or move it back to an earlier stage.
 - To change `stages` or `guidance`, or who has a role that approves, you must
   be a person with `initiative:process`. You also need it to take a ticket out of an

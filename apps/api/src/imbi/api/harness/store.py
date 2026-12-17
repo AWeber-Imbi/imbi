@@ -1614,13 +1614,18 @@ def _jsonable(row: Row) -> Row:
 
 async def _handed_on(conn: Conn, chain: Row) -> bool:
     """Whether each open agent task of the chain went to an agent after
-    the runner claimed the chain. The runner never worked it for that
-    agent, so nothing of it needs a fence."""
+    the runner claimed the chain, and that agent has no session. The
+    runner never worked it for that agent, so nothing of it needs a
+    fence."""
     cursor = await conn.execute(
-        'SELECT NOT EXISTS (SELECT 1 FROM tickets.tickets'
-        ' WHERE (chain_id = %(id)s OR (chain_id IS NULL AND id = %(id)s))'
-        " AND status <> 'closed' AND assignee_kind = 'agent'"
-        ' AND coalesce(period_started_at <= %(claimed)s, true))',
+        'SELECT NOT EXISTS (SELECT 1 FROM tickets.tickets AS t'
+        ' WHERE (t.chain_id = %(id)s'
+        ' OR (t.chain_id IS NULL AND t.id = %(id)s))'
+        " AND t.status <> 'closed' AND t.assignee_kind = 'agent'"
+        ' AND (coalesce(t.period_started_at <= %(claimed)s, true)'
+        ' OR EXISTS (SELECT 1 FROM tickets.sessions AS s'
+        ' WHERE s.ticket_id = t.id'
+        ' AND s.opened_at >= t.period_started_at)))',
         {'id': chain['root_ticket_id'], 'claimed': chain['claimed_at']},
     )
     row = await cursor.fetchone()

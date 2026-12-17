@@ -454,6 +454,16 @@ class AgentGateTests(ProcessTestCase):
 
     async def test_the_owner_decides_for_an_agent_with_no_role(self) -> None:
         await self.person_stages(agent='reviewer')
+        # Not before the agent passes the decision on.
+        body = {'stage': 'gate', 'decision': 'yes'}
+        response = await self.post('decision', body, self.lead)
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.post(
+            'hand-off',
+            {'assignee_kind': 'person', 'assignee': self.email},
+            self.lead,
+        )
+        self.refused(response, 'gate_open')
         await self.answer('needs_person')
         await self.at(self.lead, 'gate', 'needs_review', self.email)
         response = await self.post(
@@ -461,6 +471,25 @@ class AgentGateTests(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         await self.at(self.lead, 'two', 'open', self.email)
+
+    async def test_an_agent_with_no_role_hands_off_to_the_owner(
+        self,
+    ) -> None:
+        await self.person_stages(agent='reviewer')
+        (account,) = await self.service_accounts(self.reviewer_id)
+        self.act_as(
+            models.ServiceAccount(
+                id=account['id'], slug=account['slug'], display_name='Agent'
+            )
+        )
+        session = await self.open_session('s', self.lead)
+        response = await self.post(
+            f'sessions/{session["session"]["id"]}/hand-off',
+            {'note': 'Help'},
+            self.lead,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.at(self.lead, 'gate', 'needs_review', self.email)
 
     async def test_an_outcome_needs_a_session(self) -> None:
         (account,) = await self.service_accounts(self.reviewer_id)
@@ -601,8 +630,7 @@ class ChangeTests(ProcessTestCase):
 
 
 class RunnerTests(ProcessTestCase):
-    async def test_the_next_agent_starts_at_once(self) -> None:
-        """The runner that ends a stage does not stop the next one."""
+    async def end_first_stage(self) -> tuple[str, typing.Any]:
         await self.patch(
             'LEADS',
             guidance='Work for the leads.',
@@ -631,6 +659,26 @@ class RunnerTests(ProcessTestCase):
             {'outcome': 'done_acted'},
         )
         self.assertEqual(response.status_code, 200, response.text)
+        return lead, runner
+
+    async def test_a_runner_that_started_the_next_agent_is_fenced(
+        self,
+    ) -> None:
+        lead, runner = await self.end_first_stage()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.sessions (id, ticket_id, agent_id,'
+                ' session_key) SELECT gen_random_uuid(), id, agent_id, %s'
+                ' FROM tickets.tickets'
+                ' WHERE organization_id = %s AND short_id = %s',
+                ('next', self.org, lead),
+            )
+        response = await self.runner_post(runner, 'finish')
+        self.assertEqual(response.json()['chain_state'], 'fencing')
+
+    async def test_the_next_agent_starts_at_once(self) -> None:
+        """The runner that ends a stage does not stop the next one."""
+        lead, runner = await self.end_first_stage()
         response = await self.runner_post(runner, 'finish')
         self.assertEqual(response.json()['chain_state'], 'queued')
         claim = await self.claim(await self.register())

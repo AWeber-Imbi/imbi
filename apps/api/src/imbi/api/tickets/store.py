@@ -6440,9 +6440,13 @@ def _approves(task: Row, process: Row, at: int, email: str | None) -> bool:
     """Whether the person holds the role that approves the gate. Only
     the initiative says who: a role of the ticket with the same name does
     not count, because more people can change a ticket. The owner decides
-    for an approver agent that has no role to pass the decision to."""
+    for an approver agent that has no role, but only after that agent
+    passed the decision on."""
     role = process['stages'][at]['approver']['role']
-    held = process['roles'].get(role) if role else task['owner']
+    if role:
+        held = process['roles'].get(role)
+    else:
+        held = task['owner'] if task['assignee_kind'] == 'person' else None
     return bool(held and email) and str(held).lower() == str(email).lower()
 
 
@@ -6600,7 +6604,11 @@ async def _to_approver(
 ) -> None:
     """Hand a ticket at a gate to its approver, and to nobody else."""
     if to.assignee_kind == 'person':
-        allowed = _approves(write.task, process, at, to.assignee)
+        task = write.task
+        if actor.kind == 'agent':
+            # It passes the decision on.
+            task = {**task, 'assignee_kind': 'person'}
+        allowed = _approves(task, process, at, to.assignee)
     else:
         allowed = to.agent_id == process['stages'][at]['approver'][
             'agent'
