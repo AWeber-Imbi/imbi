@@ -6,7 +6,9 @@ Each commit that changes the assignee of a ticket (``assignee.changed``,
 in Valkey for :data:`DEBOUNCE_SECONDS`; a later change of the same
 ticket replaces it, so only the last person is told. A change to an
 agent, to the person who made the change, or with ``notify`` false in
-its event drops the waiting handoff.
+its event drops the waiting handoff. When the service account of an
+agent owns the ticket and it goes to nobody, the handoff has no
+``recipient``: it goes to the Slack channel of a team.
 
 :func:`run` adds each handoff that is due to
 :data:`imbi.common.valkey.TICKET_REQUESTS_STREAM` with ``handoff`` set,
@@ -27,6 +29,7 @@ import typing
 
 import orjson
 
+from imbi.api.tickets import owners
 from imbi.common import valkey
 
 if typing.TYPE_CHECKING:
@@ -130,10 +133,10 @@ def _person(side: Row) -> str | None:
     return side.get('assignee') if side.get('kind') == 'person' else None
 
 
-def entry(task: Row, email: str, event: Row) -> Row:
+def entry(task: Row, email: str | None, event: Row) -> Row:
     """Return the stream entry of the handoff of ``task`` to ``email``
-    in ``event``."""
-    return {
+    in ``event``; ``None`` for a team."""
+    value: Row = {
         'handoff': True,
         'org_id': task['organization_id'],
         'ticket_id': str(task['id']),
@@ -145,15 +148,24 @@ def entry(task: Row, email: str, event: Row) -> Row:
         'note': event['payload'].get('note'),
         'seq': event['seq'],
     }
+    if email is None and event['type'] == 'handed_off':
+        # The agent that gave the ticket to a team.
+        value['agent_id'] = event['payload']['from'].get('agent_id')
+    return value
 
 
-def _told(email: str | None, event: Row) -> bool:
-    """Return whether the person of a change gets a message."""
-    return (
-        email is not None
-        and event['payload'].get('notify', True) is not False
-        and (event['actor_id'] or '').lower() != email.lower()
-    )
+def _told(task: Row, email: str | None, event: Row) -> bool:
+    """Return whether the person of a change gets a message, or a team
+    when nobody has the ticket and no person owns it."""
+    if event['payload'].get('notify', True) is False:
+        return False
+    if email is None:
+        return (
+            task['assignee_kind'] == 'person'
+            and task['assignee'] is None
+            and not owners.is_person(task['owner'])
+        )
+    return bool((event['actor_id'] or '').lower() != email.lower())
 
 
 async def schedule(
@@ -175,7 +187,7 @@ async def schedule(
     ticket_id = str(task['id'])
     value = (
         orjson.dumps(entry(task, email, event))
-        if email is not None and _told(email, event)
+        if _told(task, email, event)
         else b''
     )
     try:
@@ -276,6 +288,8 @@ async def _send(
         or task['assignee'] != value['recipient']
     ):
         return 0
+    if value['recipient'] is None:
+        value = {**value, **await _team(task, value)}
     await client.xadd(
         valkey.TICKET_REQUESTS_STREAM,
         {'request': orjson.dumps(value)},
@@ -283,6 +297,22 @@ async def _send(
         approximate=True,
     )
     return 1
+
+
+async def _team(task: Row, value: Row) -> Row:
+    """Return where a handoff with no recipient goes, and whether the
+    ticket needs a review."""
+    # Imported here: imbi.api.lifespans imports this package.
+    from imbi.api import lifespans
+
+    db = lifespans.get_graph()
+    if db is None:
+        raise RuntimeError('The graph is not open')
+    _, channel = await owners.route(db, task, value.get('agent_id'))
+    return {
+        'slack_channel': channel,
+        'review': task['status'] == 'needs_review',
+    }
 
 
 async def _done(client: typing.Any, value: Row, raw: bytes) -> None:

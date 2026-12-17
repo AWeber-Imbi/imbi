@@ -998,6 +998,43 @@ class HandOffMessageTests(HandOffTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNone(await self.waiting())
 
+    async def test_team_is_told_when_an_agent_owns_the_ticket(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        actor = tickets.Actor('system', 'imbi-workflows', 'api')
+        await self.store.set_owner(self.org, 'T-1', 'agent-x', actor)
+        for notify in (False, True):
+            with self.subTest(notify=notify):
+                await self.store.hand_off(
+                    self.org,
+                    'T-1',
+                    tickets.HandOff('person', self.member),
+                    actor,
+                )
+                # No status change: only the assignee goes away.
+                await self.store.hand_off(
+                    self.org,
+                    'T-1',
+                    tickets.HandOff('person', notify=notify),
+                    actor,
+                )
+                waiting = await self.waiting()
+                self.assertEqual(waiting is not None, notify)
+        assert waiting is not None
+        self.assertIsNone(waiting['recipient'])
+
+    async def test_return_step_needs_a_person_owner(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.store.set_owner(
+            self.org,
+            'T-1',
+            'agent-x',
+            tickets.Actor('human', self.email, 'web'),
+        )
+        response = await self.to_person(return_step='verify')
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_notify_false_is_kept_and_tells_nobody(self) -> None:
         await self.store.hand_off(
             self.org,

@@ -1455,7 +1455,7 @@ give an agent context in `hand_off.note` instead.
 | `email` | A person of the organization |
 | `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login of nobody, or of a person who left the organization, is skipped |
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
-| `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
+| `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches. When the service account of an agent is the owner, the ticket is unassigned |
 | `fallback_unassigned` | `true` leaves the ticket unassigned when nothing else matches and `fallback_owner` is `false`. Defaults to `false` |
 | `note` | Why, for the new assignee |
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
@@ -1554,7 +1554,7 @@ outlives the run.
 | `priority` | `low`, `normal`, `high`, or `urgent` | `normal` |
 | `labels` | Labels of the ticket. Imbi normalizes them | None |
 | `due_date` | `YYYY-MM-DD`, or one plain reference | None |
-| `owner` | The email of the person accountable for the ticket, or one plain reference. A member of the organization | The person who would own the task of an [Agent task](#agent-task) step of the run |
+| `owner` | The email of the person accountable for the ticket, or one plain reference. A member of the organization | With `agent_id`, the owner of the task of an [Agent task](#agent-task) step of the run, which can be the service account of the agent. Else the same person, or the person who activated the workflow |
 | `project` | A project of the organization: a literal id or slug, or one plain reference | None |
 | `initiative` | The key of the initiative that the ticket joins, such as `CSL`, or one plain reference. The step takes **Failed** when the initiative is done or cancelled | None |
 | `roles` | People in named roles, as `{role: email}`. Each person must be in the organization | None |
@@ -1574,8 +1574,11 @@ in the depth of its chain. A ticket made with `custom_fields` starts
 - The run does not cancel or close it when it ends, and the workflow
   sweep does not cancel it.
 - An agent that ends an agent ticket of this step hands it back to its
-  owner as `needs_review`, as for a ticket that a person makes. See
-  [Tickets](tickets.md).
+  owner as `needs_review`, as for a ticket that a person makes. When the
+  service account of the agent is the owner, the ticket goes to nobody,
+  and the bot tells the team in Slack. See
+  [Tickets that an agent owns](tickets.md#tickets-that-an-agent-owns).
+- The ticket page has a link to the run that made the ticket.
 - Its history shows the workflow service account as the actor that made
   it.
 
@@ -1854,8 +1857,13 @@ The person who started a manual run owns the task. For a webhook run, the
 Imbi user who caused the delivery owns the task, for example the author of a
 GitHub pull request. The gateway finds that user with the webhook's user
 subject selector and an identity connection. When there is no such person, or
-that person cannot make agent tasks, the person who activated the workflow owns
-the task. The activator always owns the task of a scheduled run.
+that person cannot make agent tasks, the service account of the agent owns the
+task. The service account also owns the task of a scheduled run. When the
+service account is not active or has no `ticket:create`, the person who
+activated the workflow owns the task.
+
+When the service account owns a ticket, no person has it. See
+[Tickets that an agent owns](tickets.md#tickets-that-an-agent-owns).
 
 When a ticket trigger started the run, the owner of that ticket owns the
 task, so the agent's requests, and its hand-offs back to its owner, go to the

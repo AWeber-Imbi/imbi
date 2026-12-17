@@ -2001,6 +2001,21 @@ describe('Tasks', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('links the workflow run that made the ticket', async () => {
+    vi.mocked(endpoints.getTicket).mockResolvedValue({
+      ...closedTask(1),
+      workflow_run: {
+        id: 'run-1',
+        workflow_name: 'Nightly',
+        workflow_slug: 'nightly',
+      },
+    })
+    renderAt('/tickets/acme/T-11')
+    expect(
+      await screen.findByRole('link', { name: 'Workflow run of Nightly' }),
+    ).toHaveAttribute('href', '/agents/workflows/nightly/runs/run-1')
+  })
+
   it('explains why a workflow step ticket has no retry', async () => {
     vi.mocked(endpoints.getTicket).mockResolvedValue({
       ...closedTask(1),

@@ -6,14 +6,16 @@ import uuid
 from unittest import mock
 
 import httpx
+import orjson
 import pydantic
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_workflow_runs
-from imbi.api import harness, models, tickets, workflows
+from imbi.api import harness, lifespans, models, tickets, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import tickets as ticket_routes
 from imbi.api.endpoints import workflow_runs
+from imbi.api.tickets import handoffs
 from imbi.api.tickets import store as ticket_rows
 from imbi.common.workflows.registry import create_ticket as create_step
 
@@ -346,6 +348,88 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
             ('needs_review', 'person', self.admin),
         )
         self.assertIsNone(task['closed_at'])
+
+    async def test_agent_owns_its_ticket_and_the_team_reviews_it(
+        self,
+    ) -> None:
+        account = await self.agent_account(self.agent)
+        await self.graph.execute(
+            'MATCH (a:Agent {{id: {id}}}) SET a.slack_channel = {channel}'
+            ' RETURN a.id AS id',
+            {'id': self.agent, 'channel': '#ops'},
+            ['id'],
+        )
+        await self.new_run(
+            'schedule',
+            'sched-1',
+            {'kind': 'schedule', 'scheduled_task_id': 's'},
+        )
+        # A ticket for a person keeps the activator as its owner.
+        person = await self.make()
+        self.assertEqual(person.json()['owner'], self.admin)
+        response = await self.make(agent_id=self.agent, idempotency_key='a')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['owner'], account)
+        short_id = response.json()['task_id']
+        # An owner that the step names wins.
+        named = await self.make(
+            agent_id=self.agent, owner=self.admin, idempotency_key='b'
+        )
+        self.assertEqual(named.json()['owner'], self.admin)
+        with mock.patch.object(ticket_rows.handoffs, 'schedule') as schedule:
+            await self.tasks.set_outcome(
+                self.org,
+                short_id,
+                'done_acted',
+                'Opened a PR',
+                tickets.Actor('agent', self.agent, 'harness'),
+            )
+        task = await self.ticket(short_id)
+        self.assertEqual(
+            (task['status'], task['assignee_kind'], task['assignee']),
+            ('needs_review', 'person', None),
+        )
+        # The team is told in the channel of the agent.
+        client = mock.AsyncMock()
+        row, events = schedule.await_args.args
+        with (
+            mock.patch.object(lifespans, 'get_graph', return_value=self.graph),
+            mock.patch.object(
+                handoffs.valkey, 'get_client', return_value=client
+            ),
+        ):
+            await handoffs.schedule(row, events)
+            value = orjson.loads(client.eval.await_args.args[7])
+            self.assertEqual(
+                await handoffs._send(self.tasks, client, value), 1
+            )
+        entry = orjson.loads(client.xadd.await_args.args[1]['request'])
+        self.assertEqual(
+            {
+                k: entry[k]
+                for k in ('recipient', 'slack_channel', 'review', 'note')
+            },
+            {
+                'recipient': None,
+                'slack_channel': '#ops',
+                'review': True,
+                'note': 'Opened a PR',
+            },
+        )
+
+    async def test_ticket_names_the_run_that_made_it(self) -> None:
+        response = await self.make()
+        task = await self.ticket(response.json()['task_id'])
+        run = await self.tasks.workflow_run(self.org, task)
+        assert run is not None
+        self.assertEqual(
+            (str(run['id']), run['workflow_slug'], run['workflow_name']),
+            (self.run_id, self.slug, 'Nightly'),
+        )
+        self.assertIsNone(
+            await self.tasks.workflow_run(self.org, {'origin': {}})
+        )
+        self.assertIsNone(await self.tasks.workflow_run('other', task))
 
     async def test_repeat_makes_no_second_ticket(self) -> None:
         first = await self.make()

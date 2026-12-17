@@ -58,7 +58,13 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import code_channel, custom_fields, handoffs, order
+from imbi.api.tickets import (
+    code_channel,
+    custom_fields,
+    handoffs,
+    order,
+    owners,
+)
 from imbi.api.tickets.store import (
     MAX_LABEL_LENGTH,
     MAX_PROGRESS_NOTE_LENGTH,
@@ -697,10 +703,21 @@ class TicketUnit(pydantic.BaseModel):
     truncated: bool = False
 
 
+class TicketWorkflowRun(pydantic.BaseModel):
+    """The workflow run that made a ticket."""
+
+    id: uuid.UUID
+    workflow_slug: str
+    workflow_name: str
+
+
 class AgentTaskDetail(AgentTaskResponse):
     #: What the agent does now; ``null`` for a person ticket or a
     #: ticket that is not active.
     agent_activity: AgentActivity | None = None
+    #: The run whose agent or ``create_ticket`` step made the ticket.
+    #: Only the route of one ticket sets it.
+    workflow_run: TicketWorkflowRun | None = None
 
 
 class AgentTaskListItem(AgentTaskDetail):
@@ -1227,9 +1244,15 @@ RETURN o.slug AS org, w.created_by AS created_by
 """
 
 _OWNER_QUERY: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})
+MATCH (u:User {{email: {owner}}})
       -[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
 RETURN u.is_admin AS is_admin, u.is_active AS is_active
+"""
+
+_ACCOUNT_OWNER_QUERY: typing.LiteralString = """
+MATCH (s:ServiceAccount {{slug: {owner}}})
+      -[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
+RETURN false AS is_admin, s.is_active AS is_active
 """
 
 # --- Helpers -----------------------------------------------------------
@@ -1646,13 +1669,16 @@ def write_errors(short_id: str) -> abc.Generator[None]:
         ) from e
 
 
-async def may_create(db: graph.Graph, org_slug: str, email: str) -> bool:
-    """Return whether the person can make agent tasks in the org.
+async def may_create(db: graph.Graph, org_slug: str, owner: str) -> bool:
+    """Return whether the owner of a ticket can make agent tasks in the
+    org.
 
-    The person must be an active member of the org, and an admin or a
-    holder of ``ticket:create``, as for a create of their own.
+    A person must be an active member of the org, and an admin or a
+    holder of ``ticket:create``, as for a create of their own. The
+    service account of an agent (a slug, not an email) must be an active
+    member that holds ``ticket:create``.
     """
-    return await _may(db, org_slug, email, 'ticket:create')
+    return await _may(db, org_slug, owner, 'ticket:create')
 
 
 async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:
@@ -1662,11 +1688,16 @@ async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:
 
 
 async def _may(
-    db: graph.Graph, org_slug: str, email: str, permission: str
+    db: graph.Graph, org_slug: str, owner: str, permission: str
 ) -> bool:
+    query: typing.LiteralString = _ACCOUNT_OWNER_QUERY
+    label: common_permissions.PrincipalLabel = 'ServiceAccount'
+    prop: common_permissions.PrincipalMatchProp = 'slug'
+    if owners.is_person(owner):
+        query, label, prop = _OWNER_QUERY, 'User', 'email'
     records = await db.execute(
-        _OWNER_QUERY,
-        {'email': email, 'org_slug': org_slug},
+        query,
+        {'owner': owner, 'org_slug': org_slug},
         ['is_admin', 'is_active'],
     )
     if not records or graph.parse_agtype(records[0]['is_active']) is False:
@@ -1676,7 +1707,7 @@ async def _may(
     return common_permissions.holds(
         permission,
         await common_permissions.load_principal_permissions(
-            db, 'User', 'email', email, org_slug=org_slug
+            db, label, prop, owner, org_slug=org_slug
         ),
     )
 
@@ -2867,13 +2898,17 @@ async def read_ticket_feed(
 
 @tickets_router.get('/{short_id}', response_model=AgentTaskDetail)
 async def get_agent_task(
-    task: ReadableTask, store: tickets.Store
+    org_id: OrgId, task: ReadableTask, store: tickets.Store
 ) -> dict[str, typing.Any]:
     """Get a task by its short id (``T-12``).
 
     The service account of the task's agent can read its own task.
     """
-    return {**task, 'agent_activity': await store.agent_activity(task['id'])}
+    return {
+        **task,
+        'agent_activity': await store.agent_activity(task['id']),
+        'workflow_run': await store.workflow_run(org_id, task),
+    }
 
 
 @tickets_router.get(
@@ -3357,6 +3392,11 @@ async def hand_off_ticket(
             check = _unassigned
     if data.assignee_kind == 'agent' == task['assignee_kind']:
         raise _agent_ticket(short_id)
+    if data.return_step and not owners.is_person(task['owner']):
+        raise _unprocessable(
+            'return_step needs an owner who is a person; the service '
+            f'account of an agent owns {short_id!r}'
+        )
     if data.assignee_kind == 'person':
         to = await person_assignee(db, org_slug, data.assignee)
     else:

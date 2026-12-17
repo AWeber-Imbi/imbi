@@ -12,6 +12,8 @@ A ticket has:
 - A title and a description. The description is the instruction for the
   agent.
 - An owner. The owner is a person, and the agent asks the owner for input.
+  The service account of the agent can own a ticket that a workflow makes.
+  See [Tickets that an agent owns](#tickets-that-an-agent-owns).
 - Zero or more projects. The agent gets the repository of each project.
 - A budget in USD.
 - A priority: **Low**, **Normal**, **High**, or **Urgent**. The default
@@ -818,7 +820,27 @@ ticket must be an active user, a member of the organization, and hold
 `ticket:create`.
 
 A [workflow](workflows.md) `agent` step also makes tickets. The ticket keeps
-the origin of the workflow run.
+the origin of the workflow run. The ticket page has a link to the run that
+made the ticket (`workflow_run` in the API).
+
+### Tickets that an agent owns
+
+When no person started or caused a workflow run, the service account of the
+agent owns the agent tickets that the run makes. The `owner` of such a ticket
+is the slug of the service account, not an email. No person has the ticket:
+
+- A request for input or approval goes to the Slack channel of the team, not
+  to a direct message. See
+  [Slack Bot](../slackbot/index.md#answer-a-ticket-that-needs-input).
+- When the agent hands the ticket to its owner, or a ticket from a
+  [Create ticket](workflows.md#create-ticket) step ends and needs a review,
+  the ticket is unassigned. After two minutes, the bot tells the team
+  channel, and a person clicks **Take** on the ticket.
+- A handoff cannot use `return_step` (**Comes back to the owner to**).
+- The agent can delegate to other agents only when its service account has
+  `ticket:create`.
+
+A person with `ticket:manage` can make a person the owner.
 
 ### Schedules
 
