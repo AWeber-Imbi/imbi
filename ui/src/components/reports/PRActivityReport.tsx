@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw } from 'lucide-react'
@@ -66,6 +66,8 @@ export function PRActivityReport() {
   const orgSlug = useOrgSlug()
   const [appliedSince, setAppliedSince] = useUrlParam('since', defaultSince())
   const [since, setSince] = useState(appliedSince)
+  // Back or a link that changes the date changes the date in the picker.
+  useEffect(() => setSince(appliedSince), [appliedSince])
   const { data, error, isFetching, loading, refetch, rows } = usePRActivity(
     orgSlug,
     appliedSince,

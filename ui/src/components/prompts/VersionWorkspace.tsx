@@ -219,7 +219,6 @@ export function VersionWorkspace({
           ),
         }),
       ])
-      onSaved(saved.n)
     },
   })
 
@@ -563,7 +562,11 @@ export function VersionWorkspace({
               errors.length > 0 ||
               save.isPending
             }
-            onClick={() => save.mutate()}
+            onClick={() =>
+              // Not in useMutation: this does not run after an unmount, so a
+              // late save does not change the URL of the next page.
+              save.mutate(undefined, { onSuccess: (saved) => onSaved(saved.n) })
+            }
             size="sm"
           >
             Save version

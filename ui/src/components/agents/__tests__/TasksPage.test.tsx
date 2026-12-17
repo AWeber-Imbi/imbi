@@ -1233,6 +1233,23 @@ describe('Tasks', () => {
     )
   })
 
+  it('clears the search that Back restored, before the delay ends', async () => {
+    renderAt('/tickets?assignee=me')
+    const box = await screen.findByLabelText('Filter tickets')
+    act(() => {
+      window.history.pushState(
+        { idx: 1, key: 'back' },
+        '',
+        '/tickets?assignee=me&q=fix',
+      )
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(box).toHaveValue('fix'), { interval: 5 })
+    fireEvent.change(box, { target: { value: '' } })
+    await waitFor(() => expect(window.location.search).toBe('?assignee=me'))
+    expect(box).toHaveValue('')
+  })
+
   it('keeps the filters when a task opens', async () => {
     renderAt('/tickets?state=blocked')
     fireEvent.click(await screen.findByText('Apply the fix'))

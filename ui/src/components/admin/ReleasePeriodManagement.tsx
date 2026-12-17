@@ -79,11 +79,13 @@ export function ReleasePeriodManagement() {
       </p>
       <Tabs
         onValueChange={(value) =>
-          navigate(
-            value === 'periods'
-              ? settingsPath('release-periods', 'periods')
-              : settingsPath('release-periods'),
-          )
+          navigate({
+            pathname:
+              value === 'periods'
+                ? settingsPath('release-periods', 'periods')
+                : settingsPath('release-periods'),
+            search: includeUpcoming ? '?upcoming=1' : '',
+          })
         }
         value={tab}
       >

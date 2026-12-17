@@ -60,6 +60,16 @@ describe('useUrlParam', () => {
     expect(r.current.search).toBe('?b=3&b=4&c=5')
   })
 
+  it('keeps the hash', () => {
+    const r = setup('/x?a=1#section', () => ({
+      hash: useLocation().hash,
+      patch: useUrlPatch()[1],
+    }))
+    act(() => r.current.value.patch({ a: '2' }))
+    expect(r.current.search).toBe('?a=2')
+    expect(r.current.value.hash).toBe('#section')
+  })
+
   it('keeps both changes of two setters in one event', () => {
     const r = setup('/x', () => ({
       a: useUrlParam('a', ''),

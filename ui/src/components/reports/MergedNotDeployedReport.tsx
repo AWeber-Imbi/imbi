@@ -41,8 +41,10 @@ export function MergedNotDeployedReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
   const [searchParams, patch] = useUrlPatch()
-  // Another value is the header filter of the Author column.
-  const author = searchParams.get('author') === MINE ? MINE : undefined
+  // `author` is also the header filter of the Author column. The endpoint
+  // takes one login; with more, the filter applies to the loaded rows.
+  const authors = searchParams.getAll('author')
+  const author = authors.length === 1 ? authors[0] : undefined
   const showStale = searchParams.get('stale') === 'show'
 
   const {

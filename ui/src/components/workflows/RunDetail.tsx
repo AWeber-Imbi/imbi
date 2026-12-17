@@ -328,10 +328,7 @@ function History({
         </Link>
       ))}
       <div className="border-tertiary border-t px-5 py-3">
-        <Link
-          className="text-action text-sm"
-          to={`${runsPath()}&workflow=${encodeURIComponent(slug)}`}
-        >
+        <Link className="text-action text-sm" to={runsPath(slug)}>
           All runs of this workflow
         </Link>
       </div>
@@ -476,8 +473,16 @@ function RetryStepButton({
   )
 }
 
-const runsPath = () =>
-  agentsPath('workflows') + lastSearch(agentsPath('workflows'), 'view=runs')
+/** The Runs list with its last filters, or with those and one workflow. */
+const runsPath = (workflow?: string) => {
+  const path = agentsPath('workflows')
+  let params = new URLSearchParams(lastSearch(path))
+  // No `view` is the Runs list too; the filters of Definitions are not.
+  if (params.get('view') === 'definitions') params = new URLSearchParams()
+  params.set('view', 'runs')
+  if (workflow) params.set('workflow', workflow)
+  return `${path}?${params}`
+}
 
 function Field({ children, label }: { children: ReactNode; label: string }) {
   return (

@@ -355,7 +355,9 @@ function usePromptPath() {
   return (ref: null | string, tab: PromptSection = 'overview') => {
     // The filters of the list stay, so the way back has them.
     const params = new URLSearchParams(search)
-    for (const name of ['prompt', 'tab', 'version']) params.delete(name)
+    // A tab of the open prompt keeps the selected version.
+    if (ref !== params.get('prompt')) params.delete('version')
+    for (const name of ['prompt', 'tab']) params.delete(name)
     if (ref) params.set('prompt', ref)
     if (ref && tab !== 'overview') params.set('tab', tab)
     return params.size ? `${pathname}?${params}` : pathname

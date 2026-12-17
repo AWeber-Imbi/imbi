@@ -79,6 +79,20 @@ describe('MergedNotDeployedReport', () => {
     )
   })
 
+  it.each([
+    ['?author=ana', 'ana'],
+    ['?author=ana&author=bo', undefined],
+  ])('sends one author of the URL to the API (%s)', async (query, author) => {
+    renderAt(`/reports/merged-not-deployed${query}`)
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        'acme',
+        { author, include_stale: false, limit: 200, offset: 0 },
+        expect.anything(),
+      ),
+    )
+  })
+
   it('lists every author without the param and toggles to mine', async () => {
     renderAt('/reports/merged-not-deployed')
 

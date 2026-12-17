@@ -8,7 +8,9 @@ const searches = new Map<string, string>()
  */
 export function lastSearch(path: string, required = ''): string {
   const last = searches.get(path) ?? ''
-  if (last.includes(required)) return last
+  if (!required) return last
+  const [name, value] = required.split('=')
+  if (new URLSearchParams(last).get(name) === value) return last
   return `?${required}`
 }
 

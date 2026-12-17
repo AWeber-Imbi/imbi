@@ -500,12 +500,17 @@ function TaskInbox({
   // The text goes in the address when the typing stops; a link or Back
   // that changes the address changes the text.
   const [text, setText] = useState(filters.q)
-  const typed = useDebouncedValue(text.trim(), 250)
+  // An object, so that each stop in the typing is new, also when the text
+  // is the same as at the last one: the address can have changed between.
+  const typed = useDebouncedValue(
+    useMemo(() => ({ q: text.trim() }), [text]),
+    250,
+  )
   const synced = useRef(filters.q)
   useEffect(() => {
-    if (typed === synced.current) return
-    synced.current = typed
-    setFilters({ ...filters, q: typed })
+    if (typed.q === synced.current) return
+    synced.current = typed.q
+    setFilters({ ...filters, q: typed.q })
     // Only new text: the other filters go in the address themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed])

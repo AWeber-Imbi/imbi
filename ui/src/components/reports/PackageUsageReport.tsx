@@ -110,6 +110,8 @@ export function PackageUsageReport() {
   // already know, so the useful query is the one they finish.
   const query = params.get('q') ?? ''
   const [search, setSearch] = useState(query)
+  // Back or a link that changes the search changes the text in the box.
+  useEffect(() => setSearch(query), [query])
   const [recent, setRecent] = useState<RecentPackage[]>(readRecent)
   const ecosystems = new Set(params.getAll('ecosystem'))
   const facets = useMemo<UsageFacets>(

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPRActivity } from '@/api/endpoints'
-import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 
 import { PRActivityReport } from '../PRActivityReport'
 
@@ -46,6 +46,18 @@ describe('PRActivityReport', () => {
     expect(
       screen.getAllByRole('row').filter((r) => r.getAttribute('aria-busy')),
     ).toHaveLength(8)
+  })
+
+  it('shows the date of the URL in the picker after Back', async () => {
+    window.history.replaceState(null, '', '/?since=2026-10-01')
+    render(<PRActivityReport />)
+    const picker = screen.getByLabelText('Since')
+    expect(picker).toHaveValue('10/01/2026')
+    act(() => {
+      window.history.pushState(null, '', '/?since=2026-09-15')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(picker).toHaveValue('09/15/2026'))
   })
 
   it('sorts by merged, then by created on a header click', async () => {

@@ -414,9 +414,7 @@ export function WorkflowEditor({
       startWorkflowRun(orgSlug, slug!, inputs),
     onError: (error) =>
       toast.error(`Failed to start the run: ${extractApiErrorDetail(error)}`),
-    onSuccess: (run) => {
-      setStartOpen(false)
-      showRun(run.id)
+    onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.workflowRuns(orgSlug, slug!),
       })
@@ -425,9 +423,18 @@ export function WorkflowEditor({
       })
     },
   })
+  // `showRun` is not in useMutation: here it does not run after an unmount,
+  // so a late start does not bring the user back to the editor.
+  const startRun = (inputs: Record<string, boolean | number | string>) =>
+    start.mutate(inputs, {
+      onSuccess: (run) => {
+        setStartOpen(false)
+        showRun(run.id)
+      },
+    })
   const onRun = () => {
     if (trigger?.inputs.length) setStartOpen(true)
-    else start.mutate({})
+    else startRun({})
   }
 
   const onSave = () => {
@@ -873,7 +880,7 @@ export function WorkflowEditor({
         <StartRunDialog
           inputs={trigger.inputs}
           onClose={() => setStartOpen(false)}
-          onStart={(inputs) => start.mutate(inputs)}
+          onStart={startRun}
           open
           pending={start.isPending}
         />

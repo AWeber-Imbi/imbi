@@ -45,7 +45,10 @@ export function useUrlPatch(): [URLSearchParams, (patch: UrlPatch) => void] {
       if (next.toString() === from.toString()) return
       written.set(latest.current, next)
       // A filter change is not a page: Back leaves the page.
-      navigate({ search: next.toString() }, { replace: true })
+      navigate(
+        { hash: latest.current.hash, search: next.toString() },
+        { replace: true },
+      )
     },
     [navigate],
   )

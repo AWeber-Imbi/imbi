@@ -28,6 +28,7 @@ import {
   type VItem,
 } from './operations-log/OperationsLogFeedItem'
 import { OperationsLogFeedSkeleton } from './operations-log/OperationsLogFeedSkeleton'
+import { OperationsLogLinkedEntry } from './operations-log/OperationsLogLinkedEntry'
 import { OperationsLogSummary } from './operations-log/OperationsLogSummary'
 import {
   OperationsLogToolbar,
@@ -174,6 +175,8 @@ export function OperationsLog({
   const openIdRef = useRef(openId)
   useEffect(() => {
     openIdRef.current = openId
+    // A later link to the same entry scrolls again.
+    if (!openId) scrolledTo.current = undefined
   }, [openId])
   // Stable dispatcher — lets memoised row components compare props by
   // reference without creating a new closure per row per render.
@@ -445,8 +448,10 @@ export function OperationsLog({
       }
     }
 
-    if (idx === -1) return // Entry not yet loaded — wait for next page.
+    // An entry that is not loaded shows above the log
+    // (OperationsLogLinkedEntry), so do not scroll when its page loads.
     scrolledTo.current = openId
+    if (idx === -1) return
     virtualizer.scrollToIndex(idx, { align: 'start' })
   }, [openId, virtualItems, items, isLoading, virtualizer])
 
@@ -654,6 +659,21 @@ export function OperationsLog({
                 <OperationsLogFeedSkeleton />
               </div>
             )}
+
+            {!isLoading &&
+              openId &&
+              !rawEntries.some((e) => e.id === openId) && (
+                <OperationsLogLinkedEntry
+                  agentMap={agentMap}
+                  environmentsBySlug={environmentsBySlug}
+                  id={openId}
+                  onToggle={toggleOpen}
+                  orgSlug={orgSlug}
+                  performerDisplayNames={performerDisplayNames}
+                  projectsBySlug={projectsBySlug}
+                  projectSlug={projectSlug}
+                />
+              )}
 
             {!isLoading &&
               !isError &&
