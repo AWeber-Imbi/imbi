@@ -34,8 +34,9 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { MaybeTooltip } from '@/components/ui/tooltip'
+import { useAuth } from '@/hooks/useAuth'
 import { queryKeys } from '@/lib/queryKeys'
-import type { Ticket, TicketTodoItem } from '@/types'
+import type { Ticket, TicketTodoItem, WorkNext } from '@/types'
 
 import {
   type HandedOffGroup,
@@ -89,7 +90,7 @@ export function HandedOffActions({
 }
 
 /**
- * The actions of a To do row, by stage. Request reviewer waits for its
+ * The buttons of a To do row, by its action. Request reviewer waits for its
  * API (the GitHub permission check).
  */
 export function TodoActions({
@@ -284,6 +285,35 @@ export function TodoActions({
     <div className="flex flex-wrap items-center justify-end gap-1.5">
       {actions}
     </div>
+  )
+}
+
+/** Take the Work next ticket when no one has it, and start it. */
+export function WorkNextAction({
+  orgSlug,
+  t,
+}: {
+  orgSlug: string
+  t: NonNullable<WorkNext['ticket']>
+}) {
+  const id = t.short_id
+  // The API matches the email with its case.
+  const email = useAuth().user?.email
+  return (
+    <MutationAction
+      label={t.assignee ? 'Start' : 'Take and start'}
+      onSuccess={() => toast(`${id} is in progress`)}
+      orgSlug={orgSlug}
+      run={async () => {
+        if (!t.assignee)
+          await handOffTicket(orgSlug, id, {
+            assignee: email,
+            assignee_kind: 'person',
+          })
+        return setTicketStatus(orgSlug, id, { status: 'in_progress' })
+      }}
+      shortId={id}
+    />
   )
 }
 

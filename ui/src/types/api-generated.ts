@@ -7808,13 +7808,43 @@ export interface paths {
          *     the releases of its project, and the values of its summary fields
          *     (``summary_fields``), and the newest hand-off that gave it to the
          *     caller, with its note, who made it and when (``handoff``; ``None``
-         *     when none did). ``targets`` are the stage targets of
-         *     the organization, in hours. A caller that is not a person has none.
+         *     when none did). ``targets`` are the targets of the
+         *     organization, in hours, with the factors of the initiative levels
+         *     (``by_level``); ``target_hours`` of a ticket has its factor. A caller that is not a person has none.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
          */
         get: operations["list_ticket_todo_api_organizations__org_slug__tickets_todo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Work Next
+         * @description The first ticket in the order of work that the caller can start:
+         *     an open ticket that is assigned to them, or that has no assignee and
+         *     is of one of their teams or of no team. Nothing is assigned; the
+         *     caller decides to take it. A caller that is not a person has none.
+         *
+         *     A ticket in no initiative counts only when it has a rank: else it
+         *     waits on the go or no-go decision of its owner.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         */
+        get: operations["get_work_next_api_organizations__org_slug__tickets_next_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28118,7 +28148,7 @@ export interface components {
         };
         /**
          * StageTargets
-         * @description The hours that a ticket can wait on a person in each To do stage
+         * @description The hours that a ticket can wait on a person for each To do action
          *     before it is late.
          */
         StageTargets: {
@@ -28142,6 +28172,7 @@ export interface components {
              * @default 168
              */
             go_no_go: number;
+            by_level?: components["schemas"]["TargetFactors"];
         };
         /**
          * StaleSideEffect
@@ -29430,6 +29461,29 @@ export interface components {
             relationships?: {
                 [key: string]: components["schemas"]["RelationshipLink"];
             } | null;
+        };
+        /**
+         * TargetFactors
+         * @description The number that multiplies a To do target for a ticket in an
+         *     initiative of each level. A ticket in no initiative keeps the
+         *     target.
+         */
+        TargetFactors: {
+            /**
+             * Low
+             * @default 2
+             */
+            low: number;
+            /**
+             * Medium
+             * @default 1
+             */
+            medium: number;
+            /**
+             * High
+             * @default 0.5
+             */
+            high: number;
         };
         /**
          * TaskHighlight
@@ -30980,6 +31034,39 @@ export interface components {
              * @enum {string}
              */
             secret: "webhook" | "edge";
+        };
+        /** WorkNextInitiative */
+        WorkNextInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+        };
+        /**
+         * WorkNextResponse
+         * @description ``ticket`` is ``None`` when the caller can start no ticket.
+         */
+        WorkNextResponse: {
+            ticket?: components["schemas"]["WorkNextTicket"] | null;
+        };
+        /** WorkNextTicket */
+        WorkNextTicket: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Priority */
+            priority: string;
+            /** Assignee */
+            assignee?: string | null;
+            /** Owner */
+            owner: string;
+            initiative?: components["schemas"]["WorkNextInitiative"] | null;
         };
         /** Workflow */
         Workflow: {
@@ -44897,6 +44984,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TodoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_work_next_api_organizations__org_slug__tickets_next_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkNextResponse"];
                 };
             };
             /** @description Validation Error */

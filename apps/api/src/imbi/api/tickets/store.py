@@ -402,6 +402,8 @@ _TODO: typing.LiteralString = (
     # A note to the holder (the same from and to) is no new assignment.
     " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
+    ' (SELECT i.level FROM tickets.initiatives AS i'
+    ' WHERE i.id = t.initiative_id) AS initiative_level,'
     ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
     ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
     ' AND dt.id = d.dependent_ticket_id'
@@ -2333,6 +2335,52 @@ class TicketStore:
         ):
             await cursor.execute(_TODO, params)
             return await cursor.fetchall()
+
+    async def work_next(
+        self,
+        organization_id: str,
+        email: str,
+        team_ids: list[str],
+        parked_label: str,
+    ) -> Row | None:
+        """The first ticket in the order of work that the person can
+        start: an open person ticket that is theirs, or that has no
+        assignee and is of one of their teams or of no team.
+
+        A ticket that waits on a decision is not ready: one that is
+        parked, came back to its owner, or is in no initiative and has no
+        rank (the go or no-go decision of its owner).
+        """
+        async with self._pool.connection() as conn:
+            backlog = await backlog_order.Backlog.read(conn, organization_id)
+            async with conn.cursor(row_factory=rows.dict_row) as cursor:
+                await cursor.execute(
+                    sql.SQL(
+                        'SELECT t.*, i.level AS initiative_level, '  # noqa: S608
+                        + READ_COLUMNS
+                        + ' FROM ({backlog}) AS q'
+                        ' JOIN tickets.tickets AS t ON t.id = q.ticket_id'
+                        ' LEFT JOIN tickets.initiatives AS i'
+                        ' ON i.id = t.initiative_id'
+                        " WHERE t.status = 'open'"
+                        " AND t.assignee_kind = 'person'"
+                        ' AND (lower(t.assignee) = {email}'
+                        ' OR (t.assignee IS NULL AND (t.team_id IS NULL'
+                        ' OR t.team_id = ANY({teams}))))'
+                        ' AND (t.initiative_id IS NOT NULL'
+                        ' OR t.backlog_rank IS NOT NULL)'
+                        ' AND NOT {parked} = ANY(t.labels)'
+                        ' AND NOT (t.return_step IS NOT NULL'
+                        ' AND t.assignee IS NOT DISTINCT FROM t.owner)'
+                        ' ORDER BY q.turn LIMIT 1'
+                    ).format(
+                        backlog=backlog.query(),
+                        email=sql.Literal(email.lower()),
+                        teams=sql.Literal(team_ids),
+                        parked=sql.Literal(parked_label),
+                    )
+                )
+                return await cursor.fetchone()
 
     async def events(
         self, task_id: uuid.UUID, after_seq: int, limit: int

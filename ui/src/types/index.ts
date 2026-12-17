@@ -1964,7 +1964,6 @@ export type TicketSummaryField = Schemas['SummaryField']
 
 // The To do list of the caller: the tickets that wait on them, in order.
 export type TicketTodo = Schemas['TodoResponse']
-
 export type TicketTodoItem = Schemas['TodoTicket']
 
 export type TicketType = Ticket['type']
@@ -2024,3 +2023,5 @@ export type WebhookCreate = Schemas['WebhookCreate']
 export type WebhookRule = Schemas['WebhookRuleResponse']
 
 export type WebhookSignature = Schemas['WebhookSignature']
+
+export type WorkNext = Schemas['WorkNextResponse']

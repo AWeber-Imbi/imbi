@@ -7,6 +7,7 @@ import {
   getMonthlyImprovement,
   getOrgPendingDeployPullRequests,
   getProjectsSlim,
+  getWorkNext,
   listAllTickets,
   listTickets,
   listTicketTodo,
@@ -142,6 +143,16 @@ export function useTodo(orgSlug: string, enabled: boolean) {
     queryFn: ({ signal }) => listTicketTodo(orgSlug, signal),
     // Under `tickets`, so every ticket mutation refreshes it.
     queryKey: queryKeys.tickets(orgSlug, { todo: true }),
+    refetchInterval: POLL_MS,
+  })
+}
+
+/** The ticket to offer when nothing in To do is past its target. */
+export function useWorkNext(orgSlug: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryFn: ({ signal }) => getWorkNext(orgSlug, signal),
+    queryKey: queryKeys.tickets(orgSlug, { next: true }),
     refetchInterval: POLL_MS,
   })
 }

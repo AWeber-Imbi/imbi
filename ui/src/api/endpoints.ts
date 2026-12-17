@@ -251,6 +251,7 @@ import type {
   UserResponse,
   Webhook,
   WebhookCreate,
+  WorkNext,
 } from '@/types'
 import type {
   AddReplyBody,
@@ -4415,7 +4416,11 @@ export const listAllTickets = async (
   }
 }
 
-/** The tickets that wait on the caller, by stage, in the order to do them. */
+/** The first ticket in the order of work that the caller can start. */
+export const getWorkNext = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<WorkNext>(`${ticketsApiPath(orgSlug)}/next`, undefined, signal)
+
+/** The tickets that wait on the caller, by action, in the order to do them. */
 export const listTicketTodo = (orgSlug: string, signal?: AbortSignal) =>
   apiClient.get<TicketTodo>(
     `${ticketsApiPath(orgSlug)}/todo`,

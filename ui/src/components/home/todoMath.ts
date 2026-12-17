@@ -17,7 +17,7 @@ export const STAGES: Record<Stage, { color: string; label: string }> = {
 }
 
 /**
- * The stages of the filters, in the server order. Verify and Merge (a
+ * The actions of the filters, in the server order. Verify and Merge (a
  * person handoff that came back) show only when a row has them.
  */
 export const STAGE_ORDER: Stage[] = [
@@ -105,7 +105,7 @@ export function handoffLine(
   return day ? `from ${who} · ${day}` : `from ${who}`
 }
 
-/** Waited at or past the target of its stage. */
+/** Waited at or past the target of its action. */
 export function isLate(t: TicketTodoItem): boolean {
   return t.target_hours != null && t.waited_hours >= t.target_hours
 }

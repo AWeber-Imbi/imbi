@@ -608,3 +608,98 @@ class QueryTests(OrderTestCase):
             )
             row = await cursor.fetchone()
         self.assertEqual(row, (0,))
+
+
+class WorkNextTests(OrderTestCase):
+    async def next(self) -> dict[str, typing.Any] | None:
+        self.act_as_user()
+        response = await self.client.get(self.url('next'))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['ticket']
+
+    async def unassigned(
+        self, initiative: str | None = None, **body: typing.Any
+    ) -> str:
+        return await self.ticket(
+            initiative,
+            agent_slug=None,
+            assignee_kind='person',
+            assignee=None,
+            **body,
+        )
+
+    async def test_the_first_ticket_that_the_caller_can_start(self) -> None:
+        self.assertIsNone(await self.next())
+        await self.ticket('HIGH')  # of an agent
+        self.assertIsNone(await self.next())
+        mine = await self.person_ticket('LOW')
+        free = await self.unassigned('HIGH')
+        found = await self.next()
+        assert found is not None
+        self.assertEqual(found['short_id'], mine)
+        self.assertEqual(
+            (found['initiative']['key'], found['initiative']['level']),
+            ('LOW', 'low'),
+        )
+        await self.client.post(
+            self.url(f'{mine}/status'), json={'status': 'in_progress'}
+        )
+        found = await self.next()
+        assert found is not None
+        self.assertEqual((found['short_id'], found['assignee']), (free, None))
+
+    async def test_a_ticket_that_waits_on_a_decision(self) -> None:
+        await self.person_ticket('HIGH', labels=['parked'])
+        undecided = await self.person_ticket()
+        self.assertIsNone(await self.next())
+        await self.rank(undecided, None)
+        found = await self.next()
+        assert found is not None
+        self.assertEqual(found['short_id'], undecided)
+        self.assertIsNone(found['initiative'])
+
+    async def test_a_ticket_of_another_person_or_team(self) -> None:
+        other = await self.unassigned('HIGH', team=self.team_id)
+        self.assertIsNone(await self.next())
+        await self.join_team()
+        found = await self.next()
+        assert found is not None
+        self.assertEqual(found['short_id'], other)
+        await self.store.hand_off(
+            self.org,
+            other,
+            ticket_store.HandOff('person', self.member),
+            ticket_store.Actor('human', self.email, 'web'),
+        )
+        self.assertIsNone(await self.next())
+
+    async def test_the_level_changes_the_target(self) -> None:
+        async def targets() -> dict[str, float]:
+            body = (await self.client.get(self.url('todo'))).json()
+            return {t['short_id']: t['target_hours'] for t in body['tickets']}
+
+        tickets = {
+            key: await self.person_ticket(key)
+            for key in ('LOW', 'MEDIUM', 'HIGH', None)
+        }
+        for short_id in tickets.values():
+            await self.client.post(
+                self.url(f'{short_id}/status'),
+                json={'status': 'needs_review'},
+            )
+        self.assertEqual(
+            await targets(),
+            dict(zip(tickets.values(), (48, 24, 12, 24), strict=True)),
+        )
+        response = await self.client.patch(
+            f'/organizations/{self.org}',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/stage_targets/by_level/high',
+                    'value': 0.25,
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await targets())[tickets['HIGH']], 6)

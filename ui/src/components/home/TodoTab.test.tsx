@@ -12,6 +12,7 @@ import { TodoTab } from './TodoTab'
 vi.mock('@/api/endpoints', () => ({
   controlTicket: vi.fn(() => Promise.resolve({})),
   getTicket: vi.fn(() => Promise.resolve({ labels: ['bug'] })),
+  getWorkNext: vi.fn(),
   handOffTicket: vi.fn(() => Promise.resolve({})),
   listAdminUsers: vi.fn(() =>
     Promise.resolve([{ display_name: 'Jenn F', email: 'jenn@x.com' }]),
@@ -149,8 +150,15 @@ const TICKETS = [
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(endpoints.getWorkNext).mockResolvedValue({ ticket: null })
   vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
-    targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+    targets: {
+      answer: 4,
+      by_level: { high: 0.5, low: 2, medium: 1 },
+      go_no_go: 168,
+      review: 24,
+      ship: 24,
+    },
     tickets: TICKETS,
   })
   vi.mocked(endpoints.listAllTickets).mockImplementation((_org, params) =>
@@ -197,6 +205,67 @@ beforeEach(() => {
   )
 })
 
+describe('Work next', () => {
+  const offer = (assignee: null | string) =>
+    vi.mocked(endpoints.getWorkNext).mockResolvedValue({
+      ticket: {
+        assignee,
+        initiative: { key: 'ONB', level: 'high', name: 'Onboarding' },
+        owner: 'sam@x.com',
+        priority: 'normal',
+        short_id: 'T-50',
+        title: 'Build it',
+      },
+    })
+  const waiting = (tickets: TicketTodoItem[]) =>
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      targets: {
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
+      tickets,
+    })
+
+  it('is not there while a ticket is past its target', async () => {
+    offer(null)
+    waiting([todo({ target_hours: 5, waited_hours: 6 })])
+    render(<TodoTab orgSlug="acme" />)
+    await screen.findByRole('region', { name: 'Do next' })
+    expect(endpoints.getWorkNext).not.toHaveBeenCalled()
+    expect(screen.queryByRole('region', { name: 'Work next' })).toBeNull()
+  })
+
+  it('takes and starts an unassigned ticket', async () => {
+    offer(null)
+    waiting([todo({})])
+    render(<TodoTab orgSlug="acme" />)
+    const line = await screen.findByRole('region', { name: 'Work next' })
+    expect(line).toHaveTextContent('Onboarding (high)')
+    fireEvent.click(within(line).getByRole('button', { name: /^Take/ }))
+    await waitFor(() =>
+      expect(endpoints.setTicketStatus).toHaveBeenCalledWith('acme', 'T-50', {
+        status: 'in_progress',
+      }),
+    )
+    expect(endpoints.handOffTicket).toHaveBeenCalledWith('acme', 'T-50', {
+      assignee: 'Me@x.com',
+      assignee_kind: 'person',
+    })
+  })
+
+  it('only starts a ticket that the user has', async () => {
+    offer('me@x.com')
+    waiting([])
+    render(<TodoTab orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(endpoints.setTicketStatus).toHaveBeenCalled())
+    expect(endpoints.handOffTicket).not.toHaveBeenCalled()
+  })
+})
+
 describe('TodoTab', () => {
   it('shows Do next, the Then rows, Held and Handed off', async () => {
     render(<TodoTab orgSlug="acme" />)
@@ -235,7 +304,13 @@ describe('TodoTab', () => {
   it('shows the hand-off note and who sent it as what to do', async () => {
     const note = 'It needs review, merge and a www release.'
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
-      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      targets: {
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
       tickets: [
         todo({
           handoff: { at: null, by: 'imbi-workflows', by_kind: 'system' },
@@ -273,7 +348,13 @@ describe('TodoTab', () => {
 
   it('shows the summary fields of a row as chips', async () => {
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
-      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      targets: {
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
       tickets: TICKETS.map((t) =>
         t.short_id === 'T-12'
           ? {
@@ -301,7 +382,13 @@ describe('TodoTab', () => {
 
   it('formats a numeric summary field like the field', async () => {
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
-      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      targets: {
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
       tickets: TICKETS.map((t) =>
         t.short_id === 'T-12'
           ? {
@@ -452,7 +539,13 @@ describe('TodoTab', () => {
 
   it('says a started agent ticket is ranked first, with Undo', async () => {
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
-      targets: { answer: 4, go_no_go: 168, review: 24, ship: 24 },
+      targets: {
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
       tickets: [
         todo({ assignee: 'triage', assignee_kind: 'agent', short_id: 'T-40' }),
       ],

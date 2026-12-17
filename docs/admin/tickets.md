@@ -147,8 +147,8 @@ A person ticket starts **Open**. Its assignee, or a person with
 The ticket page has no button for `needs_review`. Ticket workflows set
 it with the `status` of an [Update ticket](workflows.md#update-ticket)
 step, for example when the pull requests of a ticket wait on its
-person's review. A ticket in `needs_review` is in the **Review** stage
-of its person's To do list from the moment it moved there.
+person's review. A ticket in `needs_review` has the action **Review**
+in its person's To do list from the moment it moved there.
 
 The outcome of a person ticket is `done_acted`, `done_nothing_to_act_on`,
 `superseded`, or `cancelled_by_human`. Pause, resume, cancel, and retry
@@ -623,6 +623,33 @@ PATCH /organizations/{org}
 ```json
 [{"op": "replace", "path": "/initiative_weights",
   "value": {"low": 1, "medium": 2, "high": 4, "no_initiative": "medium"}}]
+```
+
+### Work next
+
+When nothing in **To do** is past its target, **Home** shows **Work next**:
+the first ticket in the order of work that you can start. It is an open
+ticket that you have, or an unassigned ticket of one of your teams or of no
+team. **Take and start** gives it to you and starts it. Imbi gives you no
+ticket that you did not take.
+
+A parked ticket is not in **Work next**. A ticket with no initiative is there
+only when it has a rank, because its owner must first decide to do it.
+
+```http
+GET /organizations/{org}/tickets/next
+```
+
+### To do targets
+
+A target is the hours that a ticket can wait on a person before it is late.
+The level of the ticket's initiative multiplies the target: High halves it,
+Low doubles it, and Medium does not change it. Set the targets and the
+factors in `stage_targets` of the organization:
+
+```json
+[{"op": "replace", "path": "/stage_targets/by_level",
+  "value": {"low": 2, "medium": 1, "high": 0.5}}]
 ```
 
 ### Change the order

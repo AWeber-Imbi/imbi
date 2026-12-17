@@ -102,6 +102,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    Before, they were newest first. A runner skips a ticket that it cannot
    start, for example because its agent is at the task limit.
 5. Tickets in an initiative do not ask for a go or no-go decision in To do.
+   The level of the initiative changes the To do targets of its tickets:
+   High halves them, and Low doubles them.
+6. **Home** shows **Work next** when nothing in To do is past its target.
 
 ## 2.85.0
 
