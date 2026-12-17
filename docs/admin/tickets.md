@@ -766,7 +766,7 @@ GET /organizations/{org}/tickets/{short_id}/place
 | `critical` | The ticket goes before the initiatives take turns |
 | `level`, `weight` | The level of the initiative and its weight |
 | `due_share` | The part of the starts that the initiative must get, from 0 to 1 |
-| `actual_share` | The part of the last 100 starts in the pool that it got |
+| `actual_share` | The part of the starts in the pool that it got in the last 30 days |
 | `waits_on` | The prerequisites that hold the ticket |
 | `backlog_rank`, `rank_placed_by` | The rank, and who gave it: `person` or `agent` |
 

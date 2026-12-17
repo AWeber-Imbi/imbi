@@ -1574,8 +1574,10 @@ export interface PluginEdgePut {
   target_label: string
 }
 
+// Generic plugin entity (a graph node declared by a plugin's
+// vertex_labels manifest entry).  Shape varies per plugin model_ref;
+// the host returns whatever Pydantic.model_dump() produced.
 export type PluginEntity = Record<string, unknown> & { id: string }
-
 export interface PluginEntityCreate {
   [key: string]: unknown
 }
@@ -1588,6 +1590,7 @@ export interface PluginOptionDef {
   required: boolean
   type: 'boolean' | 'integer' | 'mapping' | 'secret' | 'string'
 }
+
 // A plugin assignment is keyed by the plugin's type. Mirrors
 // imbi_common.plugins.PluginType (the full manifest set).
 export type PluginType =
@@ -1617,9 +1620,6 @@ export interface PluginVertexLabel {
   }
 }
 
-// Generic plugin entity (a graph node declared by a plugin's
-// vertex_labels manifest entry).  Shape varies per plugin model_ref;
-// the host returns whatever Pydantic.model_dump() produced.
 export type PoolShares = Schemas['PoolShares']
 
 // `deprecated` is surfaced on the neighbour summary by the relationships

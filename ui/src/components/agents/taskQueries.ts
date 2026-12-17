@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import {
   keepPreviousData,
+  type QueryClient,
   type QueryKey,
   useMutation,
   useQueries,
@@ -15,6 +16,7 @@ import {
   countWaitingTickets,
   getTicket,
   getTicketRelations,
+  getTicketSchema,
   listTicketAttachments,
   listTicketEvents,
   listTicketLinks,
@@ -28,6 +30,8 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useRefetchWhenClosed } from '@/hooks/useRefetchWhenClosed'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Ticket, TicketEvent } from '@/types'
+
+import { ANY_TICKET } from './taskFilters'
 
 export type TaskReply = ReturnType<typeof useTaskReply>
 
@@ -297,17 +301,33 @@ export function useTicketMutation<T>(
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
-    onSettled: () =>
-      Promise.all(
-        [
-          queryKeys.ticket(orgSlug, shortId),
-          queryKeys.ticketEvents(orgSlug, shortId),
-          queryKeys.tickets(orgSlug),
-          queryKeys.ticketsWaiting(orgSlug),
-          // An initiative shows the number of its open tickets.
-          queryKeys.initiatives(orgSlug),
-        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      ),
+    onSettled: () => refreshTicket(queryClient, orgSlug, shortId),
+  })
+}
+
+/** Refresh what a change to a ticket can change. */
+export const refreshTicket = (
+  queryClient: QueryClient,
+  orgSlug: string,
+  shortId: string,
+) =>
+  Promise.all(
+    [
+      queryKeys.ticket(orgSlug, shortId),
+      queryKeys.ticketEvents(orgSlug, shortId),
+      queryKeys.tickets(orgSlug),
+      queryKeys.ticketsWaiting(orgSlug),
+      // An initiative shows the number of its open tickets.
+      queryKeys.initiatives(orgSlug),
+    ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  )
+
+/** The schema that says which custom fields the list can filter on. */
+export function useTicketFilterSchema(orgSlug: string) {
+  return useQuery({
+    queryFn: ({ signal }) => getTicketSchema(orgSlug, ANY_TICKET, signal),
+    queryKey: queryKeys.ticketSchema(orgSlug, ANY_TICKET),
+    staleTime: 60_000,
   })
 }
 

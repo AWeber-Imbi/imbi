@@ -142,12 +142,12 @@ WHERE organization_id = {{organization_id:String}}
 GROUP BY ticket_id
 """  # noqa: S608 - EVENTS is a constant
 
-#: The changes of the custom field ``stage``, oldest first. One change of
-#: the custom fields holds all of them, before and after.
-_STAGE_CHANGES_QUERY = f"""
+#: The changes of one custom field, oldest first. An event of the custom
+#: fields holds all of them, before and after.
+_FIELD_CHANGES_QUERY = f"""
 SELECT ticket_id, at,
-       JSONExtractString(payload, 'from', 'stage') AS before,
-       JSONExtractString(payload, 'to', 'stage') AS after
+       JSONExtractString(payload, 'from', {{field:String}}) AS before,
+       JSONExtractString(payload, 'to', {{field:String}}) AS after
 FROM {EVENTS}
 WHERE organization_id = {{organization_id:String}}
   AND ticket_id IN (SELECT id FROM ticket_ids)
@@ -373,37 +373,35 @@ async def last_archived_agent_turn(task: Row) -> str | None:
     return str(rows[0]['body']) if rows else None
 
 
-class StageChange(typing.NamedTuple):
-    """A change of the stage of a ticket; ``''`` is no stage."""
+class FieldChange(typing.NamedTuple):
+    """A change of a custom field with text; ``''`` is no value."""
 
     at: datetime.datetime
     before: str
     after: str
 
 
-async def stage_changes(
-    organization_id: str, ticket_ids: list[str]
-) -> dict[str, list[StageChange]] | None:
-    """Return the changes of the stage, oldest first, by ticket id.
-    ``None``: ClickHouse did not answer."""
+async def field_changes(
+    organization_id: str, ticket_ids: list[str], field: str
+) -> dict[str, list[FieldChange]] | None:
+    """Return the changes of the custom field ``field``, oldest first, by
+    ticket id. ``None``: ClickHouse did not answer."""
     if not ticket_ids:
         return {}
     try:
         rows = await clickhouse.query(
-            _STAGE_CHANGES_QUERY,
-            {'organization_id': organization_id},
+            _FIELD_CHANGES_QUERY,
+            {'organization_id': organization_id, 'field': field},
             tables={'ticket_ids': ticket_ids},
         )
-    except Exception:  # noqa: BLE001 - the page shows no time in stage
-        LOGGER.warning('The stage changes did not load', exc_info=True)
+    except Exception:  # noqa: BLE001 - the caller shows the rest
+        LOGGER.warning('The changes of %s did not load', field, exc_info=True)
         return None
-    found: dict[str, list[StageChange]] = {}
+    found: dict[str, list[FieldChange]] = {}
     for row in rows:
         found.setdefault(str(row['ticket_id']), []).append(
-            StageChange(
-                row['at'].replace(tzinfo=datetime.UTC)
-                if row['at'].tzinfo is None
-                else row['at'],
+            FieldChange(
+                clickhouse.as_utc(row['at']),
                 str(row['before']),
                 str(row['after']),
             )

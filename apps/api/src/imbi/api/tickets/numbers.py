@@ -7,7 +7,6 @@ come from the tickets, and from the permanent ticket log in ClickHouse.
 """
 
 import collections
-import datetime
 import typing
 import uuid
 from collections import abc
@@ -21,13 +20,8 @@ type Row = dict[str, typing.Any]
 #: The most tickets that :func:`costs` returns.
 COST_LIMIT = 100
 
-
-def since(days: int) -> datetime.datetime:
-    """The start of the first of the last ``days`` days, with today."""
-    today = datetime.datetime.now(datetime.UTC).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    return today - datetime.timedelta(days=days - 1)
+#: The custom field that holds the stage of a ticket.
+STAGE = 'stage'
 
 
 async def _all(
@@ -36,24 +30,6 @@ async def _all(
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(query, params)
         return list(await cursor.fetchall())
-
-
-async def starts(
-    conn: typing.Any, organization_id: str, pool: str, days: int
-) -> dict[str, int]:
-    """The starts of each lane of ``pool``, by its key."""
-    return {
-        order.lane_key(row['initiative_id']): row['starts']
-        for row in await _all(
-            conn,
-            'SELECT initiative_id, count(*) AS starts FROM tickets.starts'
-            ' WHERE organization_id = %s AND pool = %s AND started_at >= %s'
-            ' GROUP BY initiative_id',
-            organization_id,
-            pool,
-            since(days),
-        )
-    }
 
 
 async def starts_by_day(
@@ -74,7 +50,7 @@ async def starts_by_day(
         ' AND started_at >= %s GROUP BY 1, 2 ORDER BY 1, 2',
         initiative_id,
         organization_id,
-        since(days),
+        order.since(days),
     ):
         found.setdefault(row.pop('pool'), []).append(row)
     return found
@@ -98,7 +74,7 @@ async def done_by_day(
         ' AND outcome = ANY(%s) GROUP BY 1 ORDER BY 1',
         organization_id,
         initiative_id,
-        since(days),
+        order.since(days),
         list(store.DONE_OUTCOMES),
     )
 
@@ -118,29 +94,35 @@ async def costs(
     )
 
 
-async def stages(
+async def tickets_in_stages(
     conn: typing.Any, organization_id: str, initiative_id: uuid.UUID
-) -> list[Row] | None:
-    """The tickets that were in each stage, and the average of the hours
-    that they spent there. ``None``: the ticket log did not answer."""
-    found = await _all(
+) -> list[Row]:
+    """The tickets that :func:`stages` reads."""
+    return await _all(
         conn,
-        "SELECT id::text AS id, custom_fields->>'stage' AS stage,"
+        'SELECT id::text AS id, custom_fields->>%s AS stage,'
         ' created_at, coalesce(closed_at, now()) AS until'
         ' FROM tickets.tickets'
         ' WHERE organization_id = %s AND initiative_id = %s',
+        STAGE,
         organization_id,
         initiative_id,
     )
-    changes = await log.stage_changes(
-        organization_id, [row['id'] for row in found]
+
+
+async def stages(organization_id: str, tickets: list[Row]) -> list[Row] | None:
+    """The tickets that were in each stage, and the average of the hours
+    that they spent there. ``None``: the ticket log did not answer. It
+    waits for ClickHouse, so call it without a connection."""
+    changes = await log.field_changes(
+        organization_id, [row['id'] for row in tickets], STAGE
     )
     if changes is None:
         return None
     hours: dict[str, dict[str, float]] = collections.defaultdict(
         lambda: collections.defaultdict(float)
     )
-    for row in found:
+    for row in tickets:
         for stage, spent in _spent(row, changes.get(row['id'], [])):
             hours[stage][row['id']] += spent
     return [
@@ -154,7 +136,7 @@ async def stages(
 
 
 def _spent(
-    ticket: Row, changes: abc.Sequence[log.StageChange]
+    ticket: Row, changes: abc.Sequence[log.FieldChange]
 ) -> abc.Iterator[tuple[str, float]]:
     """Each stay of the ticket in a stage, in hours."""
     stage = changes[0].before if changes else ticket['stage']

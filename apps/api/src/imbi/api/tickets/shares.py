@@ -23,9 +23,6 @@ from collections import abc
 #: The key of the tickets with no initiative.
 NO_INITIATIVE = ''
 
-#: The starts that :meth:`Turns.actual` counts.
-RECENT = 100
-
 
 class Turns:
     """The counters of one pool."""
@@ -38,14 +35,12 @@ class Turns:
         #: When the wait of each initiative with ready work started.
         self._waiting: dict[str, int] = dict(state.get('waiting', {}))
         #: The last starts, for :meth:`actual`. They survive a reset.
-        self._recent: list[str] = list(state.get('recent', []))
 
     def dump(self) -> dict[str, typing.Any]:
         return {
             'clock': self._clock,
             'counters': self._counters,
             'waiting': self._waiting,
-            'recent': self._recent,
         }
 
     def _tick(self) -> int:
@@ -118,22 +113,12 @@ class Turns:
     def since(self, key: str) -> int:
         return self._waiting[key]
 
-    def actual(self, key: str) -> float | None:
-        """The part of the last starts that ``key`` got."""
-        if not self._recent:
-            return None
-        return self._recent.count(key) / len(self._recent)
-
     def start(self, key: str, weight: float) -> None:
         """Count a start of ``key``."""
         self._counters[key] = self.counter(key) + 1 / weight
         self._waiting[key] = self._tick()
-        self._recent = [*self._recent, key][-RECENT:]
 
     def undo(self, key: str, weight: float) -> None:
         """Give back a start that the worker did not get."""
         if key in self._counters:
             self._counters[key] = max(0.0, self._counters[key] - 1 / weight)
-        if key in self._recent:
-            last = len(self._recent) - 1 - self._recent[::-1].index(key)
-            del self._recent[last]

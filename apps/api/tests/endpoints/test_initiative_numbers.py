@@ -17,9 +17,9 @@ START = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
 class NumbersTests(test_order_of_work.OrderTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.changes: dict[str, list[log.StageChange]] | None = {}
+        self.changes: dict[str, list[log.FieldChange]] | None = {}
         patcher = mock.patch(
-            'imbi.api.tickets.log.stage_changes',
+            'imbi.api.tickets.log.field_changes',
             mock.AsyncMock(side_effect=lambda *_: self.changes),
         )
         patcher.start()
@@ -107,11 +107,8 @@ class NumbersTests(test_order_of_work.OrderTestCase):
             [c['short_id'] for c in found['costs']], [made[2], made[0]]
         )
         self.assertEqual(
-            decimal.Decimal(found['cost_total']),
+            decimal.Decimal((await self.get('HIGH'))['cost_total']),
             sum(decimal.Decimal(c['cost_total']) for c in found['costs']),
-        )
-        self.assertEqual(
-            (await self.get('HIGH'))['cost_total'], found['cost_total']
         )
 
     async def test_done_tickets(self) -> None:
@@ -131,7 +128,7 @@ class NumbersTests(test_order_of_work.OrderTestCase):
         self.assertIsNone((await self.get('HIGH/numbers'))['stages'])
 
 
-class StageChangeTests(test_agent_task_log.ClickHouseTestCase):
+class FieldChangeTests(test_agent_task_log.ClickHouseTestCase):
     async def test_the_changes_of_the_stage(self) -> None:
         """Only a change of ``stage`` counts, and each one once."""
         await self.make_agent()
@@ -147,13 +144,13 @@ class StageChangeTests(test_agent_task_log.ClickHouseTestCase):
                     {'from': before, 'to': after},
                     store.Actor(kind='human', id=self.email, channel='api'),
                 )
-        found = await log.stage_changes(self.org, [ticket['id']])
+        found = await log.field_changes(self.org, [ticket['id']], 'stage')
         assert found is not None
         self.assertEqual(
             [(c.before, c.after) for c in found[ticket['id']]],
             [('', 'build'), ('build', '')],
         )
-        self.assertEqual(await log.stage_changes(self.org, []), {})
+        self.assertEqual(await log.field_changes(self.org, [], 'stage'), {})
 
 
 class SpentTests(unittest.TestCase):
@@ -170,7 +167,7 @@ class SpentTests(unittest.TestCase):
                     'until': START + 10 * HOUR,
                 },
                 [
-                    log.StageChange(START + at * HOUR, before, after)
+                    log.FieldChange(START + at * HOUR, before, after)
                     for at, before, after in changes
                 ],
             )

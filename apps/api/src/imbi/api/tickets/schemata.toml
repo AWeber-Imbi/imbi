@@ -1195,7 +1195,7 @@ started_at = "TIMESTAMP WITH TIME ZONE"
 columns = ["organization_id", "pool"]
 
 # One row for each start that used the share of an initiative, for the
-# share over time. `share_pools` keeps the last 100 only. A ticket that
+# share over time. `share_pools` has only the counters. A ticket that
 # moves later leaves its start with the initiative that it had.
 [[tables]]
 name = "starts"

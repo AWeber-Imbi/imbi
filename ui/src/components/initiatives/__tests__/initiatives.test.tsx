@@ -146,10 +146,9 @@ describe('InitiativeNumbers', () => {
   it('shows the cost, the split, and the time in stage', async () => {
     const day = new Date().toISOString().slice(0, 10)
     vi.mocked(getInitiativeNumbers).mockResolvedValue({
-      cost_total: '12.50',
       costs: [{ cost_total: '12.50', short_id: 'T-1', title: 'Costly' }],
-      days: 30,
       done: [{ agents: 2, day, people: 1 }],
+      end: day,
       pools: [
         {
           actual_share: 0.4,
@@ -161,6 +160,7 @@ describe('InitiativeNumbers', () => {
         },
       ],
       stages: [{ hours: 72, stage: 'code_review', tickets: 2 }],
+      start: day,
     })
     render(<InitiativeNumbers initiative={initiative()} orgSlug="acme" />)
     expect(
@@ -168,7 +168,7 @@ describe('InitiativeNumbers', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByText('$12.50')).toHaveLength(2)
     expect(screen.getByText('Code review')).toBeInTheDocument()
-    expect(screen.getByText('3 days')).toBeInTheDocument()
+    expect(screen.getByText('3d')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: '90 days' }))
     await waitFor(() =>
       expect(getInitiativeNumbers).toHaveBeenLastCalledWith(

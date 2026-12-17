@@ -19,6 +19,7 @@ import { NewInitiativeDialog } from '@/components/initiatives/NewInitiativeDialo
 import {
   HealthBadge,
   LevelBadge,
+  Num,
   ProgressCell,
 } from '@/components/initiatives/parts'
 import { AdminTable } from '@/components/ui/admin-table'
@@ -160,7 +161,7 @@ export function InitiativesPage() {
               render: (i) => {
                 const share = shareOf(i)
                 return (
-                  <span className="font-mono text-xs tabular-nums">
+                  <Num>
                     {formatShare(share?.actual_share ?? null)}
                     {share?.due_share != null && (
                       <span className="text-tertiary">
@@ -168,17 +169,13 @@ export function InitiativesPage() {
                         of {formatShare(share.due_share)} due
                       </span>
                     )}
-                  </span>
+                  </Num>
                 )
               },
             },
             {
               ...sortHeader(sort, 'cost', 'Agent cost'),
-              render: (i) => (
-                <span className="font-mono text-xs tabular-nums">
-                  {formatMoney(i.cost_total)}
-                </span>
-              ),
+              render: (i) => <Num>{formatMoney(i.cost_total)}</Num>,
             },
             {
               ...sortHeader(sort, 'target', 'Target'),

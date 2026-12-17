@@ -166,6 +166,11 @@ export function LevelPicker({
   )
 }
 
+/** A number in a table cell. */
+export const Num = ({ children }: { children: React.ReactNode }) => (
+  <span className="font-mono text-xs tabular-nums">{children}</span>
+)
+
 /** The closed tickets of all the tickets, with a bar. */
 export function ProgressCell({ initiative }: { initiative: Initiative }) {
   const { open_tickets: open, tickets } = initiative

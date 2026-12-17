@@ -3,7 +3,7 @@ import { AdminTable } from '@/components/ui/admin-table'
 import { ErrorBanner } from '@/components/ui/error-banner'
 
 import { initiativePath, usePoolShares } from './initiativeData'
-import { LevelBadge } from './parts'
+import { LevelBadge, Num } from './parts'
 
 /** How the starts of the people of a team split, in the last 30 days. */
 export function TeamShares({
@@ -17,9 +17,6 @@ export function TeamShares({
   if (error) return <ErrorBanner error={error} title="Failed to load shares" />
   // With no initiative, a split says nothing.
   if (!data?.shares.some((s) => s.initiative)) return null
-  const number = (value: number | string) => (
-    <span className="font-mono text-xs tabular-nums">{value}</span>
-  )
   return (
     <section aria-labelledby="team-shares" className="mt-6">
       <h2 className="text-primary mb-3 text-sm font-medium" id="team-shares">
@@ -46,21 +43,21 @@ export function TeamShares({
             header: 'Starts',
             headerAlign: 'right',
             key: 'starts',
-            render: (s) => number(s.starts),
+            render: (s) => <Num>{s.starts}</Num>,
           },
           {
             cellAlign: 'right',
             header: 'Share',
             headerAlign: 'right',
             key: 'actual',
-            render: (s) => number(formatShare(s.actual_share)),
+            render: (s) => <Num>{formatShare(s.actual_share)}</Num>,
           },
           {
             cellAlign: 'right',
             header: 'Due now',
             headerAlign: 'right',
             key: 'due',
-            render: (s) => number(formatShare(s.due_share)),
+            render: (s) => <Num>{formatShare(s.due_share)}</Num>,
           },
         ]}
         getRowHref={(s) =>

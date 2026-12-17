@@ -345,16 +345,14 @@ class StageTime(pydantic.BaseModel):
 
 
 class InitiativeNumbers(pydantic.BaseModel):
-    """``pools`` and ``done`` are for the last ``days`` days, in UTC. A
-    day with nothing is not in a list."""
+    """``pools`` and ``done`` are for the days from ``start`` to ``end``,
+    in UTC, with both. A day with nothing is not in a list."""
 
-    days: int
+    start: datetime.date
+    end: datetime.date
     pools: list[InitiativePool]
     done: list[DoneOfDay] = pydantic.Field(
         description='The tickets that closed as done, by who had them.'
-    )
-    cost_total: decimal.Decimal = pydantic.Field(
-        description='The cost of all its tickets, in US dollars.'
     )
     costs: list[TicketCost] = pydantic.Field(
         description='The 100 tickets that cost the most.'
@@ -615,7 +613,7 @@ async def list_pool_shares(
     db: graph.Pool,
     _: ReadAuth,
     team: str | None = None,
-    days: Days = 30,
+    days: Days = order.SHARE_DAYS,
 ) -> PoolShares:
     """Return how the starts of a pool split across the initiatives, the
     most starts first: the people of ``team`` (a slug), or with no team,
@@ -635,7 +633,7 @@ async def list_pool_shares(
             )
         pool = order.team_pool(ids[team])
     async with db.pool.connection() as conn:
-        starts = await numbers.starts(conn, org_id, pool, days)
+        starts = await order.starts(conn, org_id, pool, days)
         backlog = await order.Backlog.read(
             conn, org_id, people_only=team is not None
         )
@@ -675,40 +673,44 @@ async def get_initiative_numbers(
         backlog = await order.Backlog.read(conn, org_id)
         done = await numbers.done_by_day(conn, org_id, row['id'], days)
         costs = await numbers.costs(conn, org_id, row['id'])
-        stages = await numbers.stages(conn, org_id, row['id'])
-    due = {pool: backlog.due(pool).get(lane) for pool in backlog.pools}
-    mine = sorted(
-        {
-            pool
-            for pool, found in by_day.items()
-            if any(d['starts'] for d in found)
-        }
-        | {pool for pool, share in due.items() if share is not None}
-    )
-    names = await teams.by_id(
-        db, org_id, [team for pool in mine if (team := order.team_of(pool))]
+        tickets = await numbers.tickets_in_stages(conn, org_id, row['id'])
+    names, stages = await asyncio.gather(
+        teams.by_id(
+            db,
+            org_id,
+            [
+                team
+                for pool in {*by_day, *backlog.pools}
+                if (team := order.team_of(pool))
+            ],
+        ),
+        numbers.stages(org_id, tickets),
     )
     pools: list[Row] = []
-    for pool in mine:
+    for pool in sorted({*by_day, *backlog.pools}):
         found = by_day.get(pool, [])
         starts = sum(day['starts'] for day in found)
         total = sum(day['total'] for day in found)
+        due = backlog.due(pool).get(lane)
+        if not starts and due is None:
+            continue
         pools.append(
             {
                 'team': names.get(order.team_of(pool) or ''),
                 'kind': 'agents' if pool == order.AGENTS else 'team',
                 'starts': starts,
                 'actual_share': starts / total if total else None,
-                'due_share': due.get(pool),
+                'due_share': due,
                 'by_day': found,
             }
         )
+    first = order.since(days).date()
     return InitiativeNumbers.model_validate(
         {
-            'days': days,
+            'start': first,
+            'end': first + datetime.timedelta(days=days - 1),
             'pools': pools,
             'done': done,
-            'cost_total': row['cost_total'],
             'costs': costs,
             'stages': stages,
         }

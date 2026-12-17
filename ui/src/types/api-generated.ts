@@ -21137,12 +21137,20 @@ export interface components {
         };
         /**
          * InitiativeNumbers
-         * @description ``pools`` and ``done`` are for the last ``days`` days, in UTC. A
-         *     day with nothing is not in a list.
+         * @description ``pools`` and ``done`` are for the days from ``start`` to ``end``,
+         *     in UTC, with both. A day with nothing is not in a list.
          */
         InitiativeNumbers: {
-            /** Days */
-            days: number;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
             /** Pools */
             pools: components["schemas"]["InitiativePool"][];
             /**
@@ -21150,11 +21158,6 @@ export interface components {
              * @description The tickets that closed as done, by who had them.
              */
             done: components["schemas"]["DoneOfDay"][];
-            /**
-             * Cost Total
-             * @description The cost of all its tickets, in US dollars.
-             */
-            cost_total: string;
             /**
              * Costs
              * @description The 100 tickets that cost the most.
@@ -30105,7 +30108,7 @@ export interface components {
             due_share: number | null;
             /**
              * Actual Share
-             * @description The part of the last 100 starts in the pool that the initiative got. ``null``: the pool started nothing yet.
+             * @description The part of the starts in the pool for 30 days that the initiative got. ``null``: the pool started nothing yet.
              */
             actual_share: number | null;
             /**

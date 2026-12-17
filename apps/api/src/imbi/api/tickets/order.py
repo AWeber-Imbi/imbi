@@ -9,6 +9,7 @@ The functions take the connection of the caller, so that a start and the
 counters that it changes commit together.
 """
 
+import datetime
 import json
 import typing
 import uuid
@@ -74,13 +75,15 @@ _BAND: typing.LiteralString = (
 #: Put the counters of the agents back to zero where nothing waits, as
 #: :class:`.shares.Turns` does.
 RESET: typing.LiteralString = (
-    "UPDATE tickets.share_pools SET state = jsonb_build_object('recent',"  # noqa: S608
-    " state->'recent')"
+    "UPDATE tickets.share_pools SET state = '{}'"  # noqa: S608
     " WHERE pool = 'agents' AND state->'waiting' <> '{}'"
     ' AND NOT EXISTS (SELECT 1 FROM tickets.tickets AS t'
     ' WHERE t.organization_id = share_pools.organization_id'
     " AND t.status = 'queued' AND NOT (" + CLAIMED + '))'
 )
+
+#: The days that the actual share covers, when nothing else is asked.
+SHARE_DAYS = 30
 
 #: The weight of each lane that has a ready ticket, by its key.
 type Lanes = dict[str, float]
@@ -223,19 +226,9 @@ async def save(
     )
 
 
-async def record(
-    conn: typing.Any, pool: str, ticket: Row, *, undo: bool = False
-) -> None:
-    """Keep the start of ``ticket`` for the numbers of its initiative
-    (:mod:`.numbers`), or take back its last one."""
-    if undo:
-        await conn.execute(
-            'DELETE FROM tickets.starts WHERE ticket_id = %s'
-            ' AND started_at = (SELECT max(started_at) FROM tickets.starts'
-            ' WHERE ticket_id = %s)',
-            (ticket['id'], ticket['id']),
-        )
-        return
+async def record(conn: typing.Any, pool: str, ticket: Row) -> None:
+    """Keep a start that :meth:`.shares.Turns.start` counted, for the
+    share over time."""
     await conn.execute(
         'INSERT INTO tickets.starts'
         ' (ticket_id, organization_id, pool, initiative_id)'
@@ -247,6 +240,42 @@ async def record(
             ticket['initiative_id'],
         ),
     )
+
+
+async def undo(conn: typing.Any, ticket: Row, counted: float) -> None:
+    """Take back the last start of an agent ticket, which counted with
+    the weight ``counted``: the worker did not get it."""
+    organization_id = ticket['organization_id']
+    turns = (await load(conn, [organization_id], AGENTS))[organization_id]
+    turns.undo(lane_key(ticket['initiative_id']), counted)
+    await save(conn, organization_id, AGENTS, turns, started=False)
+    await conn.execute(
+        'DELETE FROM tickets.starts WHERE ticket_id = %s'
+        ' AND started_at = (SELECT max(started_at) FROM tickets.starts'
+        ' WHERE ticket_id = %s)',
+        (ticket['id'], ticket['id']),
+    )
+
+
+def since(days: int) -> datetime.datetime:
+    """The start of the first of the last ``days`` days, with today."""
+    today = datetime.datetime.now(datetime.UTC).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return today - datetime.timedelta(days=days - 1)
+
+
+async def starts(
+    conn: typing.Any, organization_id: str, pool: str, days: int = SHARE_DAYS
+) -> dict[str, int]:
+    """The starts of each lane of ``pool``, by its key."""
+    cursor = await conn.execute(
+        'SELECT initiative_id, count(*) FROM tickets.starts'
+        ' WHERE organization_id = %s AND pool = %s AND started_at >= %s'
+        ' GROUP BY initiative_id',
+        (organization_id, pool, since(days)),
+    )
+    return {lane_key(id_): count for id_, count in await cursor.fetchall()}
 
 
 async def _lanes(
@@ -395,7 +424,8 @@ class Backlog:
         """The part of the starts of ``pool`` that each lane with ready
         work must get, by its key."""
         ready = self._lanes.get(pool, {})
-        return {key: w / sum(ready.values()) for key, w in ready.items()}
+        total = sum(ready.values())
+        return {key: w / total for key, w in ready.items()}
 
     def query(self) -> sql.Composed:
         """A query that gives each backlog ticket its ``turn`` in the
@@ -479,7 +509,7 @@ class Backlog:
         if row is None:
             return None
         key = lane_key(row['initiative_id'])
-        turns = self._pools.get(row['pool'])
+        started = await starts(conn, self._organization_id, row['pool'])
         return Place(
             pool=row['pool'],
             position=row['in_pool'],
@@ -488,5 +518,7 @@ class Backlog:
             level=row['level'] or self._weights.no_initiative,
             weight=weight(self._weights, row['level']),
             due_share=self.due(row['pool']).get(key),
-            actual_share=turns.actual(key) if turns else None,
+            actual_share=started.get(key, 0) / sum(started.values())
+            if started
+            else None,
         )

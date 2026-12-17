@@ -776,7 +776,7 @@ class TicketPlace(pydantic.BaseModel):
         'turn.'
     )
     actual_share: float | None = pydantic.Field(
-        description='The part of the last 100 starts in the pool that the '
+        description='The part of the starts in the pool for 30 days that the '
         'initiative got. ``null``: the pool started nothing yet.'
     )
     waits_on: list[str] = pydantic.Field(

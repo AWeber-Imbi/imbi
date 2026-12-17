@@ -52,7 +52,6 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/client'
 import {
   getTicketPosition,
-  getTicketSchema,
   listTicketLabels,
   rankTicket,
 } from '@/api/endpoints'
@@ -106,7 +105,6 @@ import {
 } from './TaskFilterBar'
 import {
   activeCount,
-  ANY_TICKET,
   fieldFilters,
   type FilterField,
   ME,
@@ -117,6 +115,7 @@ import {
   TASK_PAGE,
   ticketPageQuery,
   useTicketCounts,
+  useTicketFilterSchema,
   useTicketGroupPages,
 } from './taskQueries'
 import { SEARCH_MATCH, useMatchHighlight } from './taskSearch'
@@ -454,11 +453,7 @@ function TaskInbox({
   const canCreate = useHasPermission('ticket:create', orgSlug)
   const canRank = useHasPermission('ticket:manage', orgSlug)
   const q = useDebouncedValue(text.trim(), 250) || undefined
-  const { data: schema } = useQuery({
-    queryFn: ({ signal }) => getTicketSchema(orgSlug, ANY_TICKET, signal),
-    queryKey: queryKeys.ticketSchema(orgSlug, ANY_TICKET),
-    staleTime: 60_000,
-  })
+  const { data: schema } = useTicketFilterSchema(orgSlug)
   // A field in an old link that the list cannot filter on now would
   // make every list request fail with 400, so it is not sent.
   const filterable = schema?.filterable?.map((f) => f.field)

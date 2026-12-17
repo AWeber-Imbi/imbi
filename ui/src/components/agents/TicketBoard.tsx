@@ -20,7 +20,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { GripVertical } from 'lucide-react'
 
-import { getTicketSchema, listAllTickets, updateTicket } from '@/api/endpoints'
+import { listAllTickets, updateTicket } from '@/api/endpoints'
 import { labelOf } from '@/components/initiatives/initiativeData'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
@@ -35,8 +35,13 @@ import { ticketsPath } from './agentsNav'
 import { PriorityBadge } from './priority'
 import { assigneeOf, statusKind, statusLabel } from './taskEvents'
 import { AgentMark, PersonMark } from './TaskFilterBar'
-import { ANY_TICKET, OPEN_STATUSES } from './taskFilters'
-import { errorMessage, LIST_POLL_MS } from './taskQueries'
+import { OPEN_STATUSES } from './taskFilters'
+import {
+  errorMessage,
+  LIST_POLL_MS,
+  refreshTicket,
+  useTicketFilterSchema,
+} from './taskQueries'
 
 /** The column of the tickets that have no stage. */
 const NONE = ''
@@ -89,18 +94,15 @@ export function TicketBoard({
   const queryClient = useQueryClient()
   const canMove = useHasPermission('ticket:manage', orgSlug)
   const { data: agents = [] } = useAgentList(orgSlug)
-  const schema = useQuery({
-    queryFn: ({ signal }) => getTicketSchema(orgSlug, ANY_TICKET, signal),
-    queryKey: queryKeys.ticketSchema(orgSlug, ANY_TICKET),
-    staleTime: 60_000,
-  })
+  const schema = useTicketFilterSchema(orgSlug)
   const params = { ...filter, limit: 100, status: OPEN_STATUSES }
+  const queryKey = queryKeys.tickets(orgSlug, { all: true, ...params })
   const tickets = useQuery({
     queryFn: ({ signal }) => listAllTickets(orgSlug, params, signal),
-    queryKey: queryKeys.tickets(orgSlug, { all: true, ...params }),
+    queryKey,
     refetchInterval: LIST_POLL_MS,
   })
-  // The stage that each card moves to, until the list has it.
+  // The stage that each card moves to, until Imbi answers.
   const [moves, setMoves] = useState<Record<string, string>>({})
   const [refused, setRefused] = useState<Record<string, string>>({})
   const [dragged, setDragged] = useState<string>()
@@ -115,15 +117,15 @@ export function TicketBoard({
       setRefused(({ [ticket]: _, ...rest }) => rest)
       setMoves((m) => ({ ...m, [ticket]: stage }))
     },
-    onSettled: async (_data, _error, { ticket }) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.tickets(orgSlug) }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.ticket(orgSlug, ticket),
-        }),
-      ])
+    onSettled: (_data, _error, { ticket }) => {
       setMoves(({ [ticket]: _, ...rest }) => rest)
+      // Not awaited: a team can have many pages of tickets.
+      void refreshTicket(queryClient, orgSlug, ticket)
     },
+    onSuccess: ({ custom_fields }, { ticket }) =>
+      queryClient.setQueryData<TicketListItem[]>(queryKey, (list) =>
+        list?.map((t) => (t.short_id === ticket ? { ...t, custom_fields } : t)),
+      ),
   })
   const sensors = useSensors(
     // A short distance, so that a click still opens the ticket.
@@ -155,23 +157,25 @@ export function TicketBoard({
         values.
       </p>
     )
-  // The order of work, then the tickets with no rank.
+  // The tickets that a person ranked, by rank, then the others, as the
+  // list has them: newest first.
   const rank = (t: TicketListItem) => t.backlog_rank ?? Infinity
   const ordered = [...tickets.data].sort((a, b) =>
     rank(a) === rank(b) ? 0 : rank(a) - rank(b),
   )
-  const nameOf = (id: number | string) =>
-    tickets.data.find((t) => t.short_id === id)?.title ?? String(id)
+  const find = (id?: number | string) =>
+    tickets.data.find((t) => t.short_id === id)
+  const nameOf = (id: number | string) => find(id)?.title ?? String(id)
   const card = (t: TicketListItem) => ({
     agent: agents.find((a) => a.id === t.agent_id),
     orgSlug,
     refused: refused[t.short_id],
     ticket: t,
   })
-  const held = tickets.data.find((t) => t.short_id === dragged)
+  const held = find(dragged)
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setDragged(undefined)
-    const ticket = tickets.data.find((t) => t.short_id === active.id)
+    const ticket = find(active.id)
     if (over && ticket && over.id !== at(ticket))
       move.mutate({ stage: String(over.id), ticket: ticket.short_id })
   }
