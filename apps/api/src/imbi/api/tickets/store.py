@@ -4543,6 +4543,7 @@ class TicketStore:
                     )
         return write.task
 
+    @_retry_deadlock
     async def close_session(
         self,
         organization_id: str,
@@ -4610,6 +4611,8 @@ class TicketStore:
                         await _cancel_reason(write.conn, task['id']),
                         actor,
                     )
+                elif await _hand_over(write, session, actor):
+                    pass
                 elif (
                     running
                     and write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT
@@ -5166,7 +5169,8 @@ class TicketStore:
         close. In a process, the agent must have an open session to
         finish a stage: else a repeat of the call finishes the next one,
         and :func:`_worked` does not see its work. With ``session_id``,
-        that session must be open: the same agent can have the next stage.
+        that session must be open, for each outcome: the same agent can
+        have the next stage.
 
         Raises:
             TaskNotFound: No such task.
@@ -5194,15 +5198,15 @@ class TicketStore:
                 )
                 if await cursor.fetchone() is None:
                     raise AttemptStale(short_id)
-            if session_id is not None:
-                await _open_session(write.conn, write.task['id'], session_id)
-            if (
-                agent_id is not None
-                and outcome in DONE_OUTCOMES
-                and not await _session_open(write.conn, write.task['id'])
-                and await _process(write) is not None
-            ):
-                raise SessionClosed(short_id)
+            if agent_id is not None and await _process(write) is not None:
+                if session_id is not None:
+                    await _open_session(
+                        write.conn, write.task['id'], session_id
+                    )
+                elif outcome in DONE_OUTCOMES and not await _session_open(
+                    write.conn, write.task['id']
+                ):
+                    raise SessionClosed(short_id)
             decided = write.task['deciding']
             await _close(
                 write, outcome, reason, actor, output=structured_output
@@ -5789,10 +5793,13 @@ async def requeue_chain(
         cursor = await conn.execute(
             'UPDATE tickets.sessions'
             " SET closed_at = NOW(), close_reason = 'runner_lost'"
-            ' WHERE ticket_id = %s AND closed_at IS NULL RETURNING id',
+            ' WHERE ticket_id = %s AND closed_at IS NULL'
+            ' RETURNING id, stage, approves',
             (task['id'],),
         )
-        for (session_id,) in await cursor.fetchall():
+        closed: Row | None = None
+        for session_id, stage, approves in await cursor.fetchall():
+            closed = {'stage': stage, 'approves': approves}
             await write.event(
                 'session.closed',
                 {'session_id': str(session_id), 'reason': 'runner_lost'},
@@ -5827,6 +5834,8 @@ async def requeue_chain(
             await _close(
                 write, 'failed_external', EXTERNAL_WRITE_REPORTED, actor
             )
+        elif closed and await _hand_over(write, closed, actor):
+            pass
         elif write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT:
             # The runner fails the same way each time: a person decides.
             await _close(write, 'failed_external', RUNNER_LOST, actor)
@@ -6431,15 +6440,17 @@ async def _process_of(
     conn: Conn, initiative_id: uuid.UUID | None
 ) -> Row | None:
     """The ``stages`` and the ``roles`` of the process of an initiative.
-    They stay until the commit."""
+    They stay until the commit, also when there are no stages: an edit
+    that adds them waits, and then sees what this transaction did."""
     if initiative_id is None:
         return None
-    return await _fetch_one(
+    row = await _fetch_one(
         conn,
         'SELECT stages, roles FROM tickets.initiatives'
-        " WHERE id = %s AND stages <> '[]'::jsonb FOR SHARE",
+        ' WHERE id = %s FOR SHARE',
         (initiative_id,),
     )
+    return row if row and row['stages'] else None
 
 
 async def _process(write: _Write) -> Row | None:
@@ -6610,6 +6621,8 @@ async def _enter(
     while to < len(table) and stages.passes(table[to]):
         to += 1
     await _set_stage(write, table[min(to, len(table) - 1)]['stage'], actor)
+    if write.task['control'] == 'cancel':
+        return  # The end of the session closes it.
     if to == len(table):
         # A held ticket ends when it is released; see _sync_gate.
         if write.task['status'] != 'held':
@@ -6779,7 +6792,7 @@ async def _leave(
     table, task = process['stages'], write.task
     at = stages.index(table, stages.current(task))
     agent = task['agent_id']
-    if outcome in DONE_OUTCOMES and await _stage_changed(write):
+    if outcome in DONE_OUTCOMES and await _stage_changed(write, table):
         await _close_sessions(write, 'handed_off', actor)
         await _enter(write, process, max(at, 0), actor, reason)
         return True
@@ -6816,16 +6829,47 @@ async def _leave(
     return True
 
 
-async def _stage_changed(write: _Write) -> bool:
-    """Whether the ticket has an open session, and each one opened in a
-    different stage."""
+async def _stage_changed(write: _Write, table: list[Row]) -> bool:
+    """Whether the ticket has an open session, and each one opened for
+    different work; see :func:`_for_stage`."""
     cursor = await write.conn.execute(
-        'SELECT bool_and(stage IS DISTINCT FROM %s) FROM tickets.sessions'
+        'SELECT stage, approves FROM tickets.sessions'
         ' WHERE ticket_id = %s AND closed_at IS NULL',
-        (stages.current(write.task), write.task['id']),
+        (write.task['id'],),
     )
-    row = await cursor.fetchone()
-    return bool(row and row[0])
+    opened = await cursor.fetchall()
+    return bool(opened) and not any(
+        _for_stage(write.task, table, *session) for session in opened
+    )
+
+
+def _for_stage(
+    task: Row, table: list[Row], stage: str | None, approves: bool
+) -> bool:
+    """Whether a session that opened in ``stage`` is for the stage that
+    the ticket has now. An edit of the process can also make a gate of a
+    stage of work, or the reverse, with the same name."""
+    now = stages.current(task)
+    gate = stages.gate_at(table, now) is not None
+    return stage == now and approves == gate
+
+
+async def _hand_over(write: _Write, session: Row, actor: Actor) -> bool:
+    """After the last session of a ticket closed with no outcome, hand it
+    to who holds its stage when the process changed that stage while the
+    agent worked. Return ``False`` when it did not. A pause stays."""
+    process = await _process(write)
+    if process is None or _for_stage(
+        write.task, process['stages'], session['stage'], session['approves']
+    ):
+        return False
+    paused = write.task['control'] == 'pause'
+    at = stages.index(process['stages'], stages.current(write.task))
+    await _enter(write, process, max(at, 0), actor)
+    if paused and write.task['status'] == 'queued':
+        await write.update({'control': 'pause'})
+        await _set_status(write, 'paused', 'session_closed', actor)
+    return True
 
 
 async def _close_sessions(write: _Write, reason: str, actor: Actor) -> None:
@@ -7161,7 +7205,10 @@ async def _move(
         return moved
     table = process['stages']
     for write in moved:
-        task = write.task
+        was = stages.current(write.task)
+        write.task = task = await _fetch_task(conn, write.task['id'])
+        if stages.current(task) != was:
+            continue  # The end of one before it released it, and moved it.
         if not follows_process(task['origin_kind'], task['origin']):
             continue
         at = stages.index(table, stages.current(task))

@@ -1364,7 +1364,9 @@ class TaskRun:
                     output = self.structured_output = None
                     kind, reason = 'failed_external', _OUTPUT_REFUSED
                 try:
-                    state = await self.api.set_outcome(kind, reason, output)
+                    state = await self.api.set_outcome(
+                        self.session_id, kind, reason, output
+                    )
                 except api.Refused as err:
                     # A 5xx leaves the task open to run again; a 422
                     # would be refused again on each run.
@@ -1386,7 +1388,9 @@ class TaskRun:
                         if err.code == _OUTPUT_REFUSED
                         else _OUTCOME_REFUSED
                     )
-                    state = await self.api.set_outcome(kind, reason)
+                    state = await self.api.set_outcome(
+                        self.session_id, kind, reason
+                    )
             self.state = state
         except api.Refused as err:
             if err.code != 'task_closed':

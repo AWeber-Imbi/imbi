@@ -131,11 +131,20 @@ class TaskTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     def posted(self, path: str) -> list[typing.Any]:
-        """The bodies posted to a task route, in order."""
-        return [
+        """The bodies posted to a task route, in order, without the
+        session of an outcome."""
+        bodies = [
             call.kwargs.get('json')
             for call in self.client.post.await_args_list
             if call.args[0].endswith(path)
+        ]
+        if path != '/outcome':
+            return bodies
+        for body in bodies:
+            self.assertEqual(body['session_id'], 's')
+        return [
+            {k: v for k, v in body.items() if k != 'session_id'}
+            for body in bodies
         ]
 
     def refuse_outcome_once(self, err: api.Refused) -> None:

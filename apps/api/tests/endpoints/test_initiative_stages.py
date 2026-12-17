@@ -4,6 +4,7 @@ stage, the assignee, or the status of a ticket must keep the gate."""
 
 import typing
 import unittest
+import uuid
 from unittest import mock
 
 import httpx
@@ -663,6 +664,138 @@ class ChangeTests(ProcessTestCase):
         response = await self.post('outcome', {'outcome': 'done_acted'}, lead)
         self.assertEqual(response.status_code, 200, response.text)
         await self.at(lead, 'only', 'queued', self.reviewer_id)
+
+    async def changed_while_working(
+        self, *table: dict[str, typing.Any]
+    ) -> tuple[str, uuid.UUID]:
+        """A ticket and its open session, after the process changed."""
+        lead = await self.ticket('LEADS')
+        await self.act_as_agent(self.agent_id)
+        session = await self.open_session('s', lead)
+        self.act_as_user()
+        response = await self.patch('LEADS', stages=[*table])
+        self.assertEqual(response.status_code, 200, response.text)
+        return lead, uuid.UUID(session['session']['id'])
+
+    async def test_a_session_with_no_outcome_goes_to_the_new_holder(
+        self,
+    ) -> None:
+        lead, session = await self.changed_while_working(
+            finished('only', agent='reviewer')
+        )
+        await self.store.close_session(
+            self.org, lead, session, 'shutdown', ACTOR
+        )
+        await self.at(lead, 'only', 'queued', self.reviewer_id)
+
+    async def test_a_lost_runner_goes_to_the_new_holder(self) -> None:
+        lead, _ = await self.changed_while_working(
+            finished('only', agent='reviewer')
+        )
+        row = await self.task_row(lead)
+        async with self.graph.pool.connection() as conn:
+            await tickets.store.requeue_chain(
+                conn, row['chain_id'] or row['id'], 2, ACTOR
+            )
+        await self.at(lead, 'only', 'queued', self.reviewer_id)
+
+    async def test_a_pause_stays_with_the_new_holder(self) -> None:
+        lead, session = await self.changed_while_working(
+            finished('only', agent='reviewer')
+        )
+        await self.store.set_control(self.org, lead, 'pause', ACTOR)
+        await self.store.close_session(
+            self.org, lead, session, 'paused', ACTOR
+        )
+        row = await self.at(lead, 'only', 'paused', self.reviewer_id)
+        self.assertEqual(row['control'], 'pause')
+
+    async def test_a_cancel_stays_when_the_last_stage_passes(self) -> None:
+        lead = await self.ticket('LEADS')
+        await self.act_as_agent(self.agent_id)
+        session = await self.open_session('s', lead)
+        await self.store.set_control(self.org, lead, 'cancel', ACTOR)
+        self.act_as_user()
+        await self.patch('LEADS', stages=[decision('triage')])
+        self.assertEqual((await self.task_row(lead))['status'], 'running')
+        await self.store.close_session(
+            self.org,
+            lead,
+            uuid.UUID(session['session']['id']),
+            'cancelled',
+            ACTOR,
+        )
+        row = await self.task_row(lead)
+        self.assertEqual(
+            (row['status'], row['outcome']), ('closed', 'cancelled_by_human')
+        )
+
+    async def test_an_approval_does_not_finish_work_of_the_same_name(
+        self,
+    ) -> None:
+        self.act_as_user()
+        await self.patch('LEADS', stages=[decision('review', agent='triage')])
+        lead, _ = await self.changed_while_working(
+            finished('review', agent='reviewer')
+        )
+        await self.act_as_agent(self.agent_id)
+        response = await self.post(
+            'outcome',
+            {
+                'outcome': 'done_acted',
+                'structured_output': {'decision': 'yes', 'reason': 'Fine'},
+            },
+            lead,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.at(lead, 'review', 'queued', self.reviewer_id)
+
+    async def test_a_move_that_releases_another_moves_it_one_time(
+        self,
+    ) -> None:
+        self.act_as_user()
+        await self.patch(
+            'LEADS',
+            stages=[
+                decision('one'),
+                finished('build', roles=['qa']),
+                decision('last'),
+            ],
+        )
+        await self.patch(
+            'HIGH',
+            stages=[
+                finished('one', roles=['qa']),
+                finished('last', roles=['qa']),
+            ],
+        )
+        found = [await self.person_ticket('HIGH') for _ in range(2)]
+        # The move goes in the order of the ids.
+        first, second = [
+            row['short_id']
+            for row in sorted(
+                [await self.task_row(t) for t in found], key=lambda r: r['id']
+            )
+        ]
+        self.act_as_user()
+        response = await self.post('stage', {'stage': 'last'}, first)
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.store.add_dependency(
+            self.org, second, first, ACTOR, gates=True
+        )
+        await self.client.post(
+            self.url('initiative'),
+            params={'initiative': 'HIGH'},
+            json={'initiative': 'LEADS'},
+        )
+        self.assertEqual((await self.task_row(first))['status'], 'closed')
+        await self.at(second, 'build', 'open', self.email)
+        changes = [
+            e['payload']['to']
+            for e in await self.events(second)
+            if e['type'] == 'custom_fields.changed'
+        ]
+        self.assertEqual(changes, [{'stage': 'one'}, {'stage': 'build'}])
 
     async def test_a_repeat_does_not_finish_the_next_stage(self) -> None:
         self.act_as_user()

@@ -265,9 +265,9 @@ class OutcomeSet(pydantic.BaseModel):
     )
     session_id: uuid.UUID | None = pydantic.Field(
         default=None,
-        description='The session that did the work. When it is closed, '
-        'the call changes nothing: a repeat cannot finish the next stage '
-        'of a process.',
+        description='The session that did the work. In a process, when '
+        'it is closed, the call changes nothing: a repeat cannot finish '
+        'the next stage.',
     )
 
     @pydantic.model_validator(mode='after')

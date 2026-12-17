@@ -611,7 +611,10 @@ works a ticket of the initiative. `stages` is the table, in order:
 | `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes |
 
 When the ticket leaves the last stage, it closes as done. When an agent
-fails, its ticket goes to the owner as **Needs review**. In each stage, the
+fails in a stage of work, its ticket goes to the owner as **Needs review**.
+When an agent that approves fails, the person in the role of the approver gets
+the ticket. If nobody has that role, the ticket waits with no assignee. If the
+approver has no role, the owner gets it. In each stage, the
 ticket can use the task budget of the agent of that stage.
 
 A stage with an approver is a **gate**. Nothing moves the ticket past it,
@@ -624,8 +627,9 @@ workflows:
   ticket waits with no assignee.
 - An agent cannot approve a ticket that it worked on. The person in the role
   decides, or, with no role, the owner.
-- When the approver is an agent with no role, the owner can decide only after
-  the agent asks for a person or fails.
+- When the approver is an agent with no role, the owner can decide only when
+  the ticket is assigned to a person. This occurs after the agent asks for a
+  person or fails, or at once when that agent worked on the ticket.
 - A person can always cancel the ticket.
 - A person can move the ticket back to an earlier stage with no decision, but
   not while an agent works on it.
@@ -651,7 +655,10 @@ one when no gate is in the way.
 
 When you change the table, each open ticket keeps its stage. If you remove
 that stage, the ticket goes to the nearest earlier stage that is left. A
-ticket that waits at a gate goes to the new approver.
+ticket that waits at a gate goes to the new approver. If you remove the
+approver of a gate, its tickets go on to the next stage. After the last stage,
+they close as done when no prerequisite holds them. While an agent works on a
+ticket, the ticket goes to its new holder when that work ends.
 
 Subtickets that a person makes follow the process too. The tickets that an
 agent, a workflow step, or a swarm makes as a part of other work do not.

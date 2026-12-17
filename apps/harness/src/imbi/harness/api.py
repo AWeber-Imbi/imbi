@@ -301,11 +301,18 @@ class TaskApi:
 
     async def set_outcome(
         self,
+        session_id: str,
         outcome: str,
         reason: str | None,
         structured_output: Body | None = None,
     ) -> Body:
-        body: Body = {'outcome': outcome, 'reason': reason}
+        """End the work of the session. The id keeps a repeat of the call
+        from the next stage of a process (ADR 0039)."""
+        body: Body = {
+            'session_id': session_id,
+            'outcome': outcome,
+            'reason': reason,
+        }
         if structured_output is not None:
             body['structured_output'] = structured_output
         return await self._call('/outcome', body)
