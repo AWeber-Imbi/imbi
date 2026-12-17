@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.86.0
 
 1. After you deploy, run `imbi-api setup-permissions`. It adds the
    permissions of initiatives (ADR 0038). Each person role can view
@@ -121,6 +121,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
       previous release does not accept the new ids.
     - Choose the keys of initiatives and teams with care: a key cannot
       change after a ticket uses it.
+10. Behavior change: the Tickets page starts with the **Assignee is Me**
+    filter. A person removes the filter to see all tickets. Tell the people
+    who use the page to look at the work of a team.
 
 ## 2.85.0
 
