@@ -41,6 +41,7 @@ from imbi.api.tickets import (
     code_channel,
     handoffs,
     log,
+    owners,
     prefixes,
 )
 from imbi.api.tickets import order as backlog_order
@@ -3798,10 +3799,8 @@ class TicketStore:
         """Return the status of the workflow run that made ``task``
         (``origin.workflow_run_id``); ``None`` when no run of the
         organization made it."""
-        origin: dict[str, typing.Any] = task.get('origin') or {}
-        try:
-            run_id = uuid.UUID(str(origin.get('workflow_run_id')))
-        except ValueError:
+        run_id = _origin_run_id(task, 'workflow_run_id')
+        if run_id is None:
             return None
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
@@ -3811,6 +3810,29 @@ class TicketStore:
             )
             found = await cursor.fetchone()
         return found[0] if found else None
+
+    async def workflow_run(
+        self, organization_id: str, task: Row
+    ) -> Row | None:
+        """Return the ``id`` of the workflow run that made ``task``, with
+        an agent step or a ``create_ticket`` step, and the slug and the
+        name of its workflow; ``None`` when no run of the organization
+        made it."""
+        run_id = _origin_run_id(task, 'workflow_run_id', CREATED_BY_RUN)
+        if run_id is None:
+            return None
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT r.id, w.slug AS workflow_slug,'
+                ' w.name AS workflow_name FROM workflow_runtime.runs AS r'
+                ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
+                ' WHERE r.organization_id = %s AND r.id = %s',
+                (organization_id, run_id),
+            )
+            return await cursor.fetchone()
 
     async def links(
         self,
@@ -5660,7 +5682,7 @@ def _returns(task: Row, outcome: Outcome, actor: Actor) -> bool:
     owner = (task['owner'] or '').lower()
     return bool(
         task['return_step']
-        and owner
+        and owners.is_person(owner)
         and outcome in DONE_OUTCOMES
         and task['assignee_kind'] == 'person'
         and (task['assignee'] or '').lower() != owner
@@ -5718,13 +5740,14 @@ async def _close(
 
     An agent ticket that a person made does not close: it goes to its
     owner as ``needs_review``, with the outcome in ``state.changed``
-    (:func:`_needs_review`).
+    (:func:`_needs_review`). It goes to nobody when the service account
+    of an agent owns it; ``handoffs`` tells the team.
     """
     if _needs_review(write.task, outcome):
         await _close_sessions(write, 'handed_off', actor)
         await _hand_off(
             write,
-            HandOff('person', write.task['owner'], note=reason),
+            HandOff('person', owners.owner_person(write.task), note=reason),
             actor,
             review=outcome,
         )
@@ -5887,6 +5910,17 @@ def workflow_step_origin(
 CREATED_BY_RUN = 'created_by_run'
 CREATED_BY_NODE = 'created_by_node'
 CREATED_BY_WORKFLOW = 'created_by_workflow'
+
+
+def _origin_run_id(task: Row, *keys: str) -> uuid.UUID | None:
+    """Return the run id in the first of ``keys`` that the origin record
+    of ``task`` has, or ``None``."""
+    origin: Row = task.get('origin') or {}
+    value = next((origin[k] for k in keys if origin.get(k)), None)
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
 
 
 def created_by_workflow(task: dict[str, typing.Any]) -> str | None:

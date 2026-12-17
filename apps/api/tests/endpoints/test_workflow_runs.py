@@ -29,7 +29,7 @@ from imbi.api import (
     workflows,
 )
 from imbi.api.auth import organizations, permissions
-from imbi.api.endpoints import project_deployments, workflow_runs
+from imbi.api.endpoints import agents, project_deployments, workflow_runs
 from imbi.api.endpoints.initiatives import InitiativeWrite
 from imbi.api.workflows import manual, sweeper
 from imbi.api.workflows import tickets as workflow_tickets
@@ -134,7 +134,27 @@ class HeldRunStore(workflows.RunStore):
         return row, created
 
 
-class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
+class WorkflowRunTestCase(support.InternalServiceTestCase):
+    async def agent_account(self, agent: str) -> str:
+        """Return the service account of ``agent``, with a role that can
+        make tickets."""
+        account = await agents.service_account_slug(self.graph, agent)
+        assert account is not None
+        role = f'role-{uuid.uuid4().hex[:8]}'
+        await self.grant_role(
+            role,
+            'ticket:create',
+            '(:ServiceAccount {{slug: {slug}}})',
+            slug=account,
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'role': role},
+            ['ok'],
+        )
+        return account
+
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         suffix = uuid.uuid4().hex[:10]
@@ -2863,6 +2883,55 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 await self._agent_run(params)
                 task = await self._step_task(params, **step)
                 self.assertEqual(task['owner'], owner)
+
+    async def test_agent_owns_the_task_instead_of_the_activator(
+        self,
+    ) -> None:
+        account = await self.agent_account(self.agent)
+        params = {'agent_id': self.agent, 'instruction': 'Go.'}
+        schedule = {
+            'origin_kind': 'schedule',
+            'origin_id': 'nightly',
+            'origin': {'user': None},
+        }
+        hook = {'origin_kind': 'webhook', 'origin_id': 'hook'}
+        theirs = await self._parent(owner=account)
+        cases: dict[str, tuple[dict[str, typing.Any], str]] = {
+            'scheduled run': (schedule, account),
+            'webhook with no person': (
+                {**hook, 'origin': {'user': None}},
+                account,
+            ),
+            'actor with no ticket:create': (
+                {**hook, 'origin': {'user': self.plain}},
+                account,
+            ),
+            'a ticket of an agent started the run': (
+                self._ticket_run('ticket_fields_changed', theirs),
+                account,
+            ),
+            'actor': (
+                {**hook, 'origin': {'user': self.starter}},
+                self.starter,
+            ),
+            # The activator started the run by hand: it is their run.
+            'activator': ({'origin': {'user': self.admin}}, self.admin),
+        }
+        for name, (step, owner) in cases.items():
+            with self.subTest(name):
+                await self._agent_run(params)
+                task = await self._step_task(params, **step)
+                self.assertEqual(task['owner'], owner)
+        with self.subTest('the account is not active'):
+            await self.graph.execute(
+                'MATCH (s:ServiceAccount {{slug: {slug}}})'
+                ' SET s.is_active = false RETURN s.id AS id',
+                {'slug': account},
+                ['id'],
+            )
+            await self._agent_run(params)
+            task = await self._step_task(params, **schedule)
+            self.assertEqual(task['owner'], self.admin)
 
     async def test_activator_without_ticket_create_stops_the_step(
         self,

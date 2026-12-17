@@ -22,6 +22,8 @@ that a ticket was handed to them (:mod:`imbi.slackbot.handoffs`).
 An entry with ``swarm_run`` set is not a request either: it tells the
 owner team of a swarm, in ``slack_channel``, that a run finished or
 paused (:func:`post_swarm_run`).
+An entry with ``handoff`` set and no ``recipient`` tells a team, in
+``slack_channel``, that a ticket waits for a person and nobody has it.
 
 """
 
@@ -202,6 +204,14 @@ async def _hand_off(slack: SlackClient, entry: Entry) -> None:
             'Skipping a handoff of organization %s', entry.get('org_id')
         )
         return
+    if entry['recipient'] is None:
+        await _post_notice(
+            slack,
+            entry.get('slack_channel'),
+            entry['short_id'],
+            markdown_text=handoffs.message(entry, org_slug),
+        )
+        return
     try:
         await handoffs.post(slack, entry, org_slug)
     except handoffs.NotSent as err:
@@ -235,12 +245,14 @@ async def post(
         # Add the close, so that it closes the forms that were posted.
         await _add_close(entry, resolved)
         return
+    recipient = None
     if not entry.get('escalation'):
         if await _post_to_code_channel(slack, runtime, entry):
             return
         # An entry from an earlier imbi-api has ``owner``, not
-        # ``recipient``.
-        recipient = entry.get('recipient') or entry['owner']
+        # ``recipient``. With no person, the form goes to the channel.
+        recipient = entry.get('recipient') or entry.get('owner')
+    if recipient:
         # A SlackApiError on an HTTP 200 is a definite rejection, so the
         # channel post cannot duplicate the message. The ambiguous
         # errors, a response that is not HTTP 200 (for example a 502
@@ -286,36 +298,43 @@ async def post(
 async def post_swarm_run(slack: SlackClient, entry: Entry) -> None:
     """Post the notice of a swarm run that finished or paused to the
     channel of the owner team."""
-    name = entry.get('slack_channel')
+    await _post_notice(
+        slack,
+        entry.get('slack_channel'),
+        f'run {entry["run_id"]}',
+        text=f'Swarm run {blocks.escape(entry["state"])}',
+        blocks=swarm_run_blocks(entry),
+    )
+
+
+async def _post_notice(
+    slack: SlackClient,
+    name: str | None,
+    what: str,
+    **message: typing.Any,
+) -> None:
+    """Post ``message`` about ``what`` to the channel ``name``."""
     try:
         # In the try, so that a rate limit of the channel lookup also
         # keeps the entry. No message is posted yet.
         channel = name and await _channel_id(slack, name)
         if not channel:
-            LOGGER.warning(
-                'No Slack channel %r for run %s', name, entry['run_id']
-            )
+            LOGGER.warning('No Slack channel %r for %s', name, what)
             return
-        await slack.chat_postMessage(
-            channel=channel,
-            text=f'Swarm run {blocks.escape(entry["state"])}',
-            blocks=swarm_run_blocks(entry),
-        )
+        await slack.chat_postMessage(channel=channel, **message)
     except errors.SlackApiError as err:
         response: typing.Any = err.response
         # HTTP 429 is a definite rejection that remains after the retry
         # of the client. Keep the entry: it is claimed again after
         # CLAIM_IDLE_MS, which is longer than a usual Retry-After.
         if getattr(response, 'status_code', 200) == 429:
-            raise _Retry(
-                f'Slack rate limit for run {entry["run_id"]}'
-            ) from err
+            raise _Retry(f'Slack rate limit for {what}') from err
         if response.get('error') not in _NO_CHANNEL:
             raise
         LOGGER.warning(
-            'Cannot post to Slack channel %r for run %s: %s',
+            'Cannot post to Slack channel %r for %s: %s',
             name,
-            entry['run_id'],
+            what,
             response.get('error'),
         )
 

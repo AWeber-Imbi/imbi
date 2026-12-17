@@ -484,6 +484,14 @@ ORDER BY s.created_at, s.id
 LIMIT 1
 """
 
+_AGENT_ACCOUNT_SLUG_QUERY: typing.LiteralString = """
+MATCH (a:Agent {{id: {id}}})
+OPTIONAL MATCH (a)-[:ACTS_AS]->(s:ServiceAccount)
+RETURN a.name AS name, s.slug AS slug
+ORDER BY s.created_at, s.id
+LIMIT 1
+"""
+
 _ENSURE_SERVICE_ACCOUNT_QUERY: typing.LiteralString = (
     """
     MATCH (a:Agent {{id: {id}}})-[:BELONGS_TO]->(o:Organization)
@@ -540,6 +548,18 @@ async def _service_account_params(
         'sa_description': f'Service principal of the agent {name!r}',
         'sa_created_at': _now(),
     }
+
+
+async def service_account_slug(db: graph.Graph, agent_id: str) -> str | None:
+    """Return the slug of the agent's service account, and make the
+    account when the agent has none. ``None``: no such agent."""
+    params, columns = {'id': agent_id}, ['name', 'slug']
+    records = await db.execute(_AGENT_ACCOUNT_SLUG_QUERY, params, columns)
+    if records and not graph.parse_agtype(records[0]['slug']):
+        name = str(graph.parse_agtype(records[0]['name']))
+        await ensure_service_account(db, agent_id, name)
+        records = await db.execute(_AGENT_ACCOUNT_SLUG_QUERY, params, columns)
+    return str(graph.parse_agtype(records[0]['slug'])) if records else None
 
 
 async def ensure_service_account(

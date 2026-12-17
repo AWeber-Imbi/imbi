@@ -312,10 +312,12 @@ class PostTests(HandOffTestCase):
 
 
 class ConsumeTests(HandOffTestCase):
-    async def consume(self, org_id: str) -> mock.AsyncMock:
+    async def consume(
+        self, org_id: str, **overrides: typing.Any
+    ) -> mock.AsyncMock:
         client = mock.AsyncMock()
         client.xautoclaim.return_value = ['0-0', [], []]
-        message = (b'1-0', {b'request': orjson.dumps(entry())})
+        message = (b'1-0', {b'request': orjson.dumps(entry(**overrides))})
         client.xreadgroup.side_effect = [
             [[b'imbi:ticket-requests', [message]]],
             asyncio.CancelledError(),
@@ -345,6 +347,33 @@ class ConsumeTests(HandOffTestCase):
     async def test_hand_off_of_the_workspace_org_is_sent(self) -> None:
         post = await self.consume('org-1')
         post.assert_awaited_once_with(self.slack, entry(), 'acme')
+
+    async def test_hand_off_with_no_recipient_goes_to_the_channel(
+        self,
+    ) -> None:
+        for review, words in (
+            (True, 'It needs a review.'),
+            (False, 'The agent handed this ticket to the team.'),
+        ):
+            with (
+                self.subTest(review=review),
+                mock.patch.object(
+                    ticket_requests, '_channel_id', return_value='C2'
+                ),
+            ):
+                self.slack.posts.clear()
+                await self.consume(
+                    'org-1',
+                    recipient=None,
+                    slack_channel='ops',
+                    review=review,
+                    by_kind='agent',
+                )
+                (post,) = self.slack.posts
+                self.assertEqual('C2', post['channel'])
+                self.assertIn(words, post['markdown_text'])
+                self.assertIn('> Please review.', post['markdown_text'])
+                self.assertNotIn('<!channel>', post['markdown_text'])
 
     async def test_hand_off_of_another_org_is_skipped(self) -> None:
         post = await self.consume('org-2')

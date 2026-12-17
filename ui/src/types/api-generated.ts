@@ -16331,6 +16331,7 @@ export interface components {
             } | null;
             /** Agent Activity */
             agent_activity?: ("working" | "subagent" | "approval" | "person" | "stalled") | null;
+            workflow_run?: components["schemas"]["TicketWorkflowRun"] | null;
             /**
              * Can Reopen
              * @description ``False``: the ticket never reopens (a swarm run ticket).
@@ -16515,6 +16516,7 @@ export interface components {
             } | null;
             /** Agent Activity */
             agent_activity?: ("working" | "subagent" | "approval" | "person" | "stalled") | null;
+            workflow_run?: components["schemas"]["TicketWorkflowRun"] | null;
             /** Blocked Since */
             blocked_since?: string | null;
             /** Run Started At */
@@ -30427,6 +30429,21 @@ export interface components {
             custom_fields: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TicketWorkflowRun
+         * @description The workflow run that made a ticket.
+         */
+        TicketWorkflowRun: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Workflow Slug */
+            workflow_slug: string;
+            /** Workflow Name */
+            workflow_name: string;
         };
         /**
          * TicketsInitiativeSet

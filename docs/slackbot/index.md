@@ -93,7 +93,10 @@ posts a form with the same choices as the "Waiting on you" box of the ticket:
 - An approval: Approve or Reject. The form lists the artifacts.
 
 The bot sends the form as a direct message to the person on the ticket:
-the assignee of a person ticket, else the owner.
+the assignee of a person ticket, else the owner. When the service account of
+an agent owns the ticket, there is no person, so the bot posts the form to the
+team Slack channel at once. The bot also tells that channel when such a ticket
+waits for a person and nobody has it.
 
 When the agent has a **Human response SLA** and the request is still open
 after it, the bot also posts the form to a team Slack channel. The channel

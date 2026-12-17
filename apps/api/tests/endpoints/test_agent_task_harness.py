@@ -1000,6 +1000,38 @@ class RequestTests(HarnessTestCase):
             )
             self.assertEqual(await cursor.fetchall(), [(None, None)])
 
+    async def test_request_of_an_agent_owned_ticket_has_no_recipient(
+        self,
+    ) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute("UPDATE tickets.tickets SET owner = 'agent-x'")
+        client = mock.AsyncMock()
+        overrides = self.test_app.dependency_overrides
+        overrides[scoring._inject_optional_client] = lambda: client
+        self.addCleanup(overrides.pop, scoring._inject_optional_client)
+        response = await self.post(
+            'requests', {'kind': 'feedback', 'title': 'Which branch?'}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        entry = orjson.loads(client.xadd.await_args.args[1]['request'])
+        self.assertIsNone(entry['recipient'])
+
+    async def test_hand_off_of_an_agent_owned_ticket_is_unassigned(
+        self,
+    ) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute("UPDATE tickets.tickets SET owner = 'agent-x'")
+        session = (await self.open_session())['session']
+        response = await self.post(
+            f'sessions/{session["id"]}/hand-off', {'note': 'Decide.'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.task_row()
+        self.assertEqual(
+            (task['assignee_kind'], task['assignee'], task['status']),
+            ('person', None, 'open'),
+        )
+
     async def test_resume_keeps_a_task_with_an_open_request_blocked(
         self,
     ) -> None:

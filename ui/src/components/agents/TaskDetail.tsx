@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Trash2,
   UserRoundPen,
+  Workflow,
 } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
@@ -974,6 +975,7 @@ function TaskHeader({
   const agent = agents?.find((a) => a.id === task.agent_id)
   const trigger = TRIGGERS[task.origin.kind]
   const TriggerIcon = trigger.icon
+  const run = task.workflow_run
   const phases = phaseTimeline(events, end)
   return (
     <div className="border-tertiary flex shrink-0 flex-col gap-3 border-b px-6 pt-5 pb-4">
@@ -1047,6 +1049,17 @@ function TaskHeader({
           {trigger.label}
           {task.origin.user && ` · ${task.origin.user}`}
         </Fact>
+        {run && (
+          <Fact icon={<Workflow className="size-3.5" />}>
+            <Link
+              aria-label={`Workflow run of ${run.workflow_name}`}
+              className="text-primary hover:underline"
+              to={agentsPath('workflows', run.workflow_slug, 'runs', run.id)}
+            >
+              {run.workflow_name}
+            </Link>
+          </Fact>
+        )}
         <TaskActivityCard
           elapsedMs={end - Date.parse(task.created_at)}
           events={events}

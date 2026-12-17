@@ -164,7 +164,8 @@ export function HandOffControl({
               value={assignee}
             />
           )}
-          {!toAgent && (
+          {/* An agent that owns the ticket cannot get it back. */}
+          {!toAgent && task.owner.includes('@') && (
             <label className="text-secondary flex items-center justify-between gap-2 text-xs">
               {returnLabel}
               <select

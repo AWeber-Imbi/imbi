@@ -26,7 +26,7 @@ from imbi.api import blueprint_values
 from imbi.api import tickets as ticket_store
 from imbi.api.endpoints import pull_requests as pr_endpoints
 from imbi.api.endpoints import tickets as ticket_routes
-from imbi.api.tickets import custom_fields
+from imbi.api.tickets import custom_fields, owners
 from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import clickhouse, graph
@@ -550,7 +550,12 @@ async def _target(
         to = await _agent(db, org_slug, owner, spec.agent_id)
     if to is None and spec.fallback_owner:
         owner = str(task['owner'])
-        to = await _person(db, org_slug, owner)
+        # The service account of an agent cannot hold a person ticket.
+        to = (
+            await _person(db, org_slug, owner)
+            if owners.is_person(owner)
+            else ticket_store.HandOff('person')
+        )
     if to is None and spec.fallback_unassigned:
         to = ticket_store.HandOff('person')
     if to is None:
@@ -997,8 +1002,9 @@ class NewTicket:
     origin: ticket_routes.TaskOrigin
     #: The idempotency key of the ticket.
     key: str
-    #: The owner when the step names none. ``None`` when the person
-    #: who activated the workflow can no longer make tickets.
+    #: The owner when the step names none: a person, or the service
+    #: account of the agent of the ticket. ``None`` when the person who
+    #: activated the workflow can no longer make tickets.
     default_owner: str | None
     #: The id of the workflow of the run.
     workflow_id: str
@@ -1046,12 +1052,15 @@ async def _checked(
             ``project_not_found``.
 
     """
-    try:
-        await ticket_routes.person_assignee(db, org_slug, owner)
-    except fastapi.HTTPException as e:
-        raise _unprocessable(
-            'owner_not_member', f'{owner!r} is not in the organization'
-        ) from e
+    # The default owner can be the service account of the agent, which
+    # ``_agent`` checks. An owner that the step names is a person.
+    if params.owner or owners.is_person(owner):
+        try:
+            await ticket_routes.person_assignee(db, org_slug, owner)
+        except fastapi.HTTPException as e:
+            raise _unprocessable(
+                'owner_not_member', f'{owner!r} is not in the organization'
+            ) from e
     slug: str | None = None
     assignee: str | None = None
     if params.agent_id:

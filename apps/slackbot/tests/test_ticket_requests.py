@@ -330,6 +330,14 @@ class PostTests(FlowTestCase):
         )
         self.assertEqual(['C9'], [p['channel'] for p in self.slack.posts])
 
+    async def test_channel_when_the_ticket_has_no_person(self) -> None:
+        await ticket_requests.post(
+            self.slack,
+            self.runtime,
+            entry(recipient=None, slack_channel='ops'),
+        )
+        self.assertEqual(['C2'], [p['channel'] for p in self.slack.posts])
+
     async def test_channel_when_the_recipient_is_not_in_slack(self) -> None:
         await ticket_requests.post(
             self.slack,
