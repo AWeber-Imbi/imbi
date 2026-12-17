@@ -33,7 +33,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph, labels
+from imbi.common import graph, labels, models
 from imbi.common import patch as json_patch
 
 OrgId = organizations.MemberOrgId
@@ -138,7 +138,7 @@ class InitiativeWrite(pydantic.BaseModel):
     description: _Text = pydantic.Field(
         default='', max_length=tickets_api.MAX_TEXT_LENGTH
     )
-    level: typing.Literal['low', 'medium', 'high'] = 'medium'
+    level: models.InitiativeLevel = 'medium'
     kind: typing.Literal['bounded', 'stream'] = pydantic.Field(
         description='``bounded`` ends and has a target date. ``stream`` '
         'has no end.'

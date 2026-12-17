@@ -334,7 +334,7 @@ The status of a ticket that a person gave to an agent, after the agent finished 
 A ticket that another ticket, its dependent, depends on. A gating prerequisite holds its dependent until it closes.
 
 **Backlog**:
-The tickets that have not started, in an order people set. Runners ignore this order and take work by priority, then age.
+The tickets that have not started, in the order in which work starts. Critical tickets are first, then initiatives take turns. People set the order inside an initiative.
 
 **Initiative**:
 A named body of work in an organization that tickets belong to. Its level decides how much capacity its tickets get, and it does no work itself.

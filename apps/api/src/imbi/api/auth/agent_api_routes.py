@@ -77,6 +77,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}',
         'GET /organizations/{org_slug}/tickets/{short_id}/events',
         'GET /organizations/{org_slug}/tickets/{short_id}/links',
+        'GET /organizations/{org_slug}/tickets/{short_id}/place',
         'GET /organizations/{org_slug}/tickets/{short_id}/position',
         'GET /organizations/{org_slug}/tickets/{short_id}/projects',
         'GET /organizations/{org_slug}/tickets/{short_id}/relations',

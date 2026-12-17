@@ -83,8 +83,25 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    Administrator role can set a level, change the guidance and the
    approval setting, cancel an initiative, or change the weights of the
    levels. This release has the API only.
-2. At the first start, Imbi adds the column `initiative_id` and its
-   foreign key to `tickets.tickets`. There is no step for you.
+2. At the first start, Imbi adds the columns `initiative_id` and
+   `rank_placed_by`, and a foreign key, to `tickets.tickets`. When all the
+   pods have the new release, an agent can no longer move a ticket that a
+   person ranked. For the ranks from before the upgrade, Imbi finds the
+   person in the `rank.changed` events. A ticket with a rank and no such
+   event stays free for agents to move. For a rank that a person sets on
+   an old pod during the rollout, restart one pod after the rollout.
+3. Behavior change: agent runners follow the backlog rank, which they
+   ignored before. They take Critical (`urgent`) tickets first. Then the
+   initiatives take turns, and the tickets with no initiative take turns as
+   one initiative. Inside each, ranked tickets go first in rank order, then
+   the others by priority and age. Look at the **Queued** group before you
+   deploy: a ticket with an old rank now goes before a ticket of the same
+   initiative, or with no initiative, that has a high priority and no rank.
+4. Behavior change: the **Queued** group shows this calculated order. Inside
+   an initiative, tickets with no rank are by priority, then oldest first.
+   Before, they were newest first. A runner skips a ticket that it cannot
+   start, for example because its agent is at the task limit.
+5. Tickets in an initiative do not ask for a go or no-go decision in To do.
 
 ## 2.85.0
 

@@ -23,7 +23,7 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api.harness import egress, tokens
-from imbi.api.tickets import log
+from imbi.api.tickets import log, order
 from imbi.api.tickets import store as task_store
 from imbi.common import pauses
 
@@ -84,7 +84,7 @@ _BUSY: typing.LiteralString = """
 #: root is a task that is its own chain, not a task of an origin kind,
 #: so a reopened child, which starts a new chain, is a root (ADR 0028).
 #: Nothing is claimable while ``%(pause)s`` is paused (ADR 0034).
-_CLAIMABLE: typing.LiteralString = ''.join(
+_READY: typing.LiteralString = ''.join(
     (
         """
   FROM tickets.tickets AS t
@@ -99,8 +99,14 @@ _CLAIMABLE: typing.LiteralString = ''.join(
         OR c.state = 'queued')
    AND NOT """,
         pauses.PAUSED,
+    )
+)
+
+#: The agent of task ``t`` has no free place.
+_AT_LIMIT: typing.LiteralString = ''.join(
+    (
         """
-   AND NOT EXISTS (
+   EXISTS (
        SELECT 1 FROM jsonb_each_text(%(limits)s) AS l(agent_id, max)
         WHERE l.agent_id = t.agent_id
           AND """,
@@ -110,18 +116,47 @@ _CLAIMABLE: typing.LiteralString = ''.join(
     )
 )
 
-#: The task that a runner may claim: the highest priority first, then
-#: the oldest.
-_CLAIM_QUERY: typing.LiteralString = ''.join(
+#: The ready tasks of each initiative: its next tasks that the runner can
+#: take now, and how long it waits. An initiative whose tasks all need
+#: another runner, or a free place of their agent, has no ``heads``, but
+#: it still waits for its turn. Critical tasks (no ``turns``) are one
+#: row for each organization. ``heads`` has more than one task, because a
+#: task can be locked.
+_LANES_QUERY: typing.LiteralString = ''.join(
     (
-        'SELECT t.*, ',
-        task_store.READ_COLUMNS,
-        _CLAIMABLE,
-        # ``low`` is not in the array, so it sorts last (NULL).
-        " ORDER BY array_position(ARRAY['urgent', 'high', 'normal'],"
-        ' t.priority) NULLS LAST, t.created_at, t.id'
-        ' LIMIT 1 FOR UPDATE OF t SKIP LOCKED',
+        'WITH reset AS (',
+        order.RESET,
+        ') SELECT q.*, i.level FROM (SELECT t.organization_id,'
+        " t.priority <> 'urgent' AS turns,"
+        " CASE WHEN t.priority <> 'urgent' THEN t.initiative_id END"
+        ' AS initiative_id, min(t.created_at) AS since,'
+        ' (array_agg(t.id ORDER BY ',
+        order.IN_LANE,
+        ') FILTER (WHERE t.agent_id = ANY(%(runnable)s) AND NOT',
+        _AT_LIMIT,
+        '))[1:10] AS heads',
+        _READY,
+        ' GROUP BY 1, 2, 3) AS q'
+        ' LEFT JOIN tickets.initiatives AS i ON i.id = q.initiative_id'
+        ' ORDER BY q.since, q.initiative_id',
     )
+)
+
+#: The first task of ``%(ids)s`` that can still start.
+_CLAIM_QUERY: typing.LiteralString = (
+    'SELECT t.*, '  # noqa: S608
+    + task_store.READ_COLUMNS
+    # The first claim of the chain in this period of its root task. A new
+    # claim after a lost runner, or of a child, is not a start.
+    + ', NOT EXISTS (SELECT 1 FROM harness.claims AS k'
+    ' JOIN tickets.tickets AS r ON r.id = k.ticket_id'
+    ' WHERE k.ticket_id = COALESCE(t.chain_id, t.id)'
+    " AND k.claimed_at >= coalesce(r.period_started_at, '-infinity'))"
+    ' AS starts'
+    ' FROM tickets.tickets AS t WHERE t.id = ANY(%(ids)s)'
+    " AND t.status = 'queued' AND t.control = 'run'"
+    ' ORDER BY array_position(%(ids)s, t.id)'
+    ' LIMIT 1 FOR UPDATE OF t SKIP LOCKED'
 )
 
 #: The claimable tasks of each agent, with the places that its tasks
@@ -133,7 +168,9 @@ _QUEUED_QUERY: typing.LiteralString = ''.join(
         ' count(DISTINCT COALESCE(t.chain_id, t.id)) AS queued, ',
         _BUSY,
         ' AS busy',
-        _CLAIMABLE,
+        _READY,
+        ' AND NOT',
+        _AT_LIMIT,
         ' GROUP BY t.agent_id',
     )
 )
@@ -486,13 +523,10 @@ class HarnessStore:
             await conn.execute(
                 'SELECT pg_advisory_xact_lock(hashtext(%s))', (_CLAIM_LOCK,)
             )
-            task = await _fetch_one(
-                conn,
-                _CLAIM_QUERY,
-                _claim_params(pool, agents, limits, self.pause_service),
-            )
-            if task is None:
+            found = await self._next_task(conn, pool, agents, limits)
+            if found is None:
                 return None
+            task, counted = found
             chain_id = task['chain_id'] or task['id']
             chain = await _fetch_one(
                 conn,
@@ -514,7 +548,84 @@ class HarnessStore:
                 ' WHERE id = %s',
                 (chain_id, runner['id']),
             )
+        # What :meth:`release_claim` gives back.
+        chain['counted'] = counted
         return task, chain
+
+    async def _next_task(
+        self,
+        conn: Conn,
+        pool: Row,
+        agents: dict[str, list[str]],
+        limits: dict[str, int],
+    ) -> tuple[Row, float | None] | None:
+        """Lock the next task that a runner of ``pool`` may run, and count
+        its start (ADR 0038). Return the task, and the weight that the
+        start counts with (``None``: it does not count).
+
+        The organization that started a task least recently goes first.
+        In it, Critical tasks go first, then the initiatives take turns.
+        The caller holds the claim lock.
+        """
+        params = _claim_params(pool, agents, limits, self.pause_service)
+        lanes: dict[str, list[Row]] = {}
+        for lane in await _fetch_all(
+            conn,
+            _LANES_QUERY,
+            params | {'agents': list(agents), 'runnable': params['agents']},
+        ):
+            lanes.setdefault(lane['organization_id'], []).append(lane)
+        organizations = [
+            organization_id
+            for organization_id, mine in lanes.items()
+            if any(lane['heads'] for lane in mine)
+        ]
+        if not organizations:
+            return None
+        weights = await order.organization_weights(conn, organizations)
+        turns = await order.load(conn, organizations, order.AGENTS)
+        ids: list[uuid.UUID] = []
+        ready: dict[str, dict[str, float]] = {}
+        for organization_id, state in turns.items():
+            heads: dict[str, list[uuid.UUID]] = {
+                order.lane_key(lane['initiative_id']): lane['heads'] or []
+                for lane in lanes[organization_id]
+                if lane['turns']
+            }
+            ready[organization_id] = {
+                order.lane_key(lane['initiative_id']): order.weight(
+                    weights[organization_id], lane['level']
+                )
+                for lane in lanes[organization_id]
+                if lane['turns']
+            }
+            state.ready(
+                ready[organization_id],
+                {key for key, own in heads.items() if not own},
+            )
+            for lane in lanes[organization_id]:
+                if not lane['turns']:
+                    ids += lane['heads'] or []
+            for key in state.order():
+                ids += heads[key]
+        task = await _fetch_one(conn, _CLAIM_QUERY, {'ids': ids})
+        if task is None:
+            return None
+        organization_id = task['organization_id']
+        key = order.lane_key(task['initiative_id'])
+        counted = None
+        if task.pop('starts') and task['priority'] != 'urgent':
+            counted = ready[organization_id].get(key)
+        if counted is not None:
+            turns[organization_id].start(key, counted)
+        await order.save(
+            conn,
+            organization_id,
+            order.AGENTS,
+            turns[organization_id],
+            started=True,
+        )
+        return task, counted
 
     async def claim_child(self, runner: Row) -> tuple[Row, Row] | None:
         """Claim the oldest queued child task of the runner's chain.
@@ -569,6 +680,28 @@ class HarnessStore:
                 " WHERE id = %s AND state = 'busy' RETURNING id",
                 (runner_id,),
             )
+            # A new claim of the chain waits, or is visible to the check.
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtext(%s))', (_CLAIM_LOCK,)
+            )
+            # Also for a fenced runner, but not when a later attempt of
+            # the chain started: the work then got its start.
+            if chain.get('counted') is not None and not await _fetch_one(
+                conn,
+                'SELECT 1 FROM harness.claims WHERE chain_id = %s'
+                ' AND attempt > %s LIMIT 1',
+                (chain['root_ticket_id'], chain['attempt']),
+            ):
+                organization_id = task['organization_id']
+                turns = (
+                    await order.load(conn, [organization_id], order.AGENTS)
+                )[organization_id]
+                turns.undo(
+                    order.lane_key(task['initiative_id']), chain['counted']
+                )
+                await order.save(
+                    conn, organization_id, order.AGENTS, turns, started=False
+                )
             if released is None:
                 return
             state: ChainState = (

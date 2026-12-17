@@ -646,6 +646,8 @@ class StageTargets(pydantic.BaseModel):
         return value
 
 
+InitiativeLevel = typing.Literal['low', 'medium', 'high']
+
 #: A weight of an initiative level.
 InitiativeWeight = typing.Annotated[
     float, pydantic.Field(gt=0, le=1000, allow_inf_nan=False)
@@ -660,6 +662,8 @@ class InitiativeWeights(pydantic.BaseModel):
     low: InitiativeWeight = 1
     medium: InitiativeWeight = 2
     high: InitiativeWeight = 4
+    #: The level of the tickets that have no initiative.
+    no_initiative: InitiativeLevel = 'medium'
 
     @pydantic.model_validator(mode='before')
     @classmethod

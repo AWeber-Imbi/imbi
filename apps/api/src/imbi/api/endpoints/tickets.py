@@ -58,7 +58,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import code_channel, custom_fields, handoffs
+from imbi.api.tickets import code_channel, custom_fields, handoffs, order
 from imbi.api.tickets.store import (
     MAX_LABEL_LENGTH,
     MAX_PROGRESS_NOTE_LENGTH,
@@ -744,6 +744,49 @@ class AgentTaskPosition(pydantic.BaseModel):
     group: Group
     #: The index of the task in its group, from 0.
     index: int
+
+
+class TicketPlace(pydantic.BaseModel):
+    """Why a ticket is where it is in the order of work (ADR 0038)."""
+
+    pool: typing.Literal['agents', 'team'] = pydantic.Field(
+        description='Who takes the ticket: the agents of the organization, '
+        'or the people of its team.'
+    )
+    position: int = pydantic.Field(
+        description='The place in the pool, from 1. A ticket that a runner '
+        'has does not count.'
+    )
+    place: int = pydantic.Field(
+        description='The place among the tickets of the same initiative in '
+        'the pool, from 1.'
+    )
+    critical: bool = pydantic.Field(
+        description='A Critical ticket goes before the initiatives take '
+        'turns, and does not use the share of its initiative.'
+    )
+    level: models.InitiativeLevel = pydantic.Field(
+        description='The level of the initiative, or of the tickets with '
+        'no initiative.'
+    )
+    weight: float
+    due_share: float | None = pydantic.Field(
+        description='The part of the starts that the initiative must get, '
+        'from 0 to 1. ``null``: it has no ticket in the pool that takes a '
+        'turn.'
+    )
+    actual_share: float | None = pydantic.Field(
+        description='The part of the last 100 starts in the pool that the '
+        'initiative got. ``null``: the pool started nothing yet.'
+    )
+    waits_on: list[str] = pydantic.Field(
+        description='The short ids of the prerequisites that hold the ticket.'
+    )
+    backlog_rank: float | None
+    rank_placed_by: typing.Literal['person', 'agent'] | None = pydantic.Field(
+        description='Who gave the ticket its rank. ``null``: it has no '
+        'rank, or nobody placed this ticket itself.'
+    )
 
 
 class WaitingRequest(pydantic.BaseModel):
@@ -1589,6 +1632,12 @@ def write_errors(short_id: str) -> abc.Generator[None]:
         raise fastapi.HTTPException(
             status_code=409,
             detail=f'Task {short_id!r} has a cancel that is not done yet',
+        ) from e
+    except tickets.PlacedByPerson as e:
+        raise _conflict(
+            'placed_by_person',
+            f'A person placed ticket {short_id!r} in the backlog; only a '
+            'person can move it',
         ) from e
 
 
@@ -3624,14 +3673,16 @@ async def rank_ticket(
 ) -> dict[str, typing.Any]:
     """Move a ticket in the backlog: right after the backlog ticket
     ``after``, or first. The backlog is the tickets that have not
-    started (``held``, ``queued``, ``open``): ranked ones by rank, then
-    the others newest first. Unranked tickets down to ``after`` get
-    ranks too, so the order that a person saw stays.
+    started (``held``, ``queued``, ``open``), in the order of work. The
+    rank decides the order in an initiative; the initiatives in a pool
+    take turns. Unranked tickets down to ``after`` get ranks too, so the
+    order that a person saw stays.
 
     Raises:
         403: The caller is not a member of the org.
         404: No such task.
-        409: The task is closed.
+        409: The task is closed, or ``placed_by_person``: the caller is
+            an agent and a person placed the ticket.
         422: ``after`` is not a backlog ticket of the org.
 
     """
@@ -3769,7 +3820,8 @@ async def unrank_ticket(
     Raises:
         403: The caller is not a member of the org.
         404: No such task.
-        409: The task is closed.
+        409: The task is closed, or ``placed_by_person``: the caller is
+            an agent and a person placed the ticket.
 
     """
     with write_errors(short_id):
@@ -4054,6 +4106,35 @@ async def start_ticket_slack_channel(
         raise fastapi.HTTPException(
             status_code=503, detail='The Slack bot cannot be reached'
         )
+
+
+@tickets_router.get('/{short_id}/place', response_model=TicketPlace)
+async def get_ticket_place(
+    task: ReadableTask, store: tickets.Store, _auth: TaskReader
+) -> dict[str, typing.Any]:
+    """Explain the place of a ticket in the order of work: its place in
+    the pool and in its initiative, the due and the actual share of the
+    initiative, what the ticket waits on, and who placed it.
+
+    Raises:
+        404: No such ticket.
+        409: ``not_in_backlog``: the ticket started or is closed.
+
+    """
+    found = await store.place(task)
+    if found is None:
+        raise _conflict(
+            'not_in_backlog',
+            f'Ticket {task["short_id"]} is not in the backlog',
+        )
+    place, waits_on = found
+    return {
+        **place._asdict(),
+        'pool': 'agents' if place.pool == order.AGENTS else 'team',
+        'waits_on': waits_on,
+        'backlog_rank': task['backlog_rank'],
+        'rank_placed_by': task['rank_placed_by'],
+    }
 
 
 @tickets_router.get('/{short_id}/relations', response_model=AgentTaskRelations)
