@@ -1,14 +1,22 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { UserEvent } from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
 import type { ProjectListItem } from '@/api/endpoints'
 
+import { findStub, layout, scrollPane } from '../agents/__tests__/virtualLayout'
 import { ProjectsView } from '../ProjectsView'
 
 // fallow-ignore-next-line unresolved-import
@@ -558,5 +566,173 @@ describe('ProjectsView stars', () => {
         screen.getByRole('button', { name: 'Star Bravo' }),
       ).toBeInTheDocument(),
     )
+  })
+})
+
+// jsdom has no layout, so every row renders in the tests above. These
+// give the table body a height, so it renders a window of rows.
+describe('ProjectsView long list', () => {
+  const COUNT = 500
+  const nameOf = (index: number) => `Project ${String(index).padStart(3, '0')}`
+  const rowHeight = (row: HTMLElement) =>
+    row.querySelector('[aria-label*="deployments:"]') ? 132 : 97
+  const isPane = (el: HTMLElement) =>
+    el.classList.contains('overflow-y-auto') &&
+    el.querySelector(':scope > .relative') !== null
+  let spy: ReturnType<typeof layout>
+
+  const rows = () => screen.getAllByRole('link', { name: /^View Project \d+$/ })
+  const row = (index: number) =>
+    screen.queryByRole('link', { name: `View ${nameOf(index)}` })
+  const pane = () => rows()[0].closest<HTMLElement>('.overflow-y-auto')!
+
+  beforeEach(() => {
+    spy = layout({
+      content: (el) =>
+        Number.parseFloat(
+          el.querySelector<HTMLElement>(':scope > .relative')?.style.height ??
+            '0',
+        ),
+      isPane,
+      pane: 600,
+      row: rowHeight,
+    })
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue(
+      Array.from({ length: COUNT }, (_, i) =>
+        project({
+          current_releases: {
+            production: {
+              committish: `c0de${i}`,
+              deployed_at: DEPLOYED_AT,
+              tag: `1.0.${i}`,
+            },
+          },
+          environments: [PRODUCTION],
+          id: `long-${i}`,
+          name: nameOf(i),
+          open_pr_count: i % 2,
+          project_types: [
+            {
+              deployable: true,
+              name: 'Service',
+              releasable: false,
+              slug: 'service',
+            },
+          ],
+        }),
+      ),
+    )
+  })
+
+  afterEach(() => {
+    spy.mockRestore()
+  })
+
+  it('renders only the rows near the view', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    expect(rows().length).toBeLessThan(30)
+    expect(row(250)).not.toBeInTheDocument()
+
+    scrollPane(pane(), 132 * 250)
+    expect(row(250)).toBeInTheDocument()
+    expect(row(100)).not.toBeInTheDocument()
+    expect(rows().length).toBeLessThan(30)
+  })
+
+  it('starts a new filter at the top of its results', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    scrollPane(pane(), 132 * 250)
+    await userEvent.click(screen.getByRole('button', { name: /Open PRs/ }))
+    await waitFor(() => expect(row(250)).not.toBeInTheDocument())
+    expect(pane().scrollTop).toBe(0)
+    expect(row(0)).not.toBeInTheDocument()
+    expect(row(1)).toBeInTheDocument()
+  })
+
+  it('keeps the tab order around a focused row out of view', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    act(() => row(3)!.focus())
+    scrollPane(pane(), 132 * 250)
+    expect(row(3)).toHaveFocus()
+    expect(
+      rows()
+        .slice(0, 4)
+        .map((el) => el.getAttribute('aria-label')),
+    ).toEqual([0, 2, 3, 4].map((i) => `View ${nameOf(i)}`))
+    expect(rows().at(-1)).toBe(row(COUNT - 1))
+  })
+
+  it('keeps the top row in place when a column changes the row height', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    scrollPane(pane(), 132 * 100)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Columns' }))
+    await user.click(
+      await screen.findByRole('menuitemcheckbox', {
+        name: 'Current Deployments & Releases',
+      }),
+    )
+    await waitFor(() => expect(pane().scrollTop).toBe(97 * 100))
+    expect(row(100)).toBeInTheDocument()
+  })
+
+  it('keeps the top row when a column hides and shows before the scroll', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    scrollPane(pane(), 132 * 100)
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    const column = await screen.findByRole('menuitemcheckbox', {
+      name: 'Current Deployments & Releases',
+    })
+    // No await between the clicks, so no scroll event comes between them.
+    fireEvent.click(column)
+    fireEvent.click(column)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(pane().scrollTop).toBe(132 * 100)
+  })
+
+  it('lets the browser find a row out of view and scrolls to it', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    expect(row(250)).not.toBeInTheDocument()
+    const stub = findStub(nameOf(250))
+    expect(stub).toHaveAttribute('hidden', 'until-found')
+    act(() => {
+      stub.dispatchEvent(new Event('beforematch'))
+    })
+    await waitFor(() => expect(row(250)).toBeInTheDocument())
+    expect(pane().scrollTop).toBeGreaterThan(132 * 245)
+    expect(pane().scrollTop).toBeLessThan(132 * 250)
+  })
+
+  it('keeps 1 find match for each project, in list order', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    scrollPane(pane(), 132 * 250)
+    const names = [...pane().querySelector('.relative')!.children].map(
+      (el) => /Project \d{3}/.exec(el.textContent ?? '')?.[0],
+    )
+    expect(names).toEqual(Array.from({ length: COUNT }, (_, i) => nameOf(i)))
+  })
+
+  it('finds a version only while its column shows', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    expect(findStub('1.0.250')).toBe(findStub('c0de250'))
+    expect(findStub('1.0.250')).toBe(findStub(nameOf(250)))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Columns' }))
+    await user.click(
+      await screen.findByRole('menuitemcheckbox', {
+        name: 'Current Deployments & Releases',
+      }),
+    )
+    expect(findStub(nameOf(250)).textContent).not.toContain('1.0.250')
   })
 })

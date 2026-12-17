@@ -3,6 +3,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,8 @@ import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
 import { ColumnPicker, useHiddenColumns } from './admin/ColumnPicker'
+import { FindStub } from './agents/FindStub'
+import { scrollToFound, useVirtualRows } from './agents/virtualRows'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -97,6 +100,14 @@ interface FilterHeaderProps {
   rightFilter?: FilterPopoverProps & { title: string }
   sortDir: SortDir
   sorted: boolean
+}
+
+interface ProjectFindStubProps {
+  index: number
+  onFound: (index: number) => void
+  pipelines: boolean
+  project: ProjectListItem
+  top: number
 }
 
 interface ProjectListRowProps {
@@ -834,20 +845,22 @@ export function ProjectsView() {
               </SortHeader>
             )}
           </div>
-          <div
-            className="divide-tertiary divide-y overflow-y-auto"
-            style={{
-              maxHeight: 'calc(100vh - 320px)',
-            }}
-          >
-            {filteredProjects.map((project) => (
-              <ProjectListRow
-                hidden={hidden}
-                key={`row-${project.id}`}
-                project={project}
-              />
-            ))}
-          </div>
+          {/* A new search or filter starts at the top of its results. */}
+          <ProjectRows
+            hidden={hidden}
+            key={[
+              deferredQuery,
+              teamsParam,
+              typesParam,
+              driftsParam,
+              scoresParam,
+              hasDrift,
+              hasOpenPRs,
+              hasMyOpenPRs,
+              hasMyTeams,
+            ].join('|')}
+            projects={filteredProjects}
+          />
         </Card>
       )}
       {!isLoading && filteredProjects.length === 0 && (
@@ -1262,6 +1275,25 @@ function EqualConnector() {
   )
 }
 
+// The usual height of a table row, used until the row renders and is
+// measured. A close estimate keeps the scrollbar steady.
+// fallow-ignore-next-line complexity
+function estimateRowHeight(
+  project: ProjectListItem,
+  pipelines: boolean,
+): number {
+  const deployable = isProjectDeployable(project)
+  const cards = deployable
+    ? project.environments?.length > 0
+    : isProjectReleasable(project) && !!project.release_summary
+  if (!pipelines || !cards) return 97
+  // A card that is behind has one more line of text.
+  const behind = deployable
+    ? project.drift_pairs.length > 0
+    : project.release_drifted
+  return behind ? 156 : 132
+}
+
 // fallow-ignore-next-line complexity
 function FilterHeader({
   activeFilters,
@@ -1620,6 +1652,136 @@ function LatestDeploymentPill({
   )
 }
 
+// The text of a row that tells projects apart, for the browser's find.
+// Words, ages, and scores that many rows share are left out.
+// fallow-ignore-next-line complexity
+function projectFindText(project: ProjectListItem, pipelines: boolean): string {
+  const versions: (null | string | undefined)[] = []
+  if (pipelines && isProjectDeployable(project)) {
+    for (const { slug } of project.environments ?? []) {
+      const release = project.current_releases?.[slug]
+      const latest = project.latest_deployments?.[slug]
+      versions.push(release?.tag, release?.committish)
+      versions.push(latest?.tag ?? latest?.committish)
+    }
+  } else if (pipelines && isProjectReleasable(project)) {
+    const summary = project.release_summary
+    versions.push(
+      summary?.head_short_sha ?? summary?.head_sha?.slice(0, 7),
+      summary?.latest_tag,
+      summary?.latest_tag_sha?.slice(0, 7),
+    )
+  }
+  return [
+    project.name,
+    (project.project_types ?? []).map((pt) => pt.name).join(', '),
+    project.team.name,
+    ...new Set(versions),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+// The table body: only the rows in view, plus a few around them, render.
+// Each other row is text that only the browser's find sees.
+function ProjectRows({
+  hidden,
+  projects,
+}: {
+  hidden: string[]
+  projects: ProjectListItem[]
+}) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const [focusedId, setFocusedId] = useState<string>()
+  const focused = projects.findIndex((p) => p.id === focusedId)
+  const pipelines = !hidden.includes('deployments')
+  // Without the pipeline column a row has a different height, so it needs
+  // a different key: the virtualizer caches each height by key.
+  const getItemKey = useCallback(
+    (index: number) => `${projects[index].id}:${pipelines}`,
+    [pipelines, projects],
+  )
+  const virtualizer = useVirtualRows({
+    count: projects.length,
+    estimateSize: (index) => estimateRowHeight(projects[index], pipelines),
+    getItemKey,
+    // Tab enters the list at its first or last row, and goes from the
+    // focused row to the next one, even when those are out of view.
+    keep: [
+      0,
+      projects.length - 1,
+      ...(focused < 0 ? [] : [focused - 1, focused, focused + 1]),
+    ],
+    scroller,
+  })
+
+  // When the pipeline column hides or shows, every row above changes
+  // height, so scroll to keep the same project at the top of the view.
+  // Until that scroll applies, the range is for the old offset: ignore it.
+  const shown = useRef({ first: 0, pipelines, scrolling: false })
+  useLayoutEffect(() => {
+    if (shown.current.pipelines !== pipelines) {
+      shown.current.pipelines = pipelines
+      shown.current.scrolling = true
+      virtualizer.scrollToIndex(shown.current.first, { align: 'start' })
+    } else if (!shown.current.scrolling) {
+      shown.current.first = virtualizer.range?.startIndex ?? 0
+    }
+  })
+
+  const onFound = useCallback(
+    (index: number) => scrollToFound(virtualizer, index),
+    [virtualizer],
+  )
+  const rendered = new Map(
+    virtualizer.getVirtualItems().map((item) => [item.index, item]),
+  )
+
+  return (
+    <div
+      className="overflow-y-auto"
+      onFocus={(e) => {
+        const row = e.target.closest<HTMLElement>('[data-index]')
+        if (row) setFocusedId(projects[Number(row.dataset.index)]?.id)
+      }}
+      onScroll={() => {
+        shown.current.scrolling = false
+      }}
+      ref={scroller}
+      style={{
+        maxHeight: 'calc(100vh - 320px)',
+      }}
+    >
+      <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+        {/* One loop keeps the DOM in list order, so find goes down the list. */}
+        {projects.map((project, index) => {
+          const item = rendered.get(index)
+          return item ? (
+            <div
+              className={`border-tertiary absolute inset-x-0 top-0${index < projects.length - 1 ? ' border-b' : ''}`}
+              data-index={index}
+              key={item.key}
+              ref={virtualizer.measureElement}
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              <ProjectListRow hidden={hidden} project={project} />
+            </div>
+          ) : (
+            <ProjectFindStub
+              index={index}
+              key={getItemKey(index)}
+              onFound={onFound}
+              pipelines={pipelines}
+              project={project}
+              top={virtualizer.measurementsCache[index]?.start ?? 0}
+            />
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 // fallow-ignore-next-line complexity
 function resolveViewMode(
   raw: null | string,
@@ -1846,6 +2008,25 @@ function withCounts(
 ): FilterOption[] {
   return options.map((opt) => ({ ...opt, count: counts.get(opt.slug) ?? 0 }))
 }
+
+// Memoized because each scroll step renders the table body again, with a
+// stub for almost every project.
+const ProjectFindStub = React.memo(function ProjectFindStub({
+  index,
+  onFound,
+  pipelines,
+  project,
+  top,
+}: ProjectFindStubProps) {
+  return (
+    <FindStub
+      index={index}
+      onFound={onFound}
+      style={{ insetInline: 0, position: 'absolute', top }}
+      text={projectFindText(project, pipelines)}
+    />
+  )
+})
 
 // Memoized list-mode row so a parent re-render (e.g. an ``inputQuery``
 // keystroke) doesn't redo the JSX for every row in the table. The
