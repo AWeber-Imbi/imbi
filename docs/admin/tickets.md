@@ -499,8 +499,10 @@ To put a ticket in an initiative:
 - In the **New ticket** dialog, expand **Initiative**.
 - On the **Overview** tab of a ticket, select the **Initiative**.
 - To add many tickets, filter the ticket list, then click **Add these
-  tickets to an initiative** above the list. It moves each ticket that the
-  filters find, also one in a different initiative.
+  tickets to an initiative** above the list. It moves the tickets that
+  the filters find, also those in a different initiative. It skips a
+  ticket with a parent that the filters do not find, because a child
+  moves only with its parent.
 
 In the API, use `initiative` with the key of the initiative when you create
 a ticket. To change it later, you need `ticket:manage`:

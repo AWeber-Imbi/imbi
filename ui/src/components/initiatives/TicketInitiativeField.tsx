@@ -6,6 +6,7 @@ import {
   useTicketMutation,
   useTicketRelations,
 } from '@/components/agents/taskQueries'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import type { Ticket } from '@/types'
 
 import { initiativePath } from './initiativeData'
@@ -24,11 +25,13 @@ export function TicketInitiativeField({
   const move = useTicketMutation(orgSlug, task.short_id, (key: null | string) =>
     setTicketInitiative(orgSlug, task.short_id, key),
   )
+  // Without it, the picker has no choice but "No initiative".
+  const canRead = useHasPermission('initiative:read', orgSlug)
   const { data: relations } = useTicketRelations(orgSlug, task.short_id)
   const parent = relations?.parent
   const { initiative } = task
   // A ticket with a parent has the initiative of the parent.
-  const canMove = editable && !!relations && !parent
+  const canMove = editable && canRead && !!relations && !parent
   return (
     <>
       {canMove && (

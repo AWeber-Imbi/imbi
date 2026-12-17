@@ -38,7 +38,8 @@ export function InitiativePage() {
   const { data: initiative, error } = useInitiative(orgSlug, key)
   if (!TABS.some(([id]) => id === tab))
     return <Navigate replace to={initiativePath(key)} />
-  if (error)
+  // A failed refresh keeps the page, with the edits in its form.
+  if (error && !initiative)
     return <ErrorBanner error={error} title="Failed to load the initiative" />
   return (
     <ZonePage
@@ -91,7 +92,11 @@ export function InitiativePage() {
             />
           )}
           {tab === 'settings' && (
-            <InitiativeSettings initiative={initiative} orgSlug={orgSlug} />
+            <InitiativeSettings
+              initiative={initiative}
+              key={initiative.id}
+              orgSlug={orgSlug}
+            />
           )}
         </>
       )}

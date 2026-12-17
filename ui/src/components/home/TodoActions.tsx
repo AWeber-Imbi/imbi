@@ -299,6 +299,7 @@ export function WorkNextAction({
   const id = t.short_id
   // The API matches the email with its case.
   const email = useAuth().user?.email
+  if (!t.assignee && !email) return null
   return (
     <MutationAction
       label={t.assignee ? 'Start' : 'Take and start'}

@@ -22,7 +22,8 @@ export function StatusActions({
   const [confirming, setConfirming] = useState(false)
   const { key, open_tickets: open, status } = initiative
   // The API refuses a cancel when more tickets are open than the person
-  // saw. The refetch then shows the new number in the dialog.
+  // saw. A message says so, and the dialog shows the new number the next
+  // time that it opens.
   const change = useInitiativeMutation(orgSlug, (to: Initiative['status']) =>
     setInitiativeStatus(orgSlug, key, to, to === 'cancelled' ? open : 0),
   )
@@ -59,9 +60,7 @@ export function StatusActions({
             : 'It has no open tickets.'
         }
         onCancel={() => setConfirming(false)}
-        onConfirm={() =>
-          change.mutate('cancelled', { onSuccess: () => setConfirming(false) })
-        }
+        onConfirm={() => change.mutate('cancelled')}
         open={confirming}
         title={`Cancel ${initiative.name}?`}
       />
