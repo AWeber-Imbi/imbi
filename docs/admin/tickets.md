@@ -596,16 +596,20 @@ tickets in the same order that this group shows (ADR 0038):
    tickets with no initiative take turns as one Medium initiative.
 3. In an initiative: ranked tickets first, in rank order. Then the
    priority (high, normal, low), then the oldest.
-4. Held tickets, because they cannot start.
+4. Held tickets, and tickets whose agent is disabled, because they cannot
+   start.
 
 The agents of an organization are one pool, and the people of each team are
 a pool. The initiatives take turns in each pool. A start is a ticket that a
 runner takes, or a person ticket that moves from **Open** to
-**In progress**. The start of a Critical ticket does not use the share of its
-initiative. A list with tickets of more than one pool keeps the order of
+**In progress**. Only the first start counts: not a new claim after a lost
+runner, and not a ticket that was blocked and continues. The start of a
+Critical ticket does not use the share of its initiative. A list with tickets of more than one pool keeps the order of
 each pool, and puts the pools together by rank, then priority, then age.
 
-A runner skips a ticket that it cannot run, and takes the next one. When
+A runner skips a ticket that it cannot run, for example because the agent is
+at its task limit, and takes the next one. The **Queued** group does not show
+this. When
 runners serve more than one organization, the organizations take turns.
 
 Set the weights, and the level of the tickets with no initiative, in

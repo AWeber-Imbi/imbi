@@ -58,9 +58,8 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import code_channel, custom_fields, handoffs
+from imbi.api.tickets import code_channel, custom_fields, handoffs, order
 from imbi.api.tickets.store import (
-    DONE_OUTCOMES,
     MAX_LABEL_LENGTH,
     MAX_PROGRESS_NOTE_LENGTH,
     ActorKind,
@@ -4121,21 +4120,17 @@ async def get_ticket_place(
         409: ``not_in_backlog``: the ticket started or is closed.
 
     """
-    place = await store.place(task['organization_id'], task)
-    if place is None:
+    found = await store.place(task)
+    if found is None:
         raise _conflict(
             'not_in_backlog',
             f'Ticket {task["short_id"]} is not in the backlog',
         )
-    relations = await store.relations(task)
+    place, waits_on = found
     return {
         **place._asdict(),
-        'pool': 'agents' if place.pool == 'agents' else 'team',
-        'waits_on': [
-            required['short_id']
-            for required in relations['requires']
-            if required['gates'] and required['outcome'] not in DONE_OUTCOMES
-        ],
+        'pool': 'agents' if place.pool == order.AGENTS else 'team',
+        'waits_on': waits_on,
         'backlog_rank': task['backlog_rank'],
         'rank_placed_by': task['rank_placed_by'],
     }

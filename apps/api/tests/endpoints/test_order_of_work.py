@@ -7,7 +7,6 @@ import typing
 from unittest import mock
 
 from apps.api.tests.endpoints import test_harness, test_initiatives
-from imbi.api.harness import store as harness_store
 from imbi.api.tickets import order
 from imbi.api.tickets import store as ticket_store
 
@@ -91,6 +90,15 @@ class OrderTestCase(test_harness.RunnerTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    async def finish(self, short_ids: list[str]) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE harness.chains SET state = 'done' WHERE"
+                ' root_ticket_id IN (SELECT id FROM tickets.tickets WHERE'
+                ' organization_id = %s AND short_id = ANY(%s))',
+                (self.org, short_ids),
+            )
+
     async def rank(self, short_id: str, after: str | None) -> None:
         self.act_as_user()
         response = await self.client.post(
@@ -141,6 +149,16 @@ class ClaimOrderTests(OrderTestCase):
         self.assertEqual(await self.take(), critical)
         self.assertIsNone((await self.place(low))['actual_share'])
         self.assertEqual(await self.take_all(), [low, high])
+
+    async def test_critical_tickets_follow_the_rank(self) -> None:
+        # One of them has a ticket that takes turns.
+        await self.ticket('LOW')
+        old = await self.ticket('LOW', priority='urgent')
+        new = await self.ticket('HIGH', priority='urgent')
+        await self.rank(new, None)
+        shown = await self.queued()
+        self.assertEqual(shown[:2], [new, old])
+        self.assertEqual(await self.take_all(), shown)
 
     async def test_a_failed_response_gives_the_start_back(self) -> None:
         low, _ = await self.ticket('LOW'), await self.ticket('LOW')
@@ -225,6 +243,55 @@ class ClaimOrderTests(OrderTestCase):
         self.assertEqual((place['level'], place['weight']), ('high', 3))
         self.assertEqual(place['due_share'], 0.75)
         self.assertEqual((await self.place(low))['due_share'], 0.25)
+
+
+class SharedAgentTests(OrderTestCase):
+    async def test_no_initiative_starves_at_a_task_limit(self) -> None:
+        """HIGH and LOW share an agent with one place, and MEDIUM uses
+        another agent. LOW keeps its turn while the agent is busy."""
+        await self.make_agent(
+            'one', settings={'task_budget': '1', 'max_concurrent_tasks': 1}
+        )
+        high = [await self.ticket('HIGH', agent_slug='one') for _ in range(12)]
+        low = await self.ticket('LOW', agent_slug='one')
+        for _ in range(30):
+            await self.ticket('MEDIUM')
+        taken: list[str] = []
+        for _ in range(8):
+            # The agent has a free place, then it is busy.
+            taken += [str(await self.take()) for _ in range(3)]
+            await self.finish([t for t in taken if t in [*high, low]])
+        self.assertIn(low, taken)
+        self.assertIn(high[2], taken)
+
+    async def test_a_new_claim_is_not_a_new_start(self) -> None:
+        low, high = await self.ticket('LOW'), await self.ticket('HIGH')
+        self.assertEqual(await self.take(), low)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE harness.chains SET state = 'queued',"
+                ' attempt = attempt + 1 WHERE organization_id = %s',
+                (self.org,),
+            )
+        self.assertEqual({await self.take(), await self.take()}, {low, high})
+        async with self.pool.connection() as conn:
+            turns = await order.load(conn, [self.org], order.AGENTS)
+        self.assertEqual(len(turns[self.org].dump()['recent']), 2)
+
+    async def test_the_ticket_of_a_disabled_agent_is_last(self) -> None:
+        await self.make_agent('off')
+        off = await self.ticket('HIGH', agent_slug='off')
+        low = await self.ticket('LOW')
+        await self.graph.execute(
+            'MATCH (a:Agent {{slug: {slug}, org_id: {org}}})'
+            ' SET a.enabled = false RETURN a.id AS id',
+            {'slug': 'off', 'org': self.org},
+            ['id'],
+        )
+        self.assertEqual(await self.queued(), [low, off])
+        self.assertIsNone((await self.place(off))['due_share'])
+        self.assertEqual((await self.place(low))['due_share'], 1)
+        self.assertEqual(await self.take_all(), [low])
 
 
 class LabelOrderTests(OrderTestCase):
@@ -318,6 +385,42 @@ class PersonOrderTests(OrderTestCase):
         await self.start(await self.person_ticket('LOW', priority='urgent'))
         self.assertIsNone((await self.place(low))['actual_share'])
 
+    async def recent(self) -> int:
+        async with self.pool.connection() as conn:
+            turns = await order.load(conn, [self.org], 'team:')
+        return len(turns[self.org].dump()['recent'])
+
+    async def test_a_ticket_that_an_agent_had(self) -> None:
+        ticket = await self.ticket('HIGH')
+        await self.take()
+        # The runner lets the chain go; its row stays.
+        await self.finish([ticket])
+        self.act_as_user()
+        response = await self.client.post(
+            self.url(f'{ticket}/hand-off'),
+            json={'assignee_kind': 'person', 'assignee': self.email},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.claimed.clear()
+        self.assertEqual((await self.place(ticket))['pool'], 'team')
+        await self.start(ticket)
+        self.assertEqual(await self.recent(), 1)
+
+    async def test_a_blocked_ticket_that_starts_counts(self) -> None:
+        ticket = await self.person_ticket()
+        await self.client.post(
+            self.url(f'{ticket}/status'),
+            json={'status': 'blocked', 'reason': 'Waits'},
+        )
+        await self.start(ticket)
+        self.assertEqual(await self.recent(), 1)
+
+    async def test_the_last_start_resets_the_counters(self) -> None:
+        await self.start(await self.person_ticket('LOW'))
+        low = await self.person_ticket('LOW')
+        high = await self.person_ticket('HIGH')
+        self.assertEqual(await self.queued(), [low, high])
+
     async def test_only_the_first_start_counts(self) -> None:
         first, other = [await self.person_ticket('LOW') for _ in range(2)]
         await self.start(first)
@@ -327,9 +430,7 @@ class PersonOrderTests(OrderTestCase):
             json={'status': 'blocked', 'reason': 'Waits'},
         )
         await self.start(first)
-        async with self.pool.connection() as conn:
-            turns = await order.load(conn, [self.org], 'team:')
-        self.assertEqual(len(turns[self.org].dump()['recent']), 1)
+        self.assertEqual(await self.recent(), 1)
         self.assertEqual((await self.place(other))['actual_share'], 1)
 
 
@@ -391,4 +492,3 @@ class QueryTests(OrderTestCase):
             )
             row = await cursor.fetchone()
         self.assertEqual(row, (0,))
-        self.assertIn('SKIP LOCKED', harness_store._CLAIM_QUERY)

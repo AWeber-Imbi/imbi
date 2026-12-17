@@ -479,7 +479,7 @@ _GROUP = sql.SQL(
 _GROUP_ORDER: dict[str, sql.SQL] = {
     'input': sql.SQL('blocked_since ASC NULLS LAST, created_at DESC, id DESC'),
     'closed': sql.SQL('closed_at DESC NULLS LAST, id DESC'),
-    'queued': sql.SQL('turn ASC NULLS LAST, created_at DESC, id DESC'),
+    'queued': sql.SQL('turn'),
 }
 
 #: How the task list groups tickets into rows. ``run``: one row per
@@ -617,7 +617,7 @@ def _unit_row(row: Row) -> Row:
 
 #: The tickets that have not started: the backlog, which a person
 #: orders by rank. Their inbox group is ``queued``.
-BACKLOG_STATUSES: tuple[Status, ...] = ('held', 'queued', 'open')
+BACKLOG_STATUSES: tuple[Status, ...] = backlog_order.BACKLOG
 
 #: The smallest gap between two ranks before :meth:`TicketStore.rank`
 #: numbers the ranks again.
@@ -2124,13 +2124,29 @@ class TicketStore:
         ).format(backlog.query())
 
     async def place(
-        self, organization_id: str, task: Row
-    ) -> backlog_order.Place | None:
-        """Explain the place of the task in the order of work; ``None``
-        when it is not in the backlog."""
+        self, task: Row
+    ) -> tuple[backlog_order.Place, list[str]] | None:
+        """Explain the place of the task in the order of work, with the
+        short ids of the prerequisites that hold it. ``None`` when it is
+        not in the backlog."""
         async with self._pool.connection() as conn:
-            backlog = await backlog_order.Backlog.read(conn, organization_id)
-            return await backlog.place(conn, task)
+            backlog = await backlog_order.Backlog.read(
+                conn, task['organization_id']
+            )
+            place = await backlog.place(conn, task['id'])
+            if place is None:
+                return None
+            cursor = await conn.execute(
+                'SELECT p.short_id FROM tickets.ticket_dependencies AS d'
+                ' JOIN tickets.tickets AS p'
+                ' ON p.organization_id = d.organization_id'
+                ' AND p.id = d.prerequisite_ticket_id'
+                ' WHERE d.dependent_ticket_id = %s AND d.gates'
+                " AND NOT (p.status = 'closed' AND p.outcome = ANY(%s))"
+                ' ORDER BY p.created_at, p.id',
+                (task['id'], list(DONE_OUTCOMES)),
+            )
+            return place, [row[0] for row in await cursor.fetchall()]
 
     @staticmethod
     def _units(
@@ -2194,7 +2210,9 @@ class TicketStore:
         ).format(
             units=self._units(
                 conditions, await self._backlog_join(organization_id)
-            ),
+            )
+            if group in (None, 'queued')
+            else self._units(conditions),
             order=_UNIT_ORDER,
             where=where,
             read_columns=sql.SQL(READ_COLUMNS),
@@ -6807,7 +6825,7 @@ async def _rank_after(
     await conn.execute(
         'UPDATE tickets.tickets AS t SET backlog_rank = s.n'
         ' FROM (SELECT id, row_number() OVER (ORDER BY backlog_rank,'
-        ' created_at DESC, id DESC) AS n FROM tickets.tickets'
+        ' created_at, id) AS n FROM tickets.tickets'
         ' WHERE organization_id = %s AND status = ANY(%s)'
         ' AND backlog_rank IS NOT NULL) AS s'
         ' WHERE t.id = s.id',

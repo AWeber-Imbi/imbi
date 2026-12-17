@@ -18,8 +18,8 @@ import { defaultSlot } from './todoMath'
 
 /**
  * Rank a Go / no-go ticket in the caller's backlog: the ranked tickets
- * they own or are assigned, in rank order. Ranks are org-wide, so the
- * ticket goes right after the ticket above its slot.
+ * they own or are assigned, in the order of work. The ticket goes after
+ * the ticket above its slot, or the closest one of its own initiative.
  */
 export function RankPanel({
   onClose,
@@ -51,7 +51,7 @@ export function RankPanel({
       onSuccess: () => {
         onClose()
         // Undo removes only this ticket's rank; it goes back to Go / no-go.
-        toast(`${t.short_id} ranked #${at + 1} in your backlog`, {
+        toast(`${t.short_id} ranked in your backlog`, {
           action: {
             label: 'Undo',
             onClick: () =>
@@ -109,8 +109,8 @@ export function RankPanel({
           up. Choose where {t.short_id} goes.
         </p>
         <p className="text-tertiary">
-          Your backlog: tickets you own or are assigned. Ranks are org-wide, so{' '}
-          {t.short_id} goes right after the ticket above it.
+          Your backlog: tickets you own or are assigned. A rank orders tickets
+          inside an initiative, and initiatives take turns.
         </p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           <Button

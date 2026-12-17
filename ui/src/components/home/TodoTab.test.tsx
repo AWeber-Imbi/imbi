@@ -420,7 +420,7 @@ describe('TodoTab', () => {
       string,
       { action: { label: string; onClick: () => void } },
     ]
-    expect(message).toBe('T-12 ranked #1 in your backlog')
+    expect(message).toBe('T-12 ranked in your backlog')
     expect(options.action.label).toBe('Undo')
     options.action.onClick()
     expect(endpoints.unrankTicket).toHaveBeenCalledWith('acme', 'T-12')

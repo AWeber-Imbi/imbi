@@ -10,8 +10,8 @@ the weights. These rules keep each wait short:
 - Equal counters: the longest wait goes first. A wait starts at the last
   start or at the join, the later of the two.
 - When nothing waits, all counters go back to zero.
-- An initiative that waits for a worker of another kind saves no turns:
-  its counter follows the lowest counter that this worker can serve.
+- An initiative that this worker cannot serve now saves no turns: its
+  counter follows the lowest counter that the worker can serve.
 
 This module has no I/O: the caller keeps :meth:`Turns.dump` in the
 ``tickets.share_pools`` row of the pool, and holds its lock.
@@ -68,12 +68,12 @@ class Turns:
         if not self._waiting:
             self._counters = {}
         served = [key for key in self._waiting if key not in others]
-        if served:
-            self._lift(min(self._counters[key] for key in served), others)
         lowest = min(
             (self._counters[key] for key in served or self._waiting),
             default=None,
         )
+        if lowest is not None:
+            self._lift(lowest, others)
         for key, weight in weights.items():
             if key in self._waiting:
                 continue
@@ -116,7 +116,7 @@ class Turns:
         return self._counters.get(key, 0.0)
 
     def since(self, key: str) -> int:
-        return self._waiting.get(key, 0)
+        return self._waiting[key]
 
     def actual(self, key: str) -> float | None:
         """The part of the last starts that ``key`` got."""

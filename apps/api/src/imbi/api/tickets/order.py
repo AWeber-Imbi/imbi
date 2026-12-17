@@ -18,13 +18,17 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api.tickets import shares
-from imbi.common import models, settings
+from imbi.common import graph, models, settings
 
 #: The pool of all the agents of an organization.
 AGENTS = 'agents'
 
 #: The statuses of a ticket that has not started (ADR 0028).
-BACKLOG = ('held', 'queued', 'open')
+BACKLOG: tuple[typing.Literal['held', 'queued', 'open'], ...] = (
+    'held',
+    'queued',
+    'open',
+)
 
 type Row = dict[str, typing.Any]
 Level = models.InitiativeLevel
@@ -46,32 +50,40 @@ IN_LANE: typing.LiteralString = (
 )
 
 #: A runner has the chain of ticket ``t``, so the ticket started. It stays
-#: ``queued`` until the runner opens its session.
+#: ``queued`` until the runner opens its session. A person ticket can have
+#: the chain of an agent that worked it before.
 CLAIMED: typing.LiteralString = (
-    'EXISTS (SELECT 1 FROM harness.chains AS c'
+    "t.assignee_kind = 'agent' AND"
+    ' EXISTS (SELECT 1 FROM harness.chains AS c'
     ' WHERE c.root_ticket_id = COALESCE(t.chain_id, t.id)'
     " AND c.state <> 'queued')"
 )
 
 #: The band of ticket ``t``: claimed tickets are first. Critical tickets
-#: go before the lanes take turns, and held tickets go after, because
-#: they cannot start.
+#: go before the lanes take turns. Held tickets, and those whose agent
+#: is in ``{disabled}``, go after, because they cannot start.
 _BAND: typing.LiteralString = (
-    'CASE WHEN ' + CLAIMED + " THEN -1 WHEN t.status = 'held' THEN 2"
+    'CASE WHEN '
+    + CLAIMED
+    + " THEN -1 WHEN t.status = 'held' OR t.agent_id = ANY({disabled})"
+    ' THEN 2'
     " WHEN t.priority = 'urgent' THEN 0 ELSE 1 END"
 )
 
 
-class Lane(typing.NamedTuple):
-    """The tickets of an initiative in a pool that can start."""
+#: Put the counters of the agents back to zero where nothing waits, as
+#: :class:`.shares.Turns` does.
+RESET: typing.LiteralString = (
+    "UPDATE tickets.share_pools SET state = jsonb_build_object('recent',"  # noqa: S608
+    " state->'recent')"
+    " WHERE pool = 'agents' AND state->'waiting' <> '{}'"
+    ' AND NOT EXISTS (SELECT 1 FROM tickets.tickets AS t'
+    ' WHERE t.organization_id = share_pools.organization_id'
+    " AND t.status = 'queued' AND NOT (" + CLAIMED + '))'
+)
 
-    pool: str
-    initiative_id: uuid.UUID | None
-    level: Level | None
-
-    @property
-    def key(self) -> str:
-        return lane_key(self.initiative_id)
+#: The weight of each lane that has a ready ticket, by its key.
+type Lanes = dict[str, float]
 
 
 class Place(typing.NamedTuple):
@@ -87,6 +99,11 @@ class Place(typing.NamedTuple):
     weight: float
     due_share: float | None
     actual_share: float | None
+
+
+def team_pool(team_id: str | None) -> str:
+    """The pool of the people of a team, as :data:`_POOL` gives it."""
+    return f'team:{team_id or ""}'
 
 
 def lane_key(initiative_id: uuid.UUID | None) -> str:
@@ -120,13 +137,31 @@ async def organization_weights(
         statement, ([json.dumps(id_) for id_ in organization_ids],)
     )
     found = {
-        str(json.loads(id_)): json.loads(stored) if stored else None
+        str(graph.parse_agtype(id_)): graph.parse_agtype(stored)
         for id_, stored in await cursor.fetchall()
     }
     return {
         id_: models.InitiativeWeights.model_validate(found.get(id_) or {})
         for id_ in organization_ids
     }
+
+
+async def _disabled_agents(
+    conn: typing.Any, organization_id: str
+) -> list[str]:
+    """The agents of the organization that take no work now."""
+    cursor = await conn.execute(
+        sql.SQL(
+            "SELECT {id} FROM {table} WHERE {org} = %s AND {enabled} = 'false'"
+        ).format(
+            id=_property('id'),
+            org=_property('org_id'),
+            enabled=_property('enabled'),
+            table=sql.Identifier(settings.Postgres().graph_name, 'Agent'),
+        ),
+        (json.dumps(organization_id),),
+    )
+    return [str(graph.parse_agtype(row[0])) for row in await cursor.fetchall()]
 
 
 def _property(name: typing.LiteralString) -> sql.Composed:
@@ -183,45 +218,76 @@ async def save(
 
 
 async def _lanes(
-    conn: typing.Any, organization_id: str, pool: str | None = None
-) -> list[Lane]:
-    """The lanes with a ticket that can start and is not Critical, the
-    longest wait first."""
+    conn: typing.Any,
+    organization_id: str,
+    weights: models.InitiativeWeights,
+    *,
+    disabled: abc.Sequence[str] = (),
+    without: uuid.UUID | None = None,
+) -> dict[str, Lanes]:
+    """The lanes of each pool that have a ticket that can start and is
+    not Critical, the longest wait first: band 1 of :data:`_BAND`. The
+    ticket ``without`` does not count."""
     cursor = await conn.execute(
         'SELECT s.pool, s.initiative_id, i.level FROM (SELECT '  # noqa: S608
         + _POOL
         + ' AS pool, t.initiative_id, min(t.created_at) AS since'
         ' FROM tickets.tickets AS t WHERE t.organization_id = %s'
-        " AND t.status = ANY('{queued,open}')"
-        " AND t.priority <> 'urgent' AND NOT "
+        " AND t.status = ANY('{queued,open}') AND t.priority <> 'urgent'"
+        ' AND t.id IS DISTINCT FROM %s'
+        ' AND (t.agent_id = ANY(%s)) IS NOT TRUE AND NOT ('
         + CLAIMED
-        + ' GROUP BY 1, 2) AS s'
+        + ') GROUP BY 1, 2) AS s'
         ' LEFT JOIN tickets.initiatives AS i ON i.id = s.initiative_id'
-        ' WHERE %s::text IS NULL OR s.pool = %s'
         ' ORDER BY s.since, s.initiative_id',
-        (organization_id, pool, pool),
+        (organization_id, without, list(disabled)),
     )
-    return [Lane(*row) for row in await cursor.fetchall()]
+    lanes: dict[str, Lanes] = {}
+    for pool, initiative_id, level in await cursor.fetchall():
+        lanes.setdefault(pool, {})[lane_key(initiative_id)] = weight(
+            weights, level
+        )
+    return lanes
+
+
+#: The initiative level of a ticket, and whether a person started the
+#: ticket before, in its current period.
+_PERSON_START: typing.LiteralString = (
+    'SELECT i.level, EXISTS (SELECT 1 FROM tickets.events AS e'
+    " WHERE e.ticket_id = t.id AND e.type = 'state.changed'"
+    " AND e.payload->>'to' = 'in_progress'"
+    " AND e.at >= coalesce(t.period_started_at, '-infinity'))"
+    ' FROM tickets.tickets AS t'
+    ' LEFT JOIN tickets.initiatives AS i ON i.id = t.initiative_id'
+    ' WHERE t.id = %s'
+)
 
 
 async def start(conn: typing.Any, ticket: Row) -> None:
-    """Count the start of a person ticket, before its status changes. A
-    Critical ticket does not use the share of its initiative."""
-    if ticket['priority'] == 'urgent' or ticket['status'] != 'open':
+    """Count the start of a person ticket, before its status changes. Only
+    the first start counts, and a Critical ticket does not use the share
+    of its initiative."""
+    if ticket['priority'] == 'urgent':
+        return
+    cursor = await conn.execute(_PERSON_START, (ticket['id'],))
+    level, started = await cursor.fetchone()
+    if started:
         return
     organization_id = ticket['organization_id']
-    pool = f'team:{ticket["team_id"] or ""}'
-    turns = (await load(conn, [organization_id], pool))[organization_id]
+    pool = team_pool(ticket['team_id'])
     weights = (await organization_weights(conn, [organization_id]))[
         organization_id
     ]
-    ready = {
-        lane.key: weight(weights, lane.level)
-        for lane in await _lanes(conn, organization_id, pool)
-    }
+    turns = (await load(conn, [organization_id], pool))[organization_id]
+    # The lanes that still wait after the start.
+    waiting = (
+        await _lanes(conn, organization_id, weights, without=ticket['id'])
+    ).get(pool, {})
     key = lane_key(ticket['initiative_id'])
-    turns.ready(ready)
-    turns.start(key, ready[key])
+    turns.ready({key: weight(weights, level)} | waiting)
+    turns.start(key, weight(weights, level))
+    if not waiting:
+        turns.ready({})
     await save(conn, organization_id, pool, turns, started=True)
 
 
@@ -232,11 +298,13 @@ class Backlog:
         self,
         organization_id: str,
         weights: models.InitiativeWeights,
-        lanes: list[Lane],
+        disabled: list[str],
+        lanes: dict[str, Lanes],
         pools: dict[str, shares.Turns],
     ) -> None:
         self._organization_id = organization_id
         self._weights = weights
+        self._disabled = disabled
         self._lanes = lanes
         self._pools = pools
 
@@ -244,7 +312,10 @@ class Backlog:
     async def read(cls, conn: typing.Any, organization_id: str) -> typing.Self:
         """Read the counters, and let each lane join that has ready work
         since the last start. Nothing is stored."""
-        weights = await organization_weights(conn, [organization_id])
+        weights = (await organization_weights(conn, [organization_id]))[
+            organization_id
+        ]
+        disabled = await _disabled_agents(conn, organization_id)
         cursor = await conn.execute(
             'SELECT pool, state FROM tickets.share_pools'
             ' WHERE organization_id = %s',
@@ -254,22 +325,15 @@ class Backlog:
             pool: shares.Turns(state)
             for pool, state in await cursor.fetchall()
         }
-        lanes = await _lanes(conn, organization_id)
-        self = cls(organization_id, weights[organization_id], lanes, pools)
-        for pool in {lane.pool for lane in lanes}:
-            pools.setdefault(pool, shares.Turns()).ready(self._ready(pool))
-        return self
-
-    def _ready(self, pool: str) -> dict[str, float]:
-        return {
-            lane.key: weight(self._weights, lane.level)
-            for lane in self._lanes
-            if lane.pool == pool
-        }
+        lanes = await _lanes(conn, organization_id, weights, disabled=disabled)
+        for pool, ready in lanes.items():
+            pools.setdefault(pool, shares.Turns()).ready(ready)
+        return cls(organization_id, weights, disabled, lanes, pools)
 
     def query(self) -> sql.Composed:
         """A query that gives each backlog ticket its ``turn`` in the
-        organization, and its pool, ``band``, ``place``, and ``position``.
+        organization, and its ``pool``, ``initiative_id``, ``band``, and
+        ``position`` in the pool.
 
         Each pool has its own order. ``turn`` merges the pools by rank:
         the pools do not compete, so a list of more than one pool can keep
@@ -277,25 +341,24 @@ class Backlog:
         """
         lanes = [
             {
-                'pool': lane.pool,
-                'initiative_id': lane.key or None,
-                'weight': weight(self._weights, lane.level),
-                'counter': self._pools[lane.pool].counter(lane.key),
-                'since': self._pools[lane.pool].since(lane.key),
+                'pool': pool,
+                'initiative_id': key or None,
+                'weight': lane_weight,
+                'counter': self._pools[pool].counter(key),
+                'since': self._pools[pool].since(key),
             }
-            for lane in self._lanes
+            for pool, ready in self._lanes.items()
+            for key, lane_weight in ready.items()
         ]
         return sql.SQL(
             'SELECT m.*, row_number() OVER (ORDER BY m.merge, m.position)'  # noqa: S608
             ' AS turn FROM (SELECT p.*, max(p.age) OVER (PARTITION BY p.pool'
             ' ORDER BY p.position) AS merge FROM (SELECT l.*,'
             ' row_number() OVER (PARTITION BY l.pool ORDER BY l.band,'
-            ' CASE WHEN l.band = 1 THEN'
             # Round, because equal sums can differ in the last bit.
-            ' round((s.counter + (l.place - 1) / s.weight)::numeric, 9) END,'
+            ' round((s.counter + (l.place - 1) / s.weight)::numeric, 9),'
             # Equal: the lane that started least recently goes first.
-            ' CASE WHEN l.band = 1 AND l.place > 1'
-            ' THEN -1 / s.weight END NULLS FIRST,'
+            ' CASE WHEN l.place > 1 THEN -1 / s.weight END NULLS FIRST,'
             ' s.since, l.age) AS position'
             ' FROM (SELECT b.*, row_number() OVER (PARTITION BY b.pool,'
             ' b.initiative_id, b.band ORDER BY b.age) AS place'
@@ -311,15 +374,19 @@ class Backlog:
             ' WHERE t.organization_id = {org} AND t.status = ANY({backlog}))'
             ' AS b) AS l LEFT JOIN jsonb_to_recordset({lanes}) AS s(pool text,'
             ' initiative_id uuid, weight float8, counter float8, since int)'
-            ' ON s.pool = l.pool AND s.initiative_id'
+            # Only these tickets take turns.
+            ' ON l.band = 1 AND s.pool = l.pool AND s.initiative_id'
             ' IS NOT DISTINCT FROM l.initiative_id) AS p) AS m'
         ).format(
             org=sql.Literal(self._organization_id),
             backlog=sql.Literal(list(BACKLOG)),
             lanes=sql.Literal(pg_json.Jsonb(lanes)),
+            disabled=sql.Literal(self._disabled),
         )
 
-    async def place(self, conn: typing.Any, ticket: Row) -> Place | None:
+    async def place(
+        self, conn: typing.Any, ticket_id: uuid.UUID
+    ) -> Place | None:
         """Explain the place of a ticket; ``None`` when it is not in the
         backlog, or a runner has it."""
         async with conn.cursor(row_factory=rows.dict_row) as cursor:
@@ -333,15 +400,15 @@ class Backlog:
                     ' WHERE b.band >= 0) AS q'
                     ' LEFT JOIN tickets.initiatives AS i'
                     ' ON i.id = q.initiative_id'
-                    ' WHERE q.ticket_id = %s AND q.band >= 0'
+                    ' WHERE q.ticket_id = %s'
                 ).format(self.query()),
-                (ticket['id'],),
+                (ticket_id,),
             )
             row = await cursor.fetchone()
         if row is None:
             return None
         key = lane_key(row['initiative_id'])
-        ready = self._ready(row['pool'])
+        ready = self._lanes.get(row['pool'], {})
         turns = self._pools.get(row['pool'])
         return Place(
             pool=row['pool'],

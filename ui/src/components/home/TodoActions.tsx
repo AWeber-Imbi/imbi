@@ -581,7 +581,7 @@ function StartAgentAction({
                 .catch((e: unknown) => toast.error(errorMessage(e as Error))),
           },
           description:
-            'Its agent takes queued tickets by priority, then age. Follow it under Handed off.',
+            'Its agent takes it in backlog order. Follow it under Handed off.',
         })
       }
       orgSlug={orgSlug}

@@ -84,7 +84,7 @@ _BUSY: typing.LiteralString = """
 #: root is a task that is its own chain, not a task of an origin kind,
 #: so a reopened child, which starts a new chain, is a root (ADR 0028).
 #: Nothing is claimable while ``%(pause)s`` is paused (ADR 0034).
-_CLAIMABLE: typing.LiteralString = ''.join(
+_READY: typing.LiteralString = ''.join(
     (
         """
   FROM tickets.tickets AS t
@@ -99,8 +99,14 @@ _CLAIMABLE: typing.LiteralString = ''.join(
         OR c.state = 'queued')
    AND NOT """,
         pauses.PAUSED,
+    )
+)
+
+#: The agent of task ``t`` has no free place.
+_AT_LIMIT: typing.LiteralString = ''.join(
+    (
         """
-   AND NOT EXISTS (
+   EXISTS (
        SELECT 1 FROM jsonb_each_text(%(limits)s) AS l(agent_id, max)
         WHERE l.agent_id = t.agent_id
           AND """,
@@ -110,17 +116,26 @@ _CLAIMABLE: typing.LiteralString = ''.join(
     )
 )
 
-#: The queued tasks of each initiative, Critical ones apart: its next
-#: tasks that the runner may run (``%(runnable)s``), and how long it
-#: waits. ``heads`` has more than one task, because a task can be locked.
+#: The ready tasks of each initiative: its next tasks that the runner can
+#: take now, and how long it waits. An initiative whose tasks all need
+#: another runner, or a free place of their agent, has no ``heads``, but
+#: it still waits for its turn. Critical tasks (no ``turns``) are one
+#: row for each organization. ``heads`` has more than one task, because a
+#: task can be locked.
 _LANES_QUERY: typing.LiteralString = ''.join(
     (
-        'SELECT q.*, i.level FROM (SELECT t.organization_id, t.initiative_id,'
-        " t.priority = 'urgent' AS critical, min(t.created_at) AS since,"
+        'WITH reset AS (',
+        order.RESET,
+        ') SELECT q.*, i.level FROM (SELECT t.organization_id,'
+        " t.priority <> 'urgent' AS turns,"
+        " CASE WHEN t.priority <> 'urgent' THEN t.initiative_id END"
+        ' AS initiative_id, min(t.created_at) AS since,'
         ' (array_agg(t.id ORDER BY ',
         order.IN_LANE,
-        ') FILTER (WHERE t.agent_id = ANY(%(runnable)s)))[1:5] AS heads',
-        _CLAIMABLE,
+        ') FILTER (WHERE t.agent_id = ANY(%(runnable)s) AND NOT',
+        _AT_LIMIT,
+        '))[1:10] AS heads',
+        _READY,
         ' GROUP BY 1, 2, 3) AS q'
         ' LEFT JOIN tickets.initiatives AS i ON i.id = q.initiative_id'
         ' ORDER BY q.since, q.initiative_id',
@@ -131,20 +146,17 @@ _LANES_QUERY: typing.LiteralString = ''.join(
 _CLAIM_QUERY: typing.LiteralString = (
     'SELECT t.*, '  # noqa: S608
     + task_store.READ_COLUMNS
-    + ' FROM tickets.tickets AS t WHERE t.id = ANY(%(ids)s)'
+    # The first claim of the chain in this period of its root task. A new
+    # claim after a lost runner, or of a child, is not a start.
+    + ', NOT EXISTS (SELECT 1 FROM harness.claims AS k'
+    ' JOIN tickets.tickets AS r ON r.id = k.ticket_id'
+    ' WHERE k.ticket_id = COALESCE(t.chain_id, t.id)'
+    " AND k.claimed_at >= coalesce(r.period_started_at, '-infinity'))"
+    ' AS starts'
+    ' FROM tickets.tickets AS t WHERE t.id = ANY(%(ids)s)'
     " AND t.status = 'queued' AND t.control = 'run'"
     ' ORDER BY array_position(%(ids)s, t.id)'
     ' LIMIT 1 FOR UPDATE OF t SKIP LOCKED'
-)
-
-#: Put the counters of the agents back to zero where nothing waits.
-_RESET_TURNS: typing.LiteralString = (
-    "UPDATE tickets.share_pools SET state = jsonb_build_object('recent',"  # noqa: S608
-    " coalesce(state->'recent', '[]'))"
-    " WHERE pool = %s AND state->'waiting' <> '{}'"
-    ' AND NOT EXISTS (SELECT 1 FROM tickets.tickets AS t'
-    ' WHERE t.organization_id = share_pools.organization_id'
-    " AND t.status = 'queued' AND NOT " + order.CLAIMED + ')'
 )
 
 #: The claimable tasks of each agent, with the places that its tasks
@@ -156,7 +168,9 @@ _QUEUED_QUERY: typing.LiteralString = ''.join(
         ' count(DISTINCT COALESCE(t.chain_id, t.id)) AS queued, ',
         _BUSY,
         ' AS busy',
-        _CLAIMABLE,
+        _READY,
+        ' AND NOT',
+        _AT_LIMIT,
         ' GROUP BY t.agent_id',
     )
 )
@@ -547,64 +561,61 @@ class HarnessStore:
     ) -> tuple[Row, float | None] | None:
         """Lock the next task that a runner of ``pool`` may run, and count
         its start (ADR 0038). Return the task, and the weight that the
-        start counts with (``None``: Critical).
+        start counts with (``None``: it does not count).
 
         The organization that started a task least recently goes first.
         In it, Critical tasks go first, then the initiatives take turns.
         The caller holds the claim lock.
         """
         params = _claim_params(pool, agents, limits, self.pause_service)
-        async with conn.cursor(row_factory=rows.dict_row) as cursor:
-            await cursor.execute(
-                _LANES_QUERY,
-                # Every agent: an initiative that waits for a runner with
-                # other labels keeps its counter.
-                params
-                | {'agents': list(agents), 'runnable': params['agents']},
-            )
-            lanes = await cursor.fetchall()
-        organizations = {
-            lane['organization_id'] for lane in lanes if lane['heads']
-        }
-        await conn.execute(_RESET_TURNS, (order.AGENTS,))
+        lanes: dict[str, list[Row]] = {}
+        for lane in await _fetch_all(
+            conn,
+            _LANES_QUERY,
+            params | {'agents': list(agents), 'runnable': params['agents']},
+        ):
+            lanes.setdefault(lane['organization_id'], []).append(lane)
+        organizations = [
+            organization_id
+            for organization_id, mine in lanes.items()
+            if any(lane['heads'] for lane in mine)
+        ]
         if not organizations:
             return None
         weights = await order.organization_weights(conn, organizations)
         turns = await order.load(conn, organizations, order.AGENTS)
         ids: list[uuid.UUID] = []
-        ready_weights: dict[str, dict[str, float]] = {}
+        ready: dict[str, dict[str, float]] = {}
         for organization_id, state in turns.items():
-            mine = [
-                x for x in lanes if x['organization_id'] == organization_id
-            ]
-            ready = {
-                order.lane_key(lane['initiative_id']): lane
-                for lane in mine
-                if not lane['critical']
+            heads: dict[str, list[uuid.UUID]] = {
+                order.lane_key(lane['initiative_id']): lane['heads'] or []
+                for lane in lanes[organization_id]
+                if lane['turns']
             }
-            ready_weights[organization_id] = {
-                key: order.weight(weights[organization_id], lane['level'])
-                for key, lane in ready.items()
+            ready[organization_id] = {
+                order.lane_key(lane['initiative_id']): order.weight(
+                    weights[organization_id], lane['level']
+                )
+                for lane in lanes[organization_id]
+                if lane['turns']
             }
             state.ready(
-                ready_weights[organization_id],
-                {key for key, lane in ready.items() if not lane['heads']},
+                ready[organization_id],
+                {key for key, own in heads.items() if not own},
             )
-            for lane in mine:
-                if lane['critical']:
+            for lane in lanes[organization_id]:
+                if not lane['turns']:
                     ids += lane['heads'] or []
             for key in state.order():
-                ids += ready[key]['heads'] or []
+                ids += heads[key]
         task = await _fetch_one(conn, _CLAIM_QUERY, {'ids': ids})
         if task is None:
             return None
         organization_id = task['organization_id']
         key = order.lane_key(task['initiative_id'])
-        counted = (
-            None
-            if task['priority'] == 'urgent'
-            else ready_weights[organization_id].get(key)
-        )
+        counted = None
+        if task.pop('starts') and task['priority'] != 'urgent':
+            counted = ready[organization_id].get(key)
         if counted is not None:
             turns[organization_id].start(key, counted)
         await order.save(
