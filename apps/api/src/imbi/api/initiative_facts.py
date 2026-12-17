@@ -148,16 +148,21 @@ def facts_of(
     return facts
 
 
-def failed_of(work: Work, urls: abc.Iterable[str], env: str) -> Row | None:
+def failed_of(
+    work: Work,
+    urls: abc.Iterable[str],
+    env: str,
+    told: abc.Container[str] = (),
+) -> Row | None:
     """The newest deployment of a project to ``env``, when it failed and
-    had a merge of the ticket."""
+    had a merge of the ticket, and the holder was not ``told``."""
     for url in urls:
         pr = work.pull_requests.get(tickets.url_key(url))
         if pr is None or pr.state != 'merged':
             continue
         for project in pr.projects:
             deployment, at = work.failed.get((project, env), ('', _NEVER))
-            if deployment and at >= pr.commit_at:
+            if deployment and deployment not in told and at >= pr.commit_at:
                 return {
                     'deployment_id': deployment,
                     'environment': env,
@@ -210,7 +215,16 @@ async def _read(
                 merged_at,
             ),
         ).projects.add(row['project_id'])
-    ids = sorted({row['project_id'] for row in rows if row['merged']})
+    # Each project of a merged pull request, also one that did not sync
+    # the merge yet.
+    ids = sorted(
+        {
+            project
+            for pr in work.pull_requests.values()
+            if pr.state == 'merged'
+            for project in pr.projects
+        }
+    )
     deploys = any(key.startswith('deployed:') for key in keys)
     if not ids or not (deploys or 'released' in keys):
         return work
@@ -353,18 +367,25 @@ async def _observe(tasks: tickets.TicketStore, work: Work, task: Row) -> None:
     facts = facts_of(work, urls, _keys(table) | {'merged'})
     at = stages.place(table, task)
     env = table[at].get('environment') if 0 <= at < len(table) else None
-    failed = failed_of(work, urls, env) if env else None
-    if failed and (
-        task['record_only'] or failed['deployment_id'] in task['told']
+    failed = (
+        failed_of(work, urls, env, task['told'])
+        if env and not task['record_only']
+        else None
+    )
+    known: list[str] = task['facts'] or []
+    # A fact that does not apply is not kept, but it can move the ticket.
+    if (
+        stages.true_keys(facts) == known
+        and not failed
+        and stages.follow(table, at, known, facts) is None
     ):
-        failed = None
-    if stages.true_keys(facts) == (task['facts'] or []) and not failed:
         return
     try:
         await tasks.observe_facts(
             task['organization_id'],
             task['short_id'],
             task['initiative_id'],
+            urls,
             facts,
             failed,
             ACTOR,

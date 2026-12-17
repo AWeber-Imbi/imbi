@@ -141,6 +141,14 @@ describe('hand-off events', () => {
     expect(systemText(event(1, 'stage.observed', observed), nameOf)).toBe(
       'Verify → Production: a rollback, the work is not deployed to production now',
     )
+    expect(
+      systemText(
+        event(1, 'stage.observed', { ...observed, record_only: true }),
+        nameOf,
+      ),
+    ).toBe(
+      'Verify → Production: a rollback, the work is not deployed to production now. Only recorded',
+    )
   })
 
   it('names the new owner', () => {

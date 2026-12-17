@@ -5794,8 +5794,10 @@ class TicketStore:
                 await write.update({'skipped_gates': _jsonb(names)})
             if at < 0:
                 at = stages.nearest(before['stages'], process['stages'], stage)
-            elif not stages.passes(process['stages'][at]) and (
-                _gate_of(before, stage) == _gate_of(process, stage)
+            elif (
+                not before['record_only']
+                and not stages.passes(process['stages'][at])
+                and _gate_of(before, stage) == _gate_of(process, stage)
             ):
                 return
             await _enter(write, process, at, actor)
@@ -5834,6 +5836,7 @@ class TicketStore:
         organization_id: str,
         short_id: str,
         initiative_id: uuid.UUID,
+        urls: abc.Sequence[str],
         facts: stages.Facts,
         failed: Row | None,
         actor: Actor,
@@ -5844,8 +5847,10 @@ class TicketStore:
         gets its decision before it closes. An initiative that only
         records gets the event of the move and not the move.
 
-        ``failed``: the newest deployment of the work to the environment
-        that the ticket waits for, when it failed."""
+        ``urls``: the pull requests that gave the facts. When the ticket
+        has others now, the next round finds the facts again. ``failed``:
+        the newest deployment of the work to the environment that the
+        ticket waits for, when it failed."""
         async with self._write(organization_id, short_id) as write:
             task = write.task
             process = await _fetch_one(
@@ -5855,6 +5860,14 @@ class TicketStore:
                 (initiative_id,),
             )
             if process is None or task['initiative_id'] != initiative_id:
+                return
+            links = await _fetch_one(
+                write.conn,
+                'SELECT' + _PR_URLS + ' FROM tickets.tickets AS t'
+                ' WHERE t.id = %s',
+                (task['id'],),
+            )
+            if set(links['pr_urls'] if links else ()) != set(urls):
                 return
             table = process['stages']
             at = stages.place(table, task)
@@ -5882,13 +5895,13 @@ class TicketStore:
                 )
             if process['record_only']:
                 return
+            if (
+                failed
+                and 0 <= at < len(table)
+                and failed['environment'] == table[at].get('environment')
+            ):
+                await _tell_failed(write, failed, actor)
             if to is None:
-                if (
-                    failed
-                    and 0 <= at < len(table)
-                    and failed['environment'] == table[at].get('environment')
-                ):
-                    await _tell_failed(write, failed, actor)
                 return
             if to <= at:
                 note = (

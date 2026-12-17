@@ -213,12 +213,13 @@ function observedText(p: TicketEvent['payload']): string {
   const [kind, env] = String(p.fact).split(':')
   const fact = FACTS[kind as keyof typeof FACTS] + (env ? ` to ${env}` : '')
   const gates = ((p.gates ?? []) as string[]).join(', ')
+  const only = p.record_only ? '. Only recorded' : ''
   if (p.rollback)
-    return `${words(String(p.from ?? 'start'))} → ${words(String(p.to))}: a rollback, ${fact.replace('is ', 'is not ')} now`
+    return `${words(String(p.from ?? 'start'))} → ${words(String(p.to))}: a rollback, ${fact.replace('is ', 'is not ')} now${only}`
   return [
     `${words(String(p.from ?? 'start'))} → ${p.to ? words(String(p.to)) : 'done'}: ${fact}`,
     gates && `. No decision yet for ${gates}`,
-    p.record_only && '. Only recorded',
+    only,
   ]
     .filter(Boolean)
     .join('')

@@ -141,7 +141,7 @@ def follow(
         if (
             key in facts
             and key not in known
-            and (key != 'pr_ready' or i == at)
+            and (key != 'pr_ready' or i == max(at, 0))
             and (facts[key] or not gate)
         ):
             to, gate = i + 1, False

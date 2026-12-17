@@ -77,6 +77,10 @@ class FollowTestCase(unittest.TestCase):
     def test_a_ready_pull_request_does_not_start_the_work(self) -> None:
         self.assertIsNone(self.follow('triage', {}, self.ready))
 
+    def test_a_ready_pull_request_before_the_first_stage(self) -> None:
+        self.table = self.table[1:]
+        self.assertEqual(self.follow('none', {}, self.ready), 'review')
+
     def test_the_stage_shows_the_truth(self) -> None:
         self.assertEqual(self.follow('triage', {}, self.merged), 'approve')
         self.assertEqual(self.follow('review', self.ready, self.live), 'end')
@@ -197,6 +201,10 @@ class FactsTestCase(unittest.TestCase):
         failed = initiative_facts.failed_of(self.work, urls, 'production')
         assert failed
         self.assertEqual(failed['deployment_id'], 'd2')
+        # The holder knows of it.
+        self.assertIsNone(
+            initiative_facts.failed_of(self.work, urls, 'production', ['d2'])
+        )
 
 
 class ReconcileTestCase(ProcessTestCase):
@@ -429,6 +437,71 @@ class ReconcileTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         await self.sweep()
         await self.at(self.lead, 'review', 'needs_review', self.member)
+
+    async def test_a_release_moves_a_ticket_past_production(self) -> None:
+        # The project only releases: production does not apply to it.
+        await self.stages(
+            fact('merged', stage='merge'),
+            fact('deployed:production', stage='production'),
+            finished('verify', roles=['engineer']),
+        )
+        self.work_.environments = {}
+        self.work_.released['web'] = MERGED - HOUR
+        await self.sweep('merged')
+        await self.at(self.lead, 'production', 'open', self.email)
+        self.work_.released['web'] = MERGED + HOUR
+        await self.sweep()
+        await self.at(self.lead, 'verify', 'open', self.email)
+
+    async def test_a_failure_is_told_before_the_ticket_moves(self) -> None:
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}})'
+            " MERGE (e:Environment {{slug: 'staging'}})"
+            '-[:BELONGS_TO]->(o) RETURN e.slug AS slug',
+            {'org': self.org},
+            ['slug'],
+        )
+        await self.stages(
+            fact('deployed:staging', stage='staging'),
+            fact('deployed:production', stage='production'),
+            finished('verify', roles=['engineer']),
+        )
+        self.work_.environments['web'] = {'staging', 'production'}
+        self.work_.failed['web', 'staging'] = ('d1', MERGED)
+        self.serve(MERGED)
+        await self.sweep('merged')
+        await self.at(self.lead, 'verify', 'open', self.email)
+        failed = [
+            e['payload']['deployment_id']
+            for e in await self.events(self.lead)
+            if e['type'] == 'stage.deploy_failed'
+        ]
+        self.assertEqual(failed, ['d1'])
+
+    async def test_facts_of_other_pull_requests_do_not_count(self) -> None:
+        row = await self.task_row(self.lead)
+        before = await self.events(self.lead)
+        await self.store.observe_facts(
+            self.org,
+            self.lead,
+            row['initiative_id'],
+            [],
+            {'pr_ready': True, 'merged': True},
+            None,
+            ACTOR,
+        )
+        self.assertEqual(await self.events(self.lead), before)
+
+    async def test_the_end_of_only_record_hands_the_ticket_on(self) -> None:
+        await self.at(self.lead, 'build', 'queued', self.agent_id)
+        table = [
+            fact('pr_ready', stage='build'),
+            decision('review', role='product-owner'),
+        ]
+        await self.stages(*table, record_only=True)
+        await self.at(self.lead, 'build', 'queued', self.agent_id)
+        await self.stages(*table, record_only=False)
+        await self.at(self.lead, 'build', 'open', self.email)
 
     async def test_the_table_is_checked(self) -> None:
         for stage, status in (
