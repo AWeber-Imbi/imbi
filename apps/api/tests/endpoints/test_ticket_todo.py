@@ -156,7 +156,13 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         body = await self.todo()
         self.assertEqual(
             body['targets'],
-            {'answer': 4, 'review': 24, 'ship': 24, 'go_no_go': 168},
+            {
+                'answer': 4,
+                'review': 24,
+                'ship': 24,
+                'go_no_go': 168,
+                'by_level': {'low': 2, 'medium': 1, 'high': 0.5},
+            },
         )
         stages = {t['short_id']: t['stage'] for t in body['tickets']}
         self.assertEqual(

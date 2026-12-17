@@ -1,0 +1,105 @@
+import { Navigate, useParams } from 'react-router-dom'
+
+import {
+  initiativePath,
+  useInitiative,
+} from '@/components/initiatives/initiativeData'
+import { InitiativeDocuments } from '@/components/initiatives/InitiativeDocuments'
+import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
+import { InitiativeSettings } from '@/components/initiatives/InitiativeSettings'
+import { InitiativeTickets } from '@/components/initiatives/InitiativeTickets'
+import { StatusActions } from '@/components/initiatives/StatusActions'
+import { ErrorBanner } from '@/components/ui/error-banner'
+import { Sk } from '@/components/ui/skeleton'
+import { PageTabs, ZonePage } from '@/components/ZonePage'
+import { useOrganization } from '@/contexts/OrganizationContext'
+
+const TABS = [
+  ['overview', 'Overview'],
+  ['tickets', 'Tickets'],
+  ['documents', 'Documents'],
+  ['settings', 'Settings'],
+] as const
+
+/** Work › Initiatives › an initiative. */
+export function InitiativePage() {
+  const {
+    key = '',
+    subAction,
+    subId,
+    tab = 'overview',
+  } = useParams<{
+    key: string
+    subAction?: string
+    subId?: string
+    tab?: string
+  }>()
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  const { data: initiative, error } = useInitiative(orgSlug, key)
+  if (!TABS.some(([id]) => id === tab))
+    return <Navigate replace to={initiativePath(key)} />
+  // A failed refresh keeps the page, with the edits in its form.
+  if (error && !initiative)
+    return <ErrorBanner error={error} title="Failed to load the initiative" />
+  return (
+    <ZonePage
+      actions={
+        initiative && (
+          <StatusActions initiative={initiative} orgSlug={orgSlug} />
+        )
+      }
+      entity={initiative?.name ?? key}
+      loading={!initiative}
+      note={initiative?.key}
+    >
+      {!initiative ? (
+        <div aria-busy className="space-y-4">
+          <Sk h={40} />
+          <Sk h={240} />
+        </div>
+      ) : (
+        <>
+          <PageTabs
+            active={tab}
+            tabs={TABS.map(([id, label]) => ({
+              gate:
+                id === 'tickets'
+                  ? { anyPermission: ['ticket:read'] }
+                  : undefined,
+              id,
+              label:
+                id === 'tickets'
+                  ? `${label} ${initiative.open_tickets}`
+                  : label,
+              path: initiativePath(
+                initiative.key,
+                ...(id === 'overview' ? [] : [id]),
+              ),
+            }))}
+          />
+          {tab === 'overview' && (
+            <InitiativeOverview initiative={initiative} orgSlug={orgSlug} />
+          )}
+          {tab === 'tickets' && (
+            <InitiativeTickets initiative={initiative} orgSlug={orgSlug} />
+          )}
+          {tab === 'documents' && (
+            <InitiativeDocuments
+              initialAction={subAction}
+              initialDocumentId={subId}
+              initiativeKey={initiative.key}
+              orgSlug={orgSlug}
+            />
+          )}
+          {tab === 'settings' && (
+            <InitiativeSettings
+              initiative={initiative}
+              key={initiative.id}
+              orgSlug={orgSlug}
+            />
+          )}
+        </>
+      )}
+    </ZonePage>
+  )
+}

@@ -225,6 +225,7 @@ async def _lanes(
     *,
     disabled: abc.Sequence[str] = (),
     without: uuid.UUID | None = None,
+    people_only: bool = False,
 ) -> dict[str, Lanes]:
     """The lanes of each pool that have a ticket that can start and is
     not Critical, the longest wait first: band 1 of :data:`_BAND`. The
@@ -236,12 +237,13 @@ async def _lanes(
         ' FROM tickets.tickets AS t WHERE t.organization_id = %s'
         " AND t.status = ANY('{queued,open}') AND t.priority <> 'urgent'"
         ' AND t.id IS DISTINCT FROM %s'
+        " AND (NOT %s OR t.assignee_kind = 'person')"
         ' AND (t.agent_id = ANY(%s)) IS NOT TRUE AND NOT ('
         + CLAIMED
         + ') GROUP BY 1, 2) AS s'
         ' LEFT JOIN tickets.initiatives AS i ON i.id = s.initiative_id'
         ' ORDER BY s.since, s.initiative_id',
-        (organization_id, without, list(disabled)),
+        (organization_id, without, people_only, list(disabled)),
     )
     lanes: dict[str, Lanes] = {}
     for pool, initiative_id, level in await cursor.fetchall():
@@ -302,21 +304,34 @@ class Backlog:
         disabled: list[str],
         lanes: dict[str, Lanes],
         pools: dict[str, shares.Turns],
+        people_only: bool = False,
     ) -> None:
         self._organization_id = organization_id
         self._weights = weights
         self._disabled = disabled
         self._lanes = lanes
         self._pools = pools
+        self._people_only = people_only
 
     @classmethod
-    async def read(cls, conn: typing.Any, organization_id: str) -> typing.Self:
+    async def read(
+        cls,
+        conn: typing.Any,
+        organization_id: str,
+        *,
+        people_only: bool = False,
+    ) -> typing.Self:
         """Read the counters, and let each lane join that has ready work
-        since the last start. Nothing is stored."""
+        since the last start. Nothing is stored. ``people_only`` leaves
+        out the agents, which are a pool of their own."""
         weights = (await organization_weights(conn, [organization_id]))[
             organization_id
         ]
-        disabled = await _disabled_agents(conn, organization_id)
+        disabled = (
+            []
+            if people_only
+            else await _disabled_agents(conn, organization_id)
+        )
         cursor = await conn.execute(
             'SELECT pool, state FROM tickets.share_pools'
             ' WHERE organization_id = %s',
@@ -326,10 +341,18 @@ class Backlog:
             pool: shares.Turns(state)
             for pool, state in await cursor.fetchall()
         }
-        lanes = await _lanes(conn, organization_id, weights, disabled=disabled)
+        lanes = await _lanes(
+            conn,
+            organization_id,
+            weights,
+            disabled=disabled,
+            people_only=people_only,
+        )
         for pool, ready in lanes.items():
             pools.setdefault(pool, shares.Turns()).ready(ready)
-        return cls(organization_id, weights, disabled, lanes, pools)
+        return cls(
+            organization_id, weights, disabled, lanes, pools, people_only
+        )
 
     def query(self) -> sql.Composed:
         """A query that gives each backlog ticket its ``turn`` in the
@@ -374,7 +397,8 @@ class Backlog:
             + ', '
             + IN_LANE
             + ') AS age FROM tickets.tickets AS t'
-            ' WHERE t.organization_id = {org} AND t.status = ANY({backlog}))'
+            ' WHERE t.organization_id = {org} AND t.status = ANY({backlog})'
+            " AND (NOT {people_only} OR t.assignee_kind = 'person'))"
             ' AS b) AS l LEFT JOIN jsonb_to_recordset({lanes}) AS s(pool text,'
             ' initiative_id uuid, weight float8, counter float8, since int)'
             # Only these tickets take turns.
@@ -385,6 +409,7 @@ class Backlog:
             backlog=sql.Literal(list(BACKLOG)),
             lanes=sql.Literal(pg_json.Jsonb(lanes)),
             disabled=sql.Literal(self._disabled),
+            people_only=sql.Literal(self._people_only),
         )
 
     async def place(

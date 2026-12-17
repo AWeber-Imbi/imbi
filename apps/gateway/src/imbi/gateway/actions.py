@@ -580,6 +580,8 @@ class CreateTicketConfig(pydantic.BaseModel):
     #: The custom fields of the ticket, as CEL expressions by field
     #: name. A static value is a CEL literal, such as ``'sev2'``.
     custom_fields: dict[str, str] = {}
+    #: The key of the initiative that the ticket joins, such as ``CSL``.
+    initiative: str | None = None
     delivery_id_selector: json_pointer.JsonPointer = pydantic.Field(
         default_factory=lambda: jsonpointer.JsonPointer(
             '/metadata/delivery_id'
@@ -1499,6 +1501,8 @@ async def create_ticket(
             name: _evaluate_cel_value(expression, event)
             for name, expression in action_config.custom_fields.items()
         }
+    if action_config.initiative:
+        body['initiative'] = action_config.initiative
     async with ImbiClient() as client:
         await client.create_ticket(ctx.org_slug, webhook_id, delivery_id, body)
 

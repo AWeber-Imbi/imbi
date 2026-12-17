@@ -58,6 +58,7 @@ const BASE = {
   custom_fields: {},
   description: 'Sync the schemas',
   due_date: null,
+  initiative: null,
   labels: [],
   priority: 'normal',
   project_ids: [],

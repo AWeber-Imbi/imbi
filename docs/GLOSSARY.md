@@ -336,6 +336,13 @@ A ticket that another ticket, its dependent, depends on. A gating prerequisite h
 **Backlog**:
 The tickets that have not started, in the order in which work starts. Critical tickets are first, then initiatives take turns. People set the order inside an initiative.
 
+**To do**:
+The tickets that wait on a person, each with one action (answer, review, verify, merge, ship, or go / no-go) and the hours that it can wait. The level of the ticket's initiative changes the hours.
+_Avoid_: stage, for the action
+
+**Work next**:
+The first ticket in the order of work that a person can start. Home shows it when nothing in To do is past its target.
+
 **Initiative**:
 A named body of work in an organization that tickets belong to. Its level decides how much capacity its tickets get, and it does no work itself.
 _Avoid_: epic, program

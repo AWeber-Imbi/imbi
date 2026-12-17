@@ -7808,13 +7808,44 @@ export interface paths {
          *     the releases of its project, and the values of its summary fields
          *     (``summary_fields``), and the newest hand-off that gave it to the
          *     caller, with its note, who made it and when (``handoff``; ``None``
-         *     when none did). ``targets`` are the stage targets of
-         *     the organization, in hours. A caller that is not a person has none.
+         *     when none did). ``targets`` are the targets of the
+         *     organization, in hours, with the factors of the initiative levels
+         *     (``by_level``); ``target_hours`` of a ticket has its factor. A
+         *     caller that is not a person has none.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
          */
         get: operations["list_ticket_todo_api_organizations__org_slug__tickets_todo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Work Next
+         * @description The first ticket in the order of work that the caller can start:
+         *     an open ticket that is assigned to them, or that has no assignee and
+         *     is of one of their teams or of no team. Nothing is assigned; the
+         *     caller decides to take it. A caller that is not a person has none.
+         *
+         *     A ticket in no initiative counts only when it has a rank: else it
+         *     waits on the go or no-go decision of its owner.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the org.
+         */
+        get: operations["get_work_next_api_organizations__org_slug__tickets_next_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8516,7 +8547,8 @@ export interface paths {
          *             (``agent_ticket``), has an open session (``session_open``),
          *             has a pinned chain (``chain_pinned``), or a cancel is not
          *             done yet. The agent is disabled. Another person took the
-         *             unassigned ticket first (``ticket_changed``).
+         *             unassigned ticket first, or ``only_unassigned`` is true and
+         *             the ticket has an assignee (``ticket_changed``).
          *         422: The agent or the person is not in the org.
          */
         post: operations["hand_off_ticket_api_organizations__org_slug__tickets__short_id__hand_off_post"];
@@ -9958,12 +9990,12 @@ export interface paths {
          *         404: No such workflow, run, or step.
          *         409: The step is not a running create_ticket step,
          *             ``task_key_conflict``, ``owner_forbidden`` (the owner of an
-         *             agent ticket cannot make agent tickets), or
-         *             ``agent_disabled``.
+         *             agent ticket cannot make agent tickets),
+         *             ``agent_disabled``, or ``initiative_closed``.
          *         422: ``owner_not_member``, ``assignee_not_member``,
          *             ``agent_not_found``, ``invalid_due_date``, ``invalid_params``,
-         *             ``role_not_member``, ``project_not_found``, or
-         *             ``custom_fields_invalid``.
+         *             ``role_not_member``, ``project_not_found``,
+         *             ``initiative_not_found``, or ``custom_fields_invalid``.
          */
         post: operations["create_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__create_ticket_post"];
         delete?: never;
@@ -28118,7 +28150,7 @@ export interface components {
         };
         /**
          * StageTargets
-         * @description The hours that a ticket can wait on a person in each To do stage
+         * @description The hours that a ticket can wait on a person for each To do action
          *     before it is late.
          */
         StageTargets: {
@@ -28142,6 +28174,7 @@ export interface components {
              * @default 168
              */
             go_no_go: number;
+            by_level?: components["schemas"]["TargetFactors"];
         };
         /**
          * StaleSideEffect
@@ -29432,6 +29465,29 @@ export interface components {
             } | null;
         };
         /**
+         * TargetFactors
+         * @description The number that multiplies a To do target for a ticket in an
+         *     initiative of each level. A ticket in no initiative keeps the
+         *     target.
+         */
+        TargetFactors: {
+            /**
+             * Low
+             * @default 2
+             */
+            low: number;
+            /**
+             * Medium
+             * @default 1
+             */
+            medium: number;
+            /**
+             * High
+             * @default 0.5
+             */
+            high: number;
+        };
+        /**
          * TaskHighlight
          * @description A field of a task that the text query matched.
          */
@@ -29707,6 +29763,12 @@ export interface components {
              * @description For a person: when that person closes the ticket as done, it returns to its owner for this step instead of closing.
              */
             return_step?: ("verify" | "merge") | null;
+            /**
+             * Only Unassigned
+             * @description Refuse with ``ticket_changed`` when the ticket has an assignee, also for its owner.
+             * @default false
+             */
+            only_unassigned: boolean;
         };
         /** TicketHistory */
         TicketHistory: {
@@ -30980,6 +31042,39 @@ export interface components {
              * @enum {string}
              */
             secret: "webhook" | "edge";
+        };
+        /** WorkNextInitiative */
+        WorkNextInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
+        };
+        /**
+         * WorkNextResponse
+         * @description ``ticket`` is ``None`` when the caller can start no ticket.
+         */
+        WorkNextResponse: {
+            ticket?: components["schemas"]["WorkNextTicket"] | null;
+        };
+        /** WorkNextTicket */
+        WorkNextTicket: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Priority */
+            priority: string;
+            /** Assignee */
+            assignee?: string | null;
+            /** Owner */
+            owner: string;
+            initiative?: components["schemas"]["WorkNextInitiative"] | null;
         };
         /** Workflow */
         Workflow: {
@@ -44897,6 +44992,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TodoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_work_next_api_organizations__org_slug__tickets_next_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkNextResponse"];
                 };
             };
             /** @description Validation Error */

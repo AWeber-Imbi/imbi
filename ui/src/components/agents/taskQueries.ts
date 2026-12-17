@@ -304,6 +304,8 @@ export function useTicketMutation<T>(
           queryKeys.ticketEvents(orgSlug, shortId),
           queryKeys.tickets(orgSlug),
           queryKeys.ticketsWaiting(orgSlug),
+          // An initiative shows the number of its open tickets.
+          queryKeys.initiatives(orgSlug),
         ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       ),
   })

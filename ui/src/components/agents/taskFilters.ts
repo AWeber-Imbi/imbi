@@ -19,6 +19,18 @@ export const TASK_STATES: { label: string; value: TicketStatus }[] = [
   { label: 'Closed', value: 'closed' },
 ]
 
+/** Every status of a ticket that is not closed. */
+export const OPEN_STATUSES: TicketStatus[] = [
+  'held',
+  'queued',
+  'running',
+  'paused',
+  'open',
+  'in_progress',
+  'needs_review',
+  'blocked',
+]
+
 /** A custom field that the list can filter on, and its values. */
 export interface FilterField {
   label: string
@@ -31,6 +43,8 @@ export interface TaskFilters {
   assignees: string[]
   /** Custom fields: tickets with one of the values of each field. */
   fields: Record<string, string[]>
+  /** Tickets of one of these initiatives, by key. */
+  initiatives: string[]
   /** Tickets with every one of these labels. */
   labels: string[]
   owners: string[]
@@ -44,6 +58,7 @@ export const NO_FILTERS: TaskFilters = {
   agents: [],
   assignees: [],
   fields: {},
+  initiatives: [],
   labels: [],
   owners: [],
   states: [],
@@ -56,6 +71,7 @@ export function activeCount(filters: TaskFilters): number {
     [
       filters.agents,
       filters.assignees,
+      filters.initiatives,
       filters.labels,
       filters.owners,
       filters.states,
@@ -95,6 +111,7 @@ export function readFilters(search: string): TaskFilters {
     agents: unique(params.getAll('agent')),
     assignees: unique(params.getAll('assignee')),
     fields,
+    initiatives: unique(params.getAll('initiative')),
     labels: unique(params.getAll('label')),
     owners: unique(params.getAll('owner')),
     states: TASK_STATES.map((s) => s.value).filter((s) => states.has(s)),
@@ -118,6 +135,7 @@ const KEYS = [
   'agent',
   'assignee',
   'filter',
+  'initiative',
   'label',
   'owner',
   'state',
@@ -182,6 +200,7 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const state of filters.states) params.append('state', state)
   for (const agent of filters.agents) params.append('agent', agent)
   for (const assignee of filters.assignees) params.append('assignee', assignee)
+  for (const key of filters.initiatives) params.append('initiative', key)
   for (const label of filters.labels) params.append('label', label)
   for (const owner of filters.owners) params.append('owner', owner)
   for (const team of filters.teams) params.append('team', team)

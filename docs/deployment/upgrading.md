@@ -82,7 +82,7 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    initiatives, and the Developer role can create and edit them. Only the
    Administrator role can set a level, change the guidance and the
    approval setting, cancel an initiative, or change the weights of the
-   levels. This release has the API only.
+   levels. The weights are in **Settings** > **Order of work**.
 2. At the first start, Imbi adds the columns `initiative_id` and
    `rank_placed_by`, and a foreign key, to `tickets.tickets`. When all the
    pods have the new release, an agent can no longer move a ticket that a
@@ -102,6 +102,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    Before, they were newest first. A runner skips a ticket that it cannot
    start, for example because its agent is at the task limit.
 5. Tickets in an initiative do not ask for a go or no-go decision in To do.
+   The level of the initiative changes the To do targets of its tickets:
+   High halves them, and Low doubles them.
+6. **Home** shows **Work next** when nothing in To do is past its target.
+7. Before you set `initiative` on a **Create ticket** step or on the
+   `create_ticket` webhook action, deploy imbi-api, imbi-workflows, and
+   imbi-gateway.
 
 ## 2.85.0
 

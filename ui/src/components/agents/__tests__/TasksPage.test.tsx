@@ -2027,6 +2027,7 @@ describe('Tasks', () => {
         custom_fields: {},
         description: 'Check the build\nFind why it fails.',
         due_date: null,
+        initiative: null,
         labels: [],
         priority: 'normal',
         project_ids: ['p-1'],

@@ -64,6 +64,21 @@ RETURN DISTINCT a.id AS id
 """
 
 
+_OF_MEMBER_QUERY: typing.LiteralString = """
+MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(t:Team)
+      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
+RETURN DISTINCT t.id AS id
+"""
+
+
+async def ids_of_member(db: graph.Graph, org_id: str, email: str) -> list[str]:
+    """The ids of the teams of the org that the user is a member of."""
+    records = await db.execute(
+        _OF_MEMBER_QUERY, {'email': email, 'org_id': org_id}, ['id']
+    )
+    return [str(graph.parse_agtype(r['id'])) for r in records]
+
+
 async def is_member(
     db: graph.Graph, auth: permissions.AuthContext, team_id: str
 ) -> bool:

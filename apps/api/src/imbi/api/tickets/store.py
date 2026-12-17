@@ -402,6 +402,8 @@ _TODO: typing.LiteralString = (
     # A note to the holder (the same from and to) is no new assignment.
     " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
+    ' (SELECT i.level FROM tickets.initiatives AS i'
+    ' WHERE i.id = t.initiative_id) AS initiative_level,'
     ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
     ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
     ' AND dt.id = d.dependent_ticket_id'
@@ -626,7 +628,8 @@ _MIN_RANK_GAP = 1e-9
 #: The columns of task ``t`` from other tables. Every task row has them.
 #: ``projects``: the projects (F13), oldest first, as a JSON list of
 #: ``project_id`` and ``project_slug``. ``initiative``: the ``key``,
-#: ``name``, ``roles``, and ``status`` of the initiative, or ``NULL``.
+#: ``name``, ``level``, ``roles``, and ``status`` of the initiative, or
+#: ``NULL``.
 READ_COLUMNS: typing.LiteralString = (
     '(SELECT coalesce(jsonb_agg(jsonb_build_object('
     "'project_id', p.project_id, 'project_slug', p.project_slug)"
@@ -635,7 +638,8 @@ READ_COLUMNS: typing.LiteralString = (
     ' WHERE p.organization_id = t.organization_id AND p.ticket_id = t.id)'
     ' AS projects,'
     " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
-    " 'roles', i.roles, 'status', i.status) FROM tickets.initiatives AS i"
+    " 'level', i.level, 'roles', i.roles, 'status', i.status)"
+    ' FROM tickets.initiatives AS i'
     ' WHERE i.id = t.initiative_id) AS initiative'
 )
 
@@ -2333,6 +2337,51 @@ class TicketStore:
         ):
             await cursor.execute(_TODO, params)
             return await cursor.fetchall()
+
+    async def work_next(
+        self,
+        organization_id: str,
+        email: str,
+        team_ids: list[str],
+        parked_label: str,
+    ) -> Row | None:
+        """The first ticket in the order of work that the person can
+        start: an open person ticket that is theirs, or that has no
+        assignee and is of one of their teams or of no team.
+
+        A ticket that waits on a decision is not ready: one that is
+        parked, came back to its owner, or is in no initiative and has no
+        rank (the go or no-go decision of its owner).
+        """
+        async with self._pool.connection() as conn:
+            backlog = await backlog_order.Backlog.read(
+                conn, organization_id, people_only=True
+            )
+            async with conn.cursor(row_factory=rows.dict_row) as cursor:
+                await cursor.execute(
+                    sql.SQL(
+                        'SELECT t.*, '  # noqa: S608
+                        + READ_COLUMNS
+                        + ' FROM ({backlog}) AS q'
+                        ' JOIN tickets.tickets AS t ON t.id = q.ticket_id'
+                        " WHERE t.status = 'open'"
+                        ' AND (lower(t.assignee) = {email}'
+                        ' OR (t.assignee IS NULL AND (t.team_id IS NULL'
+                        ' OR t.team_id = ANY({teams}))))'
+                        ' AND (t.initiative_id IS NOT NULL'
+                        ' OR t.backlog_rank IS NOT NULL)'
+                        ' AND NOT {parked} = ANY(t.labels)'
+                        ' AND NOT (t.return_step IS NOT NULL'
+                        ' AND t.assignee IS NOT DISTINCT FROM t.owner)'
+                        ' ORDER BY q.turn LIMIT 1'
+                    ).format(
+                        backlog=backlog.query(),
+                        email=sql.Literal(email.lower()),
+                        teams=sql.Literal(team_ids),
+                        parked=sql.Literal(parked_label),
+                    )
+                )
+                return await cursor.fetchone()
 
     async def events(
         self, task_id: uuid.UUID, after_seq: int, limit: int

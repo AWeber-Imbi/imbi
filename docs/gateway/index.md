@@ -374,6 +374,7 @@ action drops the SBOM and logs a warning.
 | `agent_slug` | string | required | The agent that does the task |
 | `title_expression` | CEL | required | The title. For a fixed text, use a quoted CEL string |
 | `description_expression` | CEL | required | The description |
+| `initiative` | string | none | The key of the initiative that the ticket joins, such as `CSL`. When the initiative is done or cancelled, the action makes no ticket |
 | `delivery_id_selector` | pointer | `/metadata/delivery_id` | The id of the delivery. See [Delivery ids](#delivery-ids) |
 
 The action runs only for a signed delivery with a valid delivery id. A

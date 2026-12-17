@@ -122,6 +122,7 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
                 'ticket_dependencies',
                 'ticket_projects',
                 'tickets',
+                'initiatives',
                 'ticket_id_sequences',
             ):
                 await conn.execute(
@@ -414,6 +415,39 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
             with self.subTest(code=code):
                 self.assert_refused(await self.make(**params), status, code)
         self.assertEqual(await self.count(), 0)
+
+    async def test_the_ticket_joins_an_initiative(self) -> None:
+        async with self.task_pool.connection() as conn:
+            for key, status in (('CSL', 'active'), ('OLD', 'done')):
+                await conn.execute(
+                    'INSERT INTO tickets.initiatives (id, organization_id,'
+                    ' key, name, description, level, kind, status, assignees,'
+                    ' roles, guidance, approval, created_by) VALUES (%s, %s,'
+                    " %s, %s, '', 'medium', 'stream', %s, '[]', '{}', '',"
+                    " '{}',"
+                    ' %s)',
+                    (
+                        uuid.uuid4(),
+                        self.org,
+                        key,
+                        key,
+                        status,
+                        self.admin,
+                    ),
+                )
+        response = await self.make(initiative='csl')
+        self.assertEqual(response.status_code, 200, response.text)
+        ticket = await self.ticket(response.json()['task_id'])
+        self.assertEqual(ticket['initiative']['key'], 'CSL')
+        await self.new_run()
+        for key, status, code in (
+            ('OLD', 409, 'initiative_closed'),
+            ('NOPE', 422, 'initiative_not_found'),
+        ):
+            with self.subTest(key):
+                self.assert_refused(
+                    await self.make(initiative=key), status, code
+                )
 
     async def test_activator_without_ticket_create_is_refused(self) -> None:
         with mock.patch.object(

@@ -475,6 +475,21 @@ class HandOffTests(HandOffTestCase):
         self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
         self.assertEqual((await self.task_row())['assignee'], self.member)
 
+    async def test_only_unassigned_stops_a_manager_too(self) -> None:
+        await self.to_person(assignee=self.member)
+        self.permissions = {'ticket:read', 'ticket:manage'}
+        response = await self.to_person(
+            assignee=self.email, only_unassigned=True
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual((await self.task_row())['assignee'], self.member)
+        await self.to_person(assignee=None)
+        response = await self.to_person(
+            assignee=self.email, only_unassigned=True
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_agent_target_needs_create(self) -> None:
         await self.to_person()
         # The caller is the assignee, not the owner, with no

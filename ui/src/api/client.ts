@@ -271,8 +271,13 @@ export class ApiClient {
     return this.request<T>('PATCH', url, { body: data, signal })
   }
 
-  async post<T>(url: string, data?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.request<T>('POST', url, { body: data, signal })
+  async post<T>(
+    url: string,
+    data?: unknown,
+    signal?: AbortSignal,
+    params?: Record<string, unknown>,
+  ): Promise<T> {
+    return this.request<T>('POST', url, { body: data, params, signal })
   }
 
   async postFormData<T>(
