@@ -1804,25 +1804,36 @@ class TicketStore:
                     ]
                 if prerequisites:
                     row = await _fetch_task(conn, task_id)
-        except psycopg.errors.UniqueViolation as err:
-            if (
-                err.diag.constraint_name not in ORIGIN_IDEMPOTENCY_KEYS
-                or task.idempotency_key is None
-            ):
-                raise
-            existing = await self.find_by_idempotency_key(
-                task.organization_id,
-                task.origin_kind,
-                task.origin_id,
-                task.idempotency_key,
-            )
-            if existing is None:  # pragma: no cover - the key just collided
+        except (
+            psycopg.errors.UniqueViolation,
+            InitiativeClosed,
+            TaskClosed,
+        ) as err:
+            # While this request waits, one with the same key can make the
+            # task, and then the initiative can close.
+            existing = await self._made_before(task, err)
+            if existing is None:
                 raise
             return existing, False
         await after_commit(row, [event], outbox=outbox)
         for ticket, events in linked:
             await log.publish(ticket, events)
         return row, True
+
+    async def _made_before(self, task: NewTask, err: Exception) -> Row | None:
+        """Return the task that has the idempotency key of ``task``, when
+        ``err`` can come from a second create with that key."""
+        if task.idempotency_key is None or (
+            isinstance(err, psycopg.errors.UniqueViolation)
+            and err.diag.constraint_name not in ORIGIN_IDEMPOTENCY_KEYS
+        ):
+            return None
+        return await self.find_by_idempotency_key(
+            task.organization_id,
+            task.origin_kind,
+            task.origin_id,
+            task.idempotency_key,
+        )
 
     async def get(self, organization_id: str, short_id: str) -> Row | None:
         """Return the task with ``short_id`` in the organization."""
@@ -2724,57 +2735,59 @@ class TicketStore:
     async def cancel_initiative(
         self, organization_id: str, initiative_id: uuid.UUID, actor: Actor
     ) -> None:
-        """Cancel each open ticket of an initiative that is cancelled, so
-        no ticket joins it. A ticket with an open session closes when its
-        runner stops; see :meth:`set_control`. A ticket that closes
-        during the walk is not an error.
+        """Cancel each open ticket of a cancelled initiative. A ticket
+        with an open session closes when its runner stops; see
+        :meth:`set_control`. No ticket can join the initiative, so one
+        pass finds all of them.
 
         A second call cancels what an interrupted call left open; the
         sweeper makes it (:meth:`uncancelled_initiatives`)."""
         # ponytail: one transaction per ticket, in the request. Move it to
         # a job when an initiative has thousands of open tickets.
-        # It walks again, because a hand-off between an agent and a person
-        # during a walk refuses the cancel of the first kind.
-        for _ in range(_CANCEL_TREE_WALKS):
-            async with self._pool.connection() as conn:
-                cursor = await conn.execute(
-                    'SELECT short_id, assignee_kind FROM tickets.tickets'
-                    ' WHERE organization_id = %s AND initiative_id = %s'
-                    " AND status <> 'closed'"
-                    " AND (assignee_kind = 'person' OR control <> 'cancel')"
-                    # Parents first, as in cancel_tree.
-                    ' ORDER BY created_at, id',
-                    (organization_id, initiative_id),
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT short_id FROM tickets.tickets'
+                ' WHERE organization_id = %s AND initiative_id = %s'
+                " AND status <> 'closed'"
+                # Parents first, as in cancel_tree.
+                ' ORDER BY created_at, id',
+                (organization_id, initiative_id),
+            )
+            found = await cursor.fetchall()
+        for (short_id,) in found:
+            with contextlib.suppress(TaskNotFound, TaskClosed):
+                await self._cancel_in_initiative(
+                    organization_id, short_id, initiative_id, actor
                 )
-                found = await cursor.fetchall()
-            if not found:
+
+    @_retry_deadlock
+    async def _cancel_in_initiative(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative_id: uuid.UUID,
+        actor: Actor,
+    ) -> None:
+        """Cancel the ticket, unless it left the initiative or the
+        initiative is active again."""
+        async with self._write(organization_id, short_id) as write:
+            if write.task['initiative_id'] != initiative_id:
                 return
-            for short_id, assignee_kind in found:
-                with contextlib.suppress(
-                    TaskNotFound, TaskClosed, CancelPending, WrongAssigneeKind
-                ):
-                    if assignee_kind == 'person':
-                        await self.set_person_status(
-                            organization_id,
-                            short_id,
-                            'closed',
-                            actor,
-                            outcome='cancelled_by_human',
-                            reason=INITIATIVE_CANCELLED,
-                        )
-                    else:
-                        await self.set_control(
-                            organization_id,
-                            short_id,
-                            'cancel',
-                            actor,
-                            INITIATIVE_CANCELLED,
-                        )
-        LOGGER.warning(
-            'Initiative %s: the cancel walk stopped after %d walks',
-            initiative_id,
-            _CANCEL_TREE_WALKS,
-        )
+            cursor = await write.conn.execute(
+                'SELECT 1 FROM tickets.initiatives'
+                " WHERE id = %s AND status = 'cancelled' FOR SHARE",
+                (initiative_id,),
+            )
+            if await cursor.fetchone() is None:
+                return
+            if write.task['assignee_kind'] == 'person':
+                await _close(
+                    write, 'cancelled_by_human', INITIATIVE_CANCELLED, actor
+                )
+            else:
+                await _apply_control(
+                    write, 'cancel', actor, short_id, INITIATIVE_CANCELLED
+                )
 
     async def uncancelled_initiatives(self) -> list[tuple[str, uuid.UUID]]:
         """Return the organization and the id of each cancelled
@@ -3110,7 +3123,7 @@ class TicketStore:
 
         """
         async with self._write(organization_id, short_id) as write:
-            _check_roles(write.task, roles_read)
+            await _check_roles(write, roles_read)
             if check is not None and not check(write.task):
                 raise TaskChanged(short_id)
             if (
@@ -3964,20 +3977,23 @@ class TicketStore:
                 new_id = await _initiative_id(
                     conn, organization_id, initiative
                 )
+                # Another move can take a ticket there during the search.
                 cursor = await conn.execute(
-                    'SELECT id FROM tickets.tickets'
-                    ' WHERE id = ANY(%s) AND parent_id IS NULL',
-                    (found,),
+                    'SELECT id, parent_id IS NULL FROM tickets.tickets'
+                    ' WHERE id = ANY(%s)'
+                    ' AND initiative_id IS DISTINCT FROM %s',
+                    (found, new_id),
                 )
+                roots = dict(await cursor.fetchall())
                 moved = await _move(
                     conn,
-                    [id_ for (id_,) in await cursor.fetchall()],
+                    [id_ for id_, is_root in roots.items() if is_root],
                     new_id,
                     initiative,
                     actor,
                 )
         await log.publish_many(moved)
-        return len(moved), len(set(found) - {t['id'] for t, _ in moved})
+        return len(moved), len(roots.keys() - {t['id'] for t, _ in moved})
 
     async def projects(self, task: Row) -> list[Row]:
         """Return the projects associated with ``task``, oldest first."""
@@ -4988,7 +5004,7 @@ class TicketStore:
             organization_id, short_id, closed=True
         ) as write:
             task = write.task
-            _check_roles(task, roles_read)
+            await _check_roles(write, roles_read)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
             if not reopens(task['origin_kind']):
@@ -5160,7 +5176,7 @@ class TicketStore:
         """
         async with self._write(organization_id, short_id) as write:
             task = write.task
-            _check_roles(task, roles_read)
+            await _check_roles(write, roles_read)
             if check is not None and not check(task):
                 raise TaskChanged(short_id)
             if to.assignee_kind == 'agent' == task['assignee_kind']:
@@ -6264,10 +6280,23 @@ def effective_roles(task: Row) -> dict[str, str]:
     }
 
 
-def _check_roles(task: Row, roles_read: Row | None) -> None:
+async def _check_roles(write: _Write, roles_read: Row | None) -> None:
     """Raise when the roles of the locked task, with those of its
     initiative, are not the roles that the caller read."""
-    if roles_read is not None and effective_roles(task) != roles_read:
+    if roles_read is None:
+        return
+    task = write.task
+    if task['initiative_id'] is not None:
+        # The read of the task can be older than its lock, so read the
+        # roles of the initiative again. They stay until the commit.
+        cursor = await write.conn.execute(
+            'SELECT roles FROM tickets.initiatives WHERE id = %s FOR SHARE',
+            (task['initiative_id'],),
+        )
+        row = await cursor.fetchone()
+        roles: Row = row[0] if row else {}
+        task = {**task, 'initiative': {'roles': roles}}
+    if effective_roles(task) != roles_read:
         raise RolesChanged(task['short_id'])
 
 

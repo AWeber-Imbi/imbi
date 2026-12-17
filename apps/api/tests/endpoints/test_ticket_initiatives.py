@@ -156,6 +156,12 @@ class TicketInitiativeTests(TicketInitiativeTestCase):
         response = await self.add('LEADS', label='leads')
         self.assertEqual(response.json(), {'moved': 0, 'skipped': 1})
 
+    async def test_add_with_an_unknown_team(self) -> None:
+        await self.ticket()
+        response = await self.add('LEADS', team='none')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'moved': 0, 'skipped': 0})
+
     async def test_add_refuses(self) -> None:
         await self.ticket()
         await self.ticket()
@@ -229,6 +235,16 @@ class TicketInitiativeTests(TicketInitiativeTestCase):
         row = await self.store.get(self.org, made['short_id'])
         assert row is not None
         self.assertEqual(ticket_store.effective_roles(row), {'qa': self.email})
+
+    async def test_role_check_reads_the_initiative_again(self) -> None:
+        """The read of a ticket can be older than its lock."""
+        made = await self.ticket(initiative='LEADS')
+        async with self.store._write(self.org, made['short_id']) as write:
+            old = {'lead': 'old@example.com'}
+            write.task['initiative'] = {'key': 'LEADS', 'roles': old}
+            with self.assertRaises(ticket_store.RolesChanged):
+                await ticket_store._check_roles(write, old)
+            await ticket_store._check_roles(write, {'lead': self.member})
 
     async def test_foreign_key(self) -> None:
         """The steps add and validate it on a table that exists."""

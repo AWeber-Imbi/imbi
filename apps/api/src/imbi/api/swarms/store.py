@@ -489,15 +489,16 @@ class SwarmStore:
             (organization_id, swarm_id, limit),
         )
 
-    async def runs_of_initiative(
-        self, organization_id: str, initiative_id: uuid.UUID
+    async def runs_of_cancelled(
+        self, initiative_id: uuid.UUID | None = None
     ) -> list[Row]:
         """Return the runs that did not end and whose planner ticket is
-        in the initiative."""
+        in a cancelled initiative: ``initiative_id``, else any."""
         return await self._all(
-            _RUNS + ' WHERE r.organization_id = %s'
-            ' AND t.initiative_id = %s AND r.state <> ALL(%s)',
-            (organization_id, initiative_id, list(RUN_END_STATES)),
+            _RUNS + ' JOIN tickets.initiatives AS i ON i.id = t.initiative_id'
+            " WHERE i.status = 'cancelled' AND r.state <> ALL(%s)"
+            ' AND (%s::uuid IS NULL OR i.id = %s)',
+            (list(RUN_END_STATES), initiative_id, initiative_id),
         )
 
     async def runs_to_reconcile(self) -> list[Row]:

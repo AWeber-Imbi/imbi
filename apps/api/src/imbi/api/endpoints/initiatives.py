@@ -250,7 +250,8 @@ def _at_risk(
     # The target date is a work day too, so it counts as time left.
     total = (target - start).days + 1
     left = min((target - today).days + 1, total)
-    return open_tickets / tickets - left / total > 0.2
+    # open_tickets / tickets - left / total > 0.2, with no rounding.
+    return 5 * (open_tickets * total - left * tickets) > tickets * total
 
 
 class InitiativeStatusSet(pydantic.BaseModel):
@@ -295,6 +296,32 @@ def _refs(values: Row) -> _Refs:
         set(assignees['teams']),
         {*assignees['people'], *values['roles'].values()},
         {*assignees['agents'], *([approver] if approver else [])},
+    )
+
+
+def _new_refs(values: Row, current: Row) -> _Refs:
+    """The teams, people, and agents that a field of ``values`` names and
+    the same field of ``current`` does not."""
+    new, old = values['assignees'], current['assignees']
+    approver = values['approval']['agent']
+    return _Refs(
+        set(new['teams']) - set(old['teams']),
+        {
+            *(set(new['people']) - set(old['people'])),
+            *(
+                person
+                for role, person in values['roles'].items()
+                if current['roles'].get(role) != person
+            ),
+        },
+        {
+            *(set(new['agents']) - set(old['agents'])),
+            *(
+                [approver]
+                if approver and approver != current['approval']['agent']
+                else []
+            ),
+        },
     )
 
 
@@ -352,8 +379,8 @@ async def _values(
     current: Row | None = None,
 ) -> Row:
     """Return the column values of ``data``, with ids for slugs. What
-    ``current`` names is not checked again: it can be the id of a team
-    or an agent that was deleted, or a person who left.
+    the same field of ``current`` names is not checked again: it can be
+    the id of a team or an agent that was deleted, or a person who left.
 
     Raises:
         422: A team, a person, or an agent is not in the org.
@@ -361,17 +388,15 @@ async def _values(
     """
     values = data.model_dump()
     wanted = _refs(values)
-    known = _refs(current) if current else _Refs(set(), set(), set())
+    new = _new_refs(values, current) if current else wanted
     team_ids, agent_ids, _ = await asyncio.gather(
         teams.ids_by_slug(db, org_id, sorted(wanted.teams)),
         agent_refs.ids_by_slug(db, org_id, wanted.agents),
-        organizations.require_members(
-            db, org_slug, wanted.people - known.people
-        ),
+        organizations.require_members(db, org_slug, new.people),
     )
     for kind, missing in (
-        ('Team', wanted.teams - team_ids.keys() - known.teams),
-        ('Agent', wanted.agents - agent_ids.keys() - known.agents),
+        ('Team', new.teams - team_ids.keys()),
+        ('Agent', new.agents - agent_ids.keys()),
     ):
         if missing:
             raise _unprocessable(f'{kind} {min(missing)!r} is not in the org')
@@ -622,7 +647,7 @@ async def set_initiative_status(
         raise _changed_meanwhile() from e
     if data.status == 'cancelled':
         # First the swarm runs, so that they start no more tickets.
-        for run in await swarm_store.runs_of_initiative(org_id, row['id']):
+        for run in await swarm_store.runs_of_cancelled(row['id']):
             await swarm_service.cancel(swarm_store, store, run)
         await store.cancel_initiative(
             org_id, row['id'], tickets_api.request_actor(auth)

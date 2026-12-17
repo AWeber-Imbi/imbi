@@ -126,9 +126,13 @@ async def sweep(
 ) -> None:
     """Reconcile each run of :meth:`SwarmStore.runs_to_reconcile`. The
     caller holds the sweep lock. First, fail each run whose start
-    stopped before it linked the planner."""
+    stopped before it linked the planner, and cancel each run of a
+    cancelled initiative."""
     for failed in await store.fail_unlinked_runs(PLANNER_LINK_SECONDS):
         await service.publish(failed)
+    # A cancel of an initiative can stop before it cancels its runs.
+    for run in await store.runs_of_cancelled():
+        await service.cancel(store, tasks, run)
     for run in await store.runs_to_reconcile():
         await service.reconcile(
             db, store, tasks, run['id'], run['organization_id']

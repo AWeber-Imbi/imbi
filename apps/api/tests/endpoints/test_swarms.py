@@ -936,9 +936,8 @@ class RunTests(SwarmTestCase):
         self.assertEqual(str(ticket['parent_id']), response.json()['id'])
         self.assertNotEqual(ticket['control'], 'cancel')
 
-    async def test_initiative_cancel_stops_the_run(self) -> None:
-        # Else the run makes the tickets of its pending projects again,
-        # outside the initiative.
+    async def run_in_initiative(self) -> dict[str, typing.Any]:
+        """Start a run whose planner is in the initiative LEADS."""
         self.permissions |= {'initiative:read', 'initiative:cancel'}
         await self.active_swarm()
         run = (await self.start()).json()
@@ -959,6 +958,32 @@ class RunTests(SwarmTestCase):
             'LEADS',
             ticket_store.Actor('human', self.email, 'web'),
         )
+        return run
+
+    async def test_sweep_stops_the_run_of_a_cancelled_initiative(self) -> None:
+        run = await self.run_in_initiative()
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/pause'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        row = await initiatives.get(self.graph, self.org, 'LEADS')
+        assert row is not None
+        # The request stopped after it changed the status.
+        await initiatives.set_status(
+            self.graph,
+            row,
+            'cancelled',
+            initiatives.Actor('human', self.email),
+            10,
+        )
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'cancelled')
+
+    async def test_initiative_cancel_stops_the_run(self) -> None:
+        # Else the run makes the tickets of its pending projects again,
+        # outside the initiative.
+        run = await self.run_in_initiative()
         response = await self.client.put(
             f'/organizations/{self.org}/initiatives/LEADS/status',
             json={'status': 'cancelled', 'open_tickets': 10},

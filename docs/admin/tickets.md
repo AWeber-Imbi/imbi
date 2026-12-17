@@ -495,7 +495,8 @@ PUT /organizations/{org}/tickets/{short_id}/initiative
 - When you move a ticket under a new parent, it gets the initiative of
   that parent. A ticket that becomes a root keeps its initiative.
 - The ID of the ticket does not change. Each ticket that moves gets an
-  `initiative.changed` event. Closed tickets can move.
+  `initiative.changed` event, unless its log is archived. Closed tickets
+  can move.
 - A ticket has the roles of its initiative, unless it sets the same role
   itself. `roles` of the ticket has only its own roles, and
   `initiative.roles` has the others. Workflows use both.
@@ -505,6 +506,10 @@ tickets that the list finds, also those in a different initiative:
 
 ```http
 POST /organizations/{org}/tickets/initiative?label=leads&status=queued
+```
+
+```json
+{"initiative": "CSLEAD"}
 ```
 
 The response has `moved` and `skipped`. A skipped ticket has a parent that
@@ -535,7 +540,8 @@ PUT /organizations/{org}/initiatives/{key}/status
   open tickets that you saw. If more are open, the response is `409` with
   the new number, and nothing changes.
 - A ticket that an agent works on closes when its runner stops. A swarm
-  run whose planner is in the initiative is cancelled too.
+  run whose planner is in the initiative is cancelled too, and its
+  tickets close with the reason `swarm_cancelled`.
 - No ticket can join or reopen in an initiative that is not active. The
   response is `409` with `initiative_closed`.
 - `active` makes the initiative active again. It opens no ticket.

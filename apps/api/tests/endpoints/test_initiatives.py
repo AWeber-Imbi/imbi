@@ -221,6 +221,21 @@ class CrudTests(InitiativeTestCase):
         )
         self.assertEqual(len(await self.events()), 2)
 
+    async def test_person_who_left_gets_no_new_role(self) -> None:
+        await self.made(
+            assignees={'teams': [], 'people': [self.member], 'agents': []}
+        )
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[r:MEMBER_OF]->'
+            '(:Organization {{id: {org}}}) DELETE r RETURN 1 AS ok',
+            {'email': self.member, 'org': self.org},
+            ['ok'],
+        )
+        # What was there stays.
+        self.assertEqual((await self.patch(name='New')).status_code, 200)
+        response = await self.patch(roles={'lead': self.member})
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_deleted_agent_keeps_the_approval(self) -> None:
         """A delete of the approver must not mean that nobody approves."""
         await self.made(

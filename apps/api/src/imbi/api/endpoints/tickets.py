@@ -2446,7 +2446,10 @@ async def add_tickets_to_initiative(
             is given), or ``too_many_tickets``.
 
     """
-    if not any(v for k, v in filters.search.items() if k != 'swarm_runs'):
+    # An unknown team gives no team ids: a filter that finds nothing.
+    if filters.search['team_ids'] is None and not any(
+        v for k, v in filters.search.items() if k != 'swarm_runs'
+    ):
         raise _invalid(
             'filter_required', 'Give a filter; this would move every ticket'
         )

@@ -1,6 +1,7 @@
 """Tests for operations log endpoints."""
 
 import asyncio
+import base64
 import datetime
 import json
 import typing
@@ -210,6 +211,8 @@ class CursorCodecTests(unittest.TestCase):
 
     def test_decode_empty_string_returns_none(self) -> None:
         self.assertIsNone(operations_log.decode_cursor(''))
+        early = base64.urlsafe_b64encode(b'0001-01-01T00:00:00+01:00|id')
+        self.assertIsNone(operations_log.decode_cursor(early.decode()))
 
 
 class PostOperationLogTests(_OpsLogTestBase):

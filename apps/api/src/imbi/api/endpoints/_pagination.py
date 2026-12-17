@@ -49,7 +49,10 @@ def decode_cursor(
         return None
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=datetime.UTC)
-    return ts.astimezone(datetime.UTC), entry_id
+    try:
+        return ts.astimezone(datetime.UTC), entry_id
+    except OverflowError:
+        return None
 
 
 def decode_uuid_cursor(

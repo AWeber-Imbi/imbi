@@ -245,9 +245,9 @@ async def set_status(
             ),
             [current['id']],
         )
-        if row is None or row['status'] == status:
+        if row is None:
             return
-        if row['status'] != current['status']:
+        if row['status'] not in (status, current['status']):
             raise StatusChanged(current['key'])
         if status != 'active':
             cursor = await conn.execute(
@@ -259,6 +259,9 @@ async def set_status(
             (count,) = await cursor.fetchone() or (0,)
             if count > (confirmed if status == 'cancelled' else 0):
                 raise OpenTickets(count)
+        # After the count: a new cancel also closes tickets.
+        if row['status'] == status:
+            return
         await conn.execute(
             'UPDATE tickets.initiatives SET status = %s,'
             ' updated_at = clock_timestamp() WHERE id = %s',

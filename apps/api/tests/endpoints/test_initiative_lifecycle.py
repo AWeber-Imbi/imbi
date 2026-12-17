@@ -185,6 +185,62 @@ class StatusTests(LifecycleTestCase):
             ('closed', 'initiative_cancelled'),
         )
 
+    async def test_a_new_cancel_needs_the_count_too(self) -> None:
+        await self.ticket(initiative='LEADS')
+        with mock.patch.object(
+            tickets.TicketStore, 'cancel_initiative', autospec=True
+        ):
+            await self.status('cancelled', open_tickets=1)
+        self.assert_error(await self.status('cancelled'), 409, 'open_tickets')
+        response = await self.status('cancelled', open_tickets=1)
+        self.assertEqual(response.json()['open_tickets'], 0)
+        self.assertEqual(
+            [e['type'] for e in await self.events('LEADS')],
+            ['status_changed', 'created'],
+        )
+
+    async def test_cancel_leaves_tickets_that_do_not_belong(self) -> None:
+        """The walk reads the tickets before it locks each one."""
+        ticket = await self.ticket(initiative='LEADS')
+        moved = await self.ticket(initiative='SEARCH')
+        leads = uuid.UUID((await self.read())['id'])
+        actor = tickets.Actor('human', self.email, 'web')
+        # LEADS is active, and the second ticket is in SEARCH.
+        for made in (ticket, moved):
+            await self.store._cancel_in_initiative(
+                self.org, made['short_id'], leads, actor
+            )
+            row = await self.row(made['short_id'])
+            self.assertEqual(
+                (row['status'], row['control']), ('queued', 'run')
+            )
+
+    async def test_create_is_idempotent_when_the_initiative_closes(
+        self,
+    ) -> None:
+        task = tickets.NewTask(
+            organization_id=self.org,
+            agent_id=self.agent_id,
+            agent_version=1,
+            prompt_version=None,
+            service_account_id='account',
+            title='Once',
+            description='Once.',
+            origin_kind='human',
+            origin_id=self.email,
+            origin={'kind': 'human', 'user': self.email},
+            idempotency_key='once',
+            owner=self.email,
+            budget=None,
+            initiative='LEADS',
+        )
+        actor = tickets.Actor('human', self.email, 'web')
+        made, created = await self.store.create(task, actor, {})
+        self.assertTrue(created)
+        await self.status('cancelled', open_tickets=1)
+        again, created = await self.store.create(task, actor, {})
+        self.assertEqual((again['id'], created), (made['id'], False))
+
     async def test_permissions(self) -> None:
         self.permissions -= {'initiative:cancel'}
         self.assertEqual((await self.status('cancelled')).status_code, 403)
@@ -279,6 +335,8 @@ class HealthTests(unittest.TestCase):
             (6, 7, 10, False),
             (6, 8, 10, True),
             (1, 10, 10, False),
+            # A difference of exactly 20 points: 9 of 10, 7 of 10 days.
+            (4, 9, 10, False),
             (10, 1, 10, False),
             (10, 4, 10, True),
             (11, 1, 10, True),
