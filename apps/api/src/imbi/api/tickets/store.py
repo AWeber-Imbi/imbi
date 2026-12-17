@@ -7203,7 +7203,7 @@ async def _check_leave(conn: Conn, task_ids: list[uuid.UUID]) -> None:
         tasks = await cursor.fetchall()
         await cursor.execute(
             'SELECT id, stages FROM tickets.initiatives'
-            " WHERE id = ANY(%s) AND stages <> '[]'::jsonb"
+            ' WHERE id = ANY(%s)'
             # A change of the process waits for the move.
             ' ORDER BY id FOR SHARE',
             (list({t['initiative_id'] for t in tasks}),),
