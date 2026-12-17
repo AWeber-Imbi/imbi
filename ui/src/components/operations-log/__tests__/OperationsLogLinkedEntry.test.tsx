@@ -62,6 +62,15 @@ describe('OperationsLogLinkedEntry', () => {
     expect(onToggle).toHaveBeenCalledWith('op-1')
   })
 
+  it('shows a failed lookup and retries it', async () => {
+    vi.mocked(getOperationsLogEntry).mockRejectedValueOnce(new Error('boom'))
+    show()
+    await screen.findByText(/Failed to load the linked entry/)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Details')).toBeInTheDocument()
+    expect(screen.queryByText(/Failed to load/)).not.toBeInTheDocument()
+  })
+
   it('does not show an entry of another project', async () => {
     show('other')
     await waitFor(() => expect(getOperationsLogEntry).toHaveBeenCalled())

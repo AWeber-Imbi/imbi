@@ -41,10 +41,7 @@ export function MergedNotDeployedReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
   const [searchParams, patch] = useUrlPatch()
-  // `author` is also the header filter of the Author column. The endpoint
-  // takes one login; with more, the filter applies to the loaded rows.
-  const authors = searchParams.getAll('author')
-  const author = authors.length === 1 ? authors[0] : undefined
+  const author = searchParams.get('author') ?? undefined
   const showStale = searchParams.get('stale') === 'show'
 
   const {
@@ -103,6 +100,8 @@ export function MergedNotDeployedReport() {
     searched,
     // Mine removes the Author column, so its facet must not filter.
     author === MINE ? [...hidden, 'author'] : hidden,
+    // `author` is the endpoint parameter; the column filters are local.
+    'column.',
   )
   const sortKeys = useMemo(
     () => ({

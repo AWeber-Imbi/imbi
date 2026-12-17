@@ -448,7 +448,7 @@ export function OperationsLog({
       }
     }
 
-    // An entry that is not loaded shows above the log
+    // An entry that is not in the feed shows above the log
     // (OperationsLogLinkedEntry), so do not scroll when its page loads.
     scrolledTo.current = openId
     if (idx === -1) return
@@ -662,7 +662,8 @@ export function OperationsLog({
 
             {!isLoading &&
               openId &&
-              !rawEntries.some((e) => e.id === openId) && (
+              // Not loaded, or removed by a filter or by the grouping.
+              !virtualItems.some((vi) => vi.kind !== 'header' && vi.isOpen) && (
                 <OperationsLogLinkedEntry
                   agentMap={agentMap}
                   environmentsBySlug={environmentsBySlug}

@@ -81,17 +81,20 @@ describe('MergedNotDeployedReport', () => {
 
   it.each([
     ['?author=ana', 'ana'],
-    ['?author=ana&author=bo', undefined],
-  ])('sends one author of the URL to the API (%s)', async (query, author) => {
-    renderAt(`/reports/merged-not-deployed${query}`)
-    await waitFor(() =>
-      expect(spy).toHaveBeenCalledWith(
-        'acme',
-        { author, include_stale: false, limit: 200, offset: 0 },
-        expect.anything(),
-      ),
-    )
-  })
+    ['?column.author=ana', undefined],
+  ])(
+    'sends only `author` of the URL to the API (%s)',
+    async (query, author) => {
+      renderAt(`/reports/merged-not-deployed${query}`)
+      await waitFor(() =>
+        expect(spy).toHaveBeenCalledWith(
+          'acme',
+          { author, include_stale: false, limit: 200, offset: 0 },
+          expect.anything(),
+        ),
+      )
+    },
+  )
 
   it('lists every author without the param and toggles to mine', async () => {
     renderAt('/reports/merged-not-deployed')
@@ -305,6 +308,49 @@ describe('MergedNotDeployedReport', () => {
         within(await screen.findByRole('dialog')).getByText(option),
       )
       await waitFor(() => expect(titles()).toEqual(['Change 1#1']))
+    })
+
+    it('keeps every loaded author in the Author filter', async () => {
+      renderAt('/deployments/waiting-to-ship?column.author=ana')
+      await screen.findByText('Change 1')
+      expect(titles()).toEqual(['Change 1#1'])
+      fireEvent.click(screen.getByRole('button', { name: /Filter by Author/ }))
+      fireEvent.click(within(await screen.findByRole('dialog')).getByText('bo'))
+      await waitFor(() =>
+        expect(titles()).toEqual(['Change 2#2', 'Change 1#1']),
+      )
+      expect(spy).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the Author filter when Mine goes on and off', async () => {
+      renderAt('/deployments/waiting-to-ship?column.author=ana')
+      await screen.findByText('Change 1')
+      fireEvent.click(screen.getByRole('radio', { name: 'Mine' }))
+      await waitFor(() =>
+        expect(titles()).toEqual(['Change 2#2', 'Change 1#1']),
+      )
+      fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+      await waitFor(() => expect(titles()).toEqual(['Change 1#1']))
+    })
+
+    it('keeps `author` when the Author filter is cleared', async () => {
+      renderAt('/deployments/waiting-to-ship?author=ana&column.author=ana')
+      await screen.findByText('Change 1')
+      fireEvent.click(screen.getByRole('button', { name: /Filter by Author/ }))
+      fireEvent.click(
+        within(await screen.findByRole('dialog')).getByRole('button', {
+          name: /Clear/,
+        }),
+      )
+      await waitFor(() =>
+        expect(titles()).toEqual(['Change 2#2', 'Change 1#1']),
+      )
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith(
+        'acme',
+        { author: 'ana', include_stale: false, limit: 200, offset: 0 },
+        expect.anything(),
+      )
     })
 
     it('hides a column from the column picker', async () => {
