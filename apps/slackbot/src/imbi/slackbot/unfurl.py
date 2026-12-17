@@ -23,6 +23,7 @@ import httpx
 from slack_sdk import errors
 
 from imbi.common import api, environments
+from imbi.common.workflows.registry import slack
 from imbi.slackbot import identity, links, settings
 from imbi.slackbot.home import render
 
@@ -32,7 +33,9 @@ Json = typing.Any
 
 LOGGER = logging.getLogger(__name__)
 
-_TICKET = re.compile(r'^/tickets/(?P<org>[^/]+)/(?P<short_id>[A-Za-z]+-\d+)')
+_TICKET = re.compile(
+    rf'^/tickets/(?P<org>[^/]+)/(?P<short_id>(?i:{slack.SHORT_ID}))'
+)
 #: ``/projects/<slug>/<id>/...`` or the legacy ``/projects/<id>/...``.
 #: Project IDs are 21-character nanoids and no tab name has that length,
 #: so a 21-character second segment means the slug form (as in the UI's

@@ -122,14 +122,9 @@ import { SEARCH_MATCH, useMatchHighlight } from './taskSearch'
 import { ProjectMark, TaskUnitRow } from './TaskUnitRow'
 import { GROUP_SAYS } from './taskUnits'
 import { DueDate, normalizeLabel, TypeIcon } from './ticketAttributes'
+import { SHORT_ID } from './ticketLinkTarget'
 import { useStoredState } from './useStoredState'
 import { useVirtualRows } from './virtualRows'
-
-/**
- * A short id: an old link (`/agents/tasks/<short id>`) has no org.
- * It stays with the redirect in App.tsx.
- */
-const SHORT_ID = /^T-\d+$/
 
 /** The inbox search text, kept for the browser tab as the filters are. */
 const STORED_TEXT = 'imbi.tickets.search'
@@ -146,6 +141,8 @@ export function TasksPage() {
     slug?: string
     tab?: string
   }>()
+  // An old link (`/agents/tasks/<short id>`) has no org. This stays with
+  // the redirect in App.tsx.
   const legacy = SHORT_ID.test(params.slug ?? '')
   const taskOrg = legacy ? undefined : params.slug
   const shortId = legacy ? params.slug : params.action

@@ -130,6 +130,8 @@ export const queryKeys = {
   swarmSources: (orgSlug: string, ...rest: string[]) =>
     ['swarmSources', orgSlug, ...rest] as const,
   tags: (orgSlug: string) => ['tags', orgSlug] as const,
+  teamKey: (orgSlug: string, teamSlug: string) =>
+    ['teamKey', orgSlug, teamSlug] as const,
   teams: (orgSlug: string) => ['teams', orgSlug] as const,
   // Without a short id: the prefix for every task of the org.
   ticket: (orgSlug: string, ...shortId: string[]) =>

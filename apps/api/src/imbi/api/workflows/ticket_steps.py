@@ -154,8 +154,8 @@ def key_pattern(short_id: str) -> str:
     ``T-12`` but not ``T-123`` or ``XT-12``, in any case, as the
     ``deployment_recorded`` and ``release_recorded`` triggers read
     keys."""
-    number = int(short_id.partition('-')[2])
-    return rf'(?i)(^|[^A-Za-z0-9])T-0*{number}([^A-Za-z0-9]|$)'
+    prefix, _, number = short_id.partition('-')
+    return rf'(?i)(^|[^A-Za-z0-9]){prefix}-0*{int(number)}([^A-Za-z0-9]|$)'
 
 
 def _state(row: dict[str, typing.Any]) -> get_step.PullRequestState:

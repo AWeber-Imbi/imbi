@@ -681,6 +681,21 @@ Adds one agent for each organization that plans and coordinates the work of peop
 
 ---
 
+#### [ADR 0041: Ticket Prefixes](adr/0041-ticket-prefixes.md)
+
+*Date: 2026-12-17 | Status: Proposed*
+
+Gives a ticket an id that tells which initiative or team it is from, such as `CSLEAD-12`.
+
+**Key Decisions:**
+
+- A ticket gets its prefix when it is made and keeps its id for life
+- The prefix is the key of the initiative, else of the team, else `IMBI` for the tickets of people and `T` for the others
+- A team has a key only when someone sets one, because a key from its slug can be the same as a key in Jira
+- A key cannot change after a ticket uses it
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:

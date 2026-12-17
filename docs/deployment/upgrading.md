@@ -110,6 +110,17 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 8. Before you set `initiative` on a **Create ticket** step or on the
    `create_ticket` webhook action, deploy imbi-api, imbi-workflows, and
    imbi-gateway.
+9. Behavior change: new tickets get ids with other prefixes than `T`
+   (ADR 0041). A ticket that a person makes for a person or for nobody is
+   `IMBI-<n>`, the tickets of a swarm run are `SWARM-<n>`, and a ticket in
+   an initiative starts with the key of the initiative. Tickets that exist
+   keep their ids. See [Ticket ids](../admin/tickets.md#ticket-ids).
+    - Before you deploy, find the tools that expect `T-<n>`, such as GitHub
+      autolink references and scripts, and add the other prefixes.
+    - Deploy all the Imbi services. A workflow step or a link preview of the
+      previous release does not accept the new ids.
+    - Choose the keys of initiatives and teams with care: a key cannot
+      change after a ticket uses it.
 
 ## 2.85.0
 

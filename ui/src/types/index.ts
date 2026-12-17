@@ -1901,6 +1901,8 @@ export interface TeamCreate {
   slug: string
 }
 
+export type TeamKey = Schemas['TeamKey']
+
 // `TeamMember` has no generated counterpart.
 export interface TeamMember {
   avatar_url?: null | string

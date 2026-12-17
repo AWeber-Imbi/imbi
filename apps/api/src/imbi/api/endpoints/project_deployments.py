@@ -66,7 +66,7 @@ from imbi.api.release_promote import queue as release_promote_queue
 from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
-from imbi.api.workflows import release_trigger, run_store
+from imbi.api.workflows import release_trigger, run_store, shipped
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import (
     blueprints,
@@ -6467,6 +6467,7 @@ def _build_release_notes_prompt(
     suggested_version: str | None = None,
     dependency_changes: collections.abc.Sequence[str] | None = None,
     *,
+    ticket_keys: collections.abc.Iterable[str] = (),
     today: datetime.date | None = None,
 ) -> str:
     today = today or datetime.datetime.now(datetime.UTC).date()
@@ -6500,6 +6501,8 @@ def _build_release_notes_prompt(
                     _truncate_commit_body(commit.body), '    '
                 ).rstrip()
             )
+    if keys := sorted(ticket_keys, key=shipped.key_order):
+        body_lines.extend(['', f'Imbi ticket keys: {", ".join(keys)}'])
     if dependency_changes is not None:
         body_lines.append('')
         if dependency_changes:
@@ -6644,6 +6647,15 @@ async def draft_release_notes(
         ),
         notes_markdown=_fallback_notes(commits),
     )
+    tickets: collections.abc.Collection[str] = shipped.ticket_keys(
+        *(
+            text
+            for c in commits[:_PROMPT_COMMIT_CAP]
+            for text in (c.message, c.body)
+        )
+    )
+    if tickets:
+        tickets = await shipped.only_tickets(db.pool, ctx.org_id, tickets)
     completion = await anthropic.complete_json(
         _build_release_notes_prompt(
             ctx.project_slug,
@@ -6656,6 +6668,7 @@ async def draft_release_notes(
             await _dependency_changes(
                 db, project_id, body.last_tag, body.head_sha
             ),
+            ticket_keys=tickets,
             today=today,
         ),
         schema=DraftReleaseNotes,

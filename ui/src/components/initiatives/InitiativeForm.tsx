@@ -135,6 +135,11 @@ export function InitiativeForm({
           )}
         </Field>
       </div>
+      <p className="text-tertiary -mt-2 text-xs">
+        The key starts the ids of new tickets, such as{' '}
+        {`${next.key || 'CSLEAD'}-12`}. It cannot change after the first ticket.
+        Do not use the key of a project in another tracker, such as Jira.
+      </p>
       <Field label="Description">
         {(fieldId) => (
           <Textarea

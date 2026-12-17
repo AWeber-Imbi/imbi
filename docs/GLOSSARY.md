@@ -347,6 +347,9 @@ The first ticket in the order of work that a person can start. Home shows it whe
 A named body of work in an organization that tickets belong to. Its level decides how much capacity its tickets get, and it does no work itself.
 _Avoid_: epic, program
 
+**Key**:
+The short name of an initiative or a team, such as `CSLEAD`. It is the prefix of the ids of its new tickets.
+
 **Level**:
 The priority of an initiative: Low, Medium or High. Each level has a weight.
 

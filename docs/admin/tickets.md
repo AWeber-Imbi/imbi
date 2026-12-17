@@ -4,7 +4,8 @@ A **ticket** is one piece of work for one [agent](agents.md) or one
 person (a [person ticket](#person-tickets)). Before
 release A of [ADR 0028](../api/adr/0028-tasks-become-tickets.md), a
 ticket was named an "agent task". Each ticket has a short id, for
-example `T-42`. The id is unique in the organization.
+example `T-42` or `CSLEAD-12`. The id is unique in the organization and
+never changes. See [Ticket ids](#ticket-ids).
 
 A ticket has:
 
@@ -76,6 +77,32 @@ system supplies a reason (`step_ended`, `swarm_cancelled`,
 `swarm_exit_on_error`, `planner_not_linked`, or
 `initiative_cancelled`), the ticket records that
 reason in both cases.
+
+## Ticket ids
+
+The id of a ticket has a prefix and a number. The ticket gets it when it is
+made, and keeps it when it moves to another initiative or team (ADR 0041).
+The first row that matches gives the prefix:
+
+| The ticket | Prefix |
+|---|---|
+| Is made by a swarm run | `SWARM` |
+| Is made by an agent or a workflow under another ticket | `T` |
+| Is made in an initiative | The key of the initiative |
+| Is made for a team that has a key | The key of the team |
+| Is made by a person, for a person or for nobody, on projects that one team owns, and the team has a key | The key of that team |
+| Is made by a person, for a person or for nobody | `IMBI` |
+| Is another ticket | `T` |
+
+To give a team a key, open the team in **Admin** > **&lt;Org&gt; Admin** >
+**Teams** and set **Ticket key** (needs `team:update`). You cannot change
+the key after a ticket uses it.
+
+Do not use the key of a project in another tracker, such as Jira. Imbi would
+read `PSE-12` in a pull request as its own ticket when both exist.
+
+GitHub makes a link from an id only when the repository has an autolink
+reference for the prefix. Add one for each key that you use.
 
 ## Outcomes
 
@@ -494,7 +521,9 @@ To make an initiative, click **New initiative** (needs `initiative:write`).
 A **Bounded** initiative ends and has a target date. A **Stream** has no
 end. A change of the level needs `initiative:level`. Webhook
 rules and workflow steps name an initiative by its key. If you change the
-key, change it there too.
+key, change it there too. You cannot change the key after a ticket is made
+in the initiative, because the key is the start of the id of the ticket.
+See [Ticket ids](#ticket-ids).
 
 To put a ticket in an initiative:
 
@@ -1175,7 +1204,7 @@ field adds each type. The text that you enter decides the type:
 | Text | Type |
 |---|---|
 | `https://…` | A pull request or a reference. See [Links](#links) |
-| `T-…` | A ticket |
+| `T-…`, `CSLEAD-…` | A ticket |
 | Other text | A project, by name or slug |
 
 **Related tickets**: enter the ID of the ticket, select the relation, then
@@ -1291,7 +1320,7 @@ rule.
 A ticket has a list of attached files. Imbi keeps the content in the S3
 bucket and serves it through the API. The key of a file is
 `organizations/{org_id}/tickets/{id}/attachments/{attachment}/{filename}`,
-where `{id}` is the ticket number, such as `T-1000`.
+where `{id}` is the ticket id, such as `T-1000`.
 
 - The owner, the assignee, and a person with `ticket:manage` attach and
   remove files on the **Attachments** tab, or with the API.

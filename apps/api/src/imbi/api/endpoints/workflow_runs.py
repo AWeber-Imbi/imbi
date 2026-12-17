@@ -399,7 +399,7 @@ class StepAgentTask(agent_step.TicketAttributes):
     """The attributes of :class:`agent_step.TicketAttributes` are set
     when the task is closed."""
 
-    #: The short id, ``T-<n>``.
+    #: The short id, for example ``T-12``.
     task_id: str
     status: str
     outcome: str | None
@@ -1037,7 +1037,7 @@ async def _pinned_agent_ids(
 
 
 #: A rendered parent ticket: a short id, as ``slack_step.TICKET`` takes.
-_SHORT_ID = re.compile(r'T-[0-9]+')
+_SHORT_ID = re.compile(slack_step.SHORT_ID)
 
 
 def _parent_ticket(
