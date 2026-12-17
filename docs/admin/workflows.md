@@ -1488,6 +1488,7 @@ Errors:
 | `session_open`, `chain_pinned` | An agent works the ticket now |
 | `cancel_pending` | A cancel of the ticket is not done yet |
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
+| `initiative_closed` | The ticket cannot reopen: its initiative is done or cancelled |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
 | `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` or `agent_id` hand-off, or a reopen that keeps an agent) the owner changed. Start the run again |
@@ -1895,6 +1896,9 @@ controls it.
 - The parent must be a ticket of the organization of the run. Otherwise
   the step fails with `parent_ticket_not_found`. A ticket of another
   organization is never found.
+- The parent cannot be in an initiative that is done or cancelled.
+  Otherwise the step fails with `initiative_closed`. This includes a
+  workflow that starts when the cancel of an initiative closes a ticket.
 - The activator must be able to read tickets (`ticket:read`). Activation
   asks for it, and the step checks it again when it makes the task, not
   on each later check of the task.

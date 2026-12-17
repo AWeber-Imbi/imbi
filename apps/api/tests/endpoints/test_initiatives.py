@@ -7,7 +7,7 @@ import uuid
 import httpx
 
 from apps.api.tests.endpoints import test_agent_tasks
-from imbi.api import initiatives
+from imbi.api import initiatives, swarms
 from imbi.api.endpoints.initiatives import InitiativeWrite
 
 ALL = frozenset(
@@ -20,6 +20,10 @@ class InitiativeTestCase(test_agent_tasks.AgentTaskTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         self.permissions |= ALL
+        await swarms.initialize()
+        self.test_app.dependency_overrides[swarms._inject_store] = lambda: (
+            swarms.SwarmStore(self.pool)
+        )
         self.agent_id = await self.make_agent()
         self.addAsyncCleanup(self._drop_initiatives)
 

@@ -42,6 +42,7 @@ from imbi.api import (
     blueprint_attributes,
     blueprint_sections,
     blueprint_values,
+    initiatives,
     storage,
     teams,
     tickets,
@@ -557,7 +558,7 @@ class TicketInitiative(pydantic.BaseModel):
     #: The people in the roles of the initiative. They have the roles of
     #: the ticket that ``roles`` of the ticket does not set.
     roles: dict[str, str] = {}
-    status: typing.Literal['active', 'done', 'cancelled'] = 'active'
+    status: initiatives.Status
 
 
 class AgentTaskResponse(pydantic.BaseModel):
@@ -1492,7 +1493,7 @@ def _origin_forbidden() -> fastapi.HTTPException:
     )
 
 
-def _actor(auth: permissions.AuthContext) -> tickets.Actor:
+def request_actor(auth: permissions.AuthContext) -> tickets.Actor:
     """Return the actor of a request, for the events that it writes.
 
     A browser session authenticates with a JWT; other callers use an API
@@ -1565,7 +1566,7 @@ async def _set_control(
     try:
         with write_errors(short_id):
             return await store.set_control(
-                org_id, short_id.upper(), control, _actor(auth)
+                org_id, short_id.upper(), control, request_actor(auth)
             )
     except tickets.WrongAssigneeKind as e:
         raise _person_ticket(short_id) from e
@@ -2033,7 +2034,15 @@ async def _create_task(
         return existing
     owner = await _owner(db, org_slug, auth, origin)
     task, created = await make_task(
-        db, store, org_slug, org_id, data, origin, key, owner, _actor(auth)
+        db,
+        store,
+        org_slug,
+        org_id,
+        data,
+        origin,
+        key,
+        owner,
+        request_actor(auth),
     )
     if not created:
         response.status_code = 200
@@ -2443,7 +2452,7 @@ async def add_tickets_to_initiative(
         )
     with initiative_errors():
         moved, skipped = await store.add_to_initiative(
-            org_id, data.initiative, _actor(auth), **filters.search
+            org_id, data.initiative, request_actor(auth), **filters.search
         )
     return {'moved': moved, 'skipped': skipped}
 
@@ -2880,7 +2889,7 @@ async def cancel_agent_task(
 
     """
     task = await _set_control(store, org_id, short_id, 'cancel', auth)
-    await store.cancel_tree(task, _actor(auth))
+    await store.cancel_tree(task, request_actor(auth))
     return task
 
 
@@ -2906,7 +2915,9 @@ async def delete_agent_task(
 
     """
     try:
-        task = await store.delete(org_id, short_id.upper(), _actor(auth))
+        task = await store.delete(
+            org_id, short_id.upper(), request_actor(auth)
+        )
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Task {short_id!r} not found'
@@ -2923,7 +2934,7 @@ async def delete_agent_task(
         'Agent task %s (%s) deleted by %s',
         task['short_id'],
         task['id'],
-        _actor(auth).id,
+        request_actor(auth).id,
     )
 
 
@@ -3150,7 +3161,7 @@ async def reassign_agent_task(
     await organizations.require_members(db, org_slug, {data.owner})
     try:
         return await store.set_owner(
-            org_id, short_id.upper(), data.owner, _actor(auth)
+            org_id, short_id.upper(), data.owner, request_actor(auth)
         )
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(
@@ -3199,7 +3210,7 @@ async def set_ticket_status(
             org_id,
             task['short_id'],
             data.status,
-            _actor(auth),
+            request_actor(auth),
             outcome=data.outcome,
             reason=data.reason,
         )
@@ -3287,7 +3298,7 @@ async def hand_off_ticket(
                 dataclasses.replace(
                     to, note=data.note, return_step=data.return_step
                 ),
-                _actor(auth),
+                request_actor(auth),
                 check=check,
             )
     except tickets.TaskChanged as e:
@@ -3445,7 +3456,7 @@ async def reopen_ticket(
         to = tickets.HandOff('person', assignee=task['assignee'])
     try:
         return await store.reopen(
-            org_id, task['short_id'], data.reason, _actor(auth), to
+            org_id, task['short_id'], data.reason, request_actor(auth), to
         )
     except tickets.TaskOpen as e:
         raise _conflict(
@@ -3484,7 +3495,7 @@ async def set_agent_task_priority(
     """
     try:
         return await store.set_priority(
-            org_id, short_id.upper(), data.priority, _actor(auth)
+            org_id, short_id.upper(), data.priority, request_actor(auth)
         )
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(
@@ -3573,7 +3584,7 @@ async def update_ticket(
                 org_id,
                 short_id.upper(),
                 changes,
-                _actor(auth),
+                request_actor(auth),
                 roles_read=roles_read,
                 check=check,
                 unclaimed=bool(text),
@@ -3625,7 +3636,7 @@ async def rank_ticket(
     with write_errors(short_id):
         try:
             return await store.rank(
-                org_id, short_id.upper(), after, _actor(auth)
+                org_id, short_id.upper(), after, request_actor(auth)
             )
         except tickets.TaskNotFound as e:
             if after is None or str(e) != after:
@@ -3662,7 +3673,7 @@ async def set_progress_note(
     try:
         with write_errors(short_id):
             return await store.set_progress_note(
-                org_id, task['short_id'], data.note, _actor(auth)
+                org_id, task['short_id'], data.note, request_actor(auth)
             )
     except tickets.WrongAssigneeKind as e:
         raise _agent_ticket(short_id) from e
@@ -3722,7 +3733,7 @@ async def nudge_ticket(
     try:
         with write_errors(short_id):
             task, event = await store.nudge(
-                org_id, short_id.upper(), _actor(auth)
+                org_id, short_id.upper(), request_actor(auth)
             )
         await handoffs.nudge(task, event)
     except Exception:
@@ -3759,7 +3770,9 @@ async def unrank_ticket(
 
     """
     with write_errors(short_id):
-        return await store.unrank(org_id, short_id.upper(), _actor(auth))
+        return await store.unrank(
+            org_id, short_id.upper(), request_actor(auth)
+        )
 
 
 @tickets_router.post(
@@ -3824,7 +3837,7 @@ async def resolve_agent_task_request(
                 constraints=data.constraints,
                 artifact_digests=data.artifact_digests,
             ),
-            _actor(auth),
+            request_actor(auth),
         )
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(
@@ -3901,7 +3914,7 @@ async def reply_agent_task(
             org_id,
             short_id.upper(),
             data.body,
-            _actor(auth),
+            request_actor(auth),
             hold=data.hold,
             slack_channel_id=data.slack_channel_id,
             on_closed=True,
@@ -3958,7 +3971,7 @@ async def set_ticket_slack_channel(
     try:
         with write_errors(short_id):
             task = await store.set_slack_channel(
-                org_id, short_id.upper(), data.channel_id, _actor(auth)
+                org_id, short_id.upper(), data.channel_id, request_actor(auth)
             )
     except tickets.SlackChannelSet as e:
         raise _slack_channel_set(short_id) from e
@@ -3998,7 +4011,7 @@ async def clear_ticket_slack_channel(
     """
     with write_errors(short_id):
         return await store.clear_slack_channel(
-            org_id, short_id.upper(), _actor(auth)
+            org_id, short_id.upper(), request_actor(auth)
         )
 
 
@@ -4096,7 +4109,7 @@ async def add_ticket_link(
     link = tickets.Link(data.url, data.title, data.kind)
     with relation_errors():
         row, created = await store.add_link(
-            org_id, short_id.upper(), link, _actor(auth)
+            org_id, short_id.upper(), link, request_actor(auth)
         )
     if not created:
         response.status_code = 200
@@ -4123,7 +4136,9 @@ async def remove_ticket_link(
     """
     _ = auth.require_user  # raises 403 for a caller that is not a person
     with relation_errors():
-        await store.remove_link(org_id, short_id.upper(), url, _actor(auth))
+        await store.remove_link(
+            org_id, short_id.upper(), url, request_actor(auth)
+        )
 
 
 @tickets_router.get(
@@ -4221,7 +4236,7 @@ async def add_ticket_attachment(
                 task['short_id'],
                 'attachment.added',
                 _attachment_payload(upload),
-                _actor(auth),
+                request_actor(auth),
             )
     except Exception:
         # The ticket was archived or deleted during the upload.
@@ -4264,7 +4279,7 @@ async def remove_ticket_attachment(
             task['short_id'],
             'attachment.removed',
             _attachment_payload(upload),
-            _actor(auth),
+            request_actor(auth),
         )
     await upload_orgs.delete_uploads(db, storage_client, [upload])
 
@@ -4341,7 +4356,7 @@ async def add_agent_task_dependency(
             org_id,
             short_id.upper(),
             prerequisite.upper(),
-            _actor(auth),
+            request_actor(auth),
             gates=data.gates,
         )
 
@@ -4370,7 +4385,7 @@ async def remove_agent_task_dependency(
     _ = auth.require_user  # raises 403 for a caller that is not a person
     with relation_errors():
         await store.remove_dependency(
-            org_id, short_id.upper(), prerequisite.upper(), _actor(auth)
+            org_id, short_id.upper(), prerequisite.upper(), request_actor(auth)
         )
 
 
@@ -4411,7 +4426,7 @@ async def set_agent_task_parent(
             org_id,
             task['short_id'],
             data.parent and data.parent.upper(),
-            _actor(auth),
+            request_actor(auth),
         )
 
 
@@ -4443,7 +4458,7 @@ async def set_agent_task_initiative(
             org_id,
             short_id.upper(),
             data.initiative,
-            _actor(auth),
+            request_actor(auth),
         )
 
 
@@ -4513,7 +4528,7 @@ async def associate_agent_task_project(
     [(project_id, slug)] = await project_slugs(db, org_slug, [project_id])
     with relation_errors():
         await store.associate_project(
-            org_id, short_id.upper(), project_id, slug, _actor(auth)
+            org_id, short_id.upper(), project_id, slug, request_actor(auth)
         )
 
 
@@ -4541,5 +4556,5 @@ async def dissociate_agent_task_project(
     _ = auth.require_user  # raises 403 for a caller that is not a person
     with relation_errors():
         await store.dissociate_project(
-            org_id, short_id.upper(), project_id, _actor(auth)
+            org_id, short_id.upper(), project_id, request_actor(auth)
         )

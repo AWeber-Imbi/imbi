@@ -489,6 +489,17 @@ class SwarmStore:
             (organization_id, swarm_id, limit),
         )
 
+    async def runs_of_initiative(
+        self, organization_id: str, initiative_id: uuid.UUID
+    ) -> list[Row]:
+        """Return the runs that did not end and whose planner ticket is
+        in the initiative."""
+        return await self._all(
+            _RUNS + ' WHERE r.organization_id = %s'
+            ' AND t.initiative_id = %s AND r.state <> ALL(%s)',
+            (organization_id, initiative_id, list(RUN_END_STATES)),
+        )
+
     async def runs_to_reconcile(self) -> list[Row]:
         """Return the runs that start project runs, in every
         organization, and the runs in other states that have an active

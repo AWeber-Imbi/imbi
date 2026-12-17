@@ -2915,7 +2915,8 @@ async def step_agent_task(
     when the task is made; a repeat that returns the task does not
     check the parent again. A closed parent, or one with a cancel,
     still takes the child: the parent is a relation only, and the run,
-    not the parent, owns the task.
+    not the parent, owns the task. A parent in an initiative that is
+    done or cancelled takes no child (``409``, ``initiative_closed``).
 
     Raises:
         403: ``owner_forbidden``: the owner cannot make agent tasks.
@@ -3003,10 +3004,6 @@ async def step_agent_task(
         except ticket_store.ParentNotFound as e:
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'parent_ticket_not_found'}
-            ) from e
-        except ticket_store.InitiativeClosed as e:
-            raise fastapi.HTTPException(
-                status_code=422, detail={'error': 'initiative_closed'}
             ) from e
     # A hand-off to a person clears agent_id: the step keeps the task.
     if not _made_by_step(task, run_id, step['node_key']) or (

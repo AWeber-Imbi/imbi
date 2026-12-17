@@ -19,7 +19,7 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import agent_refs, initiatives, teams, tickets
+from imbi.api import agent_refs, initiatives, swarms, teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
@@ -31,6 +31,7 @@ from imbi.api.endpoints._pagination import (
     decode_uuid_cursor,
     encode_cursor,
 )
+from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, labels
 from imbi.common import patch as json_patch
@@ -249,7 +250,7 @@ def _at_risk(
     # The target date is a work day too, so it counts as time left.
     total = (target - start).days + 1
     left = min((target - today).days + 1, total)
-    return open_tickets / tickets - (left / total if total > 0 else 0) > 0.2
+    return open_tickets / tickets - left / total > 0.2
 
 
 class InitiativeStatusSet(pydantic.BaseModel):
@@ -430,6 +431,14 @@ async def _initiative(db: graph.Graph, org_id: str, key: str) -> Row:
     )
 
 
+def _changed_meanwhile() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=409,
+        detail='The initiative changed during the request; read it and '
+        'try again',
+    )
+
+
 async def _response(db: graph.Graph, org_id: str, key: str) -> Initiative:
     row = await _initiative(db, org_id, key)
     return (await _responses(db, org_id, [row]))[0]
@@ -554,11 +563,7 @@ async def patch_initiative(
             changes,
         )
     if updated is None:
-        raise fastapi.HTTPException(
-            status_code=409,
-            detail='The initiative changed during the request; read it and '
-            'try again',
-        )
+        raise _changed_meanwhile()
     return await _response(db, org_id, data.key)
 
 
@@ -569,6 +574,7 @@ async def set_initiative_status(
     data: InitiativeStatusSet,
     db: graph.Pool,
     store: tickets.Store,
+    swarm_store: swarms.Store,
     auth: ReadAuth,
 ) -> Initiative:
     """Mark an initiative as done, cancel it, or make it active again.
@@ -586,7 +592,8 @@ async def set_initiative_status(
         404: No such initiative.
         409: ``open_tickets``, with the number in ``open_tickets``: the
             initiative cannot be done, or more tickets are open than the
-            request agrees to close.
+            request agrees to close. Or the status changed during the
+            request.
 
     """
     row = await _initiative(db, org_id, key)
@@ -611,11 +618,14 @@ async def set_initiative_status(
                 'open_tickets': count,
             },
         ) from e
+    except initiatives.StatusChanged as e:
+        raise _changed_meanwhile() from e
     if data.status == 'cancelled':
+        # First the swarm runs, so that they start no more tickets.
+        for run in await swarm_store.runs_of_initiative(org_id, row['id']):
+            await swarm_service.cancel(swarm_store, store, run)
         await store.cancel_initiative(
-            org_id,
-            row['id'],
-            tickets.Actor(_actor(auth).kind, auth.principal_name, 'api'),
+            org_id, row['id'], tickets_api.request_actor(auth)
         )
     return await _response(db, org_id, key)
 

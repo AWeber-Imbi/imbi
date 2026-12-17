@@ -73,7 +73,8 @@ ticket when the runner stops. When the cancel does
 not supply a reason, the reason is `cancelled_without_session` if no runner
 holds the ticket, and `cancelled` if the cancel waits on the runner. When the
 system supplies a reason (`step_ended`, `swarm_cancelled`,
-`swarm_exit_on_error`, or `planner_not_linked`), the ticket records that
+`swarm_exit_on_error`, `planner_not_linked`, or
+`initiative_cancelled`), the ticket records that
 reason in both cases.
 
 ## Outcomes
@@ -89,7 +90,7 @@ reason. The reason is a short slug, for example `project_not_found`.
 | `failed_at_gate` | Failed | The agent reports that it could not do the work |
 | `partial_capped` | Partly done | The agent used all of its turns (`max_turns`) |
 | `exceeded_ceiling` | Over budget | The cost went over the budget (`budget`), or the ticket ran longer than the task timeout (`task_timeout`) |
-| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it: its workflow agent step ended (`step_ended`), its swarm run was cancelled (`swarm_cancelled`) or stopped on an error (`swarm_exit_on_error`), or its swarm planner was not linked (`planner_not_linked`) |
+| `cancelled_by_human` | Cancelled | A person cancelled the ticket (`cancelled` when a runner held it, `cancelled_without_session` when no runner held it), or Imbi cancelled it: its workflow agent step ended (`step_ended`), its swarm run was cancelled (`swarm_cancelled`) or stopped on an error (`swarm_exit_on_error`), its swarm planner was not linked (`planner_not_linked`), or its initiative was cancelled (`initiative_cancelled`) |
 | `unhandled_no_actor` | Unhandled | The agent has no service account (`service_account_missing`) |
 | `no_reason_to_run`, `request_expired`, `interrupted_by_operator`, `superseded`, `suppressed_duplicate`, `unmapped_subject`, `refused_rate_ceiling` | Not needed, Request expired, Interrupted, Superseded, Duplicate, Unmapped, Refused | Part of the contract. A harness can report them. Imbi and its runner do not set them in this release |
 
@@ -533,7 +534,8 @@ PUT /organizations/{org}/initiatives/{key}/status
   cancelled, with the reason `initiative_cancelled`. Send the number of
   open tickets that you saw. If more are open, the response is `409` with
   the new number, and nothing changes.
-- A ticket that an agent works on closes when its runner stops.
+- A ticket that an agent works on closes when its runner stops. A swarm
+  run whose planner is in the initiative is cancelled too.
 - No ticket can join or reopen in an initiative that is not active. The
   response is `409` with `initiative_closed`.
 - `active` makes the initiative active again. It opens no ticket.
@@ -907,6 +909,8 @@ The API is `POST /organizations/{org}/tickets/{short_id}/reopen` with
 - The request fails with 409 while a runner holds the chain of the
   ticket (`chain_pinned`), or while the workflow runs of its earlier
   changes have not all started (`triggers_pending`). Try again later.
+- A ticket in an initiative that is done or cancelled does not reopen
+  (409 `initiative_closed`).
 - A ticket of a swarm run does not reopen (409 `swarm_ticket`), and its
   page shows no **Reopen**. Each action below makes a new ticket:
   - **Retry failed** on the run page, while the run is `running` or

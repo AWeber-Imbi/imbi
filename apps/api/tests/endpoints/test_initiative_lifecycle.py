@@ -5,12 +5,15 @@ of an initiative (ADR 0038), against the live Postgres that
 import datetime
 import typing
 import unittest
+import uuid
+from unittest import mock
 
 import httpx
 
 from apps.api.tests.endpoints import test_ticket_initiatives
-from imbi.api import tickets
+from imbi.api import initiatives, tickets
 from imbi.api.endpoints import initiatives as endpoint
+from imbi.api.tickets import sweeper
 
 
 class LifecycleTestCase(test_ticket_initiatives.TicketInitiativeTestCase):
@@ -129,6 +132,58 @@ class StatusTests(LifecycleTestCase):
             await self.delegate(parent)
         self.assertEqual((await self.status('active')).status_code, 200)
         await self.ticket(initiative='LEADS')
+
+    async def test_cancel_records_the_channel_of_the_request(self) -> None:
+        ticket = await self.ticket(initiative='LEADS')
+        single = await self.ticket()
+        await self.client.post(self.url(f'{single["short_id"]}/cancel'))
+        await self.status('cancelled', open_tickets=1)
+        channels = []
+        for made in (ticket, single):
+            response = await self.client.get(
+                self.url(f'{made["short_id"]}/events')
+            )
+            channels.append(response.json()[-1]['channel'])
+        self.assertEqual(channels[0], channels[1])
+
+    async def test_status_changes_during_the_request(self) -> None:
+        """The caller checked its permission for a different status."""
+        before = await initiatives.get(self.graph, self.org, 'LEADS')
+        assert before is not None
+        await self.status('cancelled')
+        with self.assertRaises(initiatives.StatusChanged):
+            await initiatives.set_status(
+                self.graph,
+                before,
+                'done',
+                initiatives.Actor('human', self.email),
+                0,
+            )
+        self.assertEqual((await self.read())['status'], 'cancelled')
+
+    async def test_sweep_finishes_an_interrupted_cancel(self) -> None:
+        ticket = await self.ticket(initiative='LEADS')
+        with mock.patch.object(
+            tickets.TicketStore, 'cancel_initiative', autospec=True
+        ):
+            await self.status('cancelled', open_tickets=1)
+        self.assertNotIn(
+            (self.org, uuid.UUID((await self.read())['id'])),
+            await self.store.uncancelled_initiatives(),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiatives SET updated_at = NOW()'
+                " - INTERVAL '6 minutes' WHERE organization_id = %s",
+                (self.org,),
+            )
+        with mock.patch.object(sweeper, '_try_sweep_lock', return_value=True):
+            await sweeper.sweep_once(self.store)
+        row = await self.row(ticket['short_id'])
+        self.assertEqual(
+            (row['status'], row['outcome_reason']),
+            ('closed', 'initiative_cancelled'),
+        )
 
     async def test_permissions(self) -> None:
         self.permissions -= {'initiative:cancel'}

@@ -197,7 +197,7 @@ def _parse_document_row(
 # Scopes the document to the org by its ``BELONGS_TO`` edge and
 # resolves its attachment target (none for the document of a deleted
 # user). Requires ``o`` (the org) and ``n`` (the document) in scope;
-# emits ``n, o, p, team, pt, u, ag, ini``. Filter fragments are appended to the
+# emits ``n, o, p, team, pt, u, ag``. Filter fragments are appended to the
 # WHERE clause by callers.
 _ATTACHMENT_MATCH: typing.LiteralString = """
     MATCH (n)-[:BELONGS_TO]->(o)
@@ -206,17 +206,17 @@ _ATTACHMENT_MATCH: typing.LiteralString = """
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(ag:Agent)
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(ini:Initiative)
-    WITH n, o, p, team, pt, u, ag, ini
+    WITH n, o, p, team, pt, u, ag
     WHERE n IS NOT NULL
 """
 
 # Enrichment tail used by every query that returns a document. Runs
-# with ``n, p, team, pt, u, ag, ini`` in scope and emits the full column set.
+# with ``n, p, team, pt, u, ag`` in scope and emits the full column set.
 # Aggregates run stepwise so each OPTIONAL MATCH cannot multiply the
 # rows of the next. Callers must bind ``principal`` (the caller's
 # email, or '' for an unattributed read) so ``liked_by_me`` resolves.
 _ENRICH_TAIL: typing.LiteralString = """
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(ini:Initiative)
     OPTIONAL MATCH (p)-[:TYPE]->(ptype:ProjectType)
     WITH n, p, team, pt, u, ag, ini,
          collect(CASE WHEN ptype IS NOT NULL
@@ -639,15 +639,19 @@ async def _list_documents_impl(
     if user_email is not None:
         filters += ' AND u.email = {user_email}'
         params['user_email'] = user_email
-    if initiative_key is not None:
-        filters += ' AND ini.key = {initiative_key}'
-        params['initiative_key'] = initiative_key.upper()
     if agent_slug is not None:
         filters += ' AND ag.slug = {agent_slug}'
         params['agent_slug'] = agent_slug
     elif not include_agents:
         filters += ' AND ag IS NULL'
 
+    initiative_match = ''
+    if initiative_key is not None:
+        initiative_match = (
+            ' MATCH (n)-[:ATTACHED_TO]->'
+            '(:Initiative {{key: {initiative_key}}})'
+        )
+        params['initiative_key'] = initiative_key.upper()
     tag_match = ''
     if tag_slug is not None:
         tag_match = (
@@ -675,12 +679,13 @@ async def _list_documents_impl(
         """
     MATCH (o:Organization {{slug: {org_slug}}})
     MATCH (n:Document)"""
+        + initiative_match
         + tag_match
         + _ATTACHMENT_MATCH
         + filters
         + cursor_clause
         + """
-    WITH DISTINCT n, p, team, pt, u, ag, ini,
+    WITH DISTINCT n, p, team, pt, u, ag,
          n.created_at AS sort_ts, n.id AS sort_id
     ORDER BY sort_ts DESC, sort_id DESC
     LIMIT {row_limit}
@@ -909,7 +914,7 @@ async def fetch_document(
         + _ATTACHMENT_MATCH
         + scope
         + """
-    WITH DISTINCT n, p, team, pt, u, ag, ini
+    WITH DISTINCT n, p, team, pt, u, ag
     """
         + _ENRICH_TAIL
     )

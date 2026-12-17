@@ -1151,8 +1151,6 @@ name = "initiatives_organization_id_id_key"
 columns = ["organization_id", "id"]
 unique = true
 
-# One row per change of an initiative. `changes` is
-# `{field: {from, to}}` in the form of the API (slugs, not ids).
 # What an initiative waits on. Each row goes with either initiative.
 [[tables]]
 name = "initiative_dependencies"
@@ -1169,6 +1167,8 @@ depends_on_id = "UUID NOT NULL"
 [tables.primary_key]
 columns = ["organization_id", "initiative_id", "depends_on_id"]
 
+# One row per change of an initiative. `changes` is
+# `{field: {from, to}}` in the form of the API (slugs, not ids).
 [[tables]]
 name = "initiative_events"
 constraints = [

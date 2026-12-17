@@ -26,6 +26,10 @@ class OpenTickets(ValueError):
     """The initiative has open tickets. The argument is their number."""
 
 
+class StatusChanged(ValueError):
+    """The status is not the status that the caller read."""
+
+
 class DependencyCycle(ValueError):
     """The initiative would wait on itself."""
 
@@ -218,13 +222,15 @@ async def set_status(
     current: Row,
     status: Status,
     actor: Actor,
-    confirmed: int = 0,
+    confirmed: int,
 ) -> None:
     """Change the status, and write an event when it changes.
 
     Raises:
         OpenTickets: ``done`` with an open ticket, or ``cancelled`` with
             more open tickets than the ``confirmed`` number.
+        StatusChanged: The status changed since the caller read
+            ``current``: the caller checked its permissions against it.
 
     """
     org_id = current['organization_id']
@@ -241,6 +247,8 @@ async def set_status(
         )
         if row is None or row['status'] == status:
             return
+        if row['status'] != current['status']:
+            raise StatusChanged(current['key'])
         if status != 'active':
             cursor = await conn.execute(
                 'SELECT count(*) FROM tickets.tickets'

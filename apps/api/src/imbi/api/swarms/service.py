@@ -186,10 +186,9 @@ async def make_ticket(
     }
     try:
         row, _ = await tasks.create(task, ACTOR, fields)
-    except tickets.ParentNotFound, tickets.InitiativeClosed:
+    except tickets.ParentNotFound:
         # A person deleted the closed planner after the caller read the
-        # run, or its initiative is done. The link is for display only:
-        # make the ticket without it.
+        # run. The link is for display only: make the ticket without it.
         task = dataclasses.replace(task, parent=None)
         row, _ = await tasks.create(task, ACTOR, fields)
     return row

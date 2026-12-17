@@ -10036,7 +10036,8 @@ export interface paths {
          *     when the task is made; a repeat that returns the task does not
          *     check the parent again. A closed parent, or one with a cancel,
          *     still takes the child: the parent is a relation only, and the run,
-         *     not the parent, owns the task.
+         *     not the parent, owns the task. A parent in an initiative that is
+         *     done or cancelled takes no child (``409``, ``initiative_closed``).
          *
          *     Raises:
          *         403: ``owner_forbidden``: the owner cannot make agent tasks.
@@ -10627,7 +10628,8 @@ export interface paths {
          *         404: No such initiative.
          *         409: ``open_tickets``, with the number in ``open_tickets``: the
          *             initiative cannot be done, or more tickets are open than the
-         *             request agrees to close.
+         *             request agrees to close. Or the status changed during the
+         *             request.
          */
         put: operations["set_initiative_status_api_organizations__org_slug__initiatives__key__status_put"];
         post?: never;
@@ -19482,11 +19484,11 @@ export interface components {
             content: string;
             /**
              * Type
-             * @description Which attachment contexts may use this template: project, user, project_type, or agent documents; global applies everywhere.
+             * @description Which attachment contexts may use this template: project, user, project_type, agent, or initiative documents; global applies everywhere.
              * @default project
              * @enum {string}
              */
-            type: "project" | "global" | "user" | "project_type" | "agent";
+            type: "project" | "global" | "user" | "project_type" | "agent" | "initiative";
             /**
              * Tags
              * @description Tag slugs to attach. Must already exist in the org.
@@ -19528,7 +19530,7 @@ export interface components {
              * @default project
              * @enum {string}
              */
-            type: "project" | "global" | "user" | "project_type" | "agent";
+            type: "project" | "global" | "user" | "project_type" | "agent" | "initiative";
             /**
              * Tags
              * @default []
@@ -19568,7 +19570,7 @@ export interface components {
             /** Content */
             content?: string | null;
             /** Type */
-            type?: ("project" | "global" | "user" | "project_type" | "agent") | null;
+            type?: ("project" | "global" | "user" | "project_type" | "agent" | "initiative") | null;
             /** Tags */
             tags?: string[] | null;
             /** Project Type Slugs */
@@ -29696,7 +29698,6 @@ export interface components {
             };
             /**
              * Status
-             * @default active
              * @enum {string}
              */
             status: "active" | "done" | "cancelled";
@@ -43926,7 +43927,7 @@ export interface operations {
         parameters: {
             query?: {
                 project_type?: string | null;
-                context?: ("project" | "user" | "project_type" | "agent") | null;
+                context?: ("project" | "user" | "project_type" | "agent" | "initiative") | null;
             };
             header?: never;
             path: {

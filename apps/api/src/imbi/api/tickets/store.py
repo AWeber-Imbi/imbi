@@ -2729,9 +2729,12 @@ class TicketStore:
         runner stops; see :meth:`set_control`. A ticket that closes
         during the walk is not an error.
 
-        A second call cancels what an interrupted call left open."""
+        A second call cancels what an interrupted call left open; the
+        sweeper makes it (:meth:`uncancelled_initiatives`)."""
         # ponytail: one transaction per ticket, in the request. Move it to
         # a job when an initiative has thousands of open tickets.
+        # It walks again, because a hand-off between an agent and a person
+        # during a walk refuses the cancel of the first kind.
         for _ in range(_CANCEL_TREE_WALKS):
             async with self._pool.connection() as conn:
                 cursor = await conn.execute(
@@ -2772,6 +2775,22 @@ class TicketStore:
             initiative_id,
             _CANCEL_TREE_WALKS,
         )
+
+    async def uncancelled_initiatives(self) -> list[tuple[str, uuid.UUID]]:
+        """Return the organization and the id of each cancelled
+        initiative with an open ticket that has no cancel: its cancel was
+        interrupted. A cancel of the last 5 minutes can still run."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT i.organization_id, i.id FROM tickets.initiatives AS i'
+                " WHERE i.status = 'cancelled'"
+                " AND i.updated_at < NOW() - INTERVAL '5 minutes'"
+                ' AND EXISTS (SELECT 1 FROM tickets.tickets AS t'
+                ' WHERE t.organization_id = i.organization_id'
+                " AND t.initiative_id = i.id AND t.status <> 'closed'"
+                " AND (t.assignee_kind = 'person' OR t.control <> 'cancel'))"
+            )
+            return await cursor.fetchall()
 
     async def _uncancelled_tree(
         self, task: Row, skip_reopened: bool = False
@@ -3924,8 +3943,11 @@ class TicketStore:
         """
         conditions, params = _search_filters(organization_id, **filters)
         async with self._pool.connection() as conn:
-            new_id = await _initiative_id(conn, organization_id, initiative)
-            # The search can be slow, so it runs before the lock.
+            # The search can be slow, so it runs before the locks.
+            async with conn.transaction():
+                new_id = await _initiative_id(
+                    conn, organization_id, initiative
+                )
             cursor = await conn.execute(
                 sql.SQL(
                     'SELECT id FROM tickets.tickets AS t WHERE {where}'
@@ -3938,6 +3960,10 @@ class TicketStore:
                 raise TooManyTickets
             async with conn.transaction():
                 await _lock_trees(conn, organization_id)
+                # It can close during the search.
+                new_id = await _initiative_id(
+                    conn, organization_id, initiative
+                )
                 cursor = await conn.execute(
                     'SELECT id FROM tickets.tickets'
                     ' WHERE id = ANY(%s) AND parent_id IS NULL',
@@ -5971,15 +5997,14 @@ async def _initiative_id(
     if key is None:
         return None
     cursor = await conn.execute(
-        'SELECT id, status FROM tickets.initiatives'
-        ' WHERE organization_id = %s AND key = %s FOR SHARE',
+        'SELECT id FROM tickets.initiatives'
+        ' WHERE organization_id = %s AND key = %s',
         (organization_id, key),
     )
     row = await cursor.fetchone()
     if row is None:
         raise InitiativeNotFound(key)
-    if row[1] != 'active':
-        raise InitiativeClosed(key)
+    await _lock_active(conn, row[0])
     return typing.cast(uuid.UUID, row[0])
 
 
