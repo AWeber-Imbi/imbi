@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -65,6 +66,7 @@ export function UserManagement() {
     viewMode,
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
+  const [showInactive, setShowInactive] = useState(false)
   const [hidden, setHidden] = useHiddenColumns('settings-users')
 
   const {
@@ -110,6 +112,7 @@ export function UserManagement() {
   // Filter users locally - exclude service accounts (managed separately)
   const filteredUsers = users.filter((user) => {
     if (user.is_service_account) return false
+    if (!showInactive && !user.is_active) return false
 
     if (searchQuery) {
       const query = searchQuery.toLowerCase()
@@ -126,7 +129,9 @@ export function UserManagement() {
     FACET_KEYS,
     facetValues,
     filteredUsers,
-    hidden,
+    // Without inactive users, each row has the same status. A Status filter
+    // that stays set must not empty the table.
+    showInactive ? hidden : [...hidden, 'status'],
   )
   const sort = useSort(filteredUsers.filter(matches), SORT)
   const header = (key: SortKey, label: string, filter?: ReactNode) =>
@@ -246,6 +251,12 @@ export function UserManagement() {
           onChange={setHidden}
         />
       }
+      headerExtras={
+        <label className="text-secondary flex items-center gap-2 text-sm">
+          <Switch checked={showInactive} onCheckedChange={setShowInactive} />
+          Show inactive users
+        </label>
+      }
       onSearchChange={setSearchQuery}
       search={searchQuery}
       searchPlaceholder="Search users..."
@@ -284,7 +295,11 @@ export function UserManagement() {
                 ),
             },
             {
-              ...header('status', 'Status', facet('status', 'Status')),
+              ...header(
+                'status',
+                'Status',
+                showInactive && facet('status', 'Status'),
+              ),
               // The badge is a button: it turns the user on or off.
               interactive: true,
               render: (user) => (

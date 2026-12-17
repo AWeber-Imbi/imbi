@@ -56,6 +56,9 @@ function user(name: string, extra: Partial<AdminUser> = {}): AdminUser {
   } as AdminUser
 }
 
+const toggleInactive = () =>
+  fireEvent.click(screen.getByRole('switch', { name: 'Show inactive users' }))
+
 const names = () =>
   within(screen.getAllByRole('rowgroup')[1])
     .getAllByRole('row')
@@ -71,22 +74,39 @@ describe('UserManagement', () => {
     ])
   })
 
+  it('hides inactive users until the switch is on', async () => {
+    renderPage()
+    await screen.findByText('Alpha')
+    expect(names()).toEqual(['Alpha'])
+    toggleInactive()
+    expect(names()).toEqual(['Alpha', 'Beta'])
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Status' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByText('Inactive'),
+    )
+    await waitFor(() => expect(names()).toEqual(['Beta']))
+    // The Status filter that stays set does not empty the table.
+    toggleInactive()
+    expect(names()).toEqual(['Alpha'])
+  })
+
   it('hides service accounts and sorts from a header', async () => {
     renderPage()
-    await screen.findByText('Beta')
+    await screen.findByText('Alpha')
+    toggleInactive()
     expect(names()).toEqual(['Alpha', 'Beta'])
     fireEvent.click(screen.getByRole('button', { name: /^Type/ }))
     expect(names()).toEqual(['Beta', 'Alpha'])
   })
 
-  it.each([
-    ['Type', 'Admin'],
-    ['Status', 'Inactive'],
-  ])('filters by %s from the header', async (label, option) => {
+  it('filters by type from the header', async () => {
     renderPage()
-    await screen.findByText('Beta')
-    fireEvent.click(screen.getByRole('button', { name: `Filter by ${label}` }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByText(option))
+    await screen.findByText('Alpha')
+    toggleInactive()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Type' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByText('Admin'),
+    )
     await waitFor(() => expect(names()).toEqual(['Beta']))
   })
 
