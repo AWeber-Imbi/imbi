@@ -259,6 +259,35 @@ class ApprovalTestCase(ProcessTestCase):
                 else:
                     await call
 
+    async def test_git_tells_what_ships(self) -> None:
+        # Git, not the times of the commits: TARGET has a date from
+        # before the merge, but it has the merge.
+        self.times[TARGET] = MERGED - HOUR / 2
+        has = {(TARGET, MERGE)}
+
+        async def contains(head: str, commit: str) -> bool:
+            return (head, commit) in has
+
+        await self.refuses('review', 'approve', contains=contains)
+        # The environment has it already.
+        has.add((LIVE, MERGE))
+        self.assertEqual(await self.check(contains=contains), TARGET)
+        # A failed compare ships it.
+        has.discard((LIVE, MERGE))
+
+        async def fails(head: str, commit: str) -> bool:
+            raise RuntimeError
+
+        await self.refuses('review', 'approve', contains=fails)
+
+    async def test_git_finds_an_open_pull_request_on_a_branch(self) -> None:
+        self.pr |= {'state': 'open', 'merged': False, 'head_sha': NEW}
+
+        async def contains(head: str, commit: str) -> bool:
+            return (head, commit) == (TARGET, NEW)
+
+        await self.refuses('review', 'approve', contains=contains)
+
     async def test_the_gate_names_the_environment(self) -> None:
         self.assertIsNone(await self.check('staging'))
 

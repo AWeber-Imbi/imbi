@@ -3392,7 +3392,12 @@ async def _assert_can_ship(
         db, org_slug, project_id, environment, refs, new_tag=new_tag
     )
     gate = await stage_approvals.assert_approved(
-        db, project_id, environment, refs, new_tag=new_tag
+        db,
+        project_id,
+        environment,
+        refs,
+        new_tag=new_tag,
+        contains=_contains(db, org_slug, project_id),
     )
     return gate or period
 
@@ -5073,6 +5078,37 @@ def _watcher_auth() -> permissions.AuthContext:
     )
 
 
+async def watcher_capability(
+    db: graph.Graph, org_slug: str, project_id: str
+) -> tuple[DeploymentCapability, PluginContext, dict[str, str]]:
+    """The deployment capability of a project, for work that Imbi does
+    with no caller."""
+    resolved, ctx, credentials = await _resolve_and_context(
+        db, org_slug, project_id, _watcher_auth(), best_effort_identity=True
+    )
+    return _handler(resolved), ctx, _resolve_credentials(ctx, credentials)
+
+
+def _contains(
+    db: graph.Graph, org_slug: str, project_id: str
+) -> stage_approvals.Contains:
+    """Ask the remote, as Imbi, if a commit has another. It resolves the
+    capability only when a gate asks."""
+    found: list[tuple[DeploymentCapability, PluginContext, dict[str, str]]]
+    found = []
+
+    async def contains(head: str, commit: str) -> bool:
+        if not found:
+            found.append(await watcher_capability(db, org_slug, project_id))
+        handler, ctx, credentials = found[0]
+        result = await call_with_timeout(
+            handler.compare(ctx, credentials, base=commit, head=head)
+        )
+        return result.behind == 0
+
+    return contains
+
+
 async def _project_delivery(
     db: graph.Graph, project_id: str
 ) -> common_models.Delivery:
@@ -6005,6 +6041,7 @@ async def complete_promote_build(
         to_environment,
         [tagged.sha if tagged is not None else tag],
         built=True,
+        contains=_contains(db, org_slug, project_id),
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote
@@ -7729,7 +7766,12 @@ async def cut_release(
         db, project_id, tag=body.tag, action='release'
     )
     approved = await stage_approvals.assert_approved(
-        db, project_id, None, [body.committish], new_tag=body.tag
+        db,
+        project_id,
+        None,
+        [body.committish],
+        new_tag=body.tag,
+        contains=_contains(db, org_slug, project_id),
     )
 
     resolved, ctx, credentials = await _resolve_and_context(
@@ -7976,6 +8018,7 @@ async def publish_release(
         [str(release.get('committish') or tag)],
         new_tag=tag,
         built=True,
+        contains=_contains(db, org_slug, project_id),
     )
 
     resolved, ctx, credentials = await _resolve_and_context(

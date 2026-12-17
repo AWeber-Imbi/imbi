@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime
+import logging
 import typing
 from collections import abc
 
@@ -29,9 +30,13 @@ from imbi.common import deployments as deployment_nodes
 from imbi.common.auth import core
 
 type Row = dict[str, typing.Any]
+#: Whether the commit ``head`` has the commit ``commit``, from git.
+type Contains = abc.Callable[[str, str], abc.Awaitable[bool]]
 
 #: The ``detail.error`` of the 409.
 ERROR = 'stage_approval_required'
+
+LOGGER = logging.getLogger(__name__)
 
 _RELEASES: typing.LiteralString = """
 MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
@@ -46,6 +51,8 @@ class Target:
     Imbi does not know it. ``since``: the commit that is there now."""
 
     sha: str
+    #: The commit that the place has now, if Imbi knows it.
+    now: str
     branch: str
     at: datetime.datetime | None
     since: datetime.datetime
@@ -94,9 +101,37 @@ def open_gates(
     return found
 
 
-def ships(target: Target, row: Row) -> bool:
+async def ships(
+    target: Target, row: Row, contains: Contains | None = None
+) -> bool:
     """Whether the action ships the pull request and the place does not
-    have it. Imbi stores no ancestry, so it is by the time of the commit."""
+    have it. With ``contains``, git tells. A failed answer ships it, so
+    the check fails closed."""
+    if row['state'] == 'closed' and not row['merged']:
+        return False
+    if contains is not None and not target.blind and target.sha:
+
+        async def has(head: str, commit: str, failed: bool) -> bool:
+            try:
+                return await contains(head, commit)
+            except Exception:  # noqa: BLE001 - fail closed
+                LOGGER.warning('No compare of %s and %s', head, commit)
+                return failed
+
+        commit = str(row['sha'] if row['merged'] else row['head_sha'])
+        if not commit:
+            return True
+        return await has(target.sha, commit, True) and not (
+            row['merged']
+            and target.now
+            and await has(target.now, commit, False)
+        )
+    return _ships_by_time(target, row)
+
+
+def _ships_by_time(target: Target, row: Row) -> bool:
+    """:func:`ships` with no git. Imbi stores no ancestry, so it is by the
+    time of the commit."""
     if not row['merged']:
         return row['state'] != 'closed' and (
             target.blind
@@ -116,6 +151,7 @@ async def assert_approved(
     *,
     new_tag: str | None = None,
     built: bool = False,
+    contains: Contains | None = None,
 ) -> str | None:
     """Raise 409 ``stage_approval_required`` when the action ships a change
     of a ticket that a gate did not approve.
@@ -124,6 +160,8 @@ async def assert_approved(
     is a release too. ``refs`` and ``new_tag``: see
     :func:`release_periods.assert_not_in_release_period`. ``built``: a
     build made the commit, so it can be too new for Imbi to know it.
+    ``contains``: git, to find the changes that the action ships. With
+    none, Imbi compares the times of the commits.
 
     Returns the full sha that it checked, or ``None`` when no gate covers
     the project. The caller dispatches the name of a ref, so it must check
@@ -184,7 +222,7 @@ async def assert_approved(
             'reason': reason,
         }
         for task, row, gates in missing
-        if ships(target, row)
+        if await ships(target, row, contains)
         for stage, reason in gates
     ]
     if not refused:
@@ -289,6 +327,7 @@ async def _target(
         )
     return Target(
         sha=sha,
+        now=now,
         branch=str(branch[0]['ref']) if branch else '',
         at=times.get(sha),
         since=times.get(now, initiative_facts.NEVER),
