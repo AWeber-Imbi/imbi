@@ -36,6 +36,7 @@ import {
 import { MaybeTooltip } from '@/components/ui/tooltip'
 import { useAuth } from '@/hooks/useAuth'
 import { queryKeys } from '@/lib/queryKeys'
+import { cn } from '@/lib/utils'
 import type { Ticket, TicketTodoItem, WorkNext } from '@/types'
 
 import {
@@ -94,10 +95,13 @@ export function HandedOffActions({
  * API (the GitHub permission check).
  */
 export function TodoActions({
+  layout = 'row',
   onRank,
   orgSlug,
   t,
 }: {
+  /** `card`: from the left, with Request reviewer as a ghost button. */
+  layout?: 'card' | 'row'
   onRank: () => void
   orgSlug: string
   t: TicketTodoItem
@@ -279,10 +283,16 @@ export function TodoActions({
         orgSlug={orgSlug}
         projectId={reviewProject}
         ticketId={id}
+        variant={layout === 'card' ? 'ghost' : 'outline'}
       />,
     )
   return (
-    <div className="flex flex-wrap items-center justify-end gap-1.5">
+    <div
+      className={cn(
+        'flex flex-wrap items-center',
+        layout === 'card' ? 'gap-2' : 'justify-end gap-1.5',
+      )}
+    >
       {actions}
     </div>
   )
@@ -507,11 +517,13 @@ function ReviewerAction({
   orgSlug,
   projectId,
   ticketId,
+  variant,
 }: {
   number: number
   orgSlug: string
   projectId: string
   ticketId: string
+  variant: Variant
 }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
@@ -533,7 +545,7 @@ function ReviewerAction({
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline">
+        <Button size="sm" variant={variant}>
           Request reviewer
         </Button>
       </PopoverTrigger>

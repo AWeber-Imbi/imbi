@@ -6,6 +6,7 @@ import type { TicketListItem, TicketTodoItem } from '@/types'
 import {
   defaultSlot,
   formatWait,
+  formatWaitLong,
   handedOff,
   handoffBy,
   handoffLine,
@@ -16,6 +17,7 @@ import {
   promoteStep,
   targetsLine,
   todoLine,
+  urgentLabel,
 } from './todoMath'
 
 const todo = (over: Partial<TicketTodoItem>): TicketTodoItem => ({
@@ -59,6 +61,31 @@ describe('formatWait and logWidth', () => {
     expect(logWidth(2400)).toBe(64)
     expect(logWidth(99999)).toBe(64)
     expect(logWidth(2)).toBeLessThan(logWidth(24))
+  })
+})
+
+describe('formatWaitLong', () => {
+  it.each([
+    [0, '1 minute'],
+    [0.5, '30 minutes'],
+    [0.995, '1 hour'],
+    [1.4, '1 hour'],
+    [24, '24 hours'],
+    [47.4, '47 hours'],
+    [47.6, '2 days'],
+    [168, '7 days'],
+  ])('writes %d hours as %s', (hours, words) => {
+    expect(formatWaitLong(hours)).toBe(words)
+  })
+})
+
+describe('urgentLabel', () => {
+  it('counts the waiting tickets only on an urgent ticket', () => {
+    expect(urgentLabel(todo({ priority: 'urgent' }))).toBe('Urgent')
+    expect(urgentLabel(todo({ dependents: 2, priority: 'urgent' }))).toBe(
+      'Urgent, and 2 waiting on it',
+    )
+    expect(urgentLabel(todo({ dependents: 2 }))).toBe('')
   })
 })
 

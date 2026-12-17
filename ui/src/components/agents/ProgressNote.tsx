@@ -4,6 +4,7 @@ import { setTicketProgressNote } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuth } from '@/hooks/useAuth'
+import { cn } from '@/lib/utils'
 
 import { errorMessage, useTicketMutation } from './taskQueries'
 
@@ -14,6 +15,8 @@ const MAX = 120
  * and its assignee can edit it while the ticket is open; others read it.
  */
 interface Props {
+  /** Extra classes of the Add progress note / Edit note button. */
+  buttonClassName?: string
   orgSlug: string
   task: {
     assignee?: null | string
@@ -35,7 +38,7 @@ export function ProgressNote(props: Props) {
   )
 }
 
-function ProgressNoteEditor({ orgSlug, task }: Props) {
+function ProgressNoteEditor({ buttonClassName, orgSlug, task }: Props) {
   const { user } = useAuth()
   const [draft, setDraft] = useState<null | string>(null)
   const save = useTicketMutation(
@@ -58,7 +61,10 @@ function ProgressNoteEditor({ orgSlug, task }: Props) {
         {note && <span className="italic">{note}</span>}
         {canEdit && (
           <button
-            className="text-tertiary hover:text-primary text-xs underline underline-offset-2"
+            className={cn(
+              'text-tertiary hover:text-primary text-xs underline underline-offset-2',
+              buttonClassName,
+            )}
             onClick={() => {
               save.reset()
               setDraft(note ?? '')
