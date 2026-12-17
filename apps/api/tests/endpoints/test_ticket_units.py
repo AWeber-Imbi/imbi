@@ -370,18 +370,18 @@ class TicketUnitTests(test_agent_tasks.AgentTaskTestCase):
         self.assertTrue(unit['truncated'])
 
     async def test_sorts_a_unit_by_the_tickets_of_its_group(self) -> None:
-        # T-5 is the only queued ticket of its unit once T-6 and T-7
-        # close, so the unit sorts by T-5: before a lone queued
-        # ticket made after T-5 and before T-7.
+        # T-7 is the only queued ticket of its unit once T-5 and T-6
+        # close, so the unit sorts by T-7: after a lone queued ticket
+        # made after T-5 and before T-7.
         lone = await self.ticket('Lone ticket', 6)
-        await self.close({'id': await self.id_of('T-6')}, 'done_acted', 40)
-        await self.close({'id': await self.id_of('T-7')}, 'done_acted', 41)
+        await self.close({'id': await self.id_of('T-5')}, 'done_acted', 40)
+        await self.close({'id': await self.id_of('T-6')}, 'done_acted', 41)
         rows = await self.units(group='queued')
-        self.assertEqual(self.ids(rows), ['T-5', lone['short_id']])
+        self.assertEqual(self.ids(rows), [lone['short_id'], 'T-7'])
         response = await self.client.get(
             self.url('T-7/position'), params={'group_by': 'run'}
         )
-        self.assertEqual(response.json(), {'group': 'queued', 'index': 0})
+        self.assertEqual(response.json(), {'group': 'queued', 'index': 1})
 
     async def insert_chain(
         self, length: int, origin: dict[str, typing.Any]

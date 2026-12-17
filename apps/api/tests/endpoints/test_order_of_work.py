@@ -207,6 +207,44 @@ class ClaimOrderTests(OrderTestCase):
         self.assertIsNone((await self.place(high))['actual_share'])
         self.assertEqual([await self.take(), await self.take()], [low, high])
 
+    async def lose(self, *statements: str) -> None:
+        """Claim a ticket with a runner that is lost before the response,
+        and run ``statements`` with its id then."""
+        runner = await self.register()
+
+        async def fail(*_: typing.Any, **__: typing.Any) -> None:
+            async with self.pool.connection() as conn:
+                for statement in (
+                    "UPDATE harness.runners SET state = 'fenced'"
+                    ' WHERE id = %s',
+                    *statements,
+                ):
+                    await conn.execute(statement, (runner['runner_id'],))
+            raise ValueError
+
+        with (
+            mock.patch('imbi.api.endpoints.harness._claim', side_effect=fail),
+            self.assertRaises(ValueError),
+        ):
+            await self.claim(runner)
+
+    async def test_a_lost_runner_gives_the_start_back(self) -> None:
+        await self.ticket('LOW')
+        high = await self.ticket('HIGH')
+        await self.lose()
+        self.assertIsNone((await self.place(high))['actual_share'])
+
+    async def test_a_later_attempt_keeps_the_start(self) -> None:
+        await self.ticket('LOW')
+        high = await self.ticket('HIGH')
+        await self.lose(
+            'INSERT INTO harness.claims'
+            ' (ticket_id, attempt, chain_id, runner_id)'
+            ' SELECT ticket_id, attempt + 1, chain_id, runner_id'
+            ' FROM harness.claims WHERE runner_id = %s'
+        )
+        self.assertEqual((await self.place(high))['actual_share'], 0)
+
     async def test_a_locked_ticket_is_skipped(self) -> None:
         first, second = await self.ticket('HIGH'), await self.ticket('HIGH')
         async with self.pool.connection() as conn, conn.transaction():

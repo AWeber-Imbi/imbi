@@ -680,6 +680,24 @@ class HarnessStore:
                 " WHERE id = %s AND state = 'busy' RETURNING id",
                 (runner_id,),
             )
+            # Also for a fenced runner, but not when a later attempt of
+            # the chain started: the work then got its start.
+            if chain.get('counted') is not None and not await _fetch_one(
+                conn,
+                'SELECT 1 FROM harness.claims WHERE chain_id = %s'
+                ' AND attempt > %s LIMIT 1',
+                (chain['root_ticket_id'], chain['attempt']),
+            ):
+                organization_id = task['organization_id']
+                turns = (
+                    await order.load(conn, [organization_id], order.AGENTS)
+                )[organization_id]
+                turns.undo(
+                    order.lane_key(task['initiative_id']), chain['counted']
+                )
+                await order.save(
+                    conn, organization_id, order.AGENTS, turns, started=False
+                )
             if released is None:
                 return
             state: ChainState = (
@@ -693,17 +711,6 @@ class HarnessStore:
                 " AND runner_id = %s AND attempt = %s AND state = 'running'",
                 (state, chain['root_ticket_id'], runner_id, chain['attempt']),
             )
-            if chain.get('counted') is not None:
-                organization_id = task['organization_id']
-                turns = (
-                    await order.load(conn, [organization_id], order.AGENTS)
-                )[organization_id]
-                turns.undo(
-                    order.lane_key(task['initiative_id']), chain['counted']
-                )
-                await order.save(
-                    conn, organization_id, order.AGENTS, turns, started=False
-                )
 
     async def pin_model(
         self,
