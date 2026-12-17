@@ -13,7 +13,7 @@ from apps.api.tests.endpoints.test_initiative_stages import (
     decision,
     finished,
 )
-from imbi.api import initiative_facts, tickets
+from imbi.api import initiative_facts, stage_approvals, tickets
 from imbi.api.initiative_facts import PullRequest, Work
 from imbi.api.tickets import stages
 from imbi.common import clickhouse, iggy, models
@@ -599,6 +599,7 @@ class ReadTestCase(ProcessTestCase):
                         updated_at=MERGED,
                         merged_at=MERGED + HOUR,
                         merge_commit_sha=sha,
+                        head_sha='f' * 40,
                         recorded_at=MERGED,
                     )
                 ],
@@ -645,6 +646,10 @@ class ReadTestCase(ProcessTestCase):
             {'merged': True, 'deployed:production': True},
         )
         self.assertEqual(work.pull_requests[url].commit_at, MERGED)
+        self.assertEqual(
+            await stage_approvals.approved_commits([url.upper()]),
+            {url: 'f' * 40},
+        )
         # The same project, when it releases and does not deploy.
         await self.graph.execute(
             "MATCH (p:Project {{id: {id}}}) SET p.delivery_mode = 'releasable'"

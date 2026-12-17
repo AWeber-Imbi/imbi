@@ -25,7 +25,12 @@ import httpx
 import nanoid
 import pydantic
 
-from imbi.api import blueprint_values, component_facts, release_periods
+from imbi.api import (
+    blueprint_values,
+    component_facts,
+    release_periods,
+    stage_approvals,
+)
 from imbi.api.auth import autonomous, permissions, principals
 from imbi.api.commit_sync import queue as commit_sync_queue
 from imbi.api.commit_sync import service as commit_sync_service
@@ -2891,6 +2896,7 @@ async def ingest_drift_notes(
 @project_deployments_router.post(
     '/environments/{env_slug}/deployments',
     status_code=201,
+    dependencies=[fastapi.Depends(stage_approvals.agent_record)],
     response_model=UnattachedDeploymentResponse,
 )
 async def record_unattached_deployment(
@@ -3366,9 +3372,29 @@ async def _assert_ref_unmoved(
             status_code=409,
             detail=(
                 f'{ref} moved from {sha} to {current.sha} after Imbi '
-                f'checked it, so Imbi did not deploy it.'
+                f'checked it, so Imbi did not use it.'
             ),
         )
+
+
+async def _assert_can_ship(
+    db: graph.Graph,
+    org_slug: str,
+    project_id: str,
+    environment: str,
+    refs: list[str],
+    *,
+    new_tag: str | None = None,
+) -> str | None:
+    """Refuse a change that a release period or a gate of a process holds.
+    Return the sha that they checked, if any."""
+    period = await release_periods.assert_not_in_release_period(
+        db, org_slug, project_id, environment, refs, new_tag=new_tag
+    )
+    gate = await stage_approvals.assert_approved(
+        db, project_id, environment, refs, new_tag=new_tag
+    )
+    return gate or period
 
 
 async def _handle_deploy(
@@ -3414,7 +3440,7 @@ async def _handle_deploy(
         committish=body.committish[:7].lower(),
     )
     # The dispatch ships ``ref_label`` when it is set, so it is gated too.
-    approved = await release_periods.assert_not_in_release_period(
+    approved = await _assert_can_ship(
         db,
         org_slug,
         project_id,
@@ -3773,6 +3799,7 @@ async def _cut_tag_and_release(
     prerelease: bool,
     warnings: list[str],
     project_id: str,
+    approved: str | None = None,
     log_context: str = '',
 ) -> tuple[TagCut, typing.Any]:
     """Cut a git tag *and* create its release at ``from_committish``.
@@ -3781,6 +3808,8 @@ async def _cut_tag_and_release(
     deployment to gate the release on so both halves run in one step.
     ``promote`` deliberately does *not* use this: it cuts the tag now
     (:func:`_cut_tag`) and defers the release to :func:`publish_release`.
+    ``approved``: the sha that a gate checked. The tag must name it, also
+    when the tag was there before or Imbi could not cut it.
     Returns how the tag cut went (:data:`TagCut`) and the
     plugin-returned ``ReleaseInfo`` (see :func:`_create_remote_release`).
     """
@@ -3797,6 +3826,9 @@ async def _cut_tag_and_release(
         warnings=warnings,
         project_id=project_id,
         log_context=log_context,
+    )
+    await _assert_ref_unmoved(
+        handler, ctx, _resolve_credentials(ctx, credentials), tag, approved
     )
     release_info = await _create_remote_release(
         db,
@@ -4624,7 +4656,7 @@ async def _handle_promote(
     # Before the tag cut: a refused promote creates no tag or release.
     # An existing ``tag`` is what ships, so it must name the commit; a
     # tag not cut yet is cut at ``from_committish``.
-    approved = await release_periods.assert_not_in_release_period(
+    approved = await _assert_can_ship(
         db,
         org_slug,
         project_id,
@@ -5966,6 +5998,14 @@ async def complete_promote_build(
             f'compare {base}...{head} for project {project_id}',
         ),
     )
+    # The build can have tagged a commit with more changes.
+    checked = await stage_approvals.assert_approved(
+        db,
+        project_id,
+        to_environment,
+        [tagged.sha if tagged is not None else tag],
+        built=True,
+    )
 
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.
@@ -5977,7 +6017,11 @@ async def complete_promote_build(
             for key, value in ctx.environment_config.items()
         }
     await _assert_ref_unmoved(
-        handler, ctx, creds, tag, tagged.sha if tagged is not None else None
+        handler,
+        ctx,
+        creds,
+        tag,
+        tagged.sha if tagged is not None else checked,
     )
     run = await call_with_timeout(
         handler.trigger_deployment(ctx, creds, ref_or_sha=tag, inputs=inputs)
@@ -7684,6 +7728,9 @@ async def cut_release(
     await _assert_no_release_in_flight(
         db, project_id, tag=body.tag, action='release'
     )
+    approved = await stage_approvals.assert_approved(
+        db, project_id, None, [body.committish], new_tag=body.tag
+    )
 
     resolved, ctx, credentials = await _resolve_and_context(
         db, org_slug, project_id, auth, source=source
@@ -7752,6 +7799,7 @@ async def cut_release(
         prerelease=body.prerelease,
         warnings=warnings,
         project_id=project_id,
+        approved=approved,
         log_context='release-cut',
     )
     release_url = (release_info.html_url if release_info else None) or (
@@ -7921,6 +7969,14 @@ async def publish_release(
     # and a sibling release cut from the same commit must not veto this
     # one's ratification.
     await _assert_not_blocked(db, project_id, tag=tag)
+    approved = await stage_approvals.assert_approved(
+        db,
+        project_id,
+        None,
+        [str(release.get('committish') or tag)],
+        new_tag=tag,
+        built=True,
+    )
 
     resolved, ctx, credentials = await _resolve_and_context(
         db,
@@ -7934,6 +7990,9 @@ async def publish_release(
         best_effort_identity=True,
     )
     handler = _handler(resolved)
+    await _assert_ref_unmoved(
+        handler, ctx, _resolve_credentials(ctx, credentials), tag, approved
+    )
 
     warnings: list[str] = []
     release_info = await _create_remote_release(

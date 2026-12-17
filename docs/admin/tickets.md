@@ -734,6 +734,37 @@ tickets then follow no process. The activity of each ticket shows where a fact
 would move it, and which decisions it would not have. When you clear the
 setting, each open ticket enters the process.
 
+#### A gate stops the deployment
+
+A gate before a stage that waits for `deployed` stops each deployment and
+promotion to that environment that has a change of the ticket. A gate before
+a stage that waits for `released` stops each release, and each promotion that
+makes a release. A gate before `deployed` also stops the release of a project
+that does not deploy there.
+The response is `409` with `stage_approval_required` and the tickets that
+wait. Imbi also stops when the branch or the tag moves to a different commit
+after the check. The rule is the same for people, agents, workflows, and
+service accounts.
+
+- An approval covers the newest commit of each pull request of the ticket at
+  the time of the decision. After a new commit or a new pull request, move the
+  ticket back to the gate to get a new approval.
+- A ticket that closed with no approval also stops its change. Reopen it to get
+  the decision.
+- A rollback has no gate, and a change that the environment already has does not
+  stop the next deployment.
+- When Imbi does not know the commit that you deploy, it looks at all the
+  changes of the project that the environment does not have.
+- While a change waits for an approval, an agent cannot record a release or a
+  deployment of the project. Imbi uses these records to find the changes that
+  an environment already has. A service account can record them, so give
+  `project:write` only to service accounts that you trust.
+- An administrator does not deploy past a gate. They override the gate on the
+  ticket, with a reason, and then deploy.
+
+Imbi finds the tickets by their linked pull requests. It does not stop a
+change that no ticket links, or a deployment that does not go through Imbi.
+
 #### Subtickets
 
 Subtickets that a person makes follow the process too. The tickets that an

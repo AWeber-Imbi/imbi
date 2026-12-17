@@ -190,6 +190,7 @@ def _pr_record(
         deletions=int(pr.get('deletions') or 0),
         changed_files=int(pr.get('changed_files') or 0),
         head_ref=str(head.get('ref') or ''),
+        head_sha=str(head.get('sha') or ''),
         merged_by=str(merger.get('login') or ''),
         # Before the merge, GitHub puts its test merge commit here.
         merge_commit_sha=str(pr.get('merge_commit_sha') or '')

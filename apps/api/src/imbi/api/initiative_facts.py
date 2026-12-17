@@ -26,7 +26,7 @@ ACTOR = tickets.Actor('system', 'imbi-initiative-facts', 'api')
 
 type Row = dict[str, typing.Any]
 
-_NEVER = datetime.datetime.min.replace(tzinfo=datetime.UTC)
+NEVER = datetime.datetime.min.replace(tzinfo=datetime.UTC)
 
 #: The projects of ``ids`` that the organization has.
 _PROJECTS: typing.LiteralString = """
@@ -55,9 +55,11 @@ _PULL_REQUESTS: typing.LiteralString = (
     ' argMax(p.state, p.recorded_at) AS state,'
     ' argMax(p.draft, p.recorded_at) AS draft,'
     ' max(p.merged) AS merged, max(p.merged_at) AS merged_at,'
-    ' argMax(p.merge_commit_sha, p.recorded_at) AS sha'
+    ' argMax(p.merge_commit_sha, p.recorded_at) AS sha,'
+    ' argMax(p.head_sha, p.recorded_at) AS head_sha,'
+    ' argMax(p.head_ref, p.recorded_at) AS head_ref'
     ' FROM pull_requests AS p FINAL'
-    ' WHERE link IN (SELECT id FROM urls) GROUP BY link, project_id'
+    ' WHERE link IN (SELECT id FROM urls){where} GROUP BY link, project_id'
 )
 
 _COMMITS: typing.LiteralString = (
@@ -72,8 +74,8 @@ class PullRequest:
     projects: set[str]
     state: get_ticket.PullRequestState
     #: When GitHub merged it, and the time of the commit that this made.
-    merged_at: datetime.datetime = _NEVER
-    commit_at: datetime.datetime = _NEVER
+    merged_at: datetime.datetime = NEVER
+    commit_at: datetime.datetime = NEVER
 
 
 @dataclasses.dataclass
@@ -113,7 +115,7 @@ def _reached(work: Work, pr: PullRequest, key: str) -> bool | None:
         return False
     if key == 'merged':
         return True
-    if _NEVER in (pr.merged_at, pr.commit_at):
+    if NEVER in (pr.merged_at, pr.commit_at):
         # Not known yet: a deployment or a release cannot be compared.
         return False
     if env := key.partition(':')[2]:
@@ -123,7 +125,7 @@ def _reached(work: Work, pr: PullRequest, key: str) -> bool | None:
             # ancestry. A branch that is cut before the merge and gets a
             # commit after it looks as if it has the merge.
             return any(
-                work.serving.get((p, env), _NEVER) >= pr.commit_at
+                work.serving.get((p, env), NEVER) >= pr.commit_at
                 for p in there
             )
     releases = [work.released[p] for p in pr.projects if p in work.released]
@@ -164,7 +166,7 @@ def failed_of(
         if pr is None or pr.state != 'merged':
             continue
         for project in pr.projects:
-            deployment, at = work.failed.get((project, env), ('', _NEVER))
+            deployment, at = work.failed.get((project, env), ('', NEVER))
             if deployment and deployment not in told and at >= pr.commit_at:
                 return {
                     'deployment_id': deployment,
@@ -172,6 +174,18 @@ def failed_of(
                     'project_id': project,
                 }
     return None
+
+
+async def pull_requests(
+    urls: abc.Iterable[str], project_id: str | None = None
+) -> list[Row]:
+    """The rows of the pull requests, by ``link``, the key of the URL."""
+    where = ' AND p.project_id = {project_id:String}' if project_id else ''
+    return await clickhouse.query(
+        _PULL_REQUESTS.format(where=where),
+        {'project_id': project_id} if project_id else {},
+        tables={'urls': sorted({tickets.url_key(url) for url in urls})},
+    )
 
 
 async def _read(
@@ -188,10 +202,7 @@ async def _read(
     work = Work({})
     if not urls:
         return work
-    rows = await clickhouse.query(
-        _PULL_REQUESTS,
-        tables={'urls': sorted({tickets.url_key(url) for url in urls})},
-    )
+    rows = await pull_requests(urls)
     ids = sorted({row['project_id'] for row in rows})
     projects = {
         str(project['id']): project
@@ -208,7 +219,7 @@ async def _read(
         key=lambda row: not row['merged'],
     )
     for row in rows:
-        merged_at = clickhouse.as_utc_or_none(row['merged_at']) or _NEVER
+        merged_at = clickhouse.as_utc_or_none(row['merged_at']) or NEVER
         work.pull_requests.setdefault(
             row['link'],
             PullRequest(
@@ -241,7 +252,7 @@ async def _read(
         if delivery.deployable:
             work.environments[id_] = {str(e) for e in project['environments']}
         if delivery.releasable:
-            work.released[id_] = _NEVER
+            work.released[id_] = NEVER
     for release in await _graph_rows(
         db, _RELEASES, {'ids': sorted(work.released)}, ['id', 'created_at']
     ):
@@ -268,11 +279,11 @@ async def _read_deployments(
 ) -> None:
     """Set what each project serves, and the time of each commit."""
     states = await deployment_nodes.current_and_latest_from_state(db, ids)
-    commits = await _commit_times(
+    commits = await commit_times(
         ids,
         {str(row['sha']).lower() for row in rows if row['merged']}
         | {
-            _sha(deployment)
+            sha_of(deployment)
             for state in states
             for deployment in (state.current, state.latest)
             if deployment
@@ -286,7 +297,7 @@ async def _read_deployments(
         deployment: deployment_nodes.ProjectDeployment,
     ) -> datetime.datetime:
         # A commit that is not synced: the start of the deployment.
-        return commits.get(_sha(deployment)) or deployment_nodes.started_at(
+        return commits.get(sha_of(deployment)) or deployment_nodes.started_at(
             deployment
         )
 
@@ -298,11 +309,11 @@ async def _read_deployments(
             work.failed[place] = (state.latest.id, commit_at(state.latest))
 
 
-def _sha(deployment: deployment_nodes.ProjectDeployment) -> str:
+def sha_of(deployment: deployment_nodes.ProjectDeployment) -> str:
     return str((deployment.release or {}).get('committish') or '').lower()
 
 
-async def _commit_times(
+async def commit_times(
     project_ids: list[str], shas: set[str]
 ) -> dict[str, datetime.datetime]:
     """The time of each commit, by the form in ``shas``, which can be the

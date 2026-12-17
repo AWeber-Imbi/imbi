@@ -17,6 +17,7 @@ back. When the transaction created the ticket or changed its status,
 the change hooks run next (:func:`register_change_hook`).
 """
 
+import asyncio
 import contextlib
 import contextvars
 import dataclasses
@@ -142,6 +143,11 @@ type AgentResolver = abc.Callable[[str, str], abc.Awaitable[HandOff | None]]
 
 _agent_resolver: AgentResolver | None = None
 
+#: Finds the newest commit of each pull request, by :func:`url_key`.
+type CommitReader = abc.Callable[[list[str]], abc.Awaitable[dict[str, str]]]
+
+_commit_reader: CommitReader | None = None
+
 #: The agents that the running method of the store knows; see
 #: :func:`_agent`.
 _agents: contextvars.ContextVar[
@@ -221,6 +227,13 @@ def register_agent_resolver(resolver: AgentResolver | None) -> None:
     """Set how a process finds the agent that holds a stage."""
     global _agent_resolver
     _agent_resolver = resolver
+
+
+def register_commit_reader(reader: CommitReader | None) -> None:
+    """Set how an approval finds the commits that it covers. ``None``:
+    an approval covers no pull request."""
+    global _commit_reader
+    _commit_reader = reader
 
 
 async def after_commit(
@@ -5830,6 +5843,50 @@ class TicketStore:
                 if follows_process(row['origin_kind'], row['origin'])
             ]
 
+    async def gated(self, organization_id: str) -> list[Row]:
+        """Return the tickets of each process with a gate, with their pull
+        requests and their table. A ticket that closed as done has each
+        decision, so it is not here. The status of the initiative does not
+        count: its changes still need their approval."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT t.id, t.short_id, t.origin_kind, t.origin,'  # noqa: S608
+                ' t.status, t.custom_fields, t.skipped_gates, i.stages,'
+                + _PR_URLS
+                + ' FROM tickets.initiatives AS i'
+                ' JOIN tickets.tickets AS t ON t.initiative_id = i.id'
+                ' AND t.organization_id = i.organization_id'
+                ' WHERE i.organization_id = %s AND NOT i.record_only'
+                ' AND i.stages @? \'$[*] ? (@.exit == "decision")\''
+                " AND (t.status <> 'closed' OR t.outcome IS NULL"
+                ' OR t.outcome <> ALL(%s))',
+                (organization_id, list(DONE_OUTCOMES)),
+            )
+            return [
+                row
+                for row in await cursor.fetchall()
+                if row['pr_urls']
+                and follows_process(row['origin_kind'], row['origin'])
+            ]
+
+    async def decisions(
+        self, ticket_ids: abc.Iterable[uuid.UUID]
+    ) -> dict[uuid.UUID, Row]:
+        """The last decision of each gate of each ticket, by the stage."""
+        async with self._pool.connection() as conn:
+            # For the same stage, the last one stays.
+            cursor = await conn.execute(
+                "SELECT ticket_id, jsonb_object_agg(payload->>'stage',"
+                ' payload ORDER BY seq) FROM tickets.events'
+                " WHERE ticket_id = ANY(%s) AND type = 'stage.decided'"
+                ' GROUP BY ticket_id',
+                (list(ticket_ids),),
+            )
+            return dict(await cursor.fetchall())
+
     @_retry_deadlock
     async def observe_facts(
         self,
@@ -6965,6 +7022,27 @@ async def _request_move(
     return True
 
 
+async def _commits(conn: Conn, task: Row) -> dict[str, str]:
+    """The newest commit of each pull request of the ticket, which an
+    approval covers. Empty after an error: the approval then covers no
+    commit, and Imbi refuses to deploy them."""
+    row = await _fetch_one(
+        conn,
+        'SELECT' + _PR_URLS + ' FROM tickets.tickets AS t WHERE t.id = %s',
+        (task['id'],),
+    )
+    urls: list[str] = row['pr_urls'] if row else []
+    if not urls or _commit_reader is None:
+        return {}
+    try:
+        # It keeps the ticket locked, so it must be short.
+        async with asyncio.timeout(5):
+            return await _commit_reader(urls)
+    except Exception:
+        LOGGER.exception('No commits for the approval of %s', task['short_id'])
+        return {}
+
+
 async def _decide(
     write: _Write,
     process: Row,
@@ -6985,6 +7063,11 @@ async def _decide(
             'decision': decision,
             'note': note,
             'override': override,
+            'commits': (
+                await _commits(write.conn, write.task)
+                if decision == 'yes'
+                else {}
+            ),
         },
         actor,
     )
