@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as endpoints from '@/api/endpoints'
 import type { ProjectListItem } from '@/api/endpoints'
 
-import { layout, scrollPane } from '../agents/__tests__/virtualLayout'
+import { findStub, layout, scrollPane } from '../agents/__tests__/virtualLayout'
 import { ProjectsView } from '../ProjectsView'
 
 // fallow-ignore-next-line unresolved-import
@@ -593,6 +593,13 @@ describe('ProjectsView long list', () => {
     vi.mocked(endpoints.getProjectsSlim).mockResolvedValue(
       Array.from({ length: COUNT }, (_, i) =>
         project({
+          current_releases: {
+            production: {
+              committish: `c0de${i}`,
+              deployed_at: DEPLOYED_AT,
+              tag: `1.0.${i}`,
+            },
+          },
           environments: [PRODUCTION],
           id: `long-${i}`,
           name: nameOf(i),
@@ -664,5 +671,44 @@ describe('ProjectsView long list', () => {
     )
     await waitFor(() => expect(pane().scrollTop).toBe(97 * 100))
     expect(row(100)).toBeInTheDocument()
+  })
+
+  it('lets the browser find a row out of view and scrolls to it', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    expect(row(250)).not.toBeInTheDocument()
+    const stub = findStub(nameOf(250))
+    expect(stub).toHaveAttribute('hidden', 'until-found')
+    act(() => {
+      stub.dispatchEvent(new Event('beforematch'))
+    })
+    await waitFor(() => expect(row(250)).toBeInTheDocument())
+    expect(pane().scrollTop).toBeGreaterThan(132 * 245)
+    expect(pane().scrollTop).toBeLessThan(132 * 250)
+  })
+
+  it('keeps 1 find match for each project, in list order', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    scrollPane(pane(), 132 * 250)
+    const names = [...pane().querySelector('.relative')!.children].map(
+      (el) => /Project \d{3}/.exec(el.textContent ?? '')?.[0],
+    )
+    expect(names).toEqual(Array.from({ length: COUNT }, (_, i) => nameOf(i)))
+  })
+
+  it('finds a version only while its column shows', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    expect(findStub('1.0.250')).toBe(findStub('c0de250'))
+    expect(findStub('1.0.250')).toBe(findStub(nameOf(250)))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Columns' }))
+    await user.click(
+      await screen.findByRole('menuitemcheckbox', {
+        name: 'Current Deployments & Releases',
+      }),
+    )
+    expect(findStub(nameOf(250)).textContent).not.toContain('1.0.250')
   })
 })

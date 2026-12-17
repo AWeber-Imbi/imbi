@@ -55,7 +55,8 @@ import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
 import { ColumnPicker, useHiddenColumns } from './admin/ColumnPicker'
-import { useVirtualRows } from './agents/virtualRows'
+import { FindStub } from './agents/FindStub'
+import { scrollToFound, useVirtualRows } from './agents/virtualRows'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -99,6 +100,14 @@ interface FilterHeaderProps {
   rightFilter?: FilterPopoverProps & { title: string }
   sortDir: SortDir
   sorted: boolean
+}
+
+interface ProjectFindStubProps {
+  index: number
+  onFound: (index: number) => void
+  pipelines: boolean
+  project: ProjectListItem
+  top: number
 }
 
 interface ProjectListRowProps {
@@ -1643,8 +1652,38 @@ function LatestDeploymentPill({
   )
 }
 
-// The table body: only the rows in view, plus a few around them, are in
-// the DOM.
+// The text of a row that tells projects apart, for the browser's find.
+// Words, ages, and scores that many rows share are left out.
+// fallow-ignore-next-line complexity
+function projectFindText(project: ProjectListItem, pipelines: boolean): string {
+  const versions: (null | string | undefined)[] = []
+  if (pipelines && isProjectDeployable(project)) {
+    for (const { slug } of project.environments ?? []) {
+      const release = project.current_releases?.[slug]
+      const latest = project.latest_deployments?.[slug]
+      versions.push(release?.tag, release?.committish)
+      versions.push(latest?.tag ?? latest?.committish)
+    }
+  } else if (pipelines && isProjectReleasable(project)) {
+    const summary = project.release_summary
+    versions.push(
+      summary?.head_short_sha ?? summary?.head_sha?.slice(0, 7),
+      summary?.latest_tag,
+      summary?.latest_tag_sha?.slice(0, 7),
+    )
+  }
+  return [
+    project.name,
+    (project.project_types ?? []).map((pt) => pt.name).join(', '),
+    project.team.name,
+    ...new Set(versions),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+// The table body: only the rows in view, plus a few around them, render.
+// Each other row is text that only the browser's find sees.
 function ProjectRows({
   hidden,
   projects,
@@ -1686,6 +1725,14 @@ function ProjectRows({
     shown.current = { first: virtualizer.range?.startIndex ?? 0, pipelines }
   })
 
+  const onFound = useCallback(
+    (index: number) => scrollToFound(virtualizer, index),
+    [virtualizer],
+  )
+  const rendered = new Map(
+    virtualizer.getVirtualItems().map((item) => [item.index, item]),
+  )
+
   return (
     <div
       className="overflow-y-auto"
@@ -1699,17 +1746,30 @@ function ProjectRows({
       }}
     >
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((item) => (
-          <div
-            className={`border-tertiary absolute inset-x-0 top-0${item.index < projects.length - 1 ? ' border-b' : ''}`}
-            data-index={item.index}
-            key={item.key}
-            ref={virtualizer.measureElement}
-            style={{ transform: `translateY(${item.start}px)` }}
-          >
-            <ProjectListRow hidden={hidden} project={projects[item.index]} />
-          </div>
-        ))}
+        {/* One loop keeps the DOM in list order, so find goes down the list. */}
+        {projects.map((project, index) => {
+          const item = rendered.get(index)
+          return item ? (
+            <div
+              className={`border-tertiary absolute inset-x-0 top-0${index < projects.length - 1 ? ' border-b' : ''}`}
+              data-index={index}
+              key={item.key}
+              ref={virtualizer.measureElement}
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              <ProjectListRow hidden={hidden} project={project} />
+            </div>
+          ) : (
+            <ProjectFindStub
+              index={index}
+              key={getItemKey(index)}
+              onFound={onFound}
+              pipelines={pipelines}
+              project={project}
+              top={virtualizer.measurementsCache[index]?.start ?? 0}
+            />
+          )
+        })}
       </div>
     </div>
   )
@@ -1941,6 +2001,25 @@ function withCounts(
 ): FilterOption[] {
   return options.map((opt) => ({ ...opt, count: counts.get(opt.slug) ?? 0 }))
 }
+
+// Memoized because each scroll step renders the table body again, with a
+// stub for almost every project.
+const ProjectFindStub = React.memo(function ProjectFindStub({
+  index,
+  onFound,
+  pipelines,
+  project,
+  top,
+}: ProjectFindStubProps) {
+  return (
+    <FindStub
+      index={index}
+      onFound={onFound}
+      style={{ insetInline: 0, position: 'absolute', top }}
+      text={projectFindText(project, pipelines)}
+    />
+  )
+})
 
 // Memoized list-mode row so a parent re-render (e.g. an ``inputQuery``
 // keystroke) doesn't redo the JSX for every row in the table. The

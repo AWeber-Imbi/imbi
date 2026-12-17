@@ -117,9 +117,12 @@ See [Drift](drift.md) for the rules.
 - Click **List view** or **Grid view**. Imbi remembers your choice in this
   browser.
 - Click **Refresh** to load the list again.
-- The list view puts only the rows near the view on the page. The
-  browser's find (Ctrl+F or Cmd+F) does not find the other rows. Use
-  **Search projects...** instead.
+- The list view draws only the rows near the view. The browser's find
+  (Ctrl+F or Cmd+F) also finds the other rows by name, type, team,
+  version, or commit, and the list scrolls to the match. A browser
+  without `hidden="until-found"` (Chrome and Edge before 102, Firefox
+  before 139, Safari before 26.2) finds only the rows near the view. Use
+  **Search projects...** there.
 - The list view goes back to the top when you change the search or a
   filter.
 - Imbi loads the list in pages of 50 and loads all pages one after the
