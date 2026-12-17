@@ -447,7 +447,7 @@ class PostTests(FlowTestCase):
         self.assertEqual({}, self.store._records)
 
 
-class ChannelNetworkErrorTests(FlowTestCase):
+class ChannelPostErrorTests(FlowTestCase):
     """A form or a notice that goes only to a channel."""
 
     async def _post_both(self, error: type[Exception]) -> None:
@@ -475,6 +475,13 @@ class ChannelNetworkErrorTests(FlowTestCase):
             side_effect=aiohttp.ClientConnectorError(
                 mock.Mock(), OSError('refused')
             )
+        )
+        await self._post_both(ticket_requests._Retry)
+
+    async def test_rate_limit_keeps_the_entry(self) -> None:
+        response = mock.MagicMock(status_code=429)
+        self.slack.chat_postMessage = mock.AsyncMock(
+            side_effect=errors.SlackApiError('ratelimited', response)
         )
         await self._post_both(ticket_requests._Retry)
 

@@ -287,6 +287,9 @@ async def post(
         raise _Retry(f'no connection for {entry["short_id"]}') from err
     except errors.SlackApiError as err:
         response = err.response
+        # A definite rejection, as in _post_notice().
+        if getattr(response, 'status_code', 200) == 429:
+            raise _Retry(f'Slack rate limit for {entry["short_id"]}') from err
         if response.get('error') not in _NO_CHANNEL:
             raise
         LOGGER.warning(
