@@ -117,6 +117,11 @@ See [Drift](drift.md) for the rules.
 - Click **List view** or **Grid view**. Imbi remembers your choice in this
   browser.
 - Click **Refresh** to load the list again.
+- The list view puts only the rows near the view on the page. The
+  browser's find (Ctrl+F or Cmd+F) does not find the other rows. Use
+  **Search projects...** instead.
+- The list view goes back to the top when you change the search or a
+  filter.
 - Imbi loads the list in pages of 50 and loads all pages one after the
   other. The list grows while it loads. If a page fails, the list stops.
   Click **Refresh**.
