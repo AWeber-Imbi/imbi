@@ -131,6 +131,12 @@ def contains(folders: abc.Iterable[str], path: str) -> bool:
     )
 
 
+def subject_of(path: str) -> str:
+    """Return the folder of the subject of a path."""
+    parts = path.split('/')
+    return '/'.join(parts[: 2 if parts[0] in SUBJECTS else 1]) + '/'
+
+
 def is_preferences(path: str) -> bool:
     parts = path.split('/')
     return len(parts) == 3 and parts[0] == 'people' and parts[2] == PREFERENCES

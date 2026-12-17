@@ -350,6 +350,17 @@ class TaskApi:
         )
         return _body(response)
 
+    async def memory(self, command: Body | None = None) -> Body:
+        """The memory block for a new session, or the result of a
+        command of the ``memory`` tool."""
+        response = await self.client.request(
+            'POST' if command else 'GET',
+            f'/harness/tickets/{self.short_id}/memory',
+            self.token,
+            json=command,
+        )
+        return _body(response)
+
     async def create_child(self, body: Body) -> Body:
         response = await self.client.post(
             f'/harness/tickets/{self.short_id}/children', self.token, json=body

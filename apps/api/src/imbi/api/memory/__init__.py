@@ -212,6 +212,14 @@ _READ: typing.LiteralString = (
 )
 
 
+def index(folder: str, rows: list[Row]) -> str:
+    """Return the ``index.md`` of a folder for the rows of
+    :func:`listing`."""
+    return files.index(
+        folder, ((r['path'], r['meta'], r['trust']) for r in rows), now()
+    )
+
+
 async def read(
     db: graph.Graph, org_id: str, path: str, *, by_id: bool = False
 ) -> Row | None:

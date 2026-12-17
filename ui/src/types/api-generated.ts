@@ -1340,6 +1340,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/harness/tickets/{short_id}/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Harness Ticket Memory
+         * @description Return the memory block for a new session of a ticket of the
+         *     chain: the index of each folder about its people, projects, and
+         *     teams, and the preferences of each person. A block that is too large
+         *     loses its longest indexes first, and the guide names them.
+         *
+         *     Raises:
+         *         401: Not a current agent token.
+         *         403: Another chain or another agent.
+         *         404: No such ticket.
+         */
+        get: operations["read_harness_ticket_memory_api_harness_tickets__short_id__memory_get"];
+        put?: never;
+        /**
+         * Run Harness Memory Command
+         * @description Run a command of the ``memory`` tool of an agent. A command that
+         *     is refused gives ``error`` with what to change.
+         *
+         *     Raises:
+         *         401: Not a current agent token.
+         *         403: Another chain or another agent.
+         *         404: No such ticket.
+         *         409: ``task_closed``, or ``memory_off``: the definition of the
+         *             agent does not turn memory on.
+         */
+        post: operations["run_harness_memory_command_api_harness_tickets__short_id__memory_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/harness/tickets/{short_id}/links": {
         parameters: {
             query?: never;
@@ -16069,6 +16109,31 @@ export interface components {
             move_prompt_label: boolean;
         };
         /**
+         * AgentMemory
+         * @description How an agent uses agent memory (ADR 0036).
+         *
+         *     An agent with memory on reads the folders of the people, projects,
+         *     and teams of its ticket, of the organization, and its own folder,
+         *     and it writes to its own folder.
+         */
+        AgentMemory: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Read
+             * @default []
+             */
+            read: string[];
+            /**
+             * Write
+             * @default []
+             */
+            write: string[];
+        };
+        /**
          * AgentPlatformConfig
          * @description The base agent configuration of an organization.
          */
@@ -16300,6 +16365,7 @@ export interface components {
              */
             approval_tools: string[];
             claude_settings?: components["schemas"]["ClaudeSettings"];
+            memory?: components["schemas"]["AgentMemory"];
         };
         /**
          * AgentSettings
@@ -16352,6 +16418,7 @@ export interface components {
              */
             approval_tools: string[];
             claude_settings?: components["schemas"]["ClaudeSettings"];
+            memory?: components["schemas"]["AgentMemory"];
         };
         /**
          * AgentSnapshot
@@ -18666,6 +18733,36 @@ export interface components {
             revoked: boolean;
             /** Revoked At */
             revoked_at?: string | null;
+        };
+        /**
+         * Command
+         * @description One call of the ``memory`` tool.
+         */
+        Command: {
+            /**
+             * Command
+             * @enum {string}
+             */
+            command: "view" | "create" | "str_replace" | "insert" | "delete" | "search";
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /** File Text */
+            file_text?: string | null;
+            /** Old Str */
+            old_str?: string | null;
+            /** New Str */
+            new_str?: string | null;
+            /** Insert Line */
+            insert_line?: number | null;
+            /** Insert Text */
+            insert_text?: string | null;
+            /** Query */
+            query?: string | null;
+            /** Version */
+            version?: number | null;
         };
         /** CommentBodyCreate */
         CommentBodyCreate: {
@@ -27287,6 +27384,23 @@ export interface components {
             version: components["schemas"]["PromptVersionResponse"];
         };
         /**
+         * Result
+         * @description What the tool gives the model.
+         */
+        Result: {
+            /** Text */
+            text: string;
+            /**
+             * Error
+             * @default false
+             */
+            error: boolean;
+            /** Path */
+            path?: string | null;
+            /** Version */
+            version?: number | null;
+        };
+        /**
          * ResumePoint
          * @description Where a project run starts again, after a failed action.
          *
@@ -30843,6 +30957,27 @@ export interface components {
              * @enum {string}
              */
             kind: "pull_request" | "reference";
+        };
+        /**
+         * TicketMemory
+         * @description The agent memory for the start of a session (ADR 0036).
+         */
+        TicketMemory: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Guide
+             * @default
+             */
+            guide: string;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
         };
         /**
          * TicketOverride
@@ -35393,6 +35528,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    read_harness_ticket_memory_api_harness_tickets__short_id__memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketMemory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    run_harness_memory_command_api_harness_tickets__short_id__memory_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Command"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
                 };
             };
             /** @description Validation Error */

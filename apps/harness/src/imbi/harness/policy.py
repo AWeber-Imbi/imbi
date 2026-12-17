@@ -31,6 +31,7 @@ HARNESS_TOOLS = frozenset(
         'create_child_tasks',
         'detach_project',
         'hand_off',
+        'memory',
         'report_outcome',
         'request_input',
         'run_with_secret',

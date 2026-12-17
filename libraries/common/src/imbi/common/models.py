@@ -1806,6 +1806,35 @@ class AgentPlugin(pydantic.BaseModel):
         }
 
 
+#: A folder of agent memory, or one file. Not ``agents/``: an agent
+#: always uses its own folder there, and never the folder of another.
+MemoryFolder = typing.Annotated[
+    str,
+    pydantic.StringConstraints(
+        strip_whitespace=True,
+        max_length=500,
+        pattern=r'^(people|projects|teams|org)/'
+        r"([A-Za-z0-9_@+-][A-Za-z0-9_@+.'-]*/)*"
+        r"([A-Za-z0-9_@+-][A-Za-z0-9_@+.'-]*\.md)?$",
+    ),
+]
+
+
+class AgentMemory(pydantic.BaseModel):
+    """How an agent uses agent memory (ADR 0036).
+
+    An agent with memory on reads the folders of the people, projects,
+    and teams of its ticket, of the organization, and its own folder,
+    and it writes to its own folder.
+    """
+
+    enabled: bool = False
+    #: More folders that the agent can read, such as ``projects/``.
+    read: list[MemoryFolder] = []
+    #: The folders that the agent can write to. It can read them too.
+    write: list[MemoryFolder] = []
+
+
 class AgentSettings(pydantic.BaseModel):
     """Operational limits for an agent. ``None`` means no limit."""
 
@@ -1856,6 +1885,8 @@ class AgentSettings(pydantic.BaseModel):
     claude_settings: ClaudeSettings = pydantic.Field(
         default_factory=ClaudeSettings
     )
+    #: Off by default.
+    memory: AgentMemory = pydantic.Field(default_factory=AgentMemory)
 
     @pydantic.field_validator(
         'required_labels',
