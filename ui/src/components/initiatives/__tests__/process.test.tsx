@@ -10,7 +10,7 @@ import {
   overrideTicketStage,
   patchInitiative,
 } from '@/api/endpoints'
-import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { Initiative, InitiativeStage, Ticket } from '@/types'
 
 import { GateActions } from '../GateActions'
@@ -250,7 +250,12 @@ describe('GateActions', () => {
 
   it('gives other people nothing at a gate', async () => {
     show('bob@example.com')
-    await waitFor(() => expect(screen.queryByText('other actions')).toBeNull())
+    await waitFor(() => expect(getInitiative).toHaveBeenCalled())
+    // Let the stage reach the component: it shows nothing before that too.
+    await act(async () => {
+      await vi.mocked(getInitiative).mock.results[0].value
+    })
+    expect(screen.queryByText('other actions')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
   })
 
