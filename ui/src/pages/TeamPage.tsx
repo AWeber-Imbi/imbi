@@ -12,6 +12,7 @@ import { useAgentUsage } from '@/components/agents/agentQueries'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { AgentStatusBadge } from '@/components/agents/AgentStatusBadge'
 import { matches as textMatches } from '@/components/agents/taskSearch'
+import { TicketBoard } from '@/components/agents/TicketBoard'
 import { TeamShares } from '@/components/initiatives/TeamShares'
 import { teamPath, Trend } from '@/components/teams/parts'
 import {
@@ -35,12 +36,12 @@ import { queryKeys } from '@/lib/queryKeys'
 import { starredFirst } from '@/lib/stars'
 import type { Agent } from '@/types'
 
-const TABS = ['overview', 'agents', 'members', 'projects'] as const
+const TABS = ['overview', 'board', 'agents', 'members', 'projects'] as const
 type Tab = (typeof TABS)[number]
 
 /**
  * Catalog › Teams › a team: its health and work, and its projects,
- * members and agents. The board is the tickets list of the team.
+ * members and agents, and the board of its tickets.
  */
 // fallow-ignore-next-line complexity
 export function TeamPage() {
@@ -76,6 +77,12 @@ export function TeamPage() {
   const tabs = [
     { id: 'overview', label: 'Overview', path: teamPath(slug) },
     {
+      gate: { anyPermission: ['ticket:read'] },
+      id: 'board',
+      label: 'Board',
+      path: teamPath(slug, 'board'),
+    },
+    {
       id: 'agents',
       label: `Agents ${teamAgents.length}`,
       path: teamPath(slug, 'agents'),
@@ -100,7 +107,7 @@ export function TeamPage() {
             <Link
               to={`${ticketsPath(orgSlug)}?team=${encodeURIComponent(slug)}`}
             >
-              Team board
+              Show in Tickets
             </Link>
           </Button>
           {canManage && (
@@ -120,6 +127,9 @@ export function TeamPage() {
         <>
           <Stats stats={s} />
           <PageTabs active={current} tabs={tabs} />
+          {current === 'board' && (
+            <TicketBoard filter={{ team: [slug] }} orgSlug={orgSlug} />
+          )}
           {(current === 'overview' || current === 'projects') &&
             (projectsQuery.error ? (
               <ErrorBanner

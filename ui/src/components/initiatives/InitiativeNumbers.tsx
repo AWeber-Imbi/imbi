@@ -48,7 +48,8 @@ export function InitiativeNumbers({
       String(period),
     ),
   })
-  if (error) return <ErrorBanner error={error} title="Failed to load numbers" />
+  if (error && !data)
+    return <ErrorBanner error={error} title="Failed to load numbers" />
   const days = lastDays(period)
   const daily = <T extends { day: string }>(
     rows: T[],

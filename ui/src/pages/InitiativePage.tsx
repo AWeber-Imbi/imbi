@@ -1,5 +1,6 @@
 import { Navigate, useParams } from 'react-router-dom'
 
+import { TicketBoard } from '@/components/agents/TicketBoard'
 import {
   initiativePath,
   useInitiative,
@@ -18,6 +19,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 const TABS = [
   ['overview', 'Overview'],
   ['tickets', 'Tickets'],
+  ['board', 'Board'],
   ['documents', 'Documents'],
   ['numbers', 'Numbers'],
   ['settings', 'Settings'],
@@ -65,7 +67,7 @@ export function InitiativePage() {
             active={tab}
             tabs={TABS.map(([id, label]) => ({
               gate:
-                id === 'tickets'
+                id === 'tickets' || id === 'board'
                   ? { anyPermission: ['ticket:read'] }
                   : undefined,
               id,
@@ -84,6 +86,12 @@ export function InitiativePage() {
           )}
           {tab === 'tickets' && (
             <InitiativeTickets initiative={initiative} orgSlug={orgSlug} />
+          )}
+          {tab === 'board' && (
+            <TicketBoard
+              filter={{ initiative: [initiative.key] }}
+              orgSlug={orgSlug}
+            />
           )}
           {tab === 'documents' && (
             <InitiativeDocuments

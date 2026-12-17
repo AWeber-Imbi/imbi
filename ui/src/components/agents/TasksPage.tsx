@@ -106,6 +106,7 @@ import {
 } from './TaskFilterBar'
 import {
   activeCount,
+  ANY_TICKET,
   fieldFilters,
   type FilterField,
   ME,
@@ -130,9 +131,6 @@ import { useVirtualRows } from './virtualRows'
  * It stays with the redirect in App.tsx.
  */
 const SHORT_ID = /^T-\d+$/
-
-/** The schema params of any ticket: only its `filterable` is read. */
-const ANY_TICKET = { label: [], priority: 'normal', type: 'task' }
 
 /** The inbox search text, kept for the browser tab as the filters are. */
 const STORED_TEXT = 'imbi.tickets.search'

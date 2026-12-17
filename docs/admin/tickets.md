@@ -485,6 +485,7 @@ see its tabs:
 |---|---|
 | Overview | The progress, the description, the level, the health, who takes the tickets, what it waits on, and the latest changes |
 | Tickets | The open tickets. **Show in Tickets** opens all its tickets on the **Tickets** page |
+| Board | The open tickets, in a column for each stage. See [Ticket board](#ticket-board) |
 | Documents | The documents of the initiative, such as a specification |
 | Numbers | The starts, the tickets done, the agent cost, and the time in each stage. See [Numbers of an initiative](#numbers-of-an-initiative) |
 | Settings | The fields of the initiative, and what it waits on |
@@ -658,6 +659,23 @@ PATCH /organizations/{org}
 [{"op": "replace", "path": "/initiative_weights",
   "value": {"low": 1, "medium": 2, "high": 4, "no_initiative": "medium"}}]
 ```
+
+### Ticket board
+
+The **Board** tab of an initiative and of a team shows the open tickets of
+that initiative or team. It has one column for each value of the custom
+field `stage`, and the column **No stage**. The cards are in the order of
+work. To get the columns, add a [`Ticket` blueprint](blueprints.md) with a
+property `stage` that has an `enum`.
+
+To change the stage of a ticket, you need `ticket:manage`:
+
+- **Mouse:** drag the card to a column.
+- **Keyboard:** move the focus to the handle of the card and press Space.
+  Press the left or the right arrow to choose the column, then Space to set
+  it. Escape cancels.
+
+If Imbi refuses the change, the card goes back and shows the reason.
 
 ### Numbers of an initiative
 

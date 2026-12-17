@@ -35,7 +35,7 @@ export type TaskReply = ReturnType<typeof useTaskReply>
 export const EVENT_POLL_MS = 3000
 
 /** How often the inbox and the "waiting on you" count refresh. */
-const LIST_POLL_MS = 15_000
+export const LIST_POLL_MS = 15_000
 
 const EVENT_PAGE = 500
 
