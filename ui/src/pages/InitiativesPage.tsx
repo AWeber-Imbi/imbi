@@ -4,6 +4,8 @@ import { Plus } from 'lucide-react'
 
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
+import { formatMoney } from '@/components/agents/agentDraft'
+import { formatShare } from '@/components/agents/agentUsage'
 import { matches as textMatches } from '@/components/agents/taskSearch'
 import {
   initiativePath,
@@ -11,6 +13,7 @@ import {
   LEVELS,
   progressOf,
   useInitiatives,
+  usePoolShares,
 } from '@/components/initiatives/initiativeData'
 import { NewInitiativeDialog } from '@/components/initiatives/NewInitiativeDialog'
 import {
@@ -37,12 +40,15 @@ const COLUMNS: [string, string][] = [
   ['kind', 'Kind'],
   ['health', 'Health'],
   ['progress', 'Progress'],
+  ['share', 'Agent share'],
+  ['cost', 'Agent cost'],
   ['target', 'Target'],
 ]
 
 const FACETS = ['level', 'kind', 'health'] as const
 
 const SORT = {
+  cost: (i: Initiative) => Number(i.cost_total),
   health: (i: Initiative) => i.health ?? null,
   kind: (i: Initiative) => i.kind,
   level: (i: Initiative) => LEVELS.indexOf(i.level),
@@ -58,6 +64,9 @@ export function InitiativesPage() {
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canWrite = useHasPermission('initiative:write', orgSlug)
   const { data = [], error, isLoading } = useInitiatives(orgSlug)
+  const { data: pool } = usePoolShares(orgSlug)
+  const shareOf = (i: Initiative) =>
+    pool?.shares.find((s) => s.initiative?.key === i.key)
   const [creating, setCreating] = useState(false)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<Initiative['status']>('active')
@@ -72,7 +81,11 @@ export function InitiativesPage() {
   const shown = inStatus.filter(
     (i) => textMatches(`${i.name} ${i.key}`, search) && matches(i),
   )
-  const sort = useSort(shown, SORT, { dir: 'desc', key: 'level' })
+  const sort = useSort(
+    shown,
+    { ...SORT, share: (i) => shareOf(i)?.actual_share ?? null },
+    { dir: 'desc', key: 'level' },
+  )
   const filtered = (key: (typeof FACETS)[number], label: string) =>
     sortHeader(sort, key, label, facet(key, label, labelOf))
   return (
@@ -141,6 +154,31 @@ export function InitiativesPage() {
             {
               ...sortHeader(sort, 'progress', 'Progress'),
               render: (i) => <ProgressCell initiative={i} />,
+            },
+            {
+              ...sortHeader(sort, 'share', 'Agent share'),
+              render: (i) => {
+                const share = shareOf(i)
+                return (
+                  <span className="font-mono text-xs tabular-nums">
+                    {formatShare(share?.actual_share ?? null)}
+                    {share?.due_share != null && (
+                      <span className="text-tertiary">
+                        {' '}
+                        of {formatShare(share.due_share)} due
+                      </span>
+                    )}
+                  </span>
+                )
+              },
+            },
+            {
+              ...sortHeader(sort, 'cost', 'Agent cost'),
+              render: (i) => (
+                <span className="font-mono text-xs tabular-nums">
+                  {formatMoney(i.cost_total)}
+                </span>
+              ),
             },
             {
               ...sortHeader(sort, 'target', 'Target'),

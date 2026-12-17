@@ -10623,6 +10623,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/pool-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pool Shares
+         * @description Return how the starts of a pool split across the initiatives, the
+         *     most starts first: the people of ``team`` (a slug), or with no team,
+         *     all the agents. An initiative is in the list when it got a start in
+         *     the last ``days`` days, or has a ticket that is ready.
+         *
+         *     Raises:
+         *         404: No such team.
+         */
+        get: operations["list_pool_shares_api_organizations__org_slug__initiatives_pool_shares_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Initiative Numbers
+         * @description Return the share of the starts in each pool, the tickets done,
+         *     the cost, and the time in each stage.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["get_initiative_numbers_api_organizations__org_slug__initiatives__key__numbers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/initiatives/{key}": {
         parameters: {
             query?: never;
@@ -19692,6 +19742,18 @@ export interface components {
              */
             tags: string[];
         };
+        /** DoneOfDay */
+        DoneOfDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Agents */
+            agents: number;
+            /** People */
+            people: number;
+        };
         /**
          * DraftReleaseNotesRequest
          * @description Body for ``POST /deployments/draft-release-notes``.
@@ -20984,6 +21046,8 @@ export interface components {
             tickets: number;
             /** Open Tickets */
             open_tickets: number;
+            /** Cost Total */
+            cost_total: string;
             /** Depends On */
             depends_on: components["schemas"]["InitiativeRef"][];
             /** Created By */
@@ -21070,6 +21134,57 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * InitiativeNumbers
+         * @description ``pools`` and ``done`` are for the last ``days`` days, in UTC. A
+         *     day with nothing is not in a list.
+         */
+        InitiativeNumbers: {
+            /** Days */
+            days: number;
+            /** Pools */
+            pools: components["schemas"]["InitiativePool"][];
+            /**
+             * Done
+             * @description The tickets that closed as done, by who had them.
+             */
+            done: components["schemas"]["DoneOfDay"][];
+            /**
+             * Cost Total
+             * @description The cost of all its tickets, in US dollars.
+             */
+            cost_total: string;
+            /**
+             * Costs
+             * @description The 100 tickets that cost the most.
+             */
+            costs: components["schemas"]["TicketCost"][];
+            /**
+             * Stages
+             * @description The time in each stage, from the ticket log. ``null``: the log did not answer.
+             */
+            stages: components["schemas"]["StageTime"][] | null;
+        };
+        /**
+         * InitiativePool
+         * @description The part of one pool that the initiative got.
+         */
+        InitiativePool: {
+            team: components["schemas"]["TicketTeam"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "agents" | "team";
+            /** Starts */
+            starts: number;
+            /** Actual Share */
+            actual_share: number | null;
+            /** Due Share */
+            due_share: number | null;
+            /** By Day */
+            by_day: components["schemas"]["StartsOfDay"][];
         };
         /** InitiativeRef */
         InitiativeRef: {
@@ -21455,6 +21570,23 @@ export interface components {
         LabelUpdate: {
             /** Version */
             version: number;
+        };
+        /** LaneInitiative */
+        LaneInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "done" | "cancelled";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "low" | "medium" | "high";
         };
         /**
          * LatestDeployment
@@ -23725,6 +23857,32 @@ export interface components {
              * @default []
              */
             runners: components["schemas"]["RunnerResponse"][];
+        };
+        /**
+         * PoolShare
+         * @description What one initiative got of the starts of a pool.
+         */
+        PoolShare: {
+            initiative: components["schemas"]["LaneInitiative"] | null;
+            /** Starts */
+            starts: number;
+            /**
+             * Actual Share
+             * @description The part of the starts in the period, from 0 to 1. ``null``: the pool started nothing.
+             */
+            actual_share: number | null;
+            /**
+             * Due Share
+             * @description The part that the weight gives it now. ``null``: it has no ticket that is ready.
+             */
+            due_share: number | null;
+        };
+        /** PoolShares */
+        PoolShares: {
+            /** Days */
+            days: number;
+            /** Shares */
+            shares: components["schemas"]["PoolShare"][];
         };
         /** PoolUpdate */
         PoolUpdate: {
@@ -28176,6 +28334,21 @@ export interface components {
             go_no_go: number;
             by_level?: components["schemas"]["TargetFactors"];
         };
+        /** StageTime */
+        StageTime: {
+            /** Stage */
+            stage: string;
+            /**
+             * Tickets
+             * @description The tickets that were in the stage.
+             */
+            tickets: number;
+            /**
+             * Hours
+             * @description The average time that a ticket spent in it.
+             */
+            hours: number;
+        };
         /**
          * StaleSideEffect
          * @description A side effect of a run that started and did not finish.
@@ -28214,6 +28387,21 @@ export interface components {
             } | null;
             /** Retryable */
             retryable: boolean;
+        };
+        /** StartsOfDay */
+        StartsOfDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Starts */
+            starts: number;
+            /**
+             * Total
+             * @description The starts of the whole pool.
+             */
+            total: number;
         };
         /** StatsResponse */
         StatsResponse: {
@@ -29683,6 +29871,15 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** TicketCost */
+        TicketCost: {
+            /** Short Id */
+            short_id: string;
+            /** Title */
+            title: string;
+            /** Cost Total */
+            cost_total: string;
         };
         /**
          * TicketDependencySet
@@ -48566,6 +48763,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Initiative"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_pool_shares_api_organizations__org_slug__initiatives_pool_shares_get: {
+        parameters: {
+            query?: {
+                team?: string | null;
+                days?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoolShares"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_initiative_numbers_api_organizations__org_slug__initiatives__key__numbers_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeNumbers"];
                 };
             };
             /** @description Validation Error */

@@ -1194,6 +1194,26 @@ started_at = "TIMESTAMP WITH TIME ZONE"
 [tables.primary_key]
 columns = ["organization_id", "pool"]
 
+# One row for each start that used the share of an initiative, for the
+# share over time. `share_pools` keeps the last 100 only. A ticket that
+# moves later leaves its start with the initiative that it had.
+[[tables]]
+name = "starts"
+
+[tables.columns]
+ticket_id = "UUID NOT NULL REFERENCES tickets.tickets (id) ON DELETE CASCADE"
+organization_id = "TEXT NOT NULL"
+pool = "TEXT NOT NULL"
+initiative_id = "UUID"
+started_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+
+[tables.primary_key]
+columns = ["ticket_id", "started_at"]
+
+[[tables.indexes]]
+name = "starts_pool_idx"
+columns = ["organization_id", "pool", "started_at"]
+
 # What an initiative waits on. Each row goes with either initiative.
 [[tables]]
 name = "initiative_dependencies"

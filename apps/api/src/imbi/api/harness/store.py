@@ -618,6 +618,7 @@ class HarnessStore:
             counted = ready[organization_id].get(key)
         if counted is not None:
             turns[organization_id].start(key, counted)
+            await order.record(conn, order.AGENTS, task)
         await order.save(
             conn,
             organization_id,
@@ -702,6 +703,7 @@ class HarnessStore:
                 await order.save(
                     conn, organization_id, order.AGENTS, turns, started=False
                 )
+                await order.record(conn, order.AGENTS, task, undo=True)
             if released is None:
                 return
             state: ChainState = (

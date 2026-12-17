@@ -486,6 +486,7 @@ see its tabs:
 | Overview | The progress, the description, the level, the health, who takes the tickets, what it waits on, and the latest changes |
 | Tickets | The open tickets. **Show in Tickets** opens all its tickets on the **Tickets** page |
 | Documents | The documents of the initiative, such as a specification |
+| Numbers | The starts, the tickets done, the agent cost, and the time in each stage. See [Numbers of an initiative](#numbers-of-an-initiative) |
 | Settings | The fields of the initiative, and what it waits on |
 
 To make an initiative, click **New initiative** (needs `initiative:write`).
@@ -656,6 +657,28 @@ PATCH /organizations/{org}
 ```json
 [{"op": "replace", "path": "/initiative_weights",
   "value": {"low": 1, "medium": 2, "high": 4, "no_initiative": "medium"}}]
+```
+
+### Numbers of an initiative
+
+The **Numbers** tab of an initiative shows the last 7, 30, or 90 days:
+
+- **Starts per day** in each pool that works on it, with the part that the
+  initiative got and the part that its level gives it now. A Critical
+  ticket does not use the share, so it does not count.
+- **Tickets done per day**, by agents and by people.
+
+It also shows the agent cost of the initiative, the 100 tickets that cost
+the most, and the average time of a ticket in each **Stage**. The time in a
+stage comes from the custom field `stage` of the tickets.
+
+The list of initiatives shows the share of the agents for 30 days. The page
+of a team shows how the starts of its people split. Imbi counts starts from
+the release that adds these numbers, so the first days have none.
+
+```http
+GET /organizations/{org}/initiatives/{key}/numbers?days=30
+GET /organizations/{org}/initiatives/pool-shares?team=platform&days=30
 ```
 
 ### Work next

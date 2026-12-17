@@ -107,6 +107,11 @@ def team_pool(team_id: str | None) -> str:
     return f'team:{team_id or ""}'
 
 
+def team_of(pool: str) -> str | None:
+    """The id of the team of ``pool``, if it has one."""
+    return pool.removeprefix('team:') or None if pool != AGENTS else None
+
+
 def lane_key(initiative_id: uuid.UUID | None) -> str:
     return str(initiative_id) if initiative_id else shares.NO_INITIATIVE
 
@@ -218,6 +223,32 @@ async def save(
     )
 
 
+async def record(
+    conn: typing.Any, pool: str, ticket: Row, *, undo: bool = False
+) -> None:
+    """Keep the start of ``ticket`` for the numbers of its initiative
+    (:mod:`.numbers`), or take back its last one."""
+    if undo:
+        await conn.execute(
+            'DELETE FROM tickets.starts WHERE ticket_id = %s'
+            ' AND started_at = (SELECT max(started_at) FROM tickets.starts'
+            ' WHERE ticket_id = %s)',
+            (ticket['id'], ticket['id']),
+        )
+        return
+    await conn.execute(
+        'INSERT INTO tickets.starts'
+        ' (ticket_id, organization_id, pool, initiative_id)'
+        ' VALUES (%s, %s, %s, %s)',
+        (
+            ticket['id'],
+            ticket['organization_id'],
+            pool,
+            ticket['initiative_id'],
+        ),
+    )
+
+
 async def _lanes(
     conn: typing.Any,
     organization_id: str,
@@ -292,6 +323,7 @@ async def start(conn: typing.Any, ticket: Row) -> None:
     if not waiting:
         turns.ready({})
     await save(conn, organization_id, pool, turns, started=True)
+    await record(conn, pool, ticket)
 
 
 class Backlog:
@@ -353,6 +385,17 @@ class Backlog:
         return cls(
             organization_id, weights, disabled, lanes, pools, people_only
         )
+
+    @property
+    def pools(self) -> abc.Iterable[str]:
+        """The pools that have ready work."""
+        return self._lanes
+
+    def due(self, pool: str) -> dict[str, float]:
+        """The part of the starts of ``pool`` that each lane with ready
+        work must get, by its key."""
+        ready = self._lanes.get(pool, {})
+        return {key: w / sum(ready.values()) for key, w in ready.items()}
 
     def query(self) -> sql.Composed:
         """A query that gives each backlog ticket its ``turn`` in the
@@ -436,7 +479,6 @@ class Backlog:
         if row is None:
             return None
         key = lane_key(row['initiative_id'])
-        ready = self._lanes.get(row['pool'], {})
         turns = self._pools.get(row['pool'])
         return Place(
             pool=row['pool'],
@@ -445,8 +487,6 @@ class Backlog:
             critical=row['band'] == 0,
             level=row['level'] or self._weights.no_initiative,
             weight=weight(self._weights, row['level']),
-            due_share=ready[key] / sum(ready.values())
-            if key in ready
-            else None,
+            due_share=self.due(row['pool']).get(key),
             actual_share=turns.actual(key) if turns else None,
         )

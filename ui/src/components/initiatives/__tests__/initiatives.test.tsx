@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   addTicketsToInitiative,
+  getInitiativeNumbers,
   listInitiatives,
+  listPoolShares,
   patchInitiative,
   setInitiativeStatus,
 } from '@/api/endpoints'
@@ -11,8 +13,10 @@ import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { Initiative } from '@/types'
 
 import { AddToInitiativeDialog } from '../AddToInitiativeDialog'
+import { InitiativeNumbers } from '../InitiativeNumbers'
 import { InitiativeSettings } from '../InitiativeSettings'
 import { StatusActions } from '../StatusActions'
+import { TeamShares } from '../TeamShares'
 
 const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
 
@@ -20,9 +24,11 @@ const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
   addTicketsToInitiative: vi.fn(),
+  getInitiativeNumbers: vi.fn(),
   listAgents: vi.fn(async () => []),
   listInitiatives: vi.fn(),
   listOrganizationMembers: vi.fn(async () => []),
+  listPoolShares: vi.fn(),
   listTeams: vi.fn(async () => []),
   patchInitiative: vi.fn(),
   setInitiativeStatus: vi.fn(),
@@ -46,6 +52,7 @@ vi.mock('@/hooks/useNavAccess', () => ({
 const initiative = (over: Partial<Initiative> = {}): Initiative => ({
   approval: {},
   assignees: { agents: [], people: [], teams: [] },
+  cost_total: '12.50',
   created_at: '2026-12-01T00:00:00Z',
   created_by: 'ada@example.com',
   depends_on: [],
@@ -75,6 +82,23 @@ beforeEach(() => {
     'initiative:read',
     'initiative:write',
   ])
+  vi.mocked(listPoolShares).mockResolvedValue({
+    days: 30,
+    shares: [
+      {
+        actual_share: 0.75,
+        due_share: 0.5,
+        initiative: {
+          key: 'LEADS',
+          level: 'medium',
+          name: 'Sales leads',
+          status: 'active',
+        },
+        starts: 3,
+      },
+      { actual_share: 0.25, due_share: null, initiative: null, starts: 1 },
+    ],
+  })
   vi.mocked(listInitiatives).mockResolvedValue([
     initiative(),
     initiative({ key: 'BIG', level: 'high', name: 'Big work' }),
@@ -96,6 +120,64 @@ describe('InitiativesPage', () => {
     expect(screen.getAllByText('1/4')).toHaveLength(2)
     fireEvent.click(screen.getByRole('radio', { name: 'Done 1' }))
     await waitFor(() => expect(names()).toEqual(['OldOLD']))
+  })
+})
+
+describe('the share of an initiative', () => {
+  it('shows in the list, with the due share', async () => {
+    render(<InitiativesPage />)
+    expect(await screen.findByText('of 50% due')).toBeInTheDocument()
+    expect(listPoolShares).toHaveBeenCalledWith(
+      'acme',
+      undefined,
+      expect.anything(),
+    )
+  })
+
+  it('shows on the team, with the tickets that have no initiative', async () => {
+    render(<TeamShares orgSlug="acme" team="platform" />)
+    expect(await screen.findByText('No initiative')).toBeInTheDocument()
+    expect(names()).toEqual(['Sales leads', 'No initiative'])
+    expect(screen.getByText('75%')).toBeInTheDocument()
+  })
+})
+
+describe('InitiativeNumbers', () => {
+  it('shows the cost, the split, and the time in stage', async () => {
+    const day = new Date().toISOString().slice(0, 10)
+    vi.mocked(getInitiativeNumbers).mockResolvedValue({
+      cost_total: '12.50',
+      costs: [{ cost_total: '12.50', short_id: 'T-1', title: 'Costly' }],
+      days: 30,
+      done: [{ agents: 2, day, people: 1 }],
+      pools: [
+        {
+          actual_share: 0.4,
+          by_day: [{ day, starts: 2, total: 5 }],
+          due_share: 0.5,
+          kind: 'agents',
+          starts: 2,
+          team: null,
+        },
+      ],
+      stages: [{ hours: 72, stage: 'code_review', tickets: 2 }],
+    })
+    render(<InitiativeNumbers initiative={initiative()} orgSlug="acme" />)
+    expect(
+      await screen.findByText('2 starts · 40% of all · 50% due now'),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('$12.50')).toHaveLength(2)
+    expect(screen.getByText('Code review')).toBeInTheDocument()
+    expect(screen.getByText('3 days')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: '90 days' }))
+    await waitFor(() =>
+      expect(getInitiativeNumbers).toHaveBeenLastCalledWith(
+        'acme',
+        'LEADS',
+        90,
+        expect.anything(),
+      ),
+    )
   })
 })
 

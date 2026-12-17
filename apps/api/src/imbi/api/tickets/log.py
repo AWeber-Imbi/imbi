@@ -17,6 +17,7 @@ resolutions and outcomes there (I9, N9); that projection was removed
 because ticket closes are not operational events.
 """
 
+import datetime
 import decimal
 import logging
 import typing
@@ -139,6 +140,21 @@ WHERE organization_id = {{organization_id:String}}
   AND type = 'turn'
   AND JSONExtractString(payload, 'kind') = 'warning'
 GROUP BY ticket_id
+"""  # noqa: S608 - EVENTS is a constant
+
+#: The changes of the custom field ``stage``, oldest first. One change of
+#: the custom fields holds all of them, before and after.
+_STAGE_CHANGES_QUERY = f"""
+SELECT ticket_id, at,
+       JSONExtractString(payload, 'from', 'stage') AS before,
+       JSONExtractString(payload, 'to', 'stage') AS after
+FROM {EVENTS}
+WHERE organization_id = {{organization_id:String}}
+  AND ticket_id IN (SELECT id FROM ticket_ids)
+  AND type = 'custom_fields.changed'
+  AND before != after
+ORDER BY ticket_id, seq
+LIMIT 1 BY ticket_id, seq
 """  # noqa: S608 - EVENTS is a constant
 
 _EVENT_COUNTS_QUERY = f"""
@@ -355,6 +371,44 @@ async def last_archived_agent_turn(task: Row) -> str | None:
         },
     )
     return str(rows[0]['body']) if rows else None
+
+
+class StageChange(typing.NamedTuple):
+    """A change of the stage of a ticket; ``''`` is no stage."""
+
+    at: datetime.datetime
+    before: str
+    after: str
+
+
+async def stage_changes(
+    organization_id: str, ticket_ids: list[str]
+) -> dict[str, list[StageChange]] | None:
+    """Return the changes of the stage, oldest first, by ticket id.
+    ``None``: ClickHouse did not answer."""
+    if not ticket_ids:
+        return {}
+    try:
+        rows = await clickhouse.query(
+            _STAGE_CHANGES_QUERY,
+            {'organization_id': organization_id},
+            tables={'ticket_ids': ticket_ids},
+        )
+    except Exception:  # noqa: BLE001 - the page shows no time in stage
+        LOGGER.warning('The stage changes did not load', exc_info=True)
+        return None
+    found: dict[str, list[StageChange]] = {}
+    for row in rows:
+        found.setdefault(str(row['ticket_id']), []).append(
+            StageChange(
+                row['at'].replace(tzinfo=datetime.UTC)
+                if row['at'].tzinfo is None
+                else row['at'],
+                str(row['before']),
+                str(row['after']),
+            )
+        )
+    return found
 
 
 async def last_notices(

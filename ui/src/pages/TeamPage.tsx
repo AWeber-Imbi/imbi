@@ -12,6 +12,7 @@ import { useAgentUsage } from '@/components/agents/agentQueries'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { AgentStatusBadge } from '@/components/agents/AgentStatusBadge'
 import { matches as textMatches } from '@/components/agents/taskSearch'
+import { TeamShares } from '@/components/initiatives/TeamShares'
 import { teamPath, Trend } from '@/components/teams/parts'
 import {
   type TeamStats,
@@ -133,6 +134,9 @@ export function TeamPage() {
                 projects={projects}
               />
             ))}
+          {current === 'overview' && (
+            <TeamShares orgSlug={orgSlug} team={slug} />
+          )}
           <div
             className={
               current === 'overview' ? 'mt-6 grid gap-6 md:grid-cols-2' : ''

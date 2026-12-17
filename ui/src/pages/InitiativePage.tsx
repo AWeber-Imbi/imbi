@@ -5,6 +5,7 @@ import {
   useInitiative,
 } from '@/components/initiatives/initiativeData'
 import { InitiativeDocuments } from '@/components/initiatives/InitiativeDocuments'
+import { InitiativeNumbers } from '@/components/initiatives/InitiativeNumbers'
 import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
 import { InitiativeSettings } from '@/components/initiatives/InitiativeSettings'
 import { InitiativeTickets } from '@/components/initiatives/InitiativeTickets'
@@ -18,6 +19,7 @@ const TABS = [
   ['overview', 'Overview'],
   ['tickets', 'Tickets'],
   ['documents', 'Documents'],
+  ['numbers', 'Numbers'],
   ['settings', 'Settings'],
 ] as const
 
@@ -90,6 +92,9 @@ export function InitiativePage() {
               initiativeKey={initiative.key}
               orgSlug={orgSlug}
             />
+          )}
+          {tab === 'numbers' && (
+            <InitiativeNumbers initiative={initiative} orgSlug={orgSlug} />
           )}
           {tab === 'settings' && (
             <InitiativeSettings
