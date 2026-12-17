@@ -253,6 +253,7 @@ describe('Work next', () => {
     expect(endpoints.handOffTicket).toHaveBeenCalledWith('acme', 'T-50', {
       assignee: 'Me@x.com',
       assignee_kind: 'person',
+      only_unassigned: true,
     })
   })
 

@@ -310,6 +310,7 @@ export function WorkNextAction({
           await handOffTicket(orgSlug, id, {
             assignee: email,
             assignee_kind: 'person',
+            only_unassigned: true,
           })
         return setTicketStatus(orgSlug, id, { status: 'in_progress' })
       }}

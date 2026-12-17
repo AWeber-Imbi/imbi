@@ -1934,7 +1934,8 @@ export type TicketEvent = Schemas['AgentTaskEventResponse']
 
 export type TicketFilterable = Schemas['FilterableAttribute']
 
-export type TicketHandOff = Schemas['TicketHandOff']
+export type TicketHandOff = Omit<Schemas['TicketHandOff'], 'only_unassigned'> &
+  Partial<Pick<Schemas['TicketHandOff'], 'only_unassigned'>>
 
 export type TicketLabel = Schemas['TicketLabelCount']
 

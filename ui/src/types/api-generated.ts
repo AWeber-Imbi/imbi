@@ -8547,7 +8547,8 @@ export interface paths {
          *             (``agent_ticket``), has an open session (``session_open``),
          *             has a pinned chain (``chain_pinned``), or a cancel is not
          *             done yet. The agent is disabled. Another person took the
-         *             unassigned ticket first (``ticket_changed``).
+         *             unassigned ticket first, or ``only_unassigned`` is true and
+         *             the ticket has an assignee (``ticket_changed``).
          *         422: The agent or the person is not in the org.
          */
         post: operations["hand_off_ticket_api_organizations__org_slug__tickets__short_id__hand_off_post"];
@@ -29762,6 +29763,12 @@ export interface components {
              * @description For a person: when that person closes the ticket as done, it returns to its owner for this step instead of closing.
              */
             return_step?: ("verify" | "merge") | null;
+            /**
+             * Only Unassigned
+             * @description Refuse with ``ticket_changed`` when the ticket has an assignee, also for its owner.
+             * @default false
+             */
+            only_unassigned: boolean;
         };
         /** TicketHistory */
         TicketHistory: {
