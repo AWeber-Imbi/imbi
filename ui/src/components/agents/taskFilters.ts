@@ -141,8 +141,12 @@ const STORED_FILTERS = 'imbi.tickets.filters'
  * them too) and puts them back in the address. Back or Forward to such
  * a path clears them. A page load is also a POP, but its location key
  * is `default`.
+ *
+ * The inbox of one project (`inProject`) has no Project filter: its
+ * address carries none, and the stored one, which the filters returned
+ * carry, stays as the Tickets page set it.
  */
-export function useTaskFilters() {
+export function useTaskFilters(inProject = false) {
   const { hash, key, pathname, search, state } = useLocation()
   const navigate = useNavigate()
   const navigation = useNavigationType()
@@ -150,28 +154,34 @@ export function useTaskFilters() {
   // `default`, so it keeps the last filters instead of clearing them.
   const inAddress =
     hasFilters(search) || (navigation === 'POP' && key !== 'default')
-  const filters = useMemo(
-    () =>
-      readFilters(inAddress ? search : (session.getItem(STORED_FILTERS) ?? '')),
-    [inAddress, search],
-  )
+  const stored = session.getItem(STORED_FILTERS) ?? ''
+  const filters = useMemo(() => {
+    const read = readFilters(inAddress ? search : stored)
+    return inProject
+      ? { ...read, projects: readFilters(stored).projects }
+      : read
+  }, [inAddress, inProject, search, stored])
   const remember = useCallback(
     (next: TaskFilters) =>
       session.setItem(STORED_FILTERS, writeFilters('', next)),
     [],
   )
   useEffect(() => remember(filters), [filters, remember])
+  const shown = useCallback(
+    (next: TaskFilters) => (inProject ? { ...next, projects: [] } : next),
+    [inProject],
+  )
   const go = useCallback(
     (next: TaskFilters) =>
       navigate(
-        { hash, pathname, search: writeFilters(search, next) },
+        { hash, pathname, search: writeFilters(search, shown(next)) },
         { replace: true, state },
       ),
-    [hash, navigate, pathname, search, state],
+    [hash, navigate, pathname, search, shown, state],
   )
   useEffect(() => {
-    if (!inAddress && activeCount(filters) > 0) go(filters)
-  }, [filters, go, inAddress])
+    if (!inAddress && activeCount(shown(filters)) > 0) go(filters)
+  }, [filters, go, inAddress, shown])
   const setFilters = useCallback(
     (next: TaskFilters) => {
       remember(next)

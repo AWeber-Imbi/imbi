@@ -315,6 +315,32 @@ describe('Tasks', () => {
     )
   })
 
+  it('keeps the Project filter of the Tickets page in a project tab', async () => {
+    window.sessionStorage.setItem('imbi.tickets.filters', '?project=p-2')
+    window.history.pushState(
+      {},
+      '',
+      '/projects/widget/p-1/tickets?state=running',
+    )
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'], status: ['running'] }),
+      expect.anything(),
+    )
+    expect(window.sessionStorage.getItem('imbi.tickets.filters')).toBe(
+      '?state=running&project=p-2',
+    )
+    expect(window.location.search).toBe('?state=running')
+  })
+
   it('shows the summary fields of a row as chips', async () => {
     serve([
       task({

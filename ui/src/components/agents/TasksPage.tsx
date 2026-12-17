@@ -463,9 +463,9 @@ function TaskInbox({
     (raw) => (typeof raw === 'string' ? raw : undefined),
     session,
   )
-  const [allFilters, setAllFilters] = useTaskFilters()
+  const [allFilters, setAllFilters] = useTaskFilters(!!projectId)
   // The inbox of one project has no Project filter; the filter that the
-  // Tickets page set stays for that page.
+  // Tickets page set stays for that page (see useTaskFilters).
   const filters = projectId ? { ...allFilters, projects: [] } : allFilters
   const setFilters = (next: TaskFilters) =>
     setAllFilters(projectId ? { ...next, projects: allFilters.projects } : next)
