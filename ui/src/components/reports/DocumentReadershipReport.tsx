@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import { Link } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
@@ -21,6 +19,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import type { DocumentReadSummary } from '@/types'
 
 type Mode = 'least-read' | 'most-read' | 'never-read' | 'stale'
@@ -74,7 +74,12 @@ const COLUMNS: [keyof typeof ACCESSORS, string, boolean][] = [
 export function DocumentReadershipReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
-  const [mode, setMode] = useState<Mode>('most-read')
+  const [, patch] = useUrlPatch()
+  const [mode, setMode] = useUrlParam<Mode>(
+    'view',
+    'most-read',
+    MODES.map((m) => m.id),
+  )
 
   const { data, isPending } = useQuery({
     enabled: !!orgSlug,
@@ -94,7 +99,11 @@ export function DocumentReadershipReport() {
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedControl
           ariaLabel="Readership view"
-          onValueChange={(value) => setMode(value as Mode)}
+          onValueChange={(value) => {
+            setMode(value as Mode)
+            // A new view drops the column sort.
+            patch({ dir: null, sort: null })
+          }}
           value={mode}
         >
           {MODES.map((m) => (
@@ -116,8 +125,7 @@ export function DocumentReadershipReport() {
               : 'No documents match this view yet.'}
           </div>
         ) : (
-          // Keyed by mode so a new mode drops the column sort.
-          <ReadershipTable key={mode} rows={data} showCounts={showCounts} />
+          <ReadershipTable rows={data} showCounts={showCounts} />
         )}
       </div>
     </div>

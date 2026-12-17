@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { downloadCsv } from '@/lib/csv'
 import { parseServerTs, toDateOnlyIso } from '@/lib/formatDate'
 import { formatFieldKey } from '@/lib/project-field-formatting'
@@ -118,12 +119,33 @@ interface SegmentedItem {
 
 // ---------- Segmented control ----------
 
+const RANGE_ITEMS: (SegmentedItem & { key: Range })[] = [
+  { key: '30d', label: '30d' },
+  { key: '90d', label: '90d' },
+  { key: '1y', label: '1y' },
+  { key: 'all', label: 'All' },
+]
+
+const GRANULARITY_ITEMS: (SegmentedItem & { key: Granularity })[] = [
+  { key: 'raw', label: 'Raw' },
+  { key: 'hour', label: 'Hour' },
+  { key: 'day', label: 'Day' },
+]
+
 export function ScoreHistoryTab({ orgSlug, projectId }: Props) {
-  const [range, setRange] = useState<Range>('1y')
-  const [granularity, setGranularity] = useState<Granularity>('day')
+  const [range, setRange] = useUrlParam<Range>(
+    'range',
+    '1y',
+    RANGE_ITEMS.map((i) => i.key),
+  )
+  const [granularity, setGranularity] = useUrlParam<Granularity>(
+    'granularity',
+    'day',
+    GRANULARITY_ITEMS.map((i) => i.key),
+  )
   const [hoveredChart, setHoveredChart] = useState<null | number>(null)
   const [hoveredEvent, setHoveredEvent] = useState<null | number>(null)
-  const [reasonFilter, setReasonFilter] = useState(ALL_REASONS)
+  const [reasonFilter, setReasonFilter] = useUrlParam('reason', ALL_REASONS)
 
   const rangeParams = useMemo(() => getRangeParams(range), [range])
 
@@ -291,19 +313,6 @@ export function ScoreHistoryTab({ orgSlug, projectId }: Props) {
   const currentScore =
     trendData?.current ?? chartPoints[chartPoints.length - 1]?.score ?? null
 
-  const rangeItems: SegmentedItem[] = [
-    { key: '30d', label: '30d' },
-    { key: '90d', label: '90d' },
-    { key: '1y', label: '1y' },
-    { key: 'all', label: 'All' },
-  ]
-
-  const granularityItems: SegmentedItem[] = [
-    { key: 'raw', label: 'Raw' },
-    { key: 'hour', label: 'Hour' },
-    { key: 'day', label: 'Day' },
-  ]
-
   return (
     <div className="flex flex-col gap-5">
       {/* Chart card */}
@@ -317,12 +326,12 @@ export function ScoreHistoryTab({ orgSlug, projectId }: Props) {
           </div>
           <div className="flex gap-2">
             <Segmented
-              items={rangeItems}
+              items={RANGE_ITEMS}
               onChange={(k) => setRange(k as Range)}
               value={range}
             />
             <Segmented
-              items={granularityItems}
+              items={GRANULARITY_ITEMS}
               onChange={(k) => setGranularity(k as Granularity)}
               value={granularity}
             />

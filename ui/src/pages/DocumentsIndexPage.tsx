@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useState } from 'react'
 
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
@@ -45,7 +45,9 @@ import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { usePageTitle } from '@/hooks/usePageTitle'
+import { useUrlFlag, useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
+import { lastSearch } from '@/lib/lastSearch'
 import type { Document, DocumentTemplate, ProjectType } from '@/types'
 
 /** Attachment choice for a document created from the org-wide page. */
@@ -125,10 +127,21 @@ function DocumentsIndexBody({
   initialDocumentId?: string
   orgSlug: string
 }) {
-  const [tab, setTab] = useState<ListTab>('feed')
-  const [search, setSearch] = useState('')
+  const navigate = useNavigate()
+  const [tab] = useUrlParam<ListTab>('tab', 'feed', ['feed', 'index'])
+  // From an open document, go back to the list with its filters.
+  const setTab = (next: ListTab) => {
+    const params = new URLSearchParams(lastSearch('/documents'))
+    if (next === 'feed') params.delete('tab')
+    else params.set('tab', next)
+    navigate(
+      { pathname: '/documents', search: params.toString() },
+      { replace: !initialDocumentId },
+    )
+  }
+  const [search, setSearch] = useUrlSearch()
   const [attachTo, setAttachTo] = useState<AttachTarget>('user')
-  const [showAgents, setShowAgents] = useState(false)
+  const [showAgents, setShowAgents] = useUrlFlag('agents')
 
   const { data: projectTypes = [] } = useQuery({
     enabled: !!orgSlug,

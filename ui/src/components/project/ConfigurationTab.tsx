@@ -57,6 +57,7 @@ import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { apiErrorDetail, extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { parseServerTs } from '@/lib/formatDate'
@@ -174,8 +175,8 @@ export function ConfigurationTab({
     [sortedEnvironments],
   )
 
-  const [source, setSource] = useState<string | undefined>()
-  const [filter, setFilter] = useState('')
+  const [source, setSource] = useUrlParam('source', '')
+  const [filter, setFilter] = useUrlSearch()
   // The selected key lives in ``?key=`` so a key can be deep-linked.
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedKey = searchParams.get('key')

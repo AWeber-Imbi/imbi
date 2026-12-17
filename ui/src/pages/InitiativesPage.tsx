@@ -34,6 +34,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { formatDate } from '@/lib/formatDate'
 import type { Initiative } from '@/types'
 
@@ -70,8 +71,12 @@ export function InitiativesPage() {
   const shareOf = (i: Initiative) =>
     pool?.shares.find((s) => s.initiative?.key === i.key)
   const [creating, setCreating] = useState(false)
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState<Initiative['status']>('active')
+  const [search, setSearch] = useUrlSearch()
+  const [status, setStatus] = useUrlParam<Initiative['status']>(
+    'status',
+    'active',
+    STATUSES,
+  )
   const [hidden, setHidden] = useHiddenColumns('initiatives')
   const inStatus = data.filter((i) => i.status === status)
   const { facet, matches } = useTableFacets(

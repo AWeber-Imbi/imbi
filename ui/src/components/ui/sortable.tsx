@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react'
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
 
+import { useUrlPatch } from '@/hooks/useUrlPatch'
+
 import { Button } from './button'
 import { headerWithFilter, SORT_BUTTON_CLASS } from './table-controls'
 
@@ -101,14 +103,30 @@ export function sortHeader<K extends string>(
  * ``initial`` key the rows keep their incoming (server) order until a
  * header is clicked. A first click sorts numbers high-to-low and text
  * A-to-Z; empty values always sort last.
+ *
+ * The sort is in the URL, in the `sort` and `dir` search params, when it is
+ * not the initial one. Give each of two tables on one page its own `scope`,
+ * the prefix of its params. A `scope` of null keeps the sort out of the
+ * URL, for a table that a link cannot open.
  */
 export function useSort<T, K extends string>(
   rows: readonly T[],
   accessors: Record<K, (row: T) => SortValue>,
   initial?: { dir: SortDir; key: NoInfer<K> },
+  scope: null | string = '',
 ): SortState<K> & { sorted: T[] } {
-  const [key, setKey] = useState<K | null>(initial?.key ?? null)
-  const [dir, setDir] = useState<SortDir>(initial?.dir ?? 'asc')
+  const [params, patch] = useUrlPatch()
+  const [local, setLocal] = useState<{ dir: SortDir; key: K }>()
+  const urlKey =
+    scope === null ? (local?.key ?? null) : params.get(`${scope}sort`)
+  const urlDir = scope === null ? local?.dir : params.get(`${scope}dir`)
+  const inUrl = urlKey !== null && Object.keys(accessors).includes(urlKey)
+  const key = inUrl ? (urlKey as K) : (initial?.key ?? null)
+  const dir: SortDir = inUrl
+    ? urlDir === 'desc'
+      ? 'desc'
+      : 'asc'
+    : (initial?.dir ?? 'asc')
 
   const sorted = useMemo(() => {
     if (key === null) return [...rows]
@@ -126,13 +144,20 @@ export function useSort<T, K extends string>(
   }, [rows, accessors, key, dir])
 
   const toggle = (next: K) => {
-    if (next === key) {
-      setDir(dir === 'asc' ? 'desc' : 'asc')
+    let nextDir: SortDir = dir === 'asc' ? 'desc' : 'asc'
+    if (next !== key) {
+      const sample = rows.map(accessors[next]).find((v) => v != null)
+      nextDir = typeof sample === 'string' ? 'asc' : 'desc'
+    }
+    if (scope === null) {
+      setLocal({ dir: nextDir, key: next })
       return
     }
-    const sample = rows.map(accessors[next]).find((v) => v != null)
-    setKey(next)
-    setDir(typeof sample === 'string' ? 'asc' : 'desc')
+    const isInitial = next === initial?.key && nextDir === initial.dir
+    patch({
+      [`${scope}dir`]: isInitial ? null : nextDir,
+      [`${scope}sort`]: isInitial ? null : next,
+    })
   }
 
   const ariaSort = (col: K) =>

@@ -11,7 +11,10 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { formatDateTime } from '@/lib/formatDate'
+import { toggled } from '@/lib/utils'
 import type { IncidentView } from '@/types'
 
 interface IncidentsTabProps {
@@ -55,8 +58,17 @@ type SortKey = keyof typeof SORT
 
 // fallow-ignore-next-line complexity
 export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
-  const [range, setRange] = useState<RelativeRange>('7d')
-  const [statuses, setStatuses] = useState<Set<string>>(() => new Set(STATUSES))
+  const [params, patch] = useUrlPatch()
+  const [range, setRange] = useUrlParam<RelativeRange>(
+    'range',
+    '7d',
+    RANGES.map((r) => r.key),
+  )
+  // No `status` param is every status.
+  const statuses = useMemo(() => {
+    const linked = STATUSES.filter((s) => params.getAll('status').includes(s))
+    return new Set<string>(linked.length ? linked : STATUSES)
+  }, [params])
   // Accumulated rows across "Load more" cursor pages. Reset whenever the
   // filters change (handled by the effect below keyed on filterKey).
   const [accumulated, setAccumulated] = useState<IncidentView[]>([])
@@ -106,13 +118,9 @@ export function IncidentsTab({ orgSlug, projectId }: IncidentsTabProps) {
   }, [query.data, cursor])
 
   const toggleStatus = (status: string) => {
-    setStatuses((prev) => {
-      const next = new Set(prev)
-      if (next.has(status)) next.delete(status)
-      else next.add(status)
-      // Never allow an empty selection -- treat it as "all".
-      return next.size === 0 ? new Set(STATUSES) : next
-    })
+    const next = toggled(statuses, status)
+    // An empty selection is "all".
+    patch({ status: next.length === STATUSES.length ? null : next })
   }
 
   const nextCursor = query.data?.next_cursor ?? null

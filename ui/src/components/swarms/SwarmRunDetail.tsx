@@ -19,7 +19,9 @@ import { UserIdentity } from '@/components/ui/user-identity'
 import { durationMs, formatDuration } from '@/components/workflows/runs'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { lastSearch } from '@/lib/lastSearch'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
@@ -67,8 +69,8 @@ export function SwarmRunDetail({
   const canRun = useHasPermission('swarm:run', orgSlug)
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<Confirmed | null>(null)
-  const [tile, setTile] = useState<null | string>(null)
-  const [search, setSearch] = useState('')
+  const [tile, setTile] = useUrlParam('show', '')
+  const [search, setSearch] = useUrlSearch()
   const control = useMutation({
     mutationFn: (action: Control) =>
       controlSwarmRun(orgSlug, slug, runId, action),
@@ -156,7 +158,7 @@ export function SwarmRunDetail({
       <Crumbs
         current={<span className="font-mono">{r.id.slice(0, 8)}</span>}
         links={[
-          [agentsPath('swarms'), 'Swarms'],
+          [agentsPath('swarms') + lastSearch(agentsPath('swarms')), 'Swarms'],
           [agentsPath('swarms', slug), swarm.data.name],
         ]}
       />
@@ -228,7 +230,7 @@ export function SwarmRunDetail({
               tile === t.label && 'border-amber-border',
             )}
             key={t.label}
-            onClick={() => setTile(tile === t.label ? null : t.label)}
+            onClick={() => setTile(tile === t.label ? '' : t.label)}
             type="button"
           >
             <span className="text-tertiary text-xs">{t.label}</span>

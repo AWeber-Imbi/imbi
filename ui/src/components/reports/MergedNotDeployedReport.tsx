@@ -1,6 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
-
-import { useSearchParams } from 'react-router-dom'
+import { type ReactNode, useMemo } from 'react'
 
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { InfiniteData } from '@tanstack/react-query'
@@ -23,6 +21,8 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { plural } from '@/lib/plural'
 import type { PendingDeployPullRequest, PendingDeployResponse } from '@/types'
 
@@ -40,7 +40,7 @@ const FACET_KEYS = ['author', 'project'] as const
 export function MergedNotDeployedReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams, patch] = useUrlPatch()
   const author = searchParams.get('author') ?? undefined
   const showStale = searchParams.get('stale') === 'show'
 
@@ -81,7 +81,7 @@ export function MergedNotDeployedReport() {
     staleTime: 60_000,
   })
   const { projectsById } = useProjectsSlimMap(orgSlug)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('waiting-to-ship')
   const prs = useMemo(() => data?.pages.flatMap((p) => p.data) ?? [], [data])
   const projectName = (pr: PendingDeployPullRequest) =>
@@ -100,6 +100,8 @@ export function MergedNotDeployedReport() {
     searched,
     // Mine removes the Author column, so its facet must not filter.
     author === MINE ? [...hidden, 'author'] : hidden,
+    // `author` is the endpoint parameter; the column filters are local.
+    'column.',
   )
   const sortKeys = useMemo(
     () => ({
@@ -127,17 +129,6 @@ export function MergedNotDeployedReport() {
   // replaces the list with the error state.
   const initialError = isError && !data
 
-  const setParam = (key: string, value: null | string) =>
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        if (value === null) next.delete(key)
-        else next.set(key, value)
-        return next
-      },
-      { replace: true },
-    )
-
   return (
     <AdminSection
       errorTitle="Could not load the pull requests waiting to ship"
@@ -152,9 +143,7 @@ export function MergedNotDeployedReport() {
         <>
           <SegmentedControl
             ariaLabel="Author"
-            onValueChange={(v) =>
-              setParam('author', v === 'mine' ? MINE : null)
-            }
+            onValueChange={(v) => patch({ author: v === 'mine' ? MINE : null })}
             value={author === MINE ? 'mine' : 'all'}
           >
             <SegmentedControlItem value="all">All</SegmentedControlItem>
@@ -163,7 +152,7 @@ export function MergedNotDeployedReport() {
           <IconTooltip label="Show projects with no terminal deploy in the last 90 days">
             <Button
               aria-pressed={showStale}
-              onClick={() => setParam('stale', showStale ? null : 'show')}
+              onClick={() => patch({ stale: showStale ? null : 'show' })}
               size="sm"
               variant={showStale ? 'secondary' : 'ghost'}
             >

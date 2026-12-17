@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -37,6 +37,7 @@ import {
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useLoginToEmail } from '@/hooks/useLoginToEmail'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import type {
   PullRequest,
   PullRequestReviewer,
@@ -125,7 +126,7 @@ const DEFAULT_HIDDEN = ['reviewers', 'files', 'opened']
 export function OpenPullRequestsReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns(
     'open-pull-requests',
     DEFAULT_HIDDEN,

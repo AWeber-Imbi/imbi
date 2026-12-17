@@ -28,6 +28,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useAIModels, useTeams } from '@/hooks/useOrgResources'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import { settingsPath } from '@/lib/nav'
@@ -122,8 +123,15 @@ export function AIModelsManagement() {
   const navigate = useNavigate()
   const { action, slug } = useParams<{ action?: string; slug?: string }>()
   const [searchParams] = useSearchParams()
+  // The dialogs are routes over the list: keep the query of the list.
+  const open = (path = '', add: Record<string, string> = {}) => {
+    const next = new URLSearchParams(searchParams)
+    for (const name of ['driver', 'provider']) next.delete(name)
+    for (const [name, value] of Object.entries(add)) next.set(name, value)
+    navigate({ pathname: LIST_PATH + path, search: next.toString() })
+  }
   const queryClient = useQueryClient()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-ai-providers')
   const [expandKey, setExpandKey] = useState<null | string>(null)
   const [priceSyncOpen, setPriceSyncOpen] = useState(false)
@@ -150,7 +158,7 @@ export function AIModelsManagement() {
     queryClient.invalidateQueries({ queryKey: queryKeys.aiProviders(orgSlug) })
     queryClient.invalidateQueries({ queryKey: queryKeys.aiModels(orgSlug) })
   }
-  const goToList = () => navigate(LIST_PATH)
+  const goToList = () => open()
   const closeAndRefresh = () => {
     invalidate()
     goToList()
@@ -397,10 +405,7 @@ export function AIModelsManagement() {
               <DollarSign className="mr-2 size-4" />
               Sync prices
             </Button>
-            <Button
-              onClick={() => navigate(`${LIST_PATH}/new-provider`)}
-              variant="secondary"
-            >
+            <Button onClick={() => open('/new-provider')} variant="secondary">
               <Plus className="mr-2 size-4" />
               Add provider
             </Button>
@@ -412,28 +417,22 @@ export function AIModelsManagement() {
       >
         <PageCreateButton
           label="New model"
-          onClick={() => navigate(`${LIST_PATH}/new-model`)}
+          onClick={() => open('/new-model')}
         />
         <ProviderTable
           expandKey={expandKey}
           hidden={hidden}
           loading={providersQuery.isLoading || modelsQuery.isLoading}
           onAddModel={(providerId) =>
-            navigate(`${LIST_PATH}/new-model?provider=${providerId}`)
+            open('/new-model', { provider: providerId })
           }
           onClearFilters={() => setSearchQuery('')}
-          onCredentials={(providerId) =>
-            navigate(`${LIST_PATH}/${providerId}/credentials`)
-          }
-          onDiscover={(providerId) =>
-            navigate(`${LIST_PATH}/${providerId}/discover`)
-          }
-          onEditModel={(modelId) => navigate(`${LIST_PATH}/${modelId}/edit`)}
-          onEditProvider={(providerId) =>
-            navigate(`${LIST_PATH}/${providerId}/edit-provider`)
-          }
+          onCredentials={(providerId) => open(`/${providerId}/credentials`)}
+          onDiscover={(providerId) => open(`/${providerId}/discover`)}
+          onEditModel={(modelId) => open(`/${modelId}/edit`)}
+          onEditProvider={(providerId) => open(`/${providerId}/edit-provider`)}
           onSetUpDriver={(driverSlug) =>
-            navigate(`${LIST_PATH}/new-provider?driver=${driverSlug}`)
+            open('/new-provider', { driver: driverSlug })
           }
           onToggleModel={(model, enabled) =>
             toggleModelMutation.mutate({ enabled, id: model.id })

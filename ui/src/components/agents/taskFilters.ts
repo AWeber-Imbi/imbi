@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 
-import { session } from '@/lib/storage'
+import { session, storage } from '@/lib/storage'
 import type { TicketStatus } from '@/types'
 
 /**
@@ -44,6 +44,8 @@ export interface FilterField {
 export interface TaskFilters {
   agents: string[]
   assignees: string[]
+  /** One row for each workflow run. Not counted as a filter. */
+  byRun: boolean
   /** Custom fields: tickets with one of the values of each field. */
   fields: Record<string, string[]>
   /** Tickets of one of these initiatives, by key. */
@@ -53,6 +55,8 @@ export interface TaskFilters {
   owners: string[]
   /** Tickets associated with one of these projects, by id. */
   projects: string[]
+  /** The search text. Not counted as a filter. */
+  q: string
   states: TicketStatus[]
   /** Also list the tickets of swarm runs (ADR 0029). */
   swarmRuns: boolean
@@ -62,11 +66,13 @@ export interface TaskFilters {
 export const NO_FILTERS: TaskFilters = {
   agents: [],
   assignees: [],
+  byRun: false,
   fields: {},
   initiatives: [],
   labels: [],
   owners: [],
   projects: [],
+  q: '',
   states: [],
   swarmRuns: false,
   teams: [],
@@ -117,11 +123,13 @@ export function readFilters(search: string): TaskFilters {
   return {
     agents: unique(params.getAll('agent')),
     assignees: unique(params.getAll('assignee')),
+    byRun: params.get('group') === 'run',
     fields,
     initiatives: unique(params.getAll('initiative')),
     labels: unique(params.getAll('label')),
     owners: unique(params.getAll('owner')),
     projects: unique(params.getAll('project')),
+    q: params.get('q') ?? '',
     states: TASK_STATES.map((s) => s.value).filter((s) => states.has(s)),
     swarmRuns: params.get('swarm_runs') === '1',
     teams: unique(params.getAll('team')),
@@ -143,10 +151,12 @@ const KEYS = [
   'agent',
   'assignee',
   'filter',
+  'group',
   'initiative',
   'label',
   'owner',
   'project',
+  'q',
   'state',
   'swarm_runs',
   'team',
@@ -154,7 +164,12 @@ const KEYS = [
 
 const STORED_FILTERS = 'imbi.tickets.filters'
 
-const DEFAULT_FILTERS = `?assignee=${ME}`
+/** The last choice of the user, for a new browser tab. */
+const STORED_BY_RUN = 'imbi.tasks.byRun'
+
+const defaultFilters = () =>
+  `?assignee=${ME}` +
+  (storage.getItem(STORED_BY_RUN) === 'true' ? '&group=run' : '')
 
 /**
  * The inbox filters, which live in the address, so a link, Back, and
@@ -182,7 +197,7 @@ export function useTaskFilters(inProject = false) {
   // would come back when the user removes the last filter.
   const last = useRef<string>(undefined)
   const stored =
-    last.current ?? session.getItem(STORED_FILTERS) ?? DEFAULT_FILTERS
+    last.current ?? session.getItem(STORED_FILTERS) ?? defaultFilters()
   const filters = useMemo(() => {
     const read = readFilters(inAddress ? search : stored)
     return inProject
@@ -210,14 +225,16 @@ export function useTaskFilters(inProject = false) {
     // A Project parameter in a project inbox address is ignored, so it
     // comes out, or ticket links would carry it.
     const ignored = inProject && new URLSearchParams(search).has('project')
-    if (ignored || (!inAddress && activeCount(shown(filters)) > 0)) go(filters)
+    if (ignored || (!inAddress && writeFilters('', shown(filters)))) go(filters)
   }, [filters, go, inAddress, inProject, search, shown])
   const setFilters = useCallback(
     (next: TaskFilters) => {
+      if (next.byRun !== filters.byRun)
+        storage.setItem(STORED_BY_RUN, JSON.stringify(next.byRun))
       remember(next)
       go(next)
     },
-    [go, remember],
+    [filters.byRun, go, remember],
   )
   return [filters, setFilters] as const
 }
@@ -235,6 +252,8 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const project of filters.projects) params.append('project', project)
   for (const filter of fieldFilters(filters)) params.append('filter', filter)
   if (filters.swarmRuns) params.set('swarm_runs', '1')
+  if (filters.q) params.set('q', filters.q)
+  if (filters.byRun) params.set('group', 'run')
   const text = params.toString()
   return text ? `?${text}` : ''
 }

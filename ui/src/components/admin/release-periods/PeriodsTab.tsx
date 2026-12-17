@@ -20,6 +20,7 @@ import {
   headerWithFilter,
   useTableFacets,
 } from '@/components/ui/table-controls'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import { plural } from '@/lib/plural'
@@ -67,7 +68,7 @@ export function PeriodsTab({
   timezone: string
 }) {
   const [editing, setEditing] = useState<'new' | null | ReleasePeriod>(null)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('release-periods')
   const envBySlug = new Map(environments.map((e) => [e.slug, e]))
   const onError = (e: Error) => toast.error(extractApiErrorDetail(e))

@@ -16,6 +16,8 @@ configure({
 
 afterEach(() => {
   cleanup()
+  // View state is in the URL: do not carry it into the next test.
+  window.history.replaceState(null, '', '/')
 })
 
 // Mock localStorage for Zustand persist middleware

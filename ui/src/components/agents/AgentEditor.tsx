@@ -11,6 +11,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { useAuth } from '@/hooks/useAuth'
 import { useInTeam } from '@/hooks/useHasPermission'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn, slugify } from '@/lib/utils'
@@ -138,7 +139,11 @@ function AgentEditorForm({
         ? duplicateDraft(source, baseline)
         : emptyDraft(),
   )
-  const [tab, setTab] = useState<TabKey>('overview')
+  const [tab, setTab] = useUrlParam<TabKey>(
+    'tab',
+    'overview',
+    TABS.map((t) => t.key).filter((key) => agent || key !== 'versions'),
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const isAdmin = !!useAuth().user?.is_admin
   const inTeam = useInTeam(orgSlug, draft.team)

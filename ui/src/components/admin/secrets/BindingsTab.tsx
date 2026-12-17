@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { BindingDialog } from './BindingDialog'
@@ -70,7 +71,7 @@ export function BindingsTab({ orgSlug }: { orgSlug: string }) {
   )
   const bindings = bindingsQuery.data ?? []
   const providerName = (id: string) => providerNames.get(id) ?? '—'
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-secret-bindings')
   const q = search.trim().toLowerCase()
   const searched = bindings.filter(

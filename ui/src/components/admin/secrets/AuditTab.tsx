@@ -1,6 +1,4 @@
-import { useState } from 'react'
-
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
 
@@ -21,6 +19,8 @@ import {
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 
 import { ResolutionChip } from './controls'
 import { AUDIT_CATEGORIES, type SecretAuditEvent } from './types'
@@ -58,10 +58,16 @@ const AUDIT_SORT = {
  */
 // fallow-ignore-next-line complexity
 export function AuditTab({ orgSlug }: { orgSlug: string }) {
-  const [params, setParams] = useSearchParams()
+  const [params, patch] = useUrlPatch()
   const resolutionId = params.get('resolution') ?? ''
-  const [category, setCategory] = useState<string>(ALL)
-  const [result, setResult] = useState<string>(ALL)
+  const [category, setCategory] = useUrlParam<string>('category', ALL, [
+    ALL,
+    ...Object.keys(AUDIT_CATEGORIES),
+  ])
+  const [result, setResult] = useUrlParam<string>('result', ALL, [
+    ALL,
+    ...Object.keys(RESULT_VARIANT),
+  ])
   const filter = {
     resolution_id: resolutionId,
     result: result === ALL ? '' : result,
@@ -103,7 +109,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
         {resolutionId && (
           <ResolutionChip
             id={resolutionId}
-            onClear={() => setParams({})}
+            onClear={() => patch({ resolution: null })}
             title="Show the events of all resolutions"
           />
         )}

@@ -1,5 +1,8 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 
+import { useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
+import { toggled } from '@/lib/utils'
 import type { Document, TagRef } from '@/types'
 
 import { tagCounts, uniqueTagsFromDocuments } from './documentsHelpers'
@@ -23,8 +26,9 @@ export function useTagFilter(
   tags: TagRef[]
   toggle: (slug: string) => void
 } {
-  const [active, setActive] = useState<Set<string>>(new Set())
-  const [search, setSearch] = useState('')
+  const [params, patch] = useUrlPatch()
+  const active = useMemo(() => new Set(params.getAll('tag')), [params])
+  const [search, setSearch] = useUrlSearch()
 
   const tags = useMemo(() => uniqueTagsFromDocuments(documents), [documents])
   const counts = useMemo(() => tagCounts(documents), [documents])
@@ -40,16 +44,12 @@ export function useTagFilter(
     })
   }, [documents, active, search, searchHaystack])
 
-  const toggle = useCallback((slug: string) => {
-    setActive((prev) => {
-      const next = new Set(prev)
-      if (next.has(slug)) next.delete(slug)
-      else next.add(slug)
-      return next
-    })
-  }, [])
+  const toggle = useCallback(
+    (slug: string) => patch({ tag: toggled(active, slug) }),
+    [active, patch],
+  )
 
-  const clear = useCallback(() => setActive(new Set()), [])
+  const clear = useCallback(() => patch({ tag: null }), [patch])
 
   return { active, clear, counts, filtered, search, setSearch, tags, toggle }
 }

@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import { useQuery } from '@tanstack/react-query'
 
 import {
@@ -20,6 +18,7 @@ import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
 import type { EgressDestination, EgressDestinationCreate } from '@/types'
@@ -41,7 +40,7 @@ export function EgressDestinationManagement() {
   const canWrite = useHasPermission('egress_destination:write', orgSlug)
   const isAdmin = useAuth().user?.is_admin === true
   const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav()
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-egress')
   const sync = useQuery({
     enabled: isAdmin,

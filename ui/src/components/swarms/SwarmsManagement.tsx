@@ -19,6 +19,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 
 import { ProjectRunDetail } from './ProjectRunDetail'
 import { StartSwarmRunDialog } from './StartSwarmRunDialog'
@@ -104,8 +105,11 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
   const agents = useAgentList(orgSlug)
   const agentName = (id: string) =>
     agents.data?.find((a) => a.id === id)?.name ?? null
-  const [search, setSearch] = useState('')
-  const [state, setState] = useState<'all' | SwarmState>('all')
+  const [search, setSearch] = useUrlSearch()
+  const [state, setState] = useUrlParam<'all' | SwarmState>('show', 'all', [
+    'all',
+    ...STATE_ORDER,
+  ])
   const [running, setRunning] = useState<null | Swarm>(null)
   const [hidden, setHidden] = useHiddenColumns('swarms')
   const swarms = list.data ?? []

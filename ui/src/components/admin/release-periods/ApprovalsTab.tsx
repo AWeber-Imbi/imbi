@@ -26,6 +26,7 @@ import {
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
@@ -88,8 +89,11 @@ export function ApprovalsTab({
   projectId: null | string
   timezone: string
 }) {
-  const [view, setView] = useState('pending')
-  const [search, setSearch] = useState('')
+  const [view, setView] = useUrlParam<string>('view', 'pending', [
+    'approved',
+    'pending',
+  ])
+  const [search, setSearch] = useUrlSearch()
   const [hiddenPending, setHiddenPending] = useHiddenColumns(
     'release-approvals-pending',
   )
@@ -260,15 +264,21 @@ function ApprovedTable({
     (a, key) => [key === 'environment' ? a.environment : a.approved_by],
     approved,
     hidden,
+    'approved.',
   )
-  const sort = useSort(approved.filter(matches), {
-    approved: (a: ReleaseApproval) => Date.parse(a.created_at),
-    approved_by: (a: ReleaseApproval) => nameOf(a.approved_by),
-    change: (a: ReleaseApproval) => version(a),
-    environment: (a: ReleaseApproval) => a.environment,
-    project: (a: ReleaseApproval) => a.project?.name ?? '',
-    reason: (a: ReleaseApproval) => a.reason,
-  })
+  const sort = useSort(
+    approved.filter(matches),
+    {
+      approved: (a: ReleaseApproval) => Date.parse(a.created_at),
+      approved_by: (a: ReleaseApproval) => nameOf(a.approved_by),
+      change: (a: ReleaseApproval) => version(a),
+      environment: (a: ReleaseApproval) => a.environment,
+      project: (a: ReleaseApproval) => a.project?.name ?? '',
+      reason: (a: ReleaseApproval) => a.reason,
+    },
+    undefined,
+    'approved.',
+  )
   const header = (
     key: Parameters<typeof sort.toggle>[0],
     label: string,
@@ -440,17 +450,23 @@ function PendingTable({
             : [],
     rows,
     hidden,
+    'pending.',
   )
   const visible = rows.filter(matches)
-  const sort = useSort(visible, {
-    change: (r: PendingReleaseApproval) => version(r.from),
-    drift: (r: PendingReleaseApproval) => r.ahead ?? -1,
-    environment: (r: PendingReleaseApproval) => r.environment.name,
-    period: (r: PendingReleaseApproval) =>
-      r.periods.map((p) => p.name).join(', '),
-    project: (r: PendingReleaseApproval) => r.project.name,
-    team: (r: PendingReleaseApproval) => r.team?.name ?? '',
-  })
+  const sort = useSort(
+    visible,
+    {
+      change: (r: PendingReleaseApproval) => version(r.from),
+      drift: (r: PendingReleaseApproval) => r.ahead ?? -1,
+      environment: (r: PendingReleaseApproval) => r.environment.name,
+      period: (r: PendingReleaseApproval) =>
+        r.periods.map((p) => p.name).join(', '),
+      project: (r: PendingReleaseApproval) => r.project.name,
+      team: (r: PendingReleaseApproval) => r.team?.name ?? '',
+    },
+    undefined,
+    'pending.',
+  )
   const header = (
     key: Parameters<typeof sort.toggle>[0],
     label: string,

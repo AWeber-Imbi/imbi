@@ -41,6 +41,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn, sanitizeHttpUrl } from '@/lib/utils'
@@ -139,7 +140,11 @@ export function TicketLinksTab({
   const links = useTicketLinks(orgSlug, task.short_id)
   const { data: agents } = useAgentList(orgSlug)
   const nameOf = (id: string) => agents?.find((a) => a.id === id)?.name ?? ''
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useUrlParam<Filter>(
+    'show',
+    'all',
+    Object.keys(FILTERS) as Filter[],
+  )
   const unlink = useTicketRelationMutation(
     orgSlug,
     (remove: () => Promise<unknown>) => remove(),

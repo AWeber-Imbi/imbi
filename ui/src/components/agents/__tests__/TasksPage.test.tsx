@@ -867,7 +867,7 @@ describe('Tasks', () => {
       ),
     )
     expect(screen.getByText('Assignee is')).toBeInTheDocument()
-    expect(window.location.search).toBe('?assignee=me')
+    expect(window.location.search).toBe('?assignee=me&q=billing')
   })
 
   it('names each assignee, with the domain when two share a name', async () => {
@@ -990,13 +990,16 @@ describe('Tasks', () => {
     fireEvent.change(screen.getByLabelText('Filter tickets'), {
       target: { value: 'billing' },
     })
+    await waitFor(() => expect(window.location.search).toContain('q=billing'))
     fireEvent.click(screen.getByRole('link', { name: 'Away' }))
     await screen.findByText('Elsewhere')
     fireEvent.click(screen.getByRole('link', { name: 'Back to tickets' }))
     expect(await screen.findByLabelText('Filter tickets')).toHaveValue(
       'billing',
     )
-    await waitFor(() => expect(window.location.search).toBe('?state=closed'))
+    await waitFor(() =>
+      expect(window.location.search).toBe('?state=closed&q=billing'),
+    )
   })
 
   it('reads the filters from the address', async () => {
@@ -1211,6 +1214,40 @@ describe('Tasks', () => {
     expect(
       await screen.findByText(/^You have no tickets\. Remove the Assignee/),
     ).toBeInTheDocument()
+  })
+
+  it('opens a link with search text and run groups', async () => {
+    renderAt('/tickets?q=fix&group=run')
+    const box = await screen.findByLabelText('Filter tickets')
+    expect(box).toHaveValue('fix')
+    await waitFor(() =>
+      expect(endpoints.countTickets).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ group_by: 'run', q: 'fix' }),
+        expect.anything(),
+      ),
+    )
+    fireEvent.change(box, { target: { value: 'deploy' } })
+    await waitFor(() =>
+      expect(window.location.search).toBe('?q=deploy&group=run'),
+    )
+  })
+
+  it('clears the search that Back restored, before the delay ends', async () => {
+    renderAt('/tickets?assignee=me')
+    const box = await screen.findByLabelText('Filter tickets')
+    act(() => {
+      window.history.pushState(
+        { idx: 1, key: 'back' },
+        '',
+        '/tickets?assignee=me&q=fix',
+      )
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(box).toHaveValue('fix'), { interval: 5 })
+    fireEvent.change(box, { target: { value: '' } })
+    await waitFor(() => expect(window.location.search).toBe('?assignee=me'))
+    expect(box).toHaveValue('')
   })
 
   it('keeps the filters when a task opens', async () => {
@@ -2439,7 +2476,7 @@ describe('Tasks', () => {
       expect(bars[2]).toHaveClass('bg-(--ds-border-info)')
       expect(within(row).getByRole('link')).toHaveAttribute(
         'href',
-        '/tickets/acme/T-23',
+        '/tickets/acme/T-23?group=run',
       )
     })
 
@@ -2455,18 +2492,18 @@ describe('Tasks', () => {
           .map((a) => a.getAttribute('href'))
       // The last two children of T-21 show until Show all.
       expect(shown()).toEqual([
-        '/tickets/acme/T-21',
-        '/tickets/acme/T-26',
-        '/tickets/acme/T-27',
-        '/tickets/acme/T-22',
-        '/tickets/acme/T-24',
-        '/tickets/acme/T-23',
+        '/tickets/acme/T-21?group=run',
+        '/tickets/acme/T-26?group=run',
+        '/tickets/acme/T-27?group=run',
+        '/tickets/acme/T-22?group=run',
+        '/tickets/acme/T-24?group=run',
+        '/tickets/acme/T-23?group=run',
         '/agents/workflows/impl/runs/run-1',
       ])
       fireEvent.click(
         within(list).getByRole('button', { name: 'Show all 3 child tasks' }),
       )
-      expect(shown()).toContain('/tickets/acme/T-25')
+      expect(shown()).toContain('/tickets/acme/T-25?group=run')
       expect(within(list).getByText('Open run')).toBeInTheDocument()
       fireEvent.click(expand)
       expect(
@@ -2482,7 +2519,7 @@ describe('Tasks', () => {
         within(list)
           .getAllByRole('link')
           .find((a) => a.getAttribute('aria-current') === 'page'),
-      ).toHaveAttribute('href', '/tickets/acme/T-24')
+      ).toHaveAttribute('href', '/tickets/acme/T-24?group=run')
     })
 
     it('opens the run that holds the ticket it reveals', async () => {
@@ -2506,11 +2543,13 @@ describe('Tasks', () => {
           scrollIntoView.mock.contexts.map((el) =>
             (el as HTMLElement).getAttribute('href'),
           ),
-        ).toContain('/tickets/acme/T-24'),
+        ).toContain('/tickets/acme/T-24?group=run'),
       )
     })
 
     it('fetches the page of a collapsed group to open the revealed run', async () => {
+      // A new browser tab groups as the user did the last time.
+      window.sessionStorage.removeItem('imbi.tickets.filters')
       vi.mocked(window.localStorage.getItem).mockImplementation((key) =>
         key === 'imbi.tasks.collapsed'
           ? '["running"]'
@@ -2615,7 +2654,7 @@ describe('Tasks', () => {
       const list = screen.getByRole('list', { name: 'Tickets of PSE-1' })
       const link = within(list)
         .getAllByRole('link')
-        .find((a) => a.getAttribute('href') === '/tickets/acme/T-25')
+        .find((a) => a.getAttribute('href') === '/tickets/acme/T-25?group=run')
       expect(link).toHaveAttribute('aria-current', 'page')
     })
 

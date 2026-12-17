@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 
 import { Webhook as WebhookIcon } from 'lucide-react'
 
@@ -15,6 +15,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { buildDiffPatch } from '@/lib/json-patch'
 import type { PatchOperation, Webhook, WebhookCreate } from '@/types'
 
@@ -51,7 +52,7 @@ export function WebhookManagement() {
     slug: selectedSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-webhooks')
 
   const orgSlug = selectedOrganization?.slug

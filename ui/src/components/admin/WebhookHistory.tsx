@@ -25,6 +25,7 @@ import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useInfiniteWebhookEvents } from '@/hooks/useInfiniteWebhookEvents'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { useWebhookEvent } from '@/hooks/useWebhookEvent'
 import { queryKeys } from '@/lib/queryKeys'
 
@@ -59,10 +60,14 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
   const orgSlug = selectedOrganization?.slug ?? ''
   const { projectsById } = useProjectsSlimMap(orgSlug)
 
-  const [webhookId, setWebhookId] = useState('')
-  const [eventType, setEventType] = useState('')
-  const [projectId, setProjectId] = useState('')
-  const [timeRange, setTimeRange] = useState<TimeRange>('7d')
+  const [webhookId, setWebhookId] = useUrlParam('webhook', '')
+  const [eventType, setEventType] = useUrlSearch('event_type')
+  const [projectId, setProjectId] = useUrlParam('project', '')
+  const [timeRange, setTimeRange] = useUrlParam<TimeRange>(
+    'range',
+    '7d',
+    TIME_RANGES.map((r) => r.value),
+  )
   const [interval, setInterval] = useState(0)
 
   // fallow-ignore-next-line complexity
