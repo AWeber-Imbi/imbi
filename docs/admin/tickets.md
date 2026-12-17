@@ -664,8 +664,8 @@ PATCH /organizations/{org}
 
 The **Board** tab of an initiative and of a team shows the open tickets of
 that initiative or team. It has one column for each value of the custom
-field `stage`, and the column **No stage**. The cards are in the order of
-work. To get the columns, add a [`Ticket` blueprint](blueprints.md) with a
+field `stage`, and the column **No stage**. The tickets that a person
+ranked are first, then the newest. To get the columns, add a [`Ticket` blueprint](blueprints.md) with a
 property `stage` that has an `enum`.
 
 To change the stage of a ticket, you need `ticket:manage`:
