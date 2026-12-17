@@ -70,6 +70,7 @@ export function TeamKeyField({
         <Input
           aria-label="Ticket key"
           className="w-40 font-mono uppercase"
+          disabled={save.isPending}
           maxLength={10}
           onChange={(e) => setDraft(e.target.value)}
           pattern="[A-Za-z][A-Za-z0-9]+"

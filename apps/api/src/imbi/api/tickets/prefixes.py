@@ -102,6 +102,17 @@ async def claim(
             (organization_id, row[0]),
         )
     if key is not None:
+        # An initiative that is older than this table has no row yet. Its
+        # row makes the insert of a team with the same key fail.
+        await conn.execute(
+            'INSERT INTO tickets.ticket_prefixes'
+            ' (organization_id, prefix, initiative_id)'
+            ' SELECT organization_id, key, id FROM tickets.initiatives'
+            ' WHERE organization_id = %s AND key = %s'
+            ' AND id IS DISTINCT FROM %s::uuid'
+            ' ON CONFLICT DO NOTHING',
+            (organization_id, key, initiative_id),
+        )
         await conn.execute(
             'INSERT INTO tickets.ticket_prefixes'
             ' (organization_id, initiative_id, team_id, prefix)'

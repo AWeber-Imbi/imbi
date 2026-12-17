@@ -182,6 +182,8 @@ class PrefixTests(test_initiatives.InitiativeTestCase):
     async def test_an_initiative_older_than_the_prefixes(self) -> None:
         await self.made()
         await self._drop_prefixes()
+        self.assertEqual((await self.set_key('CSLEAD')).status_code, 409)
+        self.assertEqual((await self.set_key('OPS')).status_code, 200)
         self.assertEqual(await self.ticket(initiative='CSLEAD'), 'CSLEAD-1')
         self.assertEqual((await self.patch(key='NEW')).status_code, 409)
 

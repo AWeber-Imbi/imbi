@@ -94,9 +94,9 @@ The first row that matches gives the prefix:
 | Is made by a person, for a person or for nobody | `IMBI` |
 | Is another ticket | `T` |
 
-To give a team a key, open the team in **Admin** > **&lt;Org&gt; Admin** >
-**Teams** and set **Ticket key** (needs `team:update`). You cannot change
-the key after a ticket uses it.
+To give a team a key, open **Settings** > **General** > **Teams** under the
+organization, open the team, and set **Ticket key** (needs `team:update`).
+You cannot change the key after a ticket uses it.
 
 Do not use the key of a project in another tracker, such as Jira. Imbi would
 read `PSE-12` in a pull request as its own ticket when both exist.
