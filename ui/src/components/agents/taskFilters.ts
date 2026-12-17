@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 
@@ -148,8 +148,6 @@ const KEYS = [
 
 const STORED_FILTERS = 'imbi.tickets.filters'
 
-// ponytail: if the browser blocks session storage, the default comes back
-// when the last filter is removed. Keep the filters in memory if that matters.
 const DEFAULT_FILTERS = `?assignee=${ME}`
 
 /**
@@ -170,20 +168,24 @@ export function useTaskFilters() {
   // `default`, so it keeps the last filters instead of clearing them.
   const inAddress =
     hasFilters(search) || (navigation === 'POP' && key !== 'default')
+  // Session storage can be blocked or full. Without this, the default
+  // would come back when the user removes the last filter.
+  const last = useRef<string>(undefined)
   const filters = useMemo(
     () =>
       readFilters(
         inAddress
           ? search
-          : (session.getItem(STORED_FILTERS) ?? DEFAULT_FILTERS),
+          : (last.current ??
+              session.getItem(STORED_FILTERS) ??
+              DEFAULT_FILTERS),
       ),
     [inAddress, search],
   )
-  const remember = useCallback(
-    (next: TaskFilters) =>
-      session.setItem(STORED_FILTERS, writeFilters('', next)),
-    [],
-  )
+  const remember = useCallback((next: TaskFilters) => {
+    last.current = writeFilters('', next)
+    session.setItem(STORED_FILTERS, last.current)
+  }, [])
   useEffect(() => remember(filters), [filters, remember])
   const go = useCallback(
     (next: TaskFilters) =>

@@ -1011,6 +1011,31 @@ describe('Tasks', () => {
     expect(window.location.search).toBe('')
   })
 
+  it('keeps the filter cleared when session storage is blocked', async () => {
+    const blocked = vi
+      .spyOn(window, 'sessionStorage', 'get')
+      .mockImplementation(() => {
+        throw new Error('blocked')
+      })
+    try {
+      renderAt('/tickets')
+      await screen.findByText('Busy')
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove the Assignee filter' }),
+      )
+      await waitFor(() =>
+        expect(endpoints.countTickets).toHaveBeenLastCalledWith(
+          'acme',
+          expect.objectContaining({ mine: false }),
+          expect.anything(),
+        ),
+      )
+      expect(window.location.search).toBe('')
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
   it('says how to see all tickets when I have none', async () => {
     window.sessionStorage.removeItem('imbi.tickets.filters')
     serve([])
