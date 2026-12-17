@@ -5421,8 +5421,14 @@ class TicketStore:
                 await _queue_done_chain(write.conn, task['id'])
             await _sync_gate(write, actor)
             if process := await _process(write):
-                at = stages.index(process['stages'], stages.current(task))
-                if at < 0 or stages.is_gate(process['stages'][at]):
+                table = process['stages']
+                at = stages.index(table, stages.current(task))
+                if (
+                    at < 0
+                    or stages.is_gate(table[at])
+                    # Not the last stage: that closes the ticket again.
+                    or (stages.passes(table[at]) and at + 1 < len(table))
+                ):
                     # It did not start yet, or the gate still waits.
                     await _enter(write, process, max(at, 0), actor, reason)
         return write.task
@@ -5955,6 +5961,12 @@ async def _sync_gate(write: _Write, actor: Actor) -> None:
         elif await _request_open(write.conn, task['id']):
             status = 'blocked'  # It still waits for an answer.
         await _set_status(write, status, 'released', actor)
+        process = await _process(write)
+        if process is None:
+            return
+        at = stages.index(process['stages'], stages.current(task))
+        if at >= 0 and stages.passes(process['stages'][at]):
+            await _enter(write, process, at, actor)
 
 
 def _done(task: Row) -> bool:
@@ -6589,7 +6601,9 @@ async def _enter(
         to += 1
     await _set_stage(write, table[min(to, len(table) - 1)]['stage'], actor)
     if to == len(table):
-        await _end(write, 'done_acted', note, actor)
+        # A held ticket ends when it is released; see _sync_gate.
+        if write.task['status'] != 'held':
+            await _end(write, 'done_acted', note, actor)
         return
     if await _session_open(write.conn, write.task['id']):
         return
@@ -7144,6 +7158,7 @@ async def _move(
         if at < 0 or (not skip_gates and stages.gate_between(table, 0, at)):
             at = -1
         elif table[at]['exit'] != 'decision':
+            await _set_deciding(write, False)
             continue
         if task['status'] != 'closed':
             await _enter(write, process, max(at, 0), actor)

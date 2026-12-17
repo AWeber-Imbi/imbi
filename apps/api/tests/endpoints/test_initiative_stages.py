@@ -277,6 +277,29 @@ class GateTests(ProcessTestCase):
         response = await self.decide(lead, 'decide')
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_a_gate_with_no_approver_waits_for_a_prerequisite(
+        self,
+    ) -> None:
+        self.act_as_user()
+        await self.patch('LEADS', stages=self.table[1:2])
+        first, lead, last = [await self.person_ticket() for _ in range(3)]
+        for ticket, needs in ((lead, first), (last, lead)):
+            await self.store.add_dependency(
+                self.org, ticket, needs, ACTOR, gates=True
+            )
+        await self.client.put(
+            self.url(f'{lead}/initiative'), json={'initiative': 'LEADS'}
+        )
+        await self.patch('LEADS', stages=[decision('decide')])
+        await self.at(lead, 'decide', 'held', self.member)
+        self.assertEqual((await self.task_row(last))['status'], 'held')
+        await self.store.set_person_status(
+            self.org, first, 'closed', ACTOR, outcome='done_acted'
+        )
+        row = await self.at(lead, 'decide', 'closed', self.member)
+        self.assertEqual(row['outcome'], 'done_acted')
+        self.assertEqual((await self.task_row(last))['status'], 'open')
+
     async def test_hand_off(self) -> None:
         for to in (
             {'assignee_kind': 'agent', 'agent_slug': 'triage'},
@@ -313,6 +336,23 @@ class GateTests(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         await self.kept()
+
+    async def test_reopen_at_a_gate_with_no_approver(self) -> None:
+        await self.decide(self.lead, 'decide', 'no')
+        self.act_as_user()
+        self.table[1] = decision('decide')
+        await self.patch('LEADS', stages=self.table)
+        response = await self.post(
+            'reopen',
+            {
+                'reason': 'Look again',
+                'assignee_kind': 'person',
+                'assignee': self.email,
+            },
+            self.lead,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.at(self.lead, 'build', 'queued', self.agent_id)
 
     async def test_move(self) -> None:
         response = await self.post('stage', {'stage': 'build'}, self.lead)
@@ -644,6 +684,20 @@ class ChangeTests(ProcessTestCase):
                 await self.client.put(url, json={'initiative': None})
             row = await self.task_row(lead)
             self.assertEqual(row['output_schema'], schema)
+
+    async def test_a_ticket_leaves_a_gate_for_work(self) -> None:
+        self.act_as_user()
+        await self.patch('LEADS', stages=[decision('x', agent='reviewer')])
+        await self.patch('HIGH', stages=[finished('x', roles=['qa'])])
+        lead = await self.ticket('LEADS')
+        row = await self.at(lead, 'x', 'queued', self.reviewer_id)
+        self.assertEqual(row['output_schema'], stages.DECISION_SCHEMA)
+        await self.client.put(
+            self.url(f'{lead}/initiative'), json={'initiative': 'HIGH'}
+        )
+        row = await self.at(lead, 'x', 'queued', self.reviewer_id)
+        self.assertFalse(row['deciding'])
+        self.assertIsNone(row['output_schema'])
 
     async def test_a_stage_that_nobody_decides_is_passed(self) -> None:
         self.act_as_user()
