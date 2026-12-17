@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Blocks, Package, Plus } from 'lucide-react'
@@ -23,6 +23,7 @@ import {
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { capabilityMeta, orderCapabilities } from '@/lib/capabilities'
 import { queryKeys } from '@/lib/queryKeys'
@@ -57,7 +58,7 @@ export function IntegrationsManagement() {
   const { detailPath, goToCreate, goToDetail, goToList, slug, viewMode } =
     useAdminNav()
 
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-integrations')
 
   const {

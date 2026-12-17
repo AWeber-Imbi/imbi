@@ -2,6 +2,8 @@ import { useCallback, useEffect } from 'react'
 
 import { useNavigate, useParams } from 'react-router-dom'
 
+import { lastSearch } from '@/lib/lastSearch'
+
 export type ViewMode = 'create' | 'detail' | 'edit' | 'list'
 
 interface AdminNavState {
@@ -56,7 +58,12 @@ export function useAdminNav(basePath?: string): AdminNavState {
     [base],
   )
 
-  const goToList = useCallback(() => navigate(listPath), [navigate, listPath])
+  // The list keeps its search, filters and sort in the query: go back to
+  // the list as it was, not to a bare one.
+  const goToList = useCallback(
+    () => navigate(listPath + lastSearch(listPath)),
+    [navigate, listPath],
+  )
 
   const goToCreate = useCallback(
     () => navigate(createPath),

@@ -1,17 +1,23 @@
-import { type ReactNode } from 'react'
+import { type ReactNode, useEffect } from 'react'
 
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { recordSearch } from '@/lib/lastSearch'
+
 import { useAdminNav } from '../useAdminNav'
 
 let latestPath = '/'
+let latestSearch = ''
 
 function LocationProbe() {
   const loc = useLocation()
   latestPath = loc.pathname
+  latestSearch = loc.search
+  // As the app shell does.
+  useEffect(() => recordSearch(loc.pathname, loc.search), [loc])
   return null
 }
 
@@ -215,5 +221,18 @@ describe('useAdminNav hotkeys', () => {
     })
 
     expect(latestPath).toBe('/settings/organization/integrations/sonarqube')
+  })
+
+  it('goes back to the list with its filters', () => {
+    const { result } = renderHook(() => useAdminNav(), {
+      wrapper: wrap('/settings/organization/integrations?q=sonar&sort=name'),
+    })
+
+    act(() => result.current.goToEdit('sonarqube'))
+    expect(latestSearch).toBe('')
+    act(() => result.current.goToList())
+
+    expect(latestPath).toBe('/settings/organization/integrations')
+    expect(latestSearch).toBe('?q=sonar&sort=name')
   })
 })

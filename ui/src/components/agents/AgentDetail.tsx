@@ -23,8 +23,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { useIcon } from '@/lib/icons'
+import { lastSearch } from '@/lib/lastSearch'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type {
@@ -85,18 +87,30 @@ const runDuration = (t: TicketListItem, now: number) =>
       )
     : '—'
 
+const TAB_IDS = ['overview', 'subagents', 'prompt', 'tools', 'cost', 'history']
+
 export function AgentDetail({
   agent,
   documentAction,
   documentId,
-  initialTab = 'overview',
+  onDocuments = false,
 }: {
   agent: Agent
   documentAction?: string
   documentId?: string
-  initialTab?: string
+  /** The path is the Documents tab; the other tabs are `?tab=`. */
+  onDocuments?: boolean
 }) {
   const navigate = useNavigate()
+  const [urlTab] = useUrlParam<string>('tab', 'overview', TAB_IDS)
+  const setTab = (tab: string) =>
+    navigate(
+      tab === 'documents'
+        ? agentsPath('manage', agent.slug, 'documents')
+        : agentsPath('manage', agent.slug) +
+            (tab === 'overview' ? '' : `?tab=${tab}`),
+      { replace: true },
+    )
   const canCreate = useHasPermission('agent:create', agent.organization.slug)
   const canWrite = useHasPermission('agent:write', agent.organization.slug)
   const Icon = useIcon(agent.icon, Bot)
@@ -190,7 +204,9 @@ export function AgentDetail({
     <div className="flex flex-col gap-6 p-8">
       <div>
         <Button
-          onClick={() => navigate(agentsPath('manage'))}
+          onClick={() =>
+            navigate(agentsPath('manage') + lastSearch(agentsPath('manage')))
+          }
           size="sm"
           variant="outline"
         >
@@ -267,7 +283,7 @@ export function AgentDetail({
         title={`Disable ${agent.name}?`}
       />
 
-      <Tabs defaultValue={initialTab}>
+      <Tabs onValueChange={setTab} value={onDocuments ? 'documents' : urlTab}>
         <TabsList className="mb-6">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="subagents">Subagents</TabsTrigger>

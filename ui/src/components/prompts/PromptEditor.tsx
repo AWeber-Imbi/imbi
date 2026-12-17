@@ -30,6 +30,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
@@ -232,7 +233,9 @@ function PromptView({
   const canUpdate = usePromptPermission('prompt:update') && !inherited
   const canPromote = usePromptPermission('prompt:promote') && !inherited
   const canDelete = usePromptPermission('prompt:delete') && !inherited
-  const [selectedN, setSelectedN] = useState<null | number>(null)
+  const [versionParam, setVersion] = useUrlParam('version', '')
+  const selectedN = Number(versionParam)
+  const setSelectedN = (n: number) => setVersion(String(n))
   const [promoting, setPromoting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 

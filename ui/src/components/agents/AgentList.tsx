@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import { Bot } from 'lucide-react'
 
 import { starAgent, unstarAgent } from '@/api/endpoints'
@@ -15,6 +13,7 @@ import {
   useTableSort,
 } from '@/components/ui/table-controls'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { useIcon } from '@/lib/icons'
 import { queryKeys } from '@/lib/queryKeys'
@@ -36,7 +35,16 @@ interface AgentListProps {
 
 const FACET_KEYS = ['author', 'status', 'tag', 'team'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
-type SortKey = 'author' | 'name' | 'tags' | 'team' | UsageKey
+const SORT_KEYS = [
+  'author',
+  'avg',
+  'cost',
+  'name',
+  'runs',
+  'tags',
+  'team',
+] as const
+type SortKey = (typeof SORT_KEYS)[number]
 type Usage = { cost: number; runs: number }
 // One accessor per usage column, shared by the cell and the sort.
 const USAGE_METRICS = {
@@ -58,7 +66,7 @@ const OPTIONAL_COLUMNS: [string, string][] = [
 ]
 
 export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('agents')
   const { data: usage } = useAgentUsage(orgSlug)
   const { displayNames } = useUserDisplayNames()
@@ -85,7 +93,7 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
     const u = usageOf(a)
     return (u && USAGE_METRICS[key][0](u)) ?? 0
   }
-  const { sortButton, sorted } = useTableSort(sortValue)
+  const { sortButton, sorted } = useTableSort(SORT_KEYS, sortValue)
   const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, agents)
   const usageColumn = (key: UsageKey, header: string) => ({
     cellAlign: 'right' as const,

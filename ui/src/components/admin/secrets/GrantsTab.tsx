@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 
@@ -82,7 +83,7 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
     g.binding_ids.map((id) => references.get(id) ?? id).join(', ')
   const projectList = (g: SecretGrant) =>
     g.project_ids.map((id) => projectNames.get(id) ?? id).join(', ') || 'Any'
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-secret-grants')
   const grants = grantsQuery.data ?? []
   const q = search.trim().toLowerCase()

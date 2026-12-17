@@ -494,7 +494,13 @@ export function TaskFilterBar({
           ))}
           <Button
             className="text-tertiary h-7 px-1.5 text-xs"
-            onClick={() => onChange(NO_FILTERS)}
+            onClick={() =>
+              onChange({
+                ...NO_FILTERS,
+                byRun: filters.byRun,
+                q: filters.q,
+              })
+            }
             size="sm"
             variant="ghost"
           >

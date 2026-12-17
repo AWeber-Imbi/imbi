@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useEnvironments } from '@/hooks/useOrgResources'
+import { useUrlFlag } from '@/hooks/useUrlParam'
 import { settingsPath } from '@/lib/nav'
 import { queryKeys } from '@/lib/queryKeys'
 
@@ -36,7 +35,7 @@ export function ReleasePeriodManagement() {
   const tab = slug === 'periods' ? 'periods' : 'approvals'
   const canWritePeriods = useHasPermission('release_period:write', orgSlug)
   const canApprove = useHasPermission('release_approval:write', orgSlug)
-  const [includeUpcoming, setIncludeUpcoming] = useState(false)
+  const [includeUpcoming, setIncludeUpcoming] = useUrlFlag('upcoming')
   const queryClient = useQueryClient()
   const key = queryKeys.releasePeriods(orgSlug)
 

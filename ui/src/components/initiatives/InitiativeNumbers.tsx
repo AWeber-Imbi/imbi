@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import { useQuery } from '@tanstack/react-query'
 
 import { getInitiativeNumbers } from '@/api/endpoints'
@@ -17,6 +15,7 @@ import {
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
 import { StatCard } from '@/components/ui/stat-card'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Initiative, InitiativeNumbers as Numbers } from '@/types'
@@ -38,7 +37,12 @@ export function InitiativeNumbers({
   initiative: Initiative
   orgSlug: string
 }) {
-  const [period, setPeriod] = useState(30)
+  const [periodParam, setPeriod] = useUrlParam(
+    'days',
+    '30',
+    PERIODS.map(String),
+  )
+  const period = Number(periodParam)
   const { data, error } = useQuery({
     queryFn: ({ signal }) =>
       getInitiativeNumbers(orgSlug, initiative.key, period, signal),
@@ -68,8 +72,8 @@ export function InitiativeNumbers({
       <SegmentedControl
         ariaLabel="Period"
         className="self-start"
-        onValueChange={(v) => setPeriod(Number(v))}
-        value={String(period)}
+        onValueChange={setPeriod}
+        value={periodParam}
       >
         {PERIODS.map((n) => (
           <SegmentedControlItem key={n} value={String(n)}>

@@ -39,7 +39,8 @@ interface Props {
 
 const FACET_KEYS = ['author', 'kind', 'tag'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
-type SortKey = 'attached' | 'author' | 'title' | 'updated'
+const SORT_KEYS = ['attached', 'author', 'title', 'updated'] as const
+type SortKey = (typeof SORT_KEYS)[number]
 
 /**
  * The "Index" view of the org-wide Documents page: every document,
@@ -63,7 +64,7 @@ export function DocumentsIndexTable({
     if (key === 'title') return documentTitle(d)
     return d.updated_at ?? d.created_at
   }
-  const { sortButton, sorted } = useTableSort(sortValue)
+  const { sortButton, sorted } = useTableSort(SORT_KEYS, sortValue)
   const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, documents)
   const rows = sorted(documents.filter(matches))
   const authorLabel = (email: string) => {

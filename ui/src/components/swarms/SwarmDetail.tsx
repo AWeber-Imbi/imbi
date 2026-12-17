@@ -12,6 +12,8 @@ import { UserIdentity } from '@/components/ui/user-identity'
 import { JsonBlock } from '@/components/workflows/JsonBlock'
 import { ViewTab } from '@/components/workflows/WorkflowsManagement'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { lastSearch } from '@/lib/lastSearch'
 
 import { Crumbs, PageState, RunProgress, StateBadge } from './parts'
 import { isRunOpen, RUN_STATE, targetLabel } from './runs'
@@ -55,7 +57,12 @@ export function SwarmDetail({
 
   return (
     <div className="flex flex-col gap-5 p-8">
-      <Crumbs current={s.name} links={[[agentsPath('swarms'), 'Swarms']]} />
+      <Crumbs
+        current={s.name}
+        links={[
+          [agentsPath('swarms') + lastSearch(agentsPath('swarms')), 'Swarms'],
+        ]}
+      />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3">
@@ -175,7 +182,8 @@ export function SwarmStateBadge({ swarm }: { swarm: Swarm }) {
 /** The versions, and the definition of the selected one (read-only). */
 function Versions({ orgSlug, slug }: { orgSlug: string; slug: string }) {
   const versions = useSwarmVersions(orgSlug, slug)
-  const [shown, setShown] = useState<null | number>(null)
+  const [version, setVersion] = useUrlParam('version', '')
+  const shown = Number(version) || null
   const detail = useSwarmVersion(orgSlug, slug, shown)
   return (
     <div className="flex flex-col gap-4">
@@ -188,7 +196,7 @@ function Versions({ orgSlug, slug }: { orgSlug: string; slug: string }) {
         <AdminTable
           actions={(v) => (
             <Button
-              onClick={() => setShown(v.version)}
+              onClick={() => setVersion(String(v.version))}
               size="sm"
               variant={shown === v.version ? 'secondary' : 'ghost'}
             >

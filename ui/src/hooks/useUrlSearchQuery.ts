@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { useSearchParams } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 
 export const SEARCH_DEBOUNCE_MS = 200
 
@@ -17,10 +18,14 @@ export function useUrlSearchQuery(
   param = 'q',
   delayMs: number = SEARCH_DEBOUNCE_MS,
 ) {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const { pathname } = useLocation()
+  const [searchParams, patch] = useUrlPatch()
   const urlQuery = searchParams.get(param) ?? ''
   const [inputQuery, setInputQuery] = useState(urlQuery)
   const debouncedQuery = useDebouncedValue(inputQuery, delayMs)
+  // The page the text was typed on. A list stays mounted while its detail
+  // page shows, so a write that is still pending must not land there.
+  const typedOn = useRef(pathname)
   const previousUrlQuery = useRef(urlQuery)
   // The value this hook last wrote to the URL, so the resync effect
   // can tell its own write landing apart from external navigation.
@@ -37,18 +42,10 @@ export function useUrlSearchQuery(
       previousUrlQuery.current = urlQuery
       return
     }
-    if (debouncedQuery === urlQuery) return
+    if (debouncedQuery === urlQuery || typedOn.current !== pathname) return
     writtenUrlQuery.current = debouncedQuery
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        if (debouncedQuery) next.set(param, debouncedQuery)
-        else next.delete(param)
-        return next
-      },
-      { replace: true },
-    )
-  }, [debouncedQuery, param, urlQuery, setSearchParams])
+    patch({ [param]: debouncedQuery })
+  }, [debouncedQuery, param, pathname, urlQuery, patch])
 
   // Honor external URL changes (back/forward, deep links) by
   // resyncing the input. The hook's own debounced write is skipped so
@@ -64,5 +61,13 @@ export function useUrlSearchQuery(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlQuery])
 
-  return { debouncedQuery, inputQuery, setInputQuery }
+  const type = useCallback(
+    (value: string) => {
+      typedOn.current = pathname
+      setInputQuery(value)
+    },
+    [pathname],
+  )
+
+  return { debouncedQuery, inputQuery, setInputQuery: type }
 }

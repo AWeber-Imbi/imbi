@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -39,7 +39,9 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useHasPermission, useInTeam } from '@/hooks/useHasPermission'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { lastSearch } from '@/lib/lastSearch'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
@@ -103,7 +105,8 @@ const NEW_SETTINGS: WorkflowWrite['settings'] = {
 
 const SAVE_BEFORE_ACTIVATE = 'Save your changes before you activate.'
 
-type EditorTab = 'editor' | 'runs' | 'settings' | 'versions'
+const EDITOR_TABS = ['editor', 'runs', 'settings', 'versions'] as const
+type EditorTab = (typeof EDITOR_TABS)[number]
 
 /** The days of runs that the Runs tab counts. */
 const COUNT_DAYS = 30
@@ -209,9 +212,17 @@ export function WorkflowEditor({
   const slug = current?.slug
   const canRun = useHasPermission('workflow:run', orgSlug)
   // `?run=<id>` opens that run, as the attention list links to it.
-  const [searchParams] = useSearchParams()
-  const [runId, setRunId] = useState<null | string>(searchParams.get('run'))
-  const [tab, setTab] = useState<EditorTab>(runId ? 'runs' : 'editor')
+  // `?tab=` is the tab; with a run it is Runs when the URL has no tab.
+  const [params, patch] = useUrlPatch()
+  const runId = params.get('run')
+  const tab =
+    EDITOR_TABS.find(
+      (t) =>
+        t === params.get('tab') &&
+        // A workflow that is not saved has no runs and no versions.
+        (slug || t === 'editor' || t === 'settings'),
+    ) ?? (runId ? 'runs' : 'editor')
+  const setTab = (tab: EditorTab) => patch({ tab })
   const [testOpen, setTestOpen] = useState(false)
   // The run or the test run whose results the side panel shows.
   const [source, setSource] = useState<'run' | 'test'>(runId ? 'run' : 'test')
@@ -395,7 +406,7 @@ export function WorkflowEditor({
         : (current?.version.graph ?? null)
   const trigger = activeGraph ? manualTrigger(activeGraph) : null
   const showRun = (id: null | string) => {
-    setRunId(id)
+    patch({ run: id, tab: 'runs' })
     setSource('run')
   }
   const start = useMutation({
@@ -406,7 +417,6 @@ export function WorkflowEditor({
     onSuccess: (run) => {
       setStartOpen(false)
       showRun(run.id)
-      setTab('runs')
       void queryClient.invalidateQueries({
         queryKey: queryKeys.workflowRuns(orgSlug, slug!),
       })
@@ -537,7 +547,10 @@ export function WorkflowEditor({
       <div className="border-tertiary flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
         <Link
           className="text-secondary hover:bg-secondary hover:text-primary flex h-8 items-center gap-1.5 rounded-md px-2 text-sm"
-          to={`${agentsPath('workflows')}?view=definitions`}
+          to={
+            agentsPath('workflows') +
+            lastSearch(agentsPath('workflows'), 'view=definitions')
+          }
         >
           <ArrowLeft className="size-3.5" />
           Workflows

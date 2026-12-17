@@ -289,7 +289,7 @@ function TableTab({
       ),
     [result.columns],
   )
-  const sort = useSort<Row, string>(result.rows, accessors)
+  const sort = useSort<Row, string>(result.rows, accessors, undefined, null)
   if (result.rows.length === 0) {
     return (
       <div className="text-tertiary flex h-full items-center justify-center text-xs">

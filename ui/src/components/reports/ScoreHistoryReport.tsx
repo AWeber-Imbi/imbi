@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { parseServerTs, toDateOnlyIso } from '@/lib/formatDate'
 import { Team } from '@/types'
 
@@ -88,7 +89,11 @@ export function ScoreHistoryReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
 
-  const [range, setRange] = useState<Range>('1y')
+  const [range, setRange] = useUrlParam<Range>(
+    'range',
+    '1y',
+    RANGES.map((r) => r.value),
+  )
 
   const rangeParams = useMemo(() => getRangeParams(range), [range])
 

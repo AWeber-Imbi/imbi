@@ -31,6 +31,7 @@ import {
 import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useDocumentReadTracking } from '@/hooks/useDocumentReadTracking'
+import { useUrlFlag, useUrlParam } from '@/hooks/useUrlParam'
 import { splitFrontmatter } from '@/lib/frontmatter'
 import { cn } from '@/lib/utils'
 import type { Document } from '@/types'
@@ -133,9 +134,13 @@ export function DocumentsPinboardReader({
   showAttachment = false,
 }: Props) {
   const [search, setSearch] = useState('')
-  const [showHistory, setShowHistory] = useState(false)
-  const [commentFilter, setCommentFilter] = useState<CommentFilter>('open')
-  const [showComments, setShowComments] = useState(false)
+  const [showHistory, setShowHistory] = useUrlFlag('history')
+  const [commentFilter, setCommentFilter] = useUrlParam<CommentFilter>(
+    'comment_filter',
+    'open',
+    ['all', 'open', 'resolved'],
+  )
+  const [showComments, setShowComments] = useUrlFlag('comments')
   const articleRef = useRef<HTMLDivElement>(null)
   const marginRef = useRef<HTMLDivElement>(null)
 
@@ -313,7 +318,7 @@ export function DocumentsPinboardReader({
         )}
         <Button
           className="gap-1.5"
-          onClick={() => setShowComments((v) => !v)}
+          onClick={() => setShowComments(!showComments)}
           size="sm"
           variant="ghost"
         >

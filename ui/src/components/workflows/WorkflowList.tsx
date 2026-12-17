@@ -23,6 +23,7 @@ import {
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatCount } from '@/lib/formatCount'
@@ -61,7 +62,18 @@ const FACET_KEYS = [
   'trigger',
 ] as const
 type FacetKey = (typeof FACET_KEYS)[number]
-type SortKey = 'failed' | 'name' | 'runs' | 'tags' | Exclude<FacetKey, 'tag'>
+const SORT_KEYS = [
+  'author',
+  'failed',
+  'last',
+  'name',
+  'runs',
+  'status',
+  'tags',
+  'team',
+  'trigger',
+] as const
+type SortKey = (typeof SORT_KEYS)[number]
 
 // The columns the user can hide; Name always shows.
 const OPTIONAL_COLUMNS: [string, string][] = [
@@ -166,7 +178,7 @@ export function WorkflowList({
     w.active_version !== null &&
     w.active_trigger_types.includes('manual')
   const [hidden, setHidden] = useHiddenColumns('workflows')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const labels = useMemo(
     () => Object.fromEntries(stepTypes.map((t) => [t.type, t.label])),
     [stepTypes],
@@ -196,7 +208,7 @@ export function WorkflowList({
     if (key === 'failed') return failures?.[w.slug]?.failed ?? 0
     return STATUS_LABEL[w.status]
   }
-  const { sortButton, sorted } = useTableSort(sortValue)
+  const { sortButton, sorted } = useTableSort(SORT_KEYS, sortValue)
   const { facet, matches } = useTableFacets(FACET_KEYS, facetValues, workflows)
 
   const q = search.trim().toLowerCase()

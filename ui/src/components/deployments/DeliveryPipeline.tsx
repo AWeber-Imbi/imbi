@@ -1,6 +1,6 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
 import { Lock } from 'lucide-react'
@@ -21,6 +21,8 @@ import {
 } from '@/components/ui/segmented-control'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { resolveDelivery } from '@/lib/delivery'
 import {
   type DeliveryStatus,
@@ -33,6 +35,7 @@ import { plural } from '@/lib/plural'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { formatDay } from '@/lib/releasePeriodDates'
+import { toggled } from '@/lib/utils'
 
 const ALL = 'all'
 
@@ -56,30 +59,16 @@ export function DeliveryPipeline({
   counts: PullRequestCounts | undefined
   orgSlug: string
 }) {
-  const [params, setParams] = useSearchParams()
-  const [search, setSearch] = useState('')
+  const [params, patch] = useUrlPatch()
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('deployments-pipeline')
   const status = params.get('status') ?? ALL
   // Team and type are header facets; the URL keeps them (comma lists),
   // so a filtered pipeline stays a link and a shortcut.
   const teams = listParam(params.get('team'))
   const types = listParam(params.get('type'))
-  const setParam = (key: string, value: string) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        if (value === ALL || value === '') next.delete(key)
-        else next.set(key, value)
-        return next
-      },
-      { replace: true },
-    )
-  const toggle = (key: string, set: Set<string>, slug: string) => {
-    const next = new Set(set)
-    if (next.has(slug)) next.delete(slug)
-    else next.add(slug)
-    setParam(key, [...next].join(','))
-  }
+  const toggle = (key: string, set: Set<string>, slug: string) =>
+    patch({ [key]: toggled(set, slug).join(',') })
 
   const projectsQuery = useQuery({
     enabled: !!orgSlug,
@@ -158,7 +147,7 @@ export function DeliveryPipeline({
         headerExtras={
           <SegmentedControl
             ariaLabel="Status"
-            onValueChange={(v) => setParam('status', v)}
+            onValueChange={(v) => patch({ status: v === ALL ? null : v })}
             value={status}
           >
             <SegmentedControlItem value={ALL}>
@@ -192,7 +181,7 @@ export function DeliveryPipeline({
                     <FilterPopover
                       activeFilters={teams}
                       label="Team"
-                      onClear={() => setParam('team', '')}
+                      onClear={() => patch({ team: null })}
                       onToggle={(slug) => toggle('team', teams, slug)}
                       options={facetOptions(searched.filter(inType), (p) => [
                         [p.team.slug, p.team.name],
@@ -212,7 +201,7 @@ export function DeliveryPipeline({
                     <FilterPopover
                       activeFilters={types}
                       label="Type"
-                      onClear={() => setParam('type', '')}
+                      onClear={() => patch({ type: null })}
                       onToggle={(slug) => toggle('type', types, slug)}
                       options={facetOptions(searched.filter(inTeam), (p) =>
                         p.project_types.map((t) => [t.slug, t.name]),

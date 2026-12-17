@@ -23,6 +23,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatCount } from '@/lib/formatCount'
 import { formatDateTime } from '@/lib/formatDate'
+import { lastSearch } from '@/lib/lastSearch'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
@@ -475,7 +476,8 @@ function RetryStepButton({
   )
 }
 
-const runsPath = () => `${agentsPath('workflows')}?view=runs`
+const runsPath = () =>
+  agentsPath('workflows') + lastSearch(agentsPath('workflows'), 'view=runs')
 
 function Field({ children, label }: { children: ReactNode; label: string }) {
   return (

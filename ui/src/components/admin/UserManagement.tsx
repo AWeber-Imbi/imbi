@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Crown, Power } from 'lucide-react'
@@ -21,6 +21,7 @@ import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlFlag, useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import { buildDiffPatch, buildReplacePatch } from '@/lib/json-patch'
@@ -65,8 +66,8 @@ export function UserManagement() {
     slug: selectedUserEmail,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
-  const [showInactive, setShowInactive] = useState(false)
+  const [searchQuery, setSearchQuery] = useUrlSearch()
+  const [showInactive, setShowInactive] = useUrlFlag('inactive')
   const [hidden, setHidden] = useHiddenColumns('settings-users')
 
   const {

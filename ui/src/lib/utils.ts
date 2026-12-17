@@ -162,3 +162,9 @@ export function sortEnvironments(environments: Environment[]): Environment[] {
     return orderDiff !== 0 ? orderDiff : a.name.localeCompare(b.name)
   })
 }
+
+/** The values with `value` removed if it was there, or else added. */
+export function toggled<T>(values: Iterable<T>, value: T): T[] {
+  const all = [...values]
+  return all.includes(value) ? all.filter((v) => v !== value) : [...all, value]
+}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { Users } from 'lucide-react'
 
@@ -15,6 +15,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
 import type { PatchOperation, Team, TeamCreate } from '@/types'
@@ -54,7 +55,7 @@ export function TeamManagement() {
     slug: selectedTeamSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-teams')
 
   const orgSlug = selectedOrganization?.slug

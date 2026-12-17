@@ -40,6 +40,8 @@ import {
 } from '@/components/ui/table'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { LABEL_SWATCHES } from '@/lib/chip-colors'
 import { plural } from '@/lib/plural'
 import type { Agent, AgentUsage, AgentUsageTotals } from '@/types'
@@ -90,9 +92,13 @@ export function AgentUsageReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
   const canRead = useHasPermission('ticket:read', orgSlug)
-  const [range, setRange] = useState('30')
-  const [agentId, setAgentId] = useState(ALL)
-  const [metric, setMetric] = useState<Metric>('cost')
+  const [, patch] = useUrlPatch()
+  const [range, setRange] = useUrlParam('days', '30', RANGES)
+  const [agentId, setAgentId] = useUrlParam('agent', ALL)
+  const [metric, setMetric] = useUrlParam<Metric>('metric', 'cost', [
+    'cost',
+    'tokens',
+  ])
   const [focus, setFocus] = useState<null | string>(null)
   const { data: agents = [], isSuccess: agentsLoaded } = useAgentList(orgSlug)
   const usage = useAgentUsage(orgSlug, {
@@ -106,8 +112,7 @@ export function AgentUsageReport() {
   }
 
   const reset = () => {
-    setRange('30')
-    setAgentId(ALL)
+    patch({ agent: null, days: null })
     setFocus(null)
   }
 

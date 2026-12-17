@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { Lock, Shield } from 'lucide-react'
@@ -24,6 +24,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
@@ -65,7 +66,7 @@ export function RoleManagement() {
     slug: selectedRoleSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-roles')
   const queryClient = useQueryClient()
 

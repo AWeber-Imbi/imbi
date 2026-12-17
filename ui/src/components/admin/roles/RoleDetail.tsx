@@ -50,6 +50,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDate } from '@/lib/formatDate'
 import type { Permission, RoleUser, ServiceAccount } from '@/types'
@@ -64,7 +65,11 @@ interface RoleDetailProps {
 
 export function RoleDetail({ onBack, onEdit, slug }: RoleDetailProps) {
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<DetailTab>('permissions')
+  const [activeTab, setActiveTab] = useUrlParam<DetailTab>(
+    'tab',
+    'permissions',
+    ['permissions', 'service-accounts', 'users'],
+  )
   const [showAddPermission, setShowAddPermission] = useState(false)
   const [selectedPermission, setSelectedPermission] = useState('')
   const [confirm, setConfirm] = useState<null | {

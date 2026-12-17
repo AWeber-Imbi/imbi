@@ -76,7 +76,7 @@ import { useTeams } from '@/hooks/useOrgResources'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
-import { session, storage } from '@/lib/storage'
+import { storage } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import type {
   TaskHighlight,
@@ -129,9 +129,6 @@ import { DueDate, normalizeLabel, TypeIcon } from './ticketAttributes'
 import { SHORT_ID } from './ticketLinkTarget'
 import { useStoredState } from './useStoredState'
 import { useVirtualRows } from './virtualRows'
-
-/** The inbox search text, kept for the browser tab as the filters are. */
-const STORED_TEXT = 'imbi.tickets.search'
 
 /**
  * Tickets: the inbox in a resizable pane and the ticket in the URL
@@ -478,18 +475,13 @@ function TaskInbox({
   projectId?: string
   selected?: string
 }) {
-  const [text, setText] = useStoredState<string>(
-    STORED_TEXT,
-    '',
-    (raw) => (typeof raw === 'string' ? raw : undefined),
-    session,
-  )
   const [allFilters, setAllFilters] = useTaskFilters(!!projectId)
   // The inbox of one project has no Project filter; the filter that the
   // Tickets page set stays for that page (see useTaskFilters).
   const filters = projectId ? { ...allFilters, projects: [] } : allFilters
   const setFilters = (next: TaskFilters) =>
     setAllFilters(projectId ? { ...next, projects: allFilters.projects } : next)
+  const { byRun } = filters
   const { user } = useAuth()
   const [creating, setCreating] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -498,11 +490,6 @@ function TaskInbox({
     [],
     parseGroupList,
   )
-  const [byRun, setByRun] = useStoredState<boolean>(
-    'imbi.tasks.byRun',
-    false,
-    (raw) => (typeof raw === 'boolean' ? raw : undefined),
-  )
   // The units of work shown expanded in the run view, by unit key.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const listRef = useRef<HTMLDivElement>(null)
@@ -510,7 +497,24 @@ function TaskInbox({
   useMatchHighlight(listRef, 'task-list-search')
   const canCreate = useHasPermission('ticket:create', orgSlug)
   const canRank = useHasPermission('ticket:manage', orgSlug)
-  const q = useDebouncedValue(text.trim(), 250) || undefined
+  // The text goes in the address when the typing stops; a link or Back
+  // that changes the address changes the text.
+  const [text, setText] = useState(filters.q)
+  const typed = useDebouncedValue(text.trim(), 250)
+  const synced = useRef(filters.q)
+  useEffect(() => {
+    if (typed === synced.current) return
+    synced.current = typed
+    setFilters({ ...filters, q: typed })
+    // Only new text: the other filters go in the address themselves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed])
+  useEffect(() => {
+    if (filters.q === synced.current) return
+    synced.current = filters.q
+    setText(filters.q)
+  }, [filters.q])
+  const q = filters.q || undefined
   const { data: schema } = useTicketFilterSchema(orgSlug)
   // A field in an old link that the list cannot filter on now would
   // make every list request fail with 400, so it is not sent.
@@ -871,7 +875,7 @@ function TaskInbox({
                   'size-8 shrink-0 border-input',
                   byRun && 'bg-secondary text-primary',
                 )}
-                onClick={() => setByRun(!byRun)}
+                onClick={() => setFilters({ ...filters, byRun: !byRun })}
                 size="icon"
                 variant="outline"
               >

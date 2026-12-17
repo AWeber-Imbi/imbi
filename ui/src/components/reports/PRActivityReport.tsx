@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { downloadCsv } from '@/lib/csv'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
@@ -63,8 +64,8 @@ const TONE_BACKGROUNDS: Record<CountTone, string> = {
 
 export function PRActivityReport() {
   const orgSlug = useOrgSlug()
-  const [since, setSince] = useState(defaultSince)
-  const [appliedSince, setAppliedSince] = useState(since)
+  const [appliedSince, setAppliedSince] = useUrlParam('since', defaultSince())
+  const [since, setSince] = useState(appliedSince)
   const { data, error, isFetching, loading, refetch, rows } = usePRActivity(
     orgSlug,
     appliedSince,

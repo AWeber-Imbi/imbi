@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -36,10 +36,12 @@ import { headerWithFilter } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useExpandedKeys } from '@/hooks/useExpandedKeys'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
+import { toggled } from '@/lib/utils'
 import type {
   ComponentSearchResult,
   ComponentUsage,
@@ -87,6 +89,11 @@ interface RecentPackage {
 const LIST_ID = 'package-search-results'
 const optionId = (i: number) => `${LIST_ID}-${i}`
 
+// No facet selected, and the order of the versions table is the default.
+const NO_FACETS = Object.fromEntries(
+  ['dir', 'sort', ...Object.keys(EMPTY_FACETS)].map((k) => [k, null]),
+)
+
 export function PackageUsageReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
@@ -95,19 +102,24 @@ export function PackageUsageReport() {
     user?.is_admin === true ||
     (user?.permissions ?? []).includes('component:write')
 
-  const [params, setParams] = useSearchParams()
+  const [params, patch] = useUrlPatch()
   const componentId = params.get('component') ?? ''
-  const [search, setSearch] = useState('')
-  // What was submitted, not what is being typed. A keystroke-driven
+  // `q` is what was submitted, not what is being typed. A keystroke-driven
   // search bills a full catalog match per character and lands most of
   // its answers in the bin — the reader is typing toward a name they
   // already know, so the useful query is the one they finish.
-  const [submitted, setSubmitted] = useState('')
+  const query = params.get('q') ?? ''
+  const [search, setSearch] = useState(query)
   const [recent, setRecent] = useState<RecentPackage[]>(readRecent)
-  const [ecosystems, setEcosystems] = useState<Set<string>>(new Set())
-  const [facets, setFacets] = useState<UsageFacets>(EMPTY_FACETS)
+  const ecosystems = new Set(params.getAll('ecosystem'))
+  const facets = useMemo<UsageFacets>(
+    () =>
+      Object.fromEntries(
+        Object.keys(EMPTY_FACETS).map((k) => [k, new Set(params.getAll(k))]),
+      ) as UsageFacets,
+    [params],
+  )
 
-  const query = submitted
   // One selected ecosystem narrows the search server-side, which is
   // the case worth a round trip: the reader picked "npm" to stop
   // seeing pypi. Several selected is a client-side trim of the page
@@ -160,24 +172,20 @@ export function PackageUsageReport() {
   // Selecting keeps the term that found the package. Clearing it
   // would flip the still-open dropdown back to the recents list,
   // which reads as the search having been thrown away.
-  const select = (id: string) => setParams(id ? { component: id } : {})
-
+  //
   // The usage facets describe one package's deployments. Carried into
   // the next package they filter its table against teams and
   // environments it may have none of, which reads as an empty report
   // under a filter bar naming values the new table does not offer. The
   // ecosystem selection belongs to the search, so it stays.
-  useEffect(() => {
-    setFacets(EMPTY_FACETS)
-  }, [componentId])
+  const select = (id: string) => patch({ ...NO_FACETS, component: id })
 
   const runSearch = (next: string) => {
-    setSubmitted(next)
     // A new search retires the package on screen. Leaving the previous
     // package's table up while a different query runs reads as that
     // query's answer, and the search is slow enough for someone to act
     // on the wrong table before it is replaced.
-    if (next) setParams({})
+    patch(next ? { ...NO_FACETS, component: null, q: next } : { q: null })
   }
 
   const rows = useMemo(
@@ -185,11 +193,10 @@ export function PackageUsageReport() {
     [usage.data],
   )
   const reset = () => {
-    setEcosystems(new Set())
-    setFacets(EMPTY_FACETS)
+    patch({ ...NO_FACETS, ecosystem: null })
   }
   const toggleFacet = (key: UsageFacetKey, slug: string) =>
-    setFacets((prev) => ({ ...prev, [key]: toggled(prev[key], slug) }))
+    patch({ [key]: toggled(facets[key], slug) })
 
   const totals = catalog.data?.ecosystem_totals ?? {}
   const hits = (results.data?.data ?? []).filter(
@@ -220,8 +227,8 @@ export function PackageUsageReport() {
         <FilterPopover
           activeFilters={ecosystems}
           label="Package type"
-          onClear={() => setEcosystems(new Set())}
-          onToggle={(slug) => setEcosystems((prev) => toggled(prev, slug))}
+          onClear={() => patch({ ecosystem: null })}
+          onToggle={(slug) => patch({ ecosystem: toggled(ecosystems, slug) })}
           options={Object.entries(totals)
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([name, count]) => ({ count, label: name, slug: name }))}
@@ -232,9 +239,7 @@ export function PackageUsageReport() {
             activeFilters={facets[key]}
             key={key}
             label={FACET_LABEL[key]}
-            onClear={() =>
-              setFacets((prev) => ({ ...prev, [key]: new Set<string>() }))
-            }
+            onClear={() => patch({ [key]: null })}
             onToggle={(slug) => toggleFacet(key, slug)}
             options={usageFacetOptions(rows, facets, key)}
             variant="button"
@@ -267,9 +272,7 @@ export function PackageUsageReport() {
             <FilterPopover
               activeFilters={facets.environment}
               label={FACET_LABEL.environment}
-              onClear={() =>
-                setFacets((prev) => ({ ...prev, environment: new Set() }))
-              }
+              onClear={() => patch({ environment: null })}
               onToggle={(slug) => toggleFacet('environment', slug)}
               options={usageFacetOptions(rows, facets, 'environment')}
             />
@@ -770,13 +773,6 @@ function Stat({
       </div>
     </div>
   )
-}
-
-function toggled(set: Set<string>, slug: string): Set<string> {
-  const next = new Set(set)
-  if (next.has(slug)) next.delete(slug)
-  else next.add(slug)
-  return next
 }
 
 function UsageSkeleton() {

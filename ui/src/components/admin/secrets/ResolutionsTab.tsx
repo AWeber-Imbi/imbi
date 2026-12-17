@@ -1,6 +1,4 @@
-import { useState } from 'react'
-
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -24,6 +22,8 @@ import {
 } from '@/components/ui/segmented-control'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { ResolutionChip } from './controls'
@@ -48,9 +48,12 @@ const STATE_VARIANT = {
 // fallow-ignore-next-line complexity
 export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
   const queryClient = useQueryClient()
-  const [params, setParams] = useSearchParams()
+  const [params, patch] = useUrlPatch()
   const resolutionId = params.get('resolution') ?? ''
-  const [state, setState] = useState<string>('active')
+  const [state, setState] = useUrlParam<string>('state', 'active', [
+    ...STATES,
+    'all',
+  ])
   const queryKey = ['secret-resolutions', orgSlug]
   const resolutionsQuery = useQuery({
     queryFn: ({ signal }) =>
@@ -95,7 +98,7 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
         {resolutionId ? (
           <ResolutionChip
             id={resolutionId}
-            onClear={() => setParams({})}
+            onClear={() => patch({ resolution: null })}
             title="Show all resolutions"
           />
         ) : (

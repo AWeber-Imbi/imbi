@@ -28,6 +28,7 @@ import {
   useTableFacets,
 } from '@/components/ui/table-controls'
 import { PageTabs } from '@/components/ZonePage'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Prompt, PromptCreate } from '@/types'
@@ -171,8 +172,12 @@ function PromptList({ namespace }: { namespace?: string }) {
   const orgSlug = usePromptOrg()
   const canCreate = usePromptPermission('prompt:create')
   const [creating, setCreating] = useState(false)
-  const [filter, setFilter] = useState<Filter>('all')
-  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useUrlParam<Filter>(
+    'show',
+    'all',
+    FILTERS.map(([key]) => key),
+  )
+  const [search, setSearch] = useUrlSearch()
   // Settings › Default prompts (no organization) keeps its own columns.
   const [hidden, setHidden] = useHiddenColumns(
     orgSlug === null ? 'settings-default-prompts' : 'prompts',
@@ -346,11 +351,13 @@ const OPTIONAL_COLUMNS: [string, string][] = [
 
 /** The URL of the list (no `ref`), or of one prompt and section. */
 function usePromptPath() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   return (ref: null | string, tab: PromptSection = 'overview') => {
-    if (!ref) return pathname
-    const params = new URLSearchParams({ prompt: ref })
-    if (tab !== 'overview') params.set('tab', tab)
-    return `${pathname}?${params}`
+    // The filters of the list stay, so the way back has them.
+    const params = new URLSearchParams(search)
+    for (const name of ['prompt', 'tab', 'version']) params.delete(name)
+    if (ref) params.set('prompt', ref)
+    if (ref && tab !== 'overview') params.set('tab', tab)
+    return params.size ? `${pathname}?${params}` : pathname
   }
 }

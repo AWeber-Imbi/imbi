@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { Link } from 'react-router-dom'
 
@@ -12,6 +12,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { settingsPath } from '@/lib/nav'
 
 type Stat = Exclude<keyof TeamStats, 'waiting'>
@@ -34,7 +35,7 @@ export function TeamsPage() {
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canManage = useHasPermission('team:update', orgSlug)
   const { error, isLoading, stats, teams } = useTeamStats(orgSlug)
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('teams')
   const q = filter.trim().toLowerCase()
   const shown = teams.filter(

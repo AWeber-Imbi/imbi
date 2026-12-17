@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 
 import { Link } from 'react-router-dom'
 
@@ -26,6 +26,7 @@ import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { queryKeys } from '@/lib/queryKeys'
 import type { MCPServer, MCPServerCreate, MCPServerUpdate } from '@/types'
 
@@ -73,8 +74,13 @@ export function McpServerManagement() {
   }
   const { editPath, goToCreate, goToList, slug, viewMode } = useAdminNav()
   const queryClient = useQueryClient()
-  const [searchQuery, setSearchQuery] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
+  const [filter, setFilter] = useUrlParam<Filter>('show', 'all', [
+    'all',
+    'disabled',
+    'enabled',
+    'issues',
+  ])
   const [hidden, setHidden] = useHiddenColumns('settings-mcp-servers')
 
   const {

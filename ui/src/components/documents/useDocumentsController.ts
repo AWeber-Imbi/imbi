@@ -10,6 +10,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDocumentComments } from '@/hooks/useDocumentComments'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { lastSearch } from '@/lib/lastSearch'
 import { queryKeys } from '@/lib/queryKeys'
 import type {
   Document,
@@ -89,7 +90,7 @@ export function useDocumentsController(
       } else if (next.kind === 'creating') {
         navigate(`${base}/new`, { replace: true })
       } else {
-        navigate(base, { replace: true })
+        navigate(base + lastSearch(base), { replace: true })
       }
     },
     [navigate, scope.basePath],

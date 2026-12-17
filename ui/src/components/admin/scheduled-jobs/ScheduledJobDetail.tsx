@@ -29,6 +29,7 @@ import { Sk } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
@@ -59,7 +60,6 @@ export function ScheduledJobDetail({
   const { goToEdit, goToList } = useAdminNav('/schedules')
   const { user } = useAuth()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<string>()
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const taskQuery = useQuery({
@@ -68,6 +68,11 @@ export function ScheduledJobDetail({
   })
   const task = taskQuery.data
   const can = task ? taskPermissions(user, task) : NO_PERMISSIONS
+  const [tab, setTab] = useUrlParam<string>(
+    'tab',
+    can.readRuns ? 'runs' : 'definition',
+    [...(can.readRuns ? ['runs'] : []), 'definition', 'dry-run'],
+  )
 
   const runsQuery = useQuery({
     enabled: can.readRuns,
@@ -215,10 +220,7 @@ export function ScheduledJobDetail({
         </CardContent>
       </Card>
 
-      <Tabs
-        onValueChange={setTab}
-        value={tab ?? (can.readRuns ? 'runs' : 'definition')}
-      >
+      <Tabs onValueChange={setTab} value={tab}>
         <TabsList className="mb-4">
           {can.readRuns && <TabsTrigger value="runs">Run history</TabsTrigger>}
           <TabsTrigger value="definition">Definition</TabsTrigger>

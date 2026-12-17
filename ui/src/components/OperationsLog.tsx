@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/button'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useInfiniteOperationsLog } from '@/hooks/useInfiniteOperationsLog'
 import { useEnvironments } from '@/hooks/useOrgResources'
+import { useUrlParam } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
@@ -125,16 +127,10 @@ function rangeToSince(range: TimeRange): string | undefined {
   return new Date(Date.now() - RANGE_DELTA[range]).toISOString()
 }
 
-const DEFAULT_FILTERS: ScreenFilters = {
-  entry_types: [],
-  environment_slugs: [],
-  project_slugs: [],
-  range: '30d',
-}
+const DEFAULT_RANGE: TimeRange = '30d'
 
 export interface OperationsLogProps {
   embedded?: boolean
-  highlightEntryId?: string
   projectSlug?: string
   showHeader?: boolean
   showSummary?: boolean
@@ -142,7 +138,6 @@ export interface OperationsLogProps {
 
 export function OperationsLog({
   embedded = false,
-  highlightEntryId,
   projectSlug,
   showHeader = true,
   showSummary = true,
@@ -150,30 +145,46 @@ export function OperationsLog({
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug || ''
 
-  const [filters, setFilters] = useState<ScreenFilters>(() =>
-    projectSlug ? { ...DEFAULT_FILTERS, range: 'all' } : DEFAULT_FILTERS,
+  const [params, patch] = useUrlPatch()
+  // Memoised by value: the open entry and the view are in the URL too, and
+  // a change of those must not group and sort the whole log again.
+  const filterKey = JSON.stringify(readFilters(params, projectSlug))
+  const filters = useMemo(
+    () => JSON.parse(filterKey) as ScreenFilters,
+    [filterKey],
   )
+  const setFilters = useCallback(
+    (next: ScreenFilters) =>
+      patch({
+        by: next.performed_by ?? null,
+        env: next.environment_slugs,
+        project: next.project_slugs,
+        range: projectSlug || next.range === DEFAULT_RANGE ? null : next.range,
+        type: next.entry_types,
+      }),
+    [patch, projectSlug],
+  )
+  const [view, setView] = useUrlParam<OperationsLogView>('view', 'grouped', [
+    'grouped',
+    'stream',
+  ])
+  // `?entry=` is the open entry. A link to one scrolls to it.
+  const openId = params.get('entry') ?? undefined
+  const scrolledTo = useRef<string>(undefined)
+  const openIdRef = useRef(openId)
   useEffect(() => {
-    if (!projectSlug) return
-    setFilters((prev) => ({
-      ...prev,
-      project_slugs: [],
-      range: 'all',
-    }))
-  }, [projectSlug])
-  const [view, setView] = useState<OperationsLogView>('grouped')
-  const [openId, setOpenId] = useState<string | undefined>(highlightEntryId)
+    openIdRef.current = openId
+  }, [openId])
   // Stable dispatcher — lets memoised row components compare props by
   // reference without creating a new closure per row per render.
-  const toggleOpen = useCallback((id: string) => {
-    setOpenId((prev) => (prev === id ? undefined : id))
-  }, [])
-  const hasScrolledRef = useRef(false)
-
-  useEffect(() => {
-    hasScrolledRef.current = false
-    setOpenId(highlightEntryId)
-  }, [highlightEntryId])
+  const toggleOpen = useCallback(
+    (id: string) => {
+      // The reader is at this entry, so do not scroll to it.
+      scrolledTo.current = id
+      patch({ entry: openIdRef.current === id ? null : id })
+    },
+    [patch],
+  )
 
   const {
     data: projects = [],
@@ -409,8 +420,8 @@ export function OperationsLog({
   // Scroll to and expand a highlighted entry once items are loaded.
   useEffect(() => {
     if (
-      !highlightEntryId ||
-      hasScrolledRef.current ||
+      !openId ||
+      scrolledTo.current === openId ||
       isLoading ||
       virtualItems.length === 0
     )
@@ -418,16 +429,14 @@ export function OperationsLog({
 
     // Direct match: single entry or the latestEntry of a release group.
     let idx = virtualItems.findIndex(
-      (vi) =>
-        (vi.kind === 'evt' || vi.kind === 'rel') && vi.id === highlightEntryId,
+      (vi) => (vi.kind === 'evt' || vi.kind === 'rel') && vi.id === openId,
     )
 
     // Not found directly — check if it's a stop within a release group.
     if (idx === -1) {
       for (const item of items) {
         if (item.kind !== 'release') continue
-        if (!item.group.stops.some((s) => s.entry.id === highlightEntryId))
-          continue
+        if (!item.group.stops.some((s) => s.entry.id === openId)) continue
         const releaseId = item.group.latestEntry.id
         idx = virtualItems.findIndex(
           (vi) => vi.kind === 'rel' && vi.id === releaseId,
@@ -437,9 +446,9 @@ export function OperationsLog({
     }
 
     if (idx === -1) return // Entry not yet loaded — wait for next page.
-    hasScrolledRef.current = true
+    scrolledTo.current = openId
     virtualizer.scrollToIndex(idx, { align: 'start' })
-  }, [highlightEntryId, virtualItems, items, isLoading, virtualizer])
+  }, [openId, virtualItems, items, isLoading, virtualizer])
 
   // Pull the next page as soon as the virtualizer renders within a few
   // rows of the end of the current list. Replaces the prior eager loop
@@ -464,10 +473,10 @@ export function OperationsLog({
     for (const t of filters.entry_types) {
       chips.push({
         clear: () =>
-          setFilters((f) => ({
-            ...f,
-            entry_types: f.entry_types.filter((x) => x !== t),
-          })),
+          setFilters({
+            ...filters,
+            entry_types: filters.entry_types.filter((x) => x !== t),
+          }),
         key: `type-${t}`,
         label: t,
       })
@@ -476,10 +485,12 @@ export function OperationsLog({
       const env = environmentsBySlug.get(slug)
       chips.push({
         clear: () =>
-          setFilters((f) => ({
-            ...f,
-            environment_slugs: f.environment_slugs.filter((x) => x !== slug),
-          })),
+          setFilters({
+            ...filters,
+            environment_slugs: filters.environment_slugs.filter(
+              (x) => x !== slug,
+            ),
+          }),
         key: `env-${slug}`,
         label: env?.name ?? slug,
       })
@@ -487,10 +498,10 @@ export function OperationsLog({
     for (const slug of filters.project_slugs) {
       chips.push({
         clear: () =>
-          setFilters((f) => ({
-            ...f,
-            project_slugs: f.project_slugs.filter((x) => x !== slug),
-          })),
+          setFilters({
+            ...filters,
+            project_slugs: filters.project_slugs.filter((x) => x !== slug),
+          }),
         key: `project-${slug}`,
         label: projectsBySlug.get(slug)?.name ?? slug,
       })
@@ -498,17 +509,15 @@ export function OperationsLog({
     if (filters.performed_by) {
       const pb = filters.performed_by
       chips.push({
-        clear: () => setFilters((f) => ({ ...f, performed_by: undefined })),
+        clear: () => setFilters({ ...filters, performed_by: undefined }),
         key: 'person',
         label: performerDisplayNames.get(pb) ?? cleanName(pb),
       })
     }
     return chips
   }, [
-    filters.entry_types,
-    filters.environment_slugs,
-    filters.project_slugs,
-    filters.performed_by,
+    filters,
+    setFilters,
     environmentsBySlug,
     projectsBySlug,
     performerDisplayNames,
@@ -703,4 +712,21 @@ export function OperationsLog({
       </div>
     </div>
   )
+}
+
+/** The filters in the URL. The log of one project has no range filter. */
+function readFilters(
+  params: URLSearchParams,
+  projectSlug: string | undefined,
+): ScreenFilters {
+  const range = (Object.keys(RANGE_LABEL) as TimeRange[]).find(
+    (r) => r === params.get('range'),
+  )
+  return {
+    entry_types: params.getAll('type') as OperationsLogEntryType[],
+    environment_slugs: params.getAll('env'),
+    performed_by: params.get('by') ?? undefined,
+    project_slugs: projectSlug ? [] : params.getAll('project'),
+    range: projectSlug ? 'all' : (range ?? DEFAULT_RANGE),
+  }
 }

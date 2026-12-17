@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { Link, Navigate, useParams } from 'react-router-dom'
 
@@ -30,6 +30,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { settingsPath } from '@/lib/nav'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
@@ -245,13 +246,16 @@ function AgentsList({
     () => new Map((usage.data?.agents ?? []).map((a) => [a.agent_id, a.tasks])),
     [usage.data],
   )
-  const [search, setSearch] = useState('')
+  // Overview shows three lists: each keeps its own params.
+  const scope = full ? '' : 'agents.'
+  const [search, setSearch] = useUrlSearch(`${scope}q`)
   const [hidden, setHidden] = useHiddenColumns('team-agents')
   const { facet, matches } = useTableFacets(
     AGENT_FACETS,
     (a: Agent) => [a.enabled ? 'enabled' : 'disabled'],
     agents,
     hidden,
+    scope,
   )
   const rows = agents.filter(
     (a) => textMatches(`${a.name} ${a.slug}`, search) && matches(a),
@@ -264,7 +268,7 @@ function AgentsList({
     }),
     [runs],
   )
-  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
+  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' }, scope)
   return (
     <Frame
       count={agents.length}
@@ -340,12 +344,14 @@ function MembersList({
   full: boolean
   members: Member[] | undefined
 }) {
-  const [search, setSearch] = useState('')
+  // Overview shows three lists: each keeps its own params.
+  const scope = full ? '' : 'members.'
+  const [search, setSearch] = useUrlSearch(`${scope}q`)
   const [hidden, setHidden] = useHiddenColumns('team-members')
   const rows = (members ?? []).filter((m) =>
     textMatches(`${m.display_name} ${m.email}`, search),
   )
-  const sort = useSort(rows, MEMBER_SORT, { dir: 'asc', key: 'name' })
+  const sort = useSort(rows, MEMBER_SORT, { dir: 'asc', key: 'name' }, scope)
   if (error) return <ErrorBanner error={error} title="Failed to load members" />
   return (
     <Frame
@@ -411,13 +417,16 @@ function ProjectsTable({
   loading: boolean
   projects: Project[]
 }) {
-  const [search, setSearch] = useState('')
+  // Overview shows three lists: each keeps its own params.
+  const scope = full ? '' : 'projects.'
+  const [search, setSearch] = useUrlSearch(`${scope}q`)
   const [hidden, setHidden] = useHiddenColumns('team-projects')
   const { facet, matches } = useTableFacets(
     PROJECT_FACETS,
     (p: Project) => p.project_types.map((t) => t.slug),
     projects,
     hidden,
+    scope,
   )
   const typeNames = Object.fromEntries(
     projects.flatMap((p) => p.project_types.map((t) => [t.slug, t.name])),
@@ -443,7 +452,7 @@ function ProjectsTable({
   const rows = projects.filter(
     (p) => textMatches(`${p.name} ${p.slug}`, search) && matches(p),
   )
-  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' })
+  const sort = useSort(rows, sortKeys, { dir: 'asc', key: 'name' }, scope)
   return (
     <Frame
       count={loading ? undefined : projects.length}
