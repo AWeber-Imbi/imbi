@@ -12,7 +12,7 @@ from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_initiatives, test_order_of_work
 from imbi.api import models, stage_agents, tickets
-from imbi.api.tickets import stages
+from imbi.api.tickets import stages, store
 
 
 def finished(stage: str, **holder: typing.Any) -> dict[str, typing.Any]:
@@ -549,6 +549,17 @@ class AgentGateTests(ProcessTestCase):
         self.assertEqual(
             (row['status'], row['outcome']), ('closed', 'no_reason_to_run')
         )
+
+    async def test_a_person_ends_a_loop_of_noes(self) -> None:
+        await self.person_stages(
+            on_no='one', agent='reviewer', role='product-owner'
+        )
+        for _ in range(store.MAX_AGENT_NOS):
+            await self.answer('no')
+            await self.at(self.lead, 'one', 'open', self.email)
+            await self.finish_person()
+        await self.answer('no')
+        await self.at(self.lead, 'gate', 'needs_review', self.member)
 
     async def test_needs_person(self) -> None:
         await self.answer('needs_person')

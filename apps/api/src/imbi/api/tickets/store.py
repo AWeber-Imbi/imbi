@@ -306,6 +306,10 @@ MAX_LABEL_LENGTH = 50
 
 #: The most tickets that :meth:`TicketStore.add_to_initiative` finds.
 MAX_MOVED = 500
+#: Each no of an agent approver sends the work back, and each stage has the
+#: budget of its agent. After this many, a person decides, so the cost
+#: of a ticket has a limit.
+MAX_AGENT_NOS = 3
 
 #: The event name of a ticket column whose name is not the event name.
 _EVENT_NAMES = {'team_id': 'team'}
@@ -6495,6 +6499,18 @@ def _approves(task: Row, process: Row, at: int, email: str | None) -> bool:
     return bool(held and email) and str(held).lower() == str(email).lower()
 
 
+async def _agent_nos(conn: Conn, task: Row, stage: str) -> int:
+    """How many times an agent said no at the gate ``stage``."""
+    cursor = await conn.execute(
+        'SELECT count(*) FROM tickets.events WHERE ticket_id = %s'
+        " AND type = 'stage.decided' AND actor_kind = 'agent'"
+        " AND payload->>'stage' = %s AND payload->>'decision' = 'no'",
+        (task['id'], stage),
+    )
+    row = await cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
 async def _worked(conn: Conn, task: Row, agent_id: str) -> bool:
     """Whether the agent did work of the ticket or of its descendants. A
     session that approves a stage is not work."""
@@ -6810,6 +6826,11 @@ async def _leave(
             and outcome in DONE_OUTCOMES
             and decision in ('yes', 'no')
             and not await _worked(write.conn, task, str(agent))
+            and not (
+                decision == 'no'
+                and await _agent_nos(write.conn, task, table[at]['stage'])
+                >= MAX_AGENT_NOS
+            )
         ):
             await _decide(write, process, at, decision, note, actor)
         else:

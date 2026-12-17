@@ -608,7 +608,7 @@ works a ticket of the initiative. `stages` is the table, in order:
 | `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes |
 | `holder` | For `finished`: an `agent`, a `team`, or `roles`. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
 | `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent gets the ticket and can ask the person in the role. That person can also decide while the agent does not work on the ticket. With neither, the ticket moves on at once |
-| `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes |
+| `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes. After three noes of an agent at the gate, a person decides, so a loop of agents has a limit |
 
 When the ticket leaves the last stage, it closes as done. When an agent
 fails in a stage of work, its ticket goes to the owner as **Needs review**.
