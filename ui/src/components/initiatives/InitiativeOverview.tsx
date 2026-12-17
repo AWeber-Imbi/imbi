@@ -63,8 +63,8 @@ export function InitiativeOverview({
     ['Level', <LevelBadge key="level" level={initiative.level} />],
     ['Kind', initiative.kind === 'stream' ? 'Stream' : 'Bounded'],
     ['Health', <HealthBadge health={initiative.health} key="health" />],
-    ['Start', formatDate(initiative.start_date) || '—'],
-    ['Target', formatDate(initiative.target_date) || '—'],
+    ['Start', formatDate(initiative.start_date)],
+    ['Target', formatDate(initiative.target_date)],
   ]
   return (
     <div className="flex flex-col gap-6">

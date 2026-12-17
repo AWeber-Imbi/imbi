@@ -13,12 +13,12 @@ import {
   listTicketTodo,
 } from '@/api/endpoints'
 import { useOrgEnvironments } from '@/components/agents/agentQueries'
+import { OPEN_STATUSES } from '@/components/agents/taskFilters'
 import { useTeamScoreRollup } from '@/components/teams/teamData'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
 import { queryKeys } from '@/lib/queryKeys'
-import type { TicketStatus } from '@/types'
 
 import { previousMonth } from './overviewMath'
 
@@ -153,7 +153,7 @@ export function useWorkNext(orgSlug: string, enabled: boolean) {
     enabled,
     queryFn: ({ signal }) => getWorkNext(orgSlug, signal),
     queryKey: queryKeys.tickets(orgSlug, { next: true }),
-    refetchInterval: POLL_MS,
+    refetchInterval: 5 * POLL_MS,
   })
 }
 
@@ -161,17 +161,6 @@ export function useWorkNext(orgSlug: string, enabled: boolean) {
 // API maximum). Thousands of rows mean many requests on each poll; page
 // in the UI if a list gets that long.
 const LIST_LIMIT = 100
-
-const OPEN_STATUSES: TicketStatus[] = [
-  'held',
-  'queued',
-  'running',
-  'paused',
-  'open',
-  'in_progress',
-  'needs_review',
-  'blocked',
-]
 
 /**
  * The caller's backlog for the Rank panel: the queued tickets they own

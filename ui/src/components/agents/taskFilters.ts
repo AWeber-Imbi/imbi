@@ -19,6 +19,18 @@ export const TASK_STATES: { label: string; value: TicketStatus }[] = [
   { label: 'Closed', value: 'closed' },
 ]
 
+/** Every status of a ticket that is not closed. */
+export const OPEN_STATUSES: TicketStatus[] = [
+  'held',
+  'queued',
+  'running',
+  'paused',
+  'open',
+  'in_progress',
+  'needs_review',
+  'blocked',
+]
+
 /** A custom field that the list can filter on, and its values. */
 export interface FilterField {
   label: string

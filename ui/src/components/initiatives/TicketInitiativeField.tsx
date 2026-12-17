@@ -1,13 +1,11 @@
 import { Link } from 'react-router-dom'
 
-import { useQueryClient } from '@tanstack/react-query'
-
 import { setTicketInitiative } from '@/api/endpoints'
 import {
   errorMessage,
   useTicketMutation,
+  useTicketRelations,
 } from '@/components/agents/taskQueries'
-import { queryKeys } from '@/lib/queryKeys'
 import type { Ticket } from '@/types'
 
 import { initiativePath } from './initiativeData'
@@ -23,22 +21,17 @@ export function TicketInitiativeField({
   orgSlug: string
   task: Ticket
 }) {
-  const queryClient = useQueryClient()
-  const move = useTicketMutation(
-    orgSlug,
-    task.short_id,
-    async (key: null | string) => {
-      await setTicketInitiative(orgSlug, task.short_id, key)
-      // The numbers of tickets of both initiatives change.
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.initiatives(orgSlug),
-      })
-    },
+  const move = useTicketMutation(orgSlug, task.short_id, (key: null | string) =>
+    setTicketInitiative(orgSlug, task.short_id, key),
   )
+  const { data: relations } = useTicketRelations(orgSlug, task.short_id)
+  const parent = relations?.parent
   const { initiative } = task
+  // A ticket with a parent has the initiative of the parent.
+  const canMove = editable && !!relations && !parent
   return (
     <>
-      {editable && (
+      {canMove && (
         <InitiativePicker
           className="h-8 w-full max-w-60 font-sans"
           disabled={move.isPending}
@@ -52,10 +45,15 @@ export function TicketInitiativeField({
           className="text-info block font-sans text-xs"
           to={initiativePath(initiative.key)}
         >
-          {editable ? `Open ${initiative.key}` : initiative.name}
+          {canMove ? `Open ${initiative.key}` : initiative.name}
         </Link>
       ) : (
-        !editable && '—'
+        !canMove && '—'
+      )}
+      {parent && (
+        <span className="text-tertiary block font-sans text-xs">
+          From {parent.short_id}, its parent
+        </span>
       )}
       {move.error && (
         <span className="text-danger block text-xs" role="alert">

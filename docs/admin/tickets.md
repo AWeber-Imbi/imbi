@@ -490,7 +490,9 @@ see its tabs:
 
 To make an initiative, click **New initiative** (needs `initiative:write`).
 A **Bounded** initiative ends and has a target date. A **Stream** has no
-end. A change of the level needs `initiative:level`.
+end. A change of the level needs `initiative:level`. Webhook
+rules and workflow steps name an initiative by its key. If you change the
+key, change it there too.
 
 To put a ticket in an initiative:
 

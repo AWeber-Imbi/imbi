@@ -173,6 +173,10 @@ export function targetsLine(targets: TicketTodo['targets']): string {
     `review ${span(targets.review)}`,
     `ship ${span(targets.ship)}`,
     `go / no-go ${span(targets.go_no_go)}`,
+    // The level of the initiative multiplies the target.
+    ...Object.entries(targets.by_level ?? {})
+      .filter(([, factor]) => factor !== 1)
+      .map(([level, factor]) => `${level} level ×${factor}`),
   ].join(' · ')
 }
 

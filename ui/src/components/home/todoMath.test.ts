@@ -72,7 +72,9 @@ describe('targetsLine', () => {
         review: 24,
         ship: 24,
       }),
-    ).toBe('answer 4 hours · review 1 day · ship 1 day · go / no-go 7 days')
+    ).toBe(
+      'answer 4 hours · review 1 day · ship 1 day · go / no-go 7 days · high level ×0.5 · low level ×2',
+    )
   })
 })
 

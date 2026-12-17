@@ -3,15 +3,16 @@ import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { updateOrganization } from '@/api/endpoints'
-import { errorMessage } from '@/components/agents/taskQueries'
-import { levelLabel, LEVELS } from '@/components/initiatives/initiativeData'
+import { labelOf, LEVELS } from '@/components/initiatives/initiativeData'
 import { LevelPicker } from '@/components/initiatives/parts'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { extractApiErrorDetail } from '@/lib/apiError'
+import { buildDiffPatch } from '@/lib/json-patch'
 import type { Organization, PatchOperation } from '@/types'
 
 type Targets = Required<NonNullable<Organization['stage_targets']>>
@@ -61,13 +62,9 @@ function Form({
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ['organizations'] }),
   })
-  const operations: PatchOperation[] = [
-    ['/initiative_weights', savedWeights, weights] as const,
-    ['/stage_targets', savedTargets, targets] as const,
-  ].flatMap(([path, from, to]) =>
-    JSON.stringify(from) === JSON.stringify(to)
-      ? []
-      : [{ op: 'replace', path, value: to }],
+  const operations = buildDiffPatch(
+    { initiative_weights: savedWeights, stage_targets: savedTargets },
+    { initiative_weights: weights, stage_targets: targets },
   )
   const numbers = [
     weights.low,
@@ -101,7 +98,7 @@ function Form({
                   : undefined
               }
               key={level}
-              label={levelLabel(level)}
+              label={labelOf(level)}
               onChange={(n) => setWeights({ ...weights, [level]: n })}
               value={weights[level]}
             />
@@ -122,7 +119,7 @@ function Form({
         </div>
       </Section>
       <Section
-        note="The hours in which a person does each action of To do. After them, the ticket shows as late."
+        note="The hours in which a person does each action of To do. After them, the ticket shows as late. Verify and Merge use the target of Review."
         title="To do targets"
       >
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -147,7 +144,7 @@ function Form({
             <NumberField
               disabled={disabled}
               key={level}
-              label={levelLabel(level)}
+              label={labelOf(level)}
               onChange={(n) =>
                 setTargets({
                   ...targets,
@@ -159,7 +156,9 @@ function Form({
           ))}
         </div>
       </Section>
-      {save.error && <Alert variant="danger">{errorMessage(save.error)}</Alert>}
+      {save.error && (
+        <Alert variant="danger">{extractApiErrorDetail(save.error)}</Alert>
+      )}
       <Button
         disabled={disabled || !valid || operations.length === 0}
         type="submit"
@@ -188,10 +187,7 @@ function NumberField({
 }) {
   const id = useId()
   return (
-    <div className="space-y-1.5">
-      <Label className="text-secondary text-sm" htmlFor={id}>
-        {label}
-      </Label>
+    <FormField description={hint} htmlFor={id} label={label}>
       <Input
         disabled={disabled}
         id={id}
@@ -201,8 +197,7 @@ function NumberField({
         type="number"
         value={Number.isNaN(value) ? '' : value}
       />
-      {hint && <p className="text-tertiary text-[12.5px]">{hint}</p>}
-    </div>
+    </FormField>
   )
 }
 

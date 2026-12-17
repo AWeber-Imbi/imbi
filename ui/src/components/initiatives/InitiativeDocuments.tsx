@@ -10,6 +10,7 @@ import {
   type DocumentsScope,
   DocumentsTab,
 } from '@/components/documents/DocumentsTab'
+import { queryKeys } from '@/lib/queryKeys'
 
 import { initiativePath } from './initiativeData'
 
@@ -35,7 +36,7 @@ export function InitiativeDocuments({
       list: (signal) => listInitiativeDocuments(orgSlug, initiativeKey, signal),
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
-      queryKey: ['initiativeDocuments', orgSlug, initiativeKey] as const,
+      queryKey: queryKeys.initiatives(orgSlug, initiativeKey, 'documents'),
       remove: (documentId) => deleteOrgDocument(orgSlug, documentId),
       templateContext: 'initiative',
     }),

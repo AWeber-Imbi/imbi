@@ -1959,7 +1959,6 @@ export type TicketResolve = Schemas['AgentTaskRequestResolve']
 
 export type TicketRetry = Schemas['AgentTaskRetry']
 
-// The To do list of the caller: the tickets that wait on them, in order.
 export type TicketsMoved = Schemas['TicketsMoved']
 
 export type TicketStatus = Ticket['status']
@@ -1971,6 +1970,7 @@ export type TicketSubject = Schemas['TicketSubjectResponse']
 // The value of a summary field of a ticket, which ticket rows show.
 export type TicketSummaryField = Schemas['SummaryField']
 
+// The To do list of the caller: the tickets that wait on them, in order.
 export type TicketTodo = Schemas['TodoResponse']
 export type TicketTodoItem = Schemas['TodoTicket']
 

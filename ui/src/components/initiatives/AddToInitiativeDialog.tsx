@@ -1,6 +1,5 @@
 import { useState } from 'react'
 
-import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { addTicketsToInitiative, type TicketListParams } from '@/api/endpoints'
@@ -14,7 +13,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { plural } from '@/lib/plural'
-import { queryKeys } from '@/lib/queryKeys'
 
 import { useInitiativeMutation } from './initiativeData'
 import { InitiativePicker } from './parts'
@@ -35,7 +33,6 @@ export function AddToInitiativeDialog({
   onClose: () => void
   orgSlug: string
 }) {
-  const queryClient = useQueryClient()
   const [key, setKey] = useState('')
   const add = useInitiativeMutation(orgSlug, (to: string) =>
     addTicketsToInitiative(orgSlug, to, filters),
@@ -82,9 +79,6 @@ export function AddToInitiativeDialog({
                         : ''
                     }`,
                   )
-                  void queryClient.invalidateQueries({
-                    queryKey: queryKeys.tickets(orgSlug),
-                  })
                   onClose()
                 },
               })

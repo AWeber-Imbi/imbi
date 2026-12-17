@@ -7,6 +7,7 @@ import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { matches as textMatches } from '@/components/agents/taskSearch'
 import {
   initiativePath,
+  labelOf,
   LEVELS,
   progressOf,
   useInitiatives,
@@ -16,7 +17,6 @@ import {
   HealthBadge,
   LevelBadge,
   ProgressCell,
-  StatusOf,
 } from '@/components/initiatives/parts'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
@@ -42,16 +42,6 @@ const COLUMNS: [string, string][] = [
 
 const FACETS = ['level', 'kind', 'health'] as const
 
-const FACET_LABELS: Record<string, string> = {
-  at_risk: 'At risk',
-  bounded: 'Bounded',
-  high: 'High',
-  low: 'Low',
-  medium: 'Medium',
-  on_track: 'On track',
-  stream: 'Stream',
-}
-
 const SORT = {
   health: (i: Initiative) => i.health ?? null,
   kind: (i: Initiative) => i.kind,
@@ -61,11 +51,7 @@ const SORT = {
   target: (i: Initiative) => i.target_date ?? null,
 }
 
-const STATUSES = [
-  ['active', 'Active'],
-  ['done', 'Done'],
-  ['cancelled', 'Cancelled'],
-] as const
+const STATUSES = ['active', 'done', 'cancelled'] as const
 
 /** Work › Initiatives: every initiative with its level and its progress. */
 export function InitiativesPage() {
@@ -88,12 +74,7 @@ export function InitiativesPage() {
   )
   const sort = useSort(shown, SORT, { dir: 'desc', key: 'level' })
   const filtered = (key: (typeof FACETS)[number], label: string) =>
-    sortHeader(
-      sort,
-      key,
-      label,
-      facet(key, label, (v) => FACET_LABELS[v] ?? v),
-    )
+    sortHeader(sort, key, label, facet(key, label, labelOf))
   return (
     <ZonePage
       actions={
@@ -121,9 +102,9 @@ export function InitiativesPage() {
             onValueChange={(v) => setStatus(v as Initiative['status'])}
             value={status}
           >
-            {STATUSES.map(([value, label]) => (
+            {STATUSES.map((value) => (
               <SegmentedControlItem key={value} value={value}>
-                {label} {data.filter((i) => i.status === value).length}
+                {labelOf(value)} {data.filter((i) => i.status === value).length}
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
@@ -150,17 +131,12 @@ export function InitiativesPage() {
             {
               ...filtered('kind', 'Kind'),
               render: (i) => (
-                <span className="text-secondary">{FACET_LABELS[i.kind]}</span>
+                <span className="text-secondary">{labelOf(i.kind)}</span>
               ),
             },
             {
               ...filtered('health', 'Health'),
-              render: (i) =>
-                i.status === 'active' ? (
-                  <HealthBadge health={i.health} />
-                ) : (
-                  <StatusOf status={i.status} />
-                ),
+              render: (i) => <HealthBadge health={i.health} />,
             },
             {
               ...sortHeader(sort, 'progress', 'Progress'),

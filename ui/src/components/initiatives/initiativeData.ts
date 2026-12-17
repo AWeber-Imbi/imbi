@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { getInitiative, listInitiatives } from '@/api/endpoints'
-import { errorMessage } from '@/components/agents/taskQueries'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Initiative } from '@/types'
 
@@ -11,8 +11,9 @@ export type Level = Initiative['level']
 
 export const LEVELS: readonly Level[] = ['low', 'medium', 'high']
 
-export const levelLabel = (level: Level) =>
-  level[0].toUpperCase() + level.slice(1)
+/** The label of an enum value: `at_risk` is "At risk". */
+export const labelOf = (value: string) =>
+  (value[0].toUpperCase() + value.slice(1)).replace(/_/g, ' ')
 
 /** The page of the initiative `key`, on `tab` when given. */
 export const initiativePath = (key: string, ...tab: string[]) =>
@@ -32,7 +33,8 @@ export function useInitiative(orgSlug: string, key: string) {
 
 /**
  * A change of an initiative. It refreshes every initiative of the org,
- * because an initiative also shows the status of those that it waits on.
+ * because an initiative also shows the status of those that it waits on,
+ * and the tickets, because the level and the status change their order.
  */
 export function useInitiativeMutation<T, R>(
   orgSlug: string,
@@ -41,11 +43,15 @@ export function useInitiativeMutation<T, R>(
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toast.error(extractApiErrorDetail(error)),
     onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.initiatives(orgSlug),
-      }),
+      Promise.all(
+        [
+          queryKeys.initiatives(orgSlug),
+          queryKeys.tickets(orgSlug),
+          queryKeys.ticket(orgSlug),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
   })
 }
 
@@ -56,6 +62,5 @@ export function useInitiatives(orgSlug: string, enabled = true) {
     enabled: !!orgSlug && canRead && enabled,
     queryFn: ({ signal }) => listInitiatives(orgSlug, signal),
     queryKey: queryKeys.initiatives(orgSlug),
-    staleTime: 30_000,
   })
 }

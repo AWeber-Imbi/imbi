@@ -628,7 +628,8 @@ _MIN_RANK_GAP = 1e-9
 #: The columns of task ``t`` from other tables. Every task row has them.
 #: ``projects``: the projects (F13), oldest first, as a JSON list of
 #: ``project_id`` and ``project_slug``. ``initiative``: the ``key``,
-#: ``name``, ``roles``, and ``status`` of the initiative, or ``NULL``.
+#: ``name``, ``level``, ``roles``, and ``status`` of the initiative, or
+#: ``NULL``.
 READ_COLUMNS: typing.LiteralString = (
     '(SELECT coalesce(jsonb_agg(jsonb_build_object('
     "'project_id', p.project_id, 'project_slug', p.project_slug)"
@@ -637,7 +638,8 @@ READ_COLUMNS: typing.LiteralString = (
     ' WHERE p.organization_id = t.organization_id AND p.ticket_id = t.id)'
     ' AS projects,'
     " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
-    " 'roles', i.roles, 'status', i.status) FROM tickets.initiatives AS i"
+    " 'level', i.level, 'roles', i.roles, 'status', i.status)"
+    ' FROM tickets.initiatives AS i'
     ' WHERE i.id = t.initiative_id) AS initiative'
 )
 
@@ -2352,18 +2354,17 @@ class TicketStore:
         rank (the go or no-go decision of its owner).
         """
         async with self._pool.connection() as conn:
-            backlog = await backlog_order.Backlog.read(conn, organization_id)
+            backlog = await backlog_order.Backlog.read(
+                conn, organization_id, people_only=True
+            )
             async with conn.cursor(row_factory=rows.dict_row) as cursor:
                 await cursor.execute(
                     sql.SQL(
-                        'SELECT t.*, i.level AS initiative_level, '  # noqa: S608
+                        'SELECT t.*, '  # noqa: S608
                         + READ_COLUMNS
                         + ' FROM ({backlog}) AS q'
                         ' JOIN tickets.tickets AS t ON t.id = q.ticket_id'
-                        ' LEFT JOIN tickets.initiatives AS i'
-                        ' ON i.id = t.initiative_id'
                         " WHERE t.status = 'open'"
-                        " AND t.assignee_kind = 'person'"
                         ' AND (lower(t.assignee) = {email}'
                         ' OR (t.assignee IS NULL AND (t.team_id IS NULL'
                         ' OR t.team_id = ANY({teams}))))'

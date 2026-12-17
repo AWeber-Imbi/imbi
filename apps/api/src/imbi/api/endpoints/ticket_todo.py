@@ -593,6 +593,4 @@ async def get_work_next(
     )
     if row is None:
         return WorkNextResponse()
-    if row['initiative'] is not None:
-        row['initiative']['level'] = row['initiative_level']
     return WorkNextResponse(ticket=WorkNextTicket.model_validate(row))

@@ -20,14 +20,19 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
 import type { Initiative, InitiativeWrite } from '@/types'
 
+import { labelOf } from './initiativeData'
 import { ChipsPicker, LevelPicker } from './parts'
 
 type Draft = Required<
   Pick<
     InitiativeWrite,
-    'assignees' | 'description' | 'key' | 'kind' | 'level' | 'name' | 'roles'
+    'description' | 'key' | 'kind' | 'level' | 'name' | 'roles'
   >
-> & { start_date: null | string; target_date: null | string }
+> & {
+  assignees: Required<NonNullable<InitiativeWrite['assignees']>>
+  start_date: null | string
+  target_date: null | string
+}
 
 const EMPTY: Draft = {
   assignees: { agents: [], people: [], teams: [] },
@@ -68,7 +73,7 @@ export function InitiativeForm({
   const canLevel = useHasPermission('initiative:level', orgSlug)
   const { data: teams = [] } = useTeams(orgSlug)
   const { data: agents = [] } = useAgentList(orgSlug)
-  const { isError: peopleError, nameOf, people } = usePeople(orgSlug)
+  const { isError: peopleError, people } = usePeople(orgSlug)
   const set = (change: Partial<Draft>) => setDraft({ ...draft, ...change })
   const assign = (change: Partial<Draft['assignees']>) =>
     set({ assignees: { ...draft.assignees, ...change } })
@@ -203,45 +208,44 @@ export function InitiativeForm({
           </Field>
         )}
       </div>
-      <Field hint="The teams that take the tickets." label="Teams">
-        {(fieldId) => (
-          <ChipsPicker
-            disabled={!canWrite}
-            id={fieldId}
-            onChange={(v) => assign({ teams: v })}
-            options={teams.map((t) => ({ label: t.name, value: t.slug }))}
-            placeholder="Add a team"
-            value={draft.assignees.teams ?? []}
-          />
-        )}
-      </Field>
-      <Field hint="The people who take the tickets." label="People">
-        {(fieldId) => (
-          <ChipsPicker
-            disabled={!canWrite}
-            id={fieldId}
-            onChange={(v) => assign({ people: v })}
-            options={people.map((p) => ({
-              label: nameOf(p.email),
+      {(
+        [
+          {
+            hint: 'The teams that take the tickets.',
+            kind: 'teams',
+            options: teams.map((t) => ({ label: t.name, value: t.slug })),
+            placeholder: 'Add a team',
+          },
+          {
+            hint: 'The people who take the tickets.',
+            kind: 'people',
+            options: people.map((p) => ({
+              label: p.display_name || p.email,
               value: p.email,
-            }))}
-            placeholder="Add a person"
-            value={draft.assignees.people ?? []}
-          />
-        )}
-      </Field>
-      <Field hint="The agents that take the tickets." label="Agents">
-        {(fieldId) => (
-          <ChipsPicker
-            disabled={!canWrite}
-            id={fieldId}
-            onChange={(v) => assign({ agents: v })}
-            options={agents.map((a) => ({ label: a.name, value: a.slug }))}
-            placeholder="Add an agent"
-            value={draft.assignees.agents ?? []}
-          />
-        )}
-      </Field>
+            })),
+            placeholder: 'Add a person',
+          },
+          {
+            hint: 'The agents that take the tickets.',
+            kind: 'agents',
+            options: agents.map((a) => ({ label: a.name, value: a.slug })),
+            placeholder: 'Add an agent',
+          },
+        ] as const
+      ).map(({ hint, kind, options, placeholder }) => (
+        <Field hint={hint} key={kind} label={labelOf(kind)}>
+          {(fieldId) => (
+            <ChipsPicker
+              disabled={!canWrite}
+              id={fieldId}
+              onChange={(v) => assign({ [kind]: v })}
+              options={options}
+              placeholder={placeholder}
+              value={draft.assignees[kind]}
+            />
+          )}
+        </Field>
+      ))}
       <Field hint="A ticket can replace a role with its own." label="Roles">
         {() => (
           <RolesEditor

@@ -264,13 +264,7 @@ import type {
   CreateThreadBody,
 } from '@/types/comments'
 
-import {
-  apiClient,
-  ApiError,
-  apiUrl,
-  buildUrl,
-  refreshAccessToken,
-} from './client'
+import { apiClient, ApiError, apiUrl, refreshAccessToken } from './client'
 
 // Re-export for backward compatibility with modules that import from here.
 export type { PatchOperation }
@@ -4604,8 +4598,10 @@ export const addTicketsToInitiative = (
   filters: TicketListParams,
 ) =>
   apiClient.post<TicketsMoved>(
-    buildUrl('', `${ticketsApiPath(orgSlug)}/initiative`, { ...filters }),
+    `${ticketsApiPath(orgSlug)}/initiative`,
     { initiative },
+    undefined,
+    { ...filters },
   )
 
 const initiativePath = (orgSlug: string, key: string) =>

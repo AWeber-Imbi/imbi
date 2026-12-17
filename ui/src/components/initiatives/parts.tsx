@@ -14,8 +14,8 @@ import { StatusBadge } from '@/components/ui/status-badge'
 import type { Initiative } from '@/types'
 
 import {
+  labelOf,
   type Level,
-  levelLabel,
   LEVELS,
   progressOf,
   useInitiatives,
@@ -28,9 +28,9 @@ const LEVEL_VARIANT = {
 } as const
 
 const STATUS = {
-  active: { kind: 'info', label: 'Active' },
-  cancelled: { kind: 'neutral', label: 'Cancelled' },
-  done: { kind: 'success', label: 'Done' },
+  active: 'info',
+  cancelled: 'neutral',
+  done: 'success',
 } as const
 
 /** Chosen values as chips, and a search that adds one. */
@@ -137,7 +137,7 @@ export function InitiativePicker({
 }
 
 export function LevelBadge({ level }: { level: Level }) {
-  return <Badge variant={LEVEL_VARIANT[level]}>{levelLabel(level)}</Badge>
+  return <Badge variant={LEVEL_VARIANT[level]}>{labelOf(level)}</Badge>
 }
 
 export function LevelPicker({
@@ -159,7 +159,7 @@ export function LevelPicker({
     >
       {LEVELS.map((level) => (
         <SegmentedControlItem disabled={disabled} key={level} value={level}>
-          {levelLabel(level)}
+          {labelOf(level)}
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
@@ -185,6 +185,5 @@ export function ProgressCell({ initiative }: { initiative: Initiative }) {
 }
 
 export function StatusOf({ status }: { status: Initiative['status'] }) {
-  const { kind, label } = STATUS[status]
-  return <StatusBadge status={kind}>{label}</StatusBadge>
+  return <StatusBadge status={STATUS[status]}>{labelOf(status)}</StatusBadge>
 }

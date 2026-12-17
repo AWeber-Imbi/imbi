@@ -1,31 +1,18 @@
 import { Link } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
-
-import { listTickets } from '@/api/endpoints'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { PriorityBadge } from '@/components/agents/priority'
 import { statusKind, statusLabel } from '@/components/agents/taskEvents'
+import { OPEN_STATUSES } from '@/components/agents/taskFilters'
+import { useTickets } from '@/components/agents/taskQueries'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
-import { queryKeys } from '@/lib/queryKeys'
-import type { Initiative, TicketListItem, TicketStatus } from '@/types'
-
-const OPEN: TicketStatus[] = [
-  'blocked',
-  'needs_review',
-  'in_progress',
-  'running',
-  'queued',
-  'open',
-  'paused',
-  'held',
-]
+import type { Initiative, TicketListItem } from '@/types'
 
 // ponytail: the first page only; the Tickets page has the full list.
 const LIMIT = 100
@@ -38,10 +25,10 @@ export function InitiativeTickets({
   initiative: Initiative
   orgSlug: string
 }) {
-  const params = { initiative: [initiative.key], limit: LIMIT, status: OPEN }
-  const { data, error, isLoading } = useQuery({
-    queryFn: ({ signal }) => listTickets(orgSlug, params, signal),
-    queryKey: queryKeys.tickets(orgSlug, params),
+  const { data, error, isLoading } = useTickets(orgSlug, {
+    initiative: [initiative.key],
+    limit: LIMIT,
+    status: OPEN_STATUSES,
   })
   const { data: agents = [] } = useAgentList(orgSlug)
   if (error) return <ErrorBanner error={error} title="Failed to load tickets" />
