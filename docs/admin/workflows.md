@@ -1555,6 +1555,7 @@ outlives the run.
 | `due_date` | `YYYY-MM-DD`, or one plain reference | None |
 | `owner` | The email of the person accountable for the ticket, or one plain reference. A member of the organization | The person who would own the task of an [Agent task](#agent-task) step of the run |
 | `project` | A project of the organization: a literal id or slug, or one plain reference | None |
+| `initiative` | The key of the initiative that the ticket joins, such as `CSL`, or one plain reference. The step takes **Failed** when the initiative is done or cancelled | None |
 | `roles` | People in named roles, as `{role: email}`. Each person must be in the organization | None |
 | `assignee` | The email of the person who gets the ticket, or one plain reference | The owner |
 | `agent_id` | An agent of the organization, as a literal id. The step makes an agent ticket for it. Not with `assignee`. The owner must be able to make agent tickets | None |

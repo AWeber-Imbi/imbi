@@ -34,6 +34,8 @@ REFUSALS = frozenset(
         'agent_not_found',
         'assignee_not_member',
         'custom_fields_invalid',
+        'initiative_closed',
+        'initiative_not_found',
         'invalid_due_date',
         'invalid_params',
         'owner_forbidden',
@@ -96,6 +98,13 @@ class Params(pydantic.BaseModel):
         min_length=1,
         description='A project of the organization, by id or slug, or a '
         'reference.',
+    )
+    initiative: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='The key of the initiative that the ticket joins, or a '
+        'reference. Its roles apply to the roles that the ticket does '
+        'not set.',
     )
     roles: dict[str, str] = pydantic.Field(
         default={},

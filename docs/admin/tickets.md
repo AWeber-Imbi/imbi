@@ -747,6 +747,9 @@ Webhooks**:
     For a fixed text, use a quoted CEL string. `custom_fields` is
     optional. It maps a custom field name to a CEL expression, for example
     `{"severity": "'sev2'", "repository": "payload.repository.name"}`.
+    `initiative` is optional. It is the key of the initiative that each
+    ticket joins, for example `CSL`. When that initiative is done or
+    cancelled, the rule makes no ticket.
     `delivery_id_selector` is optional. It is a JSON pointer to the delivery id. The default is
     `/metadata/delivery_id`, the id that the integration reads from the
     request. See [Delivery ids](../gateway/index.md#delivery-ids).

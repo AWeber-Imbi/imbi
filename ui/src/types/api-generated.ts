@@ -7810,7 +7810,8 @@ export interface paths {
          *     caller, with its note, who made it and when (``handoff``; ``None``
          *     when none did). ``targets`` are the targets of the
          *     organization, in hours, with the factors of the initiative levels
-         *     (``by_level``); ``target_hours`` of a ticket has its factor. A caller that is not a person has none.
+         *     (``by_level``); ``target_hours`` of a ticket has its factor. A
+         *     caller that is not a person has none.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
@@ -9988,12 +9989,12 @@ export interface paths {
          *         404: No such workflow, run, or step.
          *         409: The step is not a running create_ticket step,
          *             ``task_key_conflict``, ``owner_forbidden`` (the owner of an
-         *             agent ticket cannot make agent tickets), or
-         *             ``agent_disabled``.
+         *             agent ticket cannot make agent tickets),
+         *             ``agent_disabled``, or ``initiative_closed``.
          *         422: ``owner_not_member``, ``assignee_not_member``,
          *             ``agent_not_found``, ``invalid_due_date``, ``invalid_params``,
-         *             ``role_not_member``, ``project_not_found``, or
-         *             ``custom_fields_invalid``.
+         *             ``role_not_member``, ``project_not_found``,
+         *             ``initiative_not_found``, or ``custom_fields_invalid``.
          */
         post: operations["create_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__create_ticket_post"];
         delete?: never;

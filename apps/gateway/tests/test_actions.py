@@ -3233,6 +3233,11 @@ class CreateTicketTests(helpers.TestCase):
             },
         )
 
+    async def test_the_ticket_joins_the_initiative_of_the_rule(self) -> None:
+        self.config = self.config.model_copy(update={'initiative': 'CSL'})
+        mock_create = await self._run(self._delivery())
+        self.assertEqual(mock_create.call_args.args[3]['initiative'], 'CSL')
+
     async def test_custom_fields_are_cel_values(self) -> None:
         self.config = self.config.model_copy(
             update={
