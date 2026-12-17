@@ -5856,7 +5856,7 @@ class TicketStore:
             process = await _fetch_one(
                 write.conn,
                 'SELECT stages, roles, record_only FROM tickets.initiatives'
-                ' WHERE id = %s FOR SHARE',
+                " WHERE id = %s AND status = 'active' FOR SHARE",
                 (initiative_id,),
             )
             if process is None or task['initiative_id'] != initiative_id:
@@ -5879,20 +5879,25 @@ class TicketStore:
                 if stages.is_gate(table[i])
             ]
             if to is not None:
-                await write.event(
-                    'stage.observed',
-                    {
-                        'fact': stages.fact_key(
-                            table[to - 1 if to > at else to]
-                        ),
-                        'from': stages.current(task),
-                        'to': table[to]['stage'] if to < len(table) else None,
-                        'gates': [table[i]['stage'] for i in gates],
-                        'record_only': process['record_only'],
-                        'rollback': to <= at,
-                    },
-                    actor,
-                )
+                fact = stages.fact_key(table[to - 1 if to > at else to])
+                observed = {
+                    'fact': fact,
+                    'from': stages.current(task),
+                    'to': table[to]['stage'] if to < len(table) else None,
+                    'gates': [table[i]['stage'] for i in gates],
+                    'record_only': process['record_only'],
+                    'rollback': to <= at,
+                    # The fact does not apply to the projects of the work.
+                    'fallback': facts.get(fact or '') is False,
+                }
+                # The ticket of an initiative that only records stays, so
+                # each round finds the same move.
+                if not (
+                    process['record_only']
+                    and await _last_observed(write.conn, task['id'])
+                    == observed
+                ):
+                    await write.event('stage.observed', observed, actor)
             if process['record_only']:
                 return
             if (
@@ -5911,6 +5916,16 @@ class TicketStore:
                 return
             skipped = {*stages.skipped(table, task), *gates}
             await _enter(write, process, to, actor, skipped=skipped)
+
+
+async def _last_observed(conn: Conn, ticket_id: uuid.UUID) -> Row | None:
+    row = await _fetch_one(
+        conn,
+        'SELECT payload FROM tickets.events WHERE ticket_id = %s'
+        " AND type = 'stage.observed' ORDER BY seq DESC LIMIT 1",
+        (ticket_id,),
+    )
+    return row['payload'] if row else None
 
 
 async def _tell_failed(write: _Write, deployment: Row, actor: Actor) -> None:

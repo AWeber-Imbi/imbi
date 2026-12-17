@@ -126,8 +126,19 @@ describe('hand-off events', () => {
       to: null,
     }
     expect(systemText(event(1, 'stage.observed', observed), nameOf)).toBe(
-      'Build → done: the work is deployed to production. No decision yet for review. Only recorded',
+      'Build → the end: the work is deployed to production. No decision yet for review. Only recorded',
     )
+    expect(
+      systemText(
+        event(2, 'stage.observed', {
+          ...observed,
+          fallback: true,
+          gates: [],
+          record_only: false,
+        }),
+        nameOf,
+      ),
+    ).toBe('Build → done: the stage does not apply to its projects')
   })
 
   it('says when a rollback moved the ticket back', () => {

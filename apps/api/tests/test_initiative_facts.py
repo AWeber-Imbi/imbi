@@ -182,6 +182,11 @@ class FactsTestCase(unittest.TestCase):
             merged | dict.fromkeys(self.keys[2:], False),
         )
 
+    def test_a_merge_with_no_known_time_waits(self) -> None:
+        self.work.pull_requests[PR.format(7)] = PullRequest({'web'}, 'merged')
+        self.work.released['web'] = MERGED
+        self.assertEqual(self.facts(7), {'pr_ready': True, 'merged': True})
+
     def test_every_pull_request_counts(self) -> None:
         self.assertEqual(self.facts(1, 5), {'pr_ready': True})
         self.assertEqual(self.facts(1, 4), {})
@@ -428,6 +433,7 @@ class ReconcileTestCase(ProcessTestCase):
                     'gates': [],
                     'record_only': True,
                     'rollback': False,
+                    'fallback': False,
                 }
             ],
         )
@@ -452,6 +458,26 @@ class ReconcileTestCase(ProcessTestCase):
         self.work_.released['web'] = MERGED + HOUR
         await self.sweep()
         await self.at(self.lead, 'verify', 'open', self.email)
+
+    async def test_only_record_tells_a_move_one_time(self) -> None:
+        await self.stages(
+            fact('merged', stage='merge'),
+            fact('deployed:production', stage='production'),
+            finished('verify', roles=['engineer']),
+            record_only=True,
+        )
+        self.work_.environments = {}
+        self.work_.released['web'] = MERGED + HOUR
+        await self.sweep('merged')
+        await self.sweep()
+        await self.sweep()
+        observed = [
+            e['payload']
+            for e in await self.events(self.lead)
+            if e['type'] == 'stage.observed'
+        ]
+        self.assertEqual(len(observed), 1, observed)
+        self.assertTrue(observed[0]['fallback'])
 
     async def test_a_failure_is_told_before_the_ticket_moves(self) -> None:
         await self.graph.execute(

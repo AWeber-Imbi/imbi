@@ -113,6 +113,9 @@ def _reached(work: Work, pr: PullRequest, key: str) -> bool | None:
         return False
     if key == 'merged':
         return True
+    if _NEVER in (pr.merged_at, pr.commit_at):
+        # Not known yet: a deployment or a release cannot be compared.
+        return False
     if env := key.partition(':')[2]:
         there = [p for p in pr.projects if env in work.environments.get(p, ())]
         if there:

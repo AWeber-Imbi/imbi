@@ -644,7 +644,9 @@ approver has no role, the owner gets it. In each stage, the
 ticket can use the task budget of the agent of that stage.
 
 A stage with an approver is a **gate**. Nothing moves the ticket past it,
-hands it to somebody else, or closes it as done before the decision. The
+hands it to somebody else, or closes it as done before the decision. Only a
+fact, such as a merge or a deployment, can move the stage past an open gate;
+see [Facts move a ticket](#facts-move-a-ticket). The ticket still gets the decision before it closes. The
 response is `409` with `gate_open`. These rules apply to people, agents, and
 workflows:
 
@@ -719,8 +721,9 @@ fact does not move it.
   goes to that approver before it closes.
 - After a rollback, the ticket goes back to the stage of the deployment, and
   its holder gets a message.
-- When a deployment of the work fails, the holder gets one message for each
-  deployment.
+- When a deployment of the work to the environment of the current stage
+  fails, a person who holds the ticket gets one message for each deployment.
+  When an agent holds it, the activity of the ticket shows the failure.
 
 Imbi compares the times of commits to find out whether a deployment has a
 merge. A release branch that does not have the merge, but has a newer commit,
