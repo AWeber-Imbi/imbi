@@ -49,7 +49,7 @@ export function TicketInitiativeField({
       )}
       {initiative ? (
         <Link
-          className="block font-sans text-xs text-info"
+          className="text-info block font-sans text-xs"
           to={initiativePath(initiative.key)}
         >
           {editable ? `Open ${initiative.key}` : initiative.name}
@@ -58,7 +58,7 @@ export function TicketInitiativeField({
         !editable && '—'
       )}
       {move.error && (
-        <span className="block text-xs text-danger" role="alert">
+        <span className="text-danger block text-xs" role="alert">
           {errorMessage(move.error)}
         </span>
       )}

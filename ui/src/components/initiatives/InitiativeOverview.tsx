@@ -86,7 +86,7 @@ export function InitiativeOverview({
               <RichMarkdown>{initiative.description}</RichMarkdown>
             </div>
           ) : (
-            <p className="text-sm text-tertiary">No description.</p>
+            <p className="text-tertiary text-sm">No description.</p>
           )}
         </Section>
         <Section title="Details">
@@ -150,7 +150,7 @@ function Activity({
               {describe(event)}
             </span>
             <RelativeTime
-              className="shrink-0 text-xs text-tertiary"
+              className="text-tertiary shrink-0 text-xs"
               value={event.created_at}
             />
           </li>
@@ -182,7 +182,7 @@ function describe({ changes, type }: InitiativeEvent): string {
 function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
     <Card className="p-5">
-      <h2 className="mb-4 text-overline text-tertiary uppercase">{title}</h2>
+      <h2 className="text-overline text-tertiary mb-4 uppercase">{title}</h2>
       {children}
     </Card>
   )
@@ -190,7 +190,7 @@ function Section({ children, title }: { children: ReactNode; title: string }) {
 
 function Stack({ children, title }: { children: ReactNode[]; title: string }) {
   return (
-    <div className="flex flex-col gap-1.5 border-t border-tertiary pt-3">
+    <div className="border-tertiary flex flex-col gap-1.5 border-t pt-3">
       <dt className="text-tertiary">{title}</dt>
       <dd className="flex flex-col items-start gap-1.5">
         {children.length ? children : '—'}

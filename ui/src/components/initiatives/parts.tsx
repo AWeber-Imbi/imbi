@@ -177,7 +177,7 @@ export function ProgressCell({ initiative }: { initiative: Initiative }) {
         className="h-1.5 w-20"
         value={progressOf(initiative)}
       />
-      <span className="font-mono text-xs text-secondary tabular-nums">
+      <span className="text-secondary font-mono text-xs tabular-nums">
         {tickets - open}/{tickets}
       </span>
     </div>

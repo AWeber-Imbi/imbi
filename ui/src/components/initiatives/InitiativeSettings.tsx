@@ -87,10 +87,10 @@ function WaitsOn({
   })
   return (
     <Card className="flex flex-col gap-2 p-5">
-      <label className="text-sm font-medium text-primary" htmlFor="waits-on">
+      <label className="text-primary text-sm font-medium" htmlFor="waits-on">
         Waits on
       </label>
-      <p className="text-[12.5px] text-tertiary">
+      <p className="text-tertiary text-[12.5px]">
         Until these are done, the PM agent makes no implementation tickets for
         this initiative.
       </p>

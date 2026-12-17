@@ -57,7 +57,7 @@ export function InitiativeTickets({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <span className="text-sm text-tertiary">
+        <span className="text-tertiary text-sm">
           {open > LIMIT ? `The first ${LIMIT} of ${open} open` : `${open} open`}
         </span>
         <Button asChild size="sm" variant="outline">
@@ -75,8 +75,8 @@ export function InitiativeTickets({
             key: 'ticket',
             render: (t) => (
               <div className="min-w-0">
-                <div className="font-medium text-primary">{t.title}</div>
-                <div className="font-mono text-xs text-tertiary">
+                <div className="text-primary font-medium">{t.title}</div>
+                <div className="text-tertiary font-mono text-xs">
                   {t.short_id}
                 </div>
               </div>
@@ -106,7 +106,7 @@ export function InitiativeTickets({
             key: 'updated',
             render: (t) => (
               <RelativeTime
-                className="text-xs text-tertiary"
+                className="text-tertiary text-xs"
                 value={t.updated_at}
               />
             ),

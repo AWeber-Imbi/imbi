@@ -108,7 +108,7 @@ function Form({
           ))}
         </div>
         <div className="space-y-1.5">
-          <div className="text-sm text-secondary">
+          <div className="text-secondary text-sm">
             Tickets with no initiative count as
           </div>
           <LevelPicker
@@ -189,7 +189,7 @@ function NumberField({
   const id = useId()
   return (
     <div className="space-y-1.5">
-      <Label className="text-sm text-secondary" htmlFor={id}>
+      <Label className="text-secondary text-sm" htmlFor={id}>
         {label}
       </Label>
       <Input
@@ -201,7 +201,7 @@ function NumberField({
         type="number"
         value={Number.isNaN(value) ? '' : value}
       />
-      {hint && <p className="text-[12.5px] text-tertiary">{hint}</p>}
+      {hint && <p className="text-tertiary text-[12.5px]">{hint}</p>}
     </div>
   )
 }
@@ -218,8 +218,8 @@ function Section({
   return (
     <section className="space-y-3">
       <div>
-        <h2 className="text-base font-medium text-primary">{title}</h2>
-        <p className="mt-1 max-w-xl text-sm text-secondary">{note}</p>
+        <h2 className="text-primary text-base font-medium">{title}</h2>
+        <p className="text-secondary mt-1 max-w-xl text-sm">{note}</p>
       </div>
       {children}
     </section>
