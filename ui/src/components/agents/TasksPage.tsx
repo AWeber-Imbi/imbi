@@ -108,6 +108,7 @@ import {
   fieldFilters,
   type FilterField,
   ME,
+  type TaskFilters,
   useTaskFilters,
 } from './taskFilters'
 import {
@@ -237,6 +238,23 @@ export function TasksPage() {
       </Group>
     </div>
   )
+}
+
+/** The text of an inbox with no tickets. */
+function emptyText(
+  q: string | undefined,
+  filters: TaskFilters,
+  canCreate: boolean,
+) {
+  const active = activeCount(filters)
+  if (!q && active === 0)
+    return canCreate
+      ? 'No tickets yet. Create one with New ticket.'
+      : 'No tickets yet.'
+  // The filter that the page starts with.
+  if (!q && active === 1 && filters.assignees.join() === ME)
+    return 'You have no tickets. Remove the Assignee filter to see all tickets.'
+  return 'No tickets match.'
 }
 
 const ROWS = { one: '# row', other: '# rows' }
@@ -896,11 +914,7 @@ function TaskInbox({
         )}
         {counts.data && !error && total === 0 && (
           <p className="text-tertiary p-6 text-center text-sm">
-            {!q && !filtered
-              ? canCreate
-                ? 'No tickets yet. Create one with New ticket.'
-                : 'No tickets yet.'
-              : 'No tickets match.'}
+            {emptyText(q, filters, canCreate)}
           </p>
         )}
         <div

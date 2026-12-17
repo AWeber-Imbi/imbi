@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 
@@ -148,14 +148,17 @@ const KEYS = [
 
 const STORED_FILTERS = 'imbi.tickets.filters'
 
+const DEFAULT_FILTERS = `?assignee=${ME}`
+
 /**
  * The inbox filters, which live in the address, so a link, Back, and
  * Forward all change them. A link, a tab in the task pane, or a page
  * load goes to a path with no filter query; that keeps the last filters
  * (in session storage, so a link from another page or a reload keeps
- * them too) and puts them back in the address. Back or Forward to such
- * a path clears them. A page load is also a POP, but its location key
- * is `default`.
+ * them too) and puts them back in the address. The first visit in a
+ * browser tab starts with the user's own tickets; cleared filters stay
+ * cleared. Back or Forward to such a path clears them. A page load is
+ * also a POP, but its location key is `default`.
  */
 export function useTaskFilters() {
   const { hash, key, pathname, search, state } = useLocation()
@@ -165,16 +168,24 @@ export function useTaskFilters() {
   // `default`, so it keeps the last filters instead of clearing them.
   const inAddress =
     hasFilters(search) || (navigation === 'POP' && key !== 'default')
+  // Session storage can be blocked or full. Without this, the default
+  // would come back when the user removes the last filter.
+  const last = useRef<string>(undefined)
   const filters = useMemo(
     () =>
-      readFilters(inAddress ? search : (session.getItem(STORED_FILTERS) ?? '')),
+      readFilters(
+        inAddress
+          ? search
+          : (last.current ??
+              session.getItem(STORED_FILTERS) ??
+              DEFAULT_FILTERS),
+      ),
     [inAddress, search],
   )
-  const remember = useCallback(
-    (next: TaskFilters) =>
-      session.setItem(STORED_FILTERS, writeFilters('', next)),
-    [],
-  )
+  const remember = useCallback((next: TaskFilters) => {
+    last.current = writeFilters('', next)
+    session.setItem(STORED_FILTERS, last.current)
+  }, [])
   useEffect(() => remember(filters), [filters, remember])
   const go = useCallback(
     (next: TaskFilters) =>

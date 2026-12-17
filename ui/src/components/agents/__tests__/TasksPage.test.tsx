@@ -194,6 +194,8 @@ describe('Tasks', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.sessionStorage.clear()
+    // Cleared filters: without them, the page shows only my tickets.
+    window.sessionStorage.setItem('imbi.tickets.filters', '')
     vi.stubGlobal(
       'IntersectionObserver',
       class {
@@ -982,6 +984,65 @@ describe('Tasks', () => {
     await screen.findByText('Old work')
     expect(screen.queryByText('Busy')).not.toBeInTheDocument()
     await waitFor(() => expect(window.location.search).toBe('?state=closed'))
+  })
+
+  it('starts with my tickets and keeps the filter cleared', async () => {
+    window.sessionStorage.removeItem('imbi.tickets.filters')
+    const { unmount } = renderAt('/tickets')
+    await screen.findByText('Busy')
+    expect(window.location.search).toBe('?assignee=me')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ mine: true }),
+      expect.anything(),
+    )
+    expect(endpoints.countTickets).not.toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ mine: false }),
+      expect.anything(),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove the Assignee filter' }),
+    )
+    await waitFor(() => expect(window.location.search).toBe(''))
+    unmount()
+    renderAt('/tickets')
+    await screen.findByText('Busy')
+    expect(window.location.search).toBe('')
+  })
+
+  it('keeps the filter cleared when session storage is blocked', async () => {
+    const blocked = vi
+      .spyOn(window, 'sessionStorage', 'get')
+      .mockImplementation(() => {
+        throw new Error('blocked')
+      })
+    try {
+      renderAt('/tickets')
+      await screen.findByText('Busy')
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove the Assignee filter' }),
+      )
+      await waitFor(() =>
+        expect(endpoints.countTickets).toHaveBeenLastCalledWith(
+          'acme',
+          expect.objectContaining({ mine: false }),
+          expect.anything(),
+        ),
+      )
+      expect(window.location.search).toBe('')
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
+  it('says how to see all tickets when I have none', async () => {
+    window.sessionStorage.removeItem('imbi.tickets.filters')
+    serve([])
+    renderAt('/tickets')
+    expect(
+      await screen.findByText(/^You have no tickets\. Remove the Assignee/),
+    ).toBeInTheDocument()
   })
 
   it('keeps the filters when a task opens', async () => {

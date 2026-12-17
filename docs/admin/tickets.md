@@ -871,11 +871,15 @@ four groups:
 | Queued | The backlog: tickets that have not started, in the [order of work](#the-order-of-work) |
 | Recently closed | Closed tickets, newest first |
 
+- The page starts with **Assignee is Me**, so it shows only your tickets.
+  To see all tickets, remove this filter. The browser tab keeps your filters;
+  a new tab starts with **Assignee is Me** again. A link with filters uses
+  its own filters.
 - The filter field matches the title, the id, the agent, and the project.
+  It searches only the tickets that the filters show.
 - **State**, **Assignee**, **Owner**, **Agent**, **Initiative**, **Label**, and
   **Team** filter the list. Each custom field with a fixed set of values (an enum or a
-  boolean) is also a filter. **My
-  tickets** shows only your tickets.
+  boolean) is also a filter.
 - A ticket with a priority other than **Normal** shows its priority. A bug
   or a feature shows an icon for its type. A due date shows in amber when
   it is two days away or less, and in red when it is past.
