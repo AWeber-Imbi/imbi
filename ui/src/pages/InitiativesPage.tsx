@@ -24,6 +24,7 @@ import {
 } from '@/components/initiatives/parts'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -65,7 +66,7 @@ export function InitiativesPage() {
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canWrite = useHasPermission('initiative:write', orgSlug)
   const { data = [], error, isLoading } = useInitiatives(orgSlug)
-  const { data: pool } = usePoolShares(orgSlug)
+  const { data: pool, error: shareError } = usePoolShares(orgSlug)
   const shareOf = (i: Initiative) =>
     pool?.shares.find((s) => s.initiative?.key === i.key)
   const [creating, setCreating] = useState(false)
@@ -127,6 +128,9 @@ export function InitiativesPage() {
         search={search}
         searchPlaceholder="Search initiatives"
       >
+        {shareError && !pool && (
+          <ErrorBanner error={shareError} title="Failed to load the shares" />
+        )}
         <AdminTable
           columns={[
             {

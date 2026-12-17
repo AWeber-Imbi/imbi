@@ -354,8 +354,9 @@ class InitiativeNumbers(pydantic.BaseModel):
     done: list[DoneOfDay] = pydantic.Field(
         description='The tickets that closed as done, by who had them.'
     )
-    costs: list[TicketCost] = pydantic.Field(
-        description='The 100 tickets that cost the most.'
+    costs: list[TicketCost] | None = pydantic.Field(
+        description='The 100 tickets that cost the most. ``null``: the '
+        'caller has no ``ticket:read``.'
     )
     stages: list[StageTime] | None = pydantic.Field(
         description='The time in each stage, from the ticket log. ``null``: '
@@ -494,8 +495,12 @@ async def _values(
     return _renamed(values, team_ids, agent_ids)
 
 
+def _holds(auth: permissions.AuthContext, needed: str) -> bool:
+    return auth.is_admin or permissions.holds(needed, auth.permissions)
+
+
 def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
-    if not auth.is_admin and not permissions.holds(needed, auth.permissions):
+    if not _holds(auth, needed):
         raise fastapi.HTTPException(
             status_code=403, detail=f'A change of {changed} needs {needed}'
         )
@@ -657,7 +662,7 @@ async def list_pool_shares(
 
 @initiatives_router.get('/{key}/numbers')
 async def get_initiative_numbers(
-    org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth, days: Days = 30
+    org_id: OrgId, key: str, db: graph.Pool, auth: ReadAuth, days: Days = 30
 ) -> InitiativeNumbers:
     """Return the share of the starts in each pool, the tickets done,
     the cost, and the time in each stage.
@@ -672,7 +677,11 @@ async def get_initiative_numbers(
         by_day = await numbers.starts_by_day(conn, org_id, row['id'], days)
         backlog = await order.Backlog.read(conn, org_id)
         done = await numbers.done_by_day(conn, org_id, row['id'], days)
-        costs = await numbers.costs(conn, org_id, row['id'])
+        costs = (
+            await numbers.costs(conn, org_id, row['id'])
+            if _holds(auth, 'ticket:read')
+            else None
+        )
         tickets = await numbers.tickets_in_stages(conn, org_id, row['id'])
     names, stages = await asyncio.gather(
         teams.by_id(

@@ -111,6 +111,10 @@ class NumbersTests(test_order_of_work.OrderTestCase):
             sum(decimal.Decimal(c['cost_total']) for c in found['costs']),
         )
 
+    async def test_the_titles_need_ticket_read(self) -> None:
+        self.permissions -= {'ticket:read'}
+        self.assertIsNone((await self.get('HIGH/numbers'))['costs'])
+
     async def test_done_tickets(self) -> None:
         for outcome in ('done_acted', 'cancelled_by_human'):
             short_id = await self.person_ticket('HIGH')
@@ -191,5 +195,5 @@ class SpentTests(unittest.TestCase):
     def test_a_change_after_the_close(self) -> None:
         self.assertEqual(
             self.spent('done', (4, 'build', 'review'), (12, 'review', 'done')),
-            [('build', 4), ('review', 6), ('done', 0)],
+            [('build', 4), ('review', 6)],
         )

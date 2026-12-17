@@ -90,6 +90,7 @@ export function InitiativePage() {
           {tab === 'board' && (
             <TicketBoard
               filter={{ initiative: [initiative.key] }}
+              key={initiative.id}
               orgSlug={orgSlug}
             />
           )}

@@ -128,7 +128,11 @@ export function TeamPage() {
           <Stats stats={s} />
           <PageTabs active={current} tabs={tabs} />
           {current === 'board' && (
-            <TicketBoard filter={{ team: [slug] }} orgSlug={orgSlug} />
+            <TicketBoard
+              filter={{ team: [slug] }}
+              key={`${orgSlug}/${slug}`}
+              orgSlug={orgSlug}
+            />
           )}
           {(current === 'overview' || current === 'projects') &&
             (projectsQuery.error ? (

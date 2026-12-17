@@ -150,11 +150,15 @@ export function InitiativeNumbers({
                   render: (t) => <Num>{formatMoney(t.cost_total)}</Num>,
                 },
               ]}
-              emptyMessage="No agent cost yet."
+              emptyMessage={
+                data.costs
+                  ? 'No agent cost yet.'
+                  : 'You need ticket:read to see the tickets.'
+              }
               getRowHref={(t) => ticketsPath(orgSlug, t.short_id)}
               getRowKey={(t) => t.short_id}
               getRowLabel={(t) => t.title}
-              rows={data.costs}
+              rows={data.costs ?? []}
             />
             <AdminTable
               columns={[

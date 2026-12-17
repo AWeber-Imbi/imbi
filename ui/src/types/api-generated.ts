@@ -21160,9 +21160,9 @@ export interface components {
             done: components["schemas"]["DoneOfDay"][];
             /**
              * Costs
-             * @description The 100 tickets that cost the most.
+             * @description The 100 tickets that cost the most. ``null``: the caller has no ``ticket:read``.
              */
-            costs: components["schemas"]["TicketCost"][];
+            costs: components["schemas"]["TicketCost"][] | null;
             /**
              * Stages
              * @description The time in each stage, from the ticket log. ``null``: the log did not answer.

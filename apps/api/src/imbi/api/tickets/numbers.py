@@ -145,8 +145,8 @@ def _spent(
         *((change.at, change.after) for change in changes),
         (ticket['until'], None),
     ]:
-        # A change after the close adds nothing.
+        # A stage that the ticket got after the close has no time.
         end = max(start, min(at, ticket['until']))
-        if stage:
+        if stage and end > start:
             yield stage, (end - start).total_seconds() / 3600
         stage, start = after, end

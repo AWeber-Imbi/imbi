@@ -147,7 +147,12 @@ export function TicketBoard({
     schema.data.filterable.find((f) => f.field === 'stage')?.enum ?? []
   const at = (t: TicketListItem) => moves[t.short_id] ?? stageOf(t)
   const columns = [
-    ...new Set([NONE, ...declared, ...tickets.data.map(stageOf)]),
+    ...new Set([
+      NONE,
+      ...declared,
+      ...tickets.data.map(stageOf),
+      ...Object.values(moves),
+    ]),
   ]
   if (columns.length === 1)
     return (
