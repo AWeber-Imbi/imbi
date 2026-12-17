@@ -10,7 +10,7 @@ import {
   overrideTicketStage,
   patchInitiative,
 } from '@/api/endpoints'
-import { fireEvent, render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { Initiative, InitiativeStage, Ticket } from '@/types'
 
 import { GateActions } from '../GateActions'
@@ -137,6 +137,14 @@ describe('InitiativeProcess', () => {
     )
   })
 
+  it('keeps who decides after a click on the same kind of stage', () => {
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    const role = screen.getByLabelText('Role that decides decide')
+    const decide = screen.getByRole('radiogroup', { name: /decide/ })
+    fireEvent.click(within(decide).getByRole('radio', { name: 'Decision' }))
+    expect(role).toHaveValue('product-owner')
+  })
+
   it('shows the stage of the link', () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
@@ -248,7 +256,8 @@ describe('GateActions', () => {
 
   it('keeps the other actions in a stage that is no gate', async () => {
     show('ada@example.com', 'build')
-    await waitFor(() => expect(getInitiative).toHaveBeenCalled())
-    expect(screen.getByText('other actions')).toBeInTheDocument()
+    // Not before the stage is known: the server can refuse them.
+    expect(screen.queryByText('other actions')).toBeNull()
+    expect(await screen.findByText('other actions')).toBeInTheDocument()
   })
 })

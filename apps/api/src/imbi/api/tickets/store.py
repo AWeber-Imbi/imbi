@@ -3249,6 +3249,8 @@ class TicketStore:
                 found = await _at_gate(write)
                 if (
                     found
+                    # Not while its approver agent has it.
+                    and write.task['assignee_kind'] == 'person'
                     and write.task['assignee'] != owner
                     and _approves(write.task, *found, owner)
                 ):

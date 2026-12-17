@@ -618,6 +618,10 @@ class AgentGateTests(ProcessTestCase):
         await self.store.set_owner(self.org, self.lead, self.member, ACTOR)
         await self.at(self.lead, 'gate', 'needs_review', self.member)
 
+    async def test_a_new_owner_does_not_take_it_from_the_agent(self) -> None:
+        await self.store.set_owner(self.org, self.lead, self.member, ACTOR)
+        await self.at(self.lead, 'gate', 'queued', self.reviewer_id)
+
     async def test_an_agent_with_no_role_hands_off_to_the_owner(
         self,
     ) -> None:

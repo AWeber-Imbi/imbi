@@ -102,8 +102,9 @@ export function InitiativeProcess({
   useDirtyState(saved, draft, {
     // A link to a stage stays on this form.
     bypassPrefixes: ['/login', '/auth/', path],
-    enabled: canWrite && !save.isPending,
+    enabled: canWrite,
   })
+  const disabled = !canWrite || save.isPending
   const errors = stageErrors(stages)
   const empty = emptyRoles({ roles: initiative.roles, stages })
   const gone = saved.stages
@@ -161,7 +162,7 @@ export function InitiativeProcess({
           they work on a ticket of this initiative.
         </p>
         <Textarea
-          disabled={!canWrite}
+          disabled={disabled}
           id={id}
           onChange={(e) => setDraft({ ...draft, guidance: e.target.value })}
           rows={8}
@@ -180,7 +181,7 @@ export function InitiativeProcess({
           <StageFields
             agents={agents}
             at={at}
-            disabled={!canWrite}
+            disabled={disabled}
             error={errors[at]}
             key={at}
             linked={linked}
@@ -198,6 +199,7 @@ export function InitiativeProcess({
         {canWrite && (
           <Button
             className="self-start"
+            disabled={disabled}
             onClick={() => setStages([...stages, blankStage()])}
             size="sm"
             type="button"
@@ -344,14 +346,16 @@ function StageFields({
         />
         <SegmentedControl
           ariaLabel={`When ${name} ends`}
-          onValueChange={(exit) =>
+          onValueChange={(exit) => {
+            // A click on the same one must not remove who decides.
+            if (exit === stage.exit) return
             onChange({
               ...blankStage(),
               exit: exit as InitiativeStage['exit'],
               instructions: stage.instructions,
               stage: stage.stage,
             })
-          }
+          }}
           value={stage.exit}
         >
           <SegmentedControlItem value="finished">Work</SegmentedControlItem>

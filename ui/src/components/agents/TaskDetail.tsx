@@ -988,7 +988,8 @@ function TaskHeader({
     task.status === 'closed' ? null : task.initiative?.key,
     task.custom_fields.stage,
   )
-  const atGate = !!process && isGate(process.stage)
+  // While the process loads, as at a gate: the server can refuse the rest.
+  const atGate = process === null || (!!process && isGate(process.stage))
   return (
     <div className="border-tertiary flex shrink-0 flex-col gap-3 border-b px-6 pt-5 pb-4">
       <div className="flex items-start gap-3">

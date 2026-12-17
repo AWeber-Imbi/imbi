@@ -42,6 +42,7 @@ export function GateActions({
   const { user } = useAuth()
   const canOverride = useHasPermission('initiative:override', orgSlug)
   const process = useProcessStage(orgSlug, initiative, name)
+  if (process === null) return null
   if (!process || !isGate(process.stage)) return children
   const { approver = assignee, next, stage } = process
   const forward = next ? `Go to ${labelOf(next.stage)}` : 'Close it as done'
