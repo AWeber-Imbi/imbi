@@ -82,7 +82,7 @@ import type {
 
 import { AgentActivityIcon } from './AgentActivityIcon'
 import { useAgentList } from './agentQueries'
-import { ticketsPath } from './agentsNav'
+import { ticketsPath, useTicketHref } from './agentsNav'
 import { NewTaskDialog } from './NewTaskDialog'
 import { PriorityBadge } from './priority'
 import { TaskDetail } from './TaskDetail'
@@ -167,12 +167,6 @@ export function TasksPage() {
       navigate(ticketsPath())
     previousOrg.current = orgSlug
   }, [orgSlug, taskOrg, navigate])
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: 'imbi:tickets:split',
-    panelIds: ['list', 'detail'],
-    storage,
-  })
-
   if (!orgSlug || !canRead) {
     return (
       <div className="text-tertiary p-8 text-center">
@@ -197,6 +191,39 @@ export function TasksPage() {
     )
   }
 
+  return (
+    <TicketsSplit
+      orgSlug={orgSlug}
+      shortId={taskOrg ? shortId : undefined}
+      tab={tab}
+      ticketOrg={taskOrg}
+    />
+  )
+}
+
+/**
+ * The inbox in a resizable pane beside the open ticket. `projectId`
+ * keeps the tickets of one project. The ticket is in `ticketOrg`, which
+ * the selected org can lag behind. The caller checks `ticket:read`.
+ */
+export function TicketsSplit({
+  orgSlug,
+  projectId,
+  shortId,
+  tab,
+  ticketOrg = orgSlug,
+}: {
+  orgSlug: string
+  projectId?: string
+  shortId?: string
+  tab?: string
+  ticketOrg?: string
+}) {
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: 'imbi:tickets:split',
+    panelIds: ['list', 'detail'],
+    storage,
+  })
   // The Group sets its own height to 100%; the page sets the height.
   return (
     <div className="h-full">
@@ -213,17 +240,18 @@ export function TasksPage() {
           minSize="20%"
         >
           <TaskInbox
-            key={orgSlug}
+            key={`${orgSlug}:${projectId ?? ''}`}
             orgSlug={orgSlug}
-            selected={taskOrg === orgSlug ? shortId : undefined}
+            projectId={projectId}
+            selected={ticketOrg === orgSlug ? shortId : undefined}
           />
         </Panel>
         <Separator className="hover:after:bg-amber-border focus-visible:after:bg-amber-border relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors" />
         <Panel className="flex min-h-0 flex-col" id="detail" minSize="35%">
-          {taskOrg && shortId ? (
+          {shortId ? (
             <TaskDetail
-              key={`${taskOrg}:${shortId}`}
-              orgSlug={taskOrg}
+              key={`${ticketOrg}:${shortId}`}
+              orgSlug={ticketOrg}
               shortId={shortId}
               tab={tab}
             />
@@ -420,9 +448,11 @@ function stickyHeader(
 
 function TaskInbox({
   orgSlug,
+  projectId,
   selected,
 }: {
   orgSlug: string
+  projectId?: string
   selected?: string
 }) {
   const [text, setText] = useStoredState<string>(
@@ -475,6 +505,7 @@ function TaskInbox({
     owner: nonEmpty(
       filters.owners.flatMap((o) => (o !== ME ? [o] : (user?.email ?? []))),
     ),
+    project_id: projectId ? [projectId] : undefined,
     q,
     status: nonEmpty(filters.states),
     swarm_runs: filters.swarmRuns || undefined,
@@ -970,7 +1001,11 @@ function TaskInbox({
           {footerText(total, byRun ? counts.data.tickets : undefined, byRun)}
         </div>
       )}
-      <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} />
+      <NewTaskDialog
+        isOpen={creating}
+        onClose={() => setCreating(false)}
+        projectId={projectId}
+      />
     </>
   )
 }
@@ -1028,6 +1063,7 @@ function TaskRow({
   task: TicketListItem
 }) {
   const { search } = useLocation()
+  const ticketHref = useTicketHref()
   const [over, setOver] = useState<'above' | 'below'>()
   const half = (e: React.DragEvent<HTMLElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -1086,7 +1122,7 @@ function TaskRow({
         over === 'below' &&
           'shadow-[inset_0_-2px_0_var(--border-color-amber-border)]',
       )}
-      to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
+      to={{ pathname: ticketHref(orgSlug, task.short_id), search }}
       {...dnd}
     >
       <MaybeTooltip

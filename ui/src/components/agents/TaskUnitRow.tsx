@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
 import type { TicketListItem, TicketUnit, TicketUnitItem } from '@/types'
 
 import { AgentActivityIcon } from './AgentActivityIcon'
-import { agentsPath, ticketsPath } from './agentsNav'
+import { agentsPath, useTicketHref } from './agentsNav'
 import {
   assigneeOf,
   type InboxGroupId,
@@ -67,6 +67,7 @@ export function TaskUnitRow({
   task: TicketListItem & { unit: TicketUnit }
 }) {
   const { search } = useLocation()
+  const ticketHref = useTicketHref()
   const unit = task.unit
   const title = unitTitle(unit, task.title)
   const trigger = TRIGGERS[task.origin.kind]
@@ -101,7 +102,7 @@ export function TaskUnitRow({
         <Link
           aria-current={active ? 'page' : undefined}
           className="flex min-w-0 flex-1 flex-col gap-1"
-          to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
+          to={{ pathname: ticketHref(orgSlug, task.short_id), search }}
         >
           <span className="flex items-baseline gap-2">
             <IconTooltip label={title}>
@@ -226,6 +227,7 @@ function UnitTree({
   top: TicketUnitItem
 }) {
   const [all, setAll] = useState(false)
+  const ticketHref = useTicketHref()
   // The last children, and the selected one wherever it is.
   const shown = all
     ? descendants
@@ -248,7 +250,7 @@ function UnitTree({
             : 'hover:bg-secondary',
         )}
         data-ticket={item.short_id.toUpperCase()}
-        to={{ pathname: ticketsPath(orgSlug, item.short_id), search }}
+        to={{ pathname: ticketHref(orgSlug, item.short_id), search }}
       >
         <span className="text-tertiary shrink-0 font-mono">
           {item.short_id}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
+import { ProjectTicketsTab } from '@/components/project/ProjectTicketsTab'
 import { LegacyTasksRedirect } from '@/pages/LegacyTasksRedirect'
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketListItem } from '@/types'
@@ -233,6 +234,31 @@ describe('Tasks', () => {
     expect((await screen.findByText('Busy')).closest('a')).toHaveAttribute(
       'href',
       '/tickets/acme/T-4',
+    )
+  })
+
+  it('lists the tickets of a project in its Tickets tab', async () => {
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    expect((await screen.findByText('Busy')).closest('a')).toHaveAttribute(
+      'href',
+      '/projects/widget/p-1/tickets/T-4',
+    )
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+    expect(endpoints.listTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
     )
   })
 

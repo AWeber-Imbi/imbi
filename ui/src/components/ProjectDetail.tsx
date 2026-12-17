@@ -65,6 +65,7 @@ import {
 import { IncidentsTab } from '@/components/project/IncidentsTab'
 import { LogsTab } from '@/components/project/LogsTab'
 import { ProjectPullRequestsTab } from '@/components/project/ProjectPullRequestsTab'
+import { ProjectTicketsTab } from '@/components/project/ProjectTicketsTab'
 import { ProjectActivityLog } from '@/components/ProjectActivityLog'
 import {
   GENERAL,
@@ -149,6 +150,7 @@ const VALID_TABS = [
   'score-history',
   'doctor',
   'settings',
+  'tickets',
 ] as const
 
 type TabType = (typeof VALID_TABS)[number]
@@ -163,7 +165,7 @@ const TAB_GROUPS: { label?: string; tabs: TabType[] }[] = [
   { tabs: ['pull-requests'] },
   {
     label: 'Operations',
-    tabs: ['configuration', 'logs', 'incidents', 'operations-log'],
+    tabs: ['configuration', 'logs', 'incidents', 'operations-log', 'tickets'],
   },
   { tabs: ['documents'] },
   { label: 'Health', tabs: ['score-history', 'doctor'] },
@@ -389,6 +391,7 @@ export function ProjectDetail({
   // The policies give "Update to X" text where a policy has no hint.
   // Only some roles can read them; the card works without them.
   const canReadPolicies = useHasPermission('scoring_policy:read', orgSlug)
+  const canReadTickets = useHasPermission('ticket:read', orgSlug)
   const { data: scoringPolicies } = useQuery({
     enabled: canReadPolicies && activeTab === 'overview',
     queryFn: ({ signal }) => listScoringPolicies(signal),
@@ -864,6 +867,7 @@ export function ProjectDetail({
     incidents: !hasIncidentsPlugin,
     logs: !hasLogsPlugin,
     'pull-requests': !hasLifecyclePlugin,
+    tickets: !canReadTickets,
   }
   const activeTabDisabled = tabDisabled[activeTab] ?? false
 
@@ -1145,6 +1149,7 @@ export function ProjectDetail({
     },
     { id: 'score-history', label: 'Score history' },
     { id: 'doctor', label: 'Doctor' },
+    { id: 'tickets', label: 'Tickets' },
   ]
   const byId = new Map(
     tabs.map((t) => [t.id, { ...t, disabled: tabDisabled[t.id] }]),
@@ -1644,6 +1649,17 @@ export function ProjectDetail({
             }
           />
         </TabsContent>
+        {canReadTickets && (
+          <TabsContent value="tickets">
+            <ProjectTicketsTab
+              basePath={`${projectBase}/tickets`}
+              orgSlug={orgSlug}
+              projectId={project.id}
+              shortId={activeTab === 'tickets' ? initialSubId : undefined}
+              tab={activeTab === 'tickets' ? initialSubAction : undefined}
+            />
+          </TabsContent>
+        )}
         <TabsContent value="operations-log">
           <OperationsLog
             embedded

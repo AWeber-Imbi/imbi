@@ -1321,6 +1321,14 @@ _WORKED_BY = (
 )
 
 
+#: A ticket ``t`` associated with a project of the parameter.
+_IN_PROJECTS = (
+    'EXISTS (SELECT 1 FROM tickets.ticket_projects AS tp'
+    ' WHERE tp.organization_id = t.organization_id'
+    ' AND tp.ticket_id = t.id AND tp.project_id = ANY(%s))'
+)
+
+
 def _owner_filters(
     conditions: list[sql.Composable],
     params: list[typing.Any],
@@ -1361,6 +1369,7 @@ def _search_filters(
     handed_off_by: str | None = None,
     worked_by: list[str] | None = None,
     initiatives: list[str] | None = None,
+    project_ids: list[str] | None = None,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
@@ -1372,7 +1381,8 @@ def _search_filters(
     ``worked_by`` matches the tickets that one of these agents is
     assigned to or worked in a ticket session, so a ticket that an
     agent handed off stays in that agent's history. ``initiatives``
-    are keys.
+    are keys. ``project_ids`` matches the tickets associated with
+    one of these projects.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
@@ -1412,6 +1422,9 @@ def _search_filters(
         conditions.append(sql.SQL('labels @> %s'))
         params.append(normalize_labels(labels))
     _owner_filters(conditions, params, team_ids, initiatives)
+    if project_ids:
+        conditions.append(sql.SQL(_IN_PROJECTS))
+        params.append(list(project_ids))
     for field, op, values in custom_fields or ():
         if op in ('exists', 'not_exists'):
             not_ = 'NOT ' if op == 'not_exists' else ''
@@ -1893,6 +1906,7 @@ class TicketStore:
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
+        project_ids: list[str] | None = None,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -1930,6 +1944,7 @@ class TicketStore:
             handed_off_by,
             worked_by,
             initiatives,
+            project_ids,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -1992,6 +2007,7 @@ class TicketStore:
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
+        project_ids: list[str] | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -2015,6 +2031,7 @@ class TicketStore:
             handed_off_by,
             worked_by,
             initiatives,
+            project_ids,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -2065,6 +2082,7 @@ class TicketStore:
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
+        project_ids: list[str] | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -2089,6 +2107,7 @@ class TicketStore:
             handed_off_by,
             worked_by,
             initiatives,
+            project_ids,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)

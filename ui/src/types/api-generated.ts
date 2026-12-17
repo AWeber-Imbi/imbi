@@ -44835,6 +44835,8 @@ export interface operations {
                 /** @description The keys of initiatives. */
                 initiative?: string[] | null;
                 team?: string[] | null;
+                /** @description The ids of projects the tickets are associated with. */
+                project_id?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;
@@ -44934,6 +44936,8 @@ export interface operations {
                 /** @description The keys of initiatives. */
                 initiative?: string[] | null;
                 team?: string[] | null;
+                /** @description The ids of projects the tickets are associated with. */
+                project_id?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;
@@ -44987,6 +44991,8 @@ export interface operations {
                 /** @description The keys of initiatives. */
                 initiative?: string[] | null;
                 team?: string[] | null;
+                /** @description The ids of projects the tickets are associated with. */
+                project_id?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;
@@ -45036,6 +45042,8 @@ export interface operations {
                 /** @description The keys of initiatives. */
                 initiative?: string[] | null;
                 team?: string[] | null;
+                /** @description The ids of projects the tickets are associated with. */
+                project_id?: string[] | null;
                 /** @description Filter tickets by custom field, as ``field:op[:value]`` (repeatable; combined with AND). Operators: eq, ne, in, not_in (comma-separated values), exists, not_exists. ne/not_in exclude tickets where the field is unset. Example: severity:in:sev1,sev2 */
                 filter?: string[] | null;
                 mine?: boolean;

@@ -2257,6 +2257,12 @@ async def _ticket_filters(
         fastapi.Query(description='The keys of initiatives.'),
     ] = None,
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    project_id: typing.Annotated[
+        list[str] | None,
+        fastapi.Query(
+            description='The ids of projects the tickets are associated with.'
+        ),
+    ] = None,
     filters: CustomFieldFilters = None,
     mine: bool = False,
     involved: bool = False,
@@ -2289,6 +2295,7 @@ async def _ticket_filters(
             'labels': label,
             'team_ids': team_ids,
             'initiatives': initiative,
+            'project_ids': project_id,
             'custom_fields': custom,
             'swarm_runs': swarm_runs,
         },
