@@ -25,12 +25,14 @@ vi.mock('@/api/endpoints', () => ({
   createTicket: vi.fn(),
   deleteTicket: vi.fn(),
   getAgentToolCatalog: vi.fn(),
+  getProjectListItem: vi.fn(),
   getProjectsSlim: vi.fn(),
   getTicket: vi.fn(),
   getTicketPosition: vi.fn(),
   getTicketSchema: vi.fn(() => Promise.resolve({ sections: [] })),
   listAdminUsers: vi.fn(),
   listAgents: vi.fn(),
+  listInitiatives: vi.fn(() => Promise.resolve([])),
   listTeams: vi.fn(() => Promise.resolve([])),
   listTicketEvents: vi.fn(),
   listTickets: vi.fn(),
@@ -289,6 +291,26 @@ describe('Tasks', () => {
     expect(endpoints.getProjectsSlim).toHaveBeenCalledTimes(1)
   })
 
+  it('offers a selected archived project in the Project menu', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { archived: false, id: 'p-9', slug: 'widget' },
+    ] as never)
+    vi.mocked(endpoints.getProjectListItem).mockResolvedValue({
+      archived: true,
+      id: 'p-8',
+      slug: 'legacy',
+    } as never)
+    renderAt('/tickets?project=p-8')
+    await screen.findByText('Busy')
+    expect(await screen.findByText('legacy')).toBeInTheDocument()
+    expect(endpoints.getProjectListItem).toHaveBeenCalledWith(
+      'acme',
+      'p-8',
+      expect.anything(),
+    )
+    expect(endpoints.getProjectListItem).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves the Project filter out of a project Tickets tab', async () => {
     window.history.pushState({}, '', '/projects/widget/p-1/tickets?project=p-9')
     render(
@@ -341,6 +363,47 @@ describe('Tasks', () => {
       '?state=running&project=p-2',
     )
     expect(window.location.search).toBe('?state=running')
+  })
+
+  it('drops a Project parameter from a project tab address', async () => {
+    window.sessionStorage.setItem('imbi.tickets.filters', '?project=p-2')
+    window.history.pushState(
+      {},
+      '',
+      '/projects/widget/p-1/tickets?project=p-9&state=running',
+    )
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    await waitFor(() => expect(window.location.search).toBe('?state=running'))
+    expect(window.sessionStorage.getItem('imbi.tickets.filters')).toBe(
+      '?state=running&project=p-2',
+    )
+  })
+
+  it('offers the initiative action in a project tab without filters', async () => {
+    vi.mocked(endpoints.listInitiatives).mockResolvedValue([
+      { key: 'I-1', name: 'Launch' },
+    ] as never)
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(
+      await screen.findByRole('button', {
+        name: 'Add these tickets to an initiative',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('shows the summary fields of a row as chips', async () => {

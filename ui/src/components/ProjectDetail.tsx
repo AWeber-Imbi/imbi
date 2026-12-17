@@ -512,12 +512,14 @@ export function ProjectDetail({
       // query whose key carries this project id. Org-level lookups
       // (link defs, scoring policies, identity plugins) are left alone.
       // The Tickets tab keys its queries by the org, with the project id
-      // inside the params, so the org's ticket queries reload too.
+      // inside the params, so the org's ticket lists reload too, and so
+      // do its ticket details: a closed ticket's detail does not poll.
       await Promise.all([
         queryClient.invalidateQueries({
           predicate: (q) => q.queryKey.includes(project.id),
         }),
         queryClient.invalidateQueries({ queryKey: queryKeys.tickets(orgSlug) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.ticket(orgSlug) }),
       ])
     } finally {
       setIsRefreshing(false)

@@ -207,8 +207,11 @@ export function useTaskFilters(inProject = false) {
     [hash, navigate, pathname, search, shown, state],
   )
   useEffect(() => {
-    if (!inAddress && activeCount(shown(filters)) > 0) go(filters)
-  }, [filters, go, inAddress, shown])
+    // A Project parameter in a project inbox address is ignored, so it
+    // comes out, or ticket links would carry it.
+    const ignored = inProject && new URLSearchParams(search).has('project')
+    if (ignored || (!inAddress && activeCount(shown(filters)) > 0)) go(filters)
+  }, [filters, go, inAddress, inProject, search, shown])
   const setFilters = useCallback(
     (next: TaskFilters) => {
       remember(next)

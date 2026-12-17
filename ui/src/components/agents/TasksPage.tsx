@@ -18,6 +18,7 @@ import {
 import {
   keepPreviousData,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
@@ -51,6 +52,7 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import {
+  getProjectListItem,
   getProjectsSlim,
   getTicketPosition,
   listTicketLabels,
@@ -330,6 +332,11 @@ function Marked({
 
 function nonEmpty<T>(values: T[]) {
   return values.length ? values : undefined
+}
+
+/** The data of the query results that have some. */
+function presentData<T>(results: { data?: null | T }[]): T[] {
+  return results.flatMap((r) => (r.data ? [r.data] : []))
 }
 
 /** Whether the unit lists the ticket `shortId`. */
@@ -661,15 +668,32 @@ function TaskInbox({
     // the inbox polls from reading it again.
     queryKey: queryKeys.projectsSlim(orgSlug),
   })
+  // The slim list leaves out archived projects, so a selected project
+  // that it lacks is read on its own.
+  const unlisted = useMemo(
+    () =>
+      projectList
+        ? filters.projects.filter((id) => !projectList.some((p) => p.id === id))
+        : [],
+    [filters.projects, projectList],
+  )
+  const selectedArchived = useQueries({
+    combine: presentData,
+    queries: unlisted.map((id) => ({
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        getProjectListItem(orgSlug, id, signal),
+      queryKey: [...queryKeys.projectsSlim(orgSlug), id],
+    })),
+  })
   // An archived project is offered only while the filter has it.
   const projects = useMemo(
     () =>
       projectId
         ? undefined
-        : (projectList ?? [])
+        : [...(projectList ?? []), ...selectedArchived]
             .filter((p) => !p.archived || filters.projects.includes(p.id))
             .sort((a, b) => a.slug.localeCompare(b.slug)),
-    [filters.projects, projectId, projectList],
+    [filters.projects, projectId, projectList, selectedArchived],
   )
   const { data: initiatives = [] } = useInitiatives(orgSlug)
   // The menu offers only the fields with a fixed set of values.
@@ -715,7 +739,8 @@ function TaskInbox({
     if (target === shortId) return
     rank.mutate({ after, shortId })
   }
-  const filtered = activeCount(filters) > 0
+  // A project inbox is narrowed to its project, with or without filters.
+  const filtered = !!projectId || activeCount(filters) > 0
   const total = counts.data
     ? INBOX_GROUPS.reduce((sum, g) => sum + (counts.data[g.id] ?? 0), 0)
     : 0
