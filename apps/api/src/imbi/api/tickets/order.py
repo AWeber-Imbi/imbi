@@ -90,7 +90,8 @@ class Place(typing.NamedTuple):
     """Why a ticket is where it is in its pool (PRD D6)."""
 
     pool: str
-    #: The place in the pool, from 1.
+    #: The place in the pool, from 1, of the tickets that still wait: a
+    #: ticket that a runner has does not count, but the list shows it.
     position: int
     #: The place among the tickets of the same initiative, from 1.
     place: int

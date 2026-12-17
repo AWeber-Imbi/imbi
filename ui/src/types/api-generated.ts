@@ -29818,7 +29818,7 @@ export interface components {
             pool: "agents" | "team";
             /**
              * Position
-             * @description The place in the pool, from 1.
+             * @description The place in the pool, from 1. A ticket that a runner has does not count.
              */
             position: number;
             /**

@@ -6795,7 +6795,8 @@ async def _rank_after(
     lo = above[-1]['backlog_rank']
     if lo is None:
         # Rank the unranked tickets down to the anchor, in the order
-        # that the backlog shows them, after the ranked ones.
+        # that the backlog shows them, after the ranked ones. Nobody chose
+        # these places: they have no event, and agents can move them.
         last = await value(
             'SELECT coalesce(max(backlog_rank), 0) FROM tickets.tickets'  # noqa: S608
             ' WHERE ' + _BACKLOG

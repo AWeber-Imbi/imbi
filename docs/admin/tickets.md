@@ -659,7 +659,7 @@ GET /organizations/{org}/tickets/{short_id}/place
 | Field | Meaning |
 |---|---|
 | `pool` | `agents`, or `team` for a person ticket |
-| `position` | The place in the pool, from 1 |
+| `position` | The place in the pool, from 1. A ticket that a runner has is in the list, but does not count |
 | `place` | The place among the tickets of the same initiative in the pool |
 | `critical` | The ticket goes before the initiatives take turns |
 | `level`, `weight` | The level of the initiative and its weight |

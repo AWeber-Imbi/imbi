@@ -84,9 +84,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    approval setting, cancel an initiative, or change the weights of the
    levels. This release has the API only.
 2. At the first start, Imbi adds the columns `initiative_id` and
-   `rank_placed_by`, and a foreign key, to `tickets.tickets`. An agent can
-   no longer move a ticket that a person ranked, also before the upgrade.
-   There is no step for you.
+   `rank_placed_by`, and a foreign key, to `tickets.tickets`. When all the
+   pods have the new release, an agent can no longer move a ticket that a
+   person ranked. For the ranks from before the upgrade, Imbi finds the
+   person in the `rank.changed` events. A ticket with a rank and no such
+   event stays free for agents to move. For a rank that a person sets on
+   an old pod during the rollout, restart one pod after the rollout.
 3. Behavior change: agent runners follow the backlog rank, which they
    ignored before. They take Critical (`urgent`) tickets first. Then the
    initiatives take turns, and the tickets with no initiative take turns as

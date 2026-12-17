@@ -754,7 +754,8 @@ class TicketPlace(pydantic.BaseModel):
         'or the people of its team.'
     )
     position: int = pydantic.Field(
-        description='The place in the pool, from 1.'
+        description='The place in the pool, from 1. A ticket that a runner '
+        'has does not count.'
     )
     place: int = pydantic.Field(
         description='The place among the tickets of the same initiative in '

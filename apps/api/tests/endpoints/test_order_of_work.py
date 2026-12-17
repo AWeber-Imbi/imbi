@@ -251,6 +251,10 @@ class ClaimOrderTests(OrderTestCase):
 
     async def test_a_rank_from_before_the_upgrade(self) -> None:
         ranked, beside = await self.ticket(), await self.ticket()
+        # The rank of this one comes from the ticket that goes after it.
+        passed = await self.ticket()
+        last = await self.ticket()
+        await self.rank(last, passed)
         await self.rank(beside, None)
         await self.rank(ranked, None)
         async with self.pool.connection() as conn:
@@ -271,7 +275,10 @@ class ClaimOrderTests(OrderTestCase):
         self.assertEqual(
             (await self.place(ranked))['rank_placed_by'], 'person'
         )
-        self.assertIsNone((await self.place(beside))['rank_placed_by'])
+        for free in (beside, passed):
+            place = await self.place(free)
+            self.assertIsNotNone(place['backlog_rank'])
+            self.assertIsNone(place['rank_placed_by'])
 
     async def _weights(self, org: str) -> typing.Any:
         async with self.pool.connection() as conn:
