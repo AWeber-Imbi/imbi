@@ -48,6 +48,7 @@ export function StatusActions({
       {(status === 'done' ? canWrite : status === 'cancelled' && canCancel) &&
         button('Make active', () => change.mutate('active'))}
       <ConfirmDialog
+        cancelLabel="Keep it"
         confirmLabel="Cancel initiative"
         description={
           open

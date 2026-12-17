@@ -53,12 +53,14 @@ export function AddToInitiativeDialog({
             also from a different initiative.
           </DialogDescription>
         </DialogHeader>
-        <InitiativePicker
-          none={null}
-          onChange={setKey}
-          orgSlug={orgSlug}
-          value={key}
-        />
+        <div className="p-6">
+          <InitiativePicker
+            none={null}
+            onChange={setKey}
+            orgSlug={orgSlug}
+            value={key}
+          />
+        </div>
         <DialogFooter>
           <Button
             disabled={add.isPending}

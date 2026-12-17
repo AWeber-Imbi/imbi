@@ -117,7 +117,7 @@ export function InitiativePicker({
   const { data = [] } = useInitiatives(orgSlug)
   const options = data
     .filter((i) => i.status === 'active' || i.key === value)
-    .map((i) => ({ label: `${i.key} ${i.name}`, value: i.key }))
+    .map((i) => ({ label: `${i.name} (${i.key})`, value: i.key }))
   return (
     <>
       <label className="sr-only" htmlFor={id}>
@@ -177,7 +177,7 @@ export function ProgressCell({ initiative }: { initiative: Initiative }) {
         className="h-1.5 w-20"
         value={progressOf(initiative)}
       />
-      <span className="text-secondary font-mono text-xs tabular-nums">
+      <span className="font-mono text-xs text-secondary tabular-nums">
         {tickets - open}/{tickets}
       </span>
     </div>

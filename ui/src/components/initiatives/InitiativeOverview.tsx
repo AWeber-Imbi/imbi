@@ -82,9 +82,11 @@ export function InitiativeOverview({
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
         <Section title="Description">
           {initiative.description ? (
-            <RichMarkdown>{initiative.description}</RichMarkdown>
+            <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+              <RichMarkdown>{initiative.description}</RichMarkdown>
+            </div>
           ) : (
-            <p className="text-tertiary text-sm">No description.</p>
+            <p className="text-sm text-tertiary">No description.</p>
           )}
         </Section>
         <Section title="Details">
@@ -148,7 +150,7 @@ function Activity({
               {describe(event)}
             </span>
             <RelativeTime
-              className="text-tertiary shrink-0 text-xs"
+              className="shrink-0 text-xs text-tertiary"
               value={event.created_at}
             />
           </li>
@@ -180,7 +182,7 @@ function describe({ changes, type }: InitiativeEvent): string {
 function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
     <Card className="p-5">
-      <h2 className="text-overline text-tertiary mb-4 uppercase">{title}</h2>
+      <h2 className="mb-4 text-overline text-tertiary uppercase">{title}</h2>
       {children}
     </Card>
   )
@@ -188,7 +190,7 @@ function Section({ children, title }: { children: ReactNode; title: string }) {
 
 function Stack({ children, title }: { children: ReactNode[]; title: string }) {
   return (
-    <div className="border-tertiary flex flex-col gap-1.5 border-t pt-3">
+    <div className="flex flex-col gap-1.5 border-t border-tertiary pt-3">
       <dt className="text-tertiary">{title}</dt>
       <dd className="flex flex-col items-start gap-1.5">
         {children.length ? children : '—'}

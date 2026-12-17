@@ -35,29 +35,31 @@ export function NewInitiativeDialog({
             A named body of work that tickets belong to.
           </DialogDescription>
         </DialogHeader>
-        <InitiativeForm
-          footer={(ready) => (
-            <div className="flex justify-end gap-2">
-              <Button
-                disabled={create.isPending}
-                onClick={onClose}
-                type="button"
-                variant="outline"
-              >
-                Cancel
-              </Button>
-              <Button disabled={!ready || create.isPending} type="submit">
-                Create initiative
-              </Button>
-            </div>
-          )}
-          onSubmit={(draft) =>
-            create.mutate(draft as InitiativeWrite, {
-              onSuccess: (made) => navigate(initiativePath(made.key)),
-            })
-          }
-          orgSlug={orgSlug}
-        />
+        <div className="p-6 pt-4">
+          <InitiativeForm
+            footer={(ready) => (
+              <div className="flex justify-end gap-2">
+                <Button
+                  disabled={create.isPending}
+                  onClick={onClose}
+                  type="button"
+                  variant="outline"
+                >
+                  Cancel
+                </Button>
+                <Button disabled={!ready || create.isPending} type="submit">
+                  Create initiative
+                </Button>
+              </div>
+            )}
+            onSubmit={(draft) =>
+              create.mutate(draft as InitiativeWrite, {
+                onSuccess: (made) => navigate(initiativePath(made.key)),
+              })
+            }
+            orgSlug={orgSlug}
+          />
+        </div>
       </DialogContent>
     </Dialog>
   )

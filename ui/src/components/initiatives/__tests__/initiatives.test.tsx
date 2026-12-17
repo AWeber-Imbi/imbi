@@ -191,9 +191,9 @@ describe('AddToInitiativeDialog', () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('combobox', { name: 'Initiative' }))
     // A done initiative takes no tickets.
-    await screen.findByText('LEADS Sales leads')
-    expect(screen.queryByText('OLD Old')).toBeNull()
-    fireEvent.click(screen.getByText('LEADS Sales leads'))
+    await screen.findByText('Sales leads (LEADS)')
+    expect(screen.queryByText('Old (OLD)')).toBeNull()
+    fireEvent.click(screen.getByText('Sales leads (LEADS)'))
     fireEvent.click(screen.getByRole('button', { name: 'Add to initiative' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(addTicketsToInitiative).toHaveBeenCalledWith('acme', 'LEADS', {

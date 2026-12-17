@@ -254,7 +254,7 @@ export function InitiativeForm({
         )}
       </Field>
       {problem && (
-        <p className="text-danger text-sm" role="alert">
+        <p className="text-sm text-danger" role="alert">
           {problem}
         </p>
       )}
@@ -295,7 +295,7 @@ function Field({
   const id = useId()
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <label className="text-secondary text-[13px] font-medium" htmlFor={id}>
+      <label className="text-[13px] font-medium text-secondary" htmlFor={id}>
         {label}
         {required && (
           <>
@@ -305,7 +305,7 @@ function Field({
         )}
       </label>
       {children(id)}
-      {hint && <span className="text-tertiary text-[12.5px]">{hint}</span>}
+      {hint && <span className="text-[12.5px] text-tertiary">{hint}</span>}
     </div>
   )
 }

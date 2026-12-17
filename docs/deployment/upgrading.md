@@ -82,7 +82,7 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    initiatives, and the Developer role can create and edit them. Only the
    Administrator role can set a level, change the guidance and the
    approval setting, cancel an initiative, or change the weights of the
-   levels. This release has the API only.
+   levels. The weights are in **Settings** > **Order of work**.
 2. At the first start, Imbi adds the columns `initiative_id` and
    `rank_placed_by`, and a foreign key, to `tickets.tickets`. When all the
    pods have the new release, an agent can no longer move a ticket that a

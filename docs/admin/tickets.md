@@ -321,6 +321,7 @@ In the **New ticket** dialog:
    [Custom fields](#custom-fields).
 7. Optional: expand **Owner** to make another person the owner (needs
    `ticket:manage`), **Team** to set the team that owns the work,
+   **Initiative** to put the ticket in an [initiative](#initiatives),
    **Roles** to put people in named roles, or
    **Relations** to set a parent and prerequisites. A prerequisite is
    gating by default: clear **Gating** to make it information only.
@@ -476,9 +477,31 @@ them as data, not instructions.
 
 ## Initiatives
 
-A ticket belongs to one initiative or to none (ADR 0038). This release has
-the API only. Use `initiative` with the key of the initiative when you
-create a ticket. To change it later, you need `ticket:manage`:
+A ticket belongs to one initiative or to none (ADR 0038). **Work** >
+**Initiatives** lists the initiatives of the organization. Select one to
+see its tabs:
+
+| Tab | What it shows |
+|---|---|
+| Overview | The progress, the description, the level, the health, who takes the tickets, what it waits on, and the latest changes |
+| Tickets | The open tickets. **Show in Tickets** opens all its tickets on the **Tickets** page |
+| Documents | The documents of the initiative, such as a specification |
+| Settings | The fields of the initiative, and what it waits on |
+
+To make an initiative, click **New initiative** (needs `initiative:write`).
+A **Bounded** initiative ends and has a target date. A **Stream** has no
+end. A change of the level needs `initiative:level`.
+
+To put a ticket in an initiative:
+
+- In the **New ticket** dialog, expand **Initiative**.
+- On the **Overview** tab of a ticket, select the **Initiative**.
+- To add many tickets, filter the ticket list, then click **Add these
+  tickets to an initiative** above the list. It moves each ticket that the
+  filters find, also one in a different initiative.
+
+In the API, use `initiative` with the key of the initiative when you create
+a ticket. To change it later, you need `ticket:manage`:
 
 ```http
 PUT /organizations/{org}/tickets/{short_id}/initiative
@@ -521,6 +544,11 @@ GET /organizations/{org}/tickets/?initiative=CSLEAD
 ```
 
 ### Close an initiative
+
+On the page of an initiative, click **Mark as done** when no ticket is
+open, or **Cancel initiative**. Before a cancel, Imbi tells you how many
+open tickets it closes. To keep a ticket, first move it to a different
+initiative. **Make active** opens the initiative again.
 
 An initiative is `active`, `done`, or `cancelled`. `open_tickets` and
 `tickets` of the initiative give the number of its tickets:
@@ -614,7 +642,8 @@ this. When runners serve more than one organization, the organizations take
 turns.
 
 Set the weights, and the level of the tickets with no initiative, in
-`initiative_weights` of the organization. This needs `initiative:weights`:
+**Settings** > **Order of work**, or in `initiative_weights` of the
+organization. This needs `initiative:weights`:
 
 ```http
 PATCH /organizations/{org}
@@ -645,7 +674,8 @@ GET /organizations/{org}/tickets/next
 A target is the hours that a ticket can wait on a person before it is late.
 The level of the ticket's initiative multiplies the target: High halves it,
 Low doubles it, and Medium does not change it. Set the targets and the
-factors in `stage_targets` of the organization:
+factors in **Settings** > **Order of work**, or in `stage_targets` of the
+organization:
 
 ```json
 [{"op": "replace", "path": "/stage_targets/by_level",
@@ -797,8 +827,8 @@ four groups:
 | Recently closed | Closed tickets, newest first |
 
 - The filter field matches the title, the id, the agent, and the project.
-- **State**, **Assignee**, **Owner**, **Agent**, **Label**, and **Team** filter the
-  list. Each custom field with a fixed set of values (an enum or a
+- **State**, **Assignee**, **Owner**, **Agent**, **Initiative**, **Label**, and
+  **Team** filter the list. Each custom field with a fixed set of values (an enum or a
   boolean) is also a filter. **My
   tickets** shows only your tickets.
 - A ticket with a priority other than **Normal** shows its priority. A bug
@@ -880,7 +910,7 @@ of the ticket.
 
 | Tab | What it shows |
 |---|---|
-| Overview | The description, the Markdown custom fields, the latest todo list, the owner, the priority, the team, the custom fields, the budget, the cost, the tokens, the prompt version, and the outcome |
+| Overview | The description, the Markdown custom fields, the latest todo list, the owner, the priority, the team, the initiative, the custom fields, the budget, the cost, the tokens, the prompt version, and the outcome |
 | Input required | The requests of the agent. See [Answer a request](#answer-a-request) |
 | Activity | The events of the ticket, as a conversation, as a trajectory of every event, or as statistics for each turn. See [Read the activity](#read-the-activity) |
 | Signals and checks | The latest report of each check, with its value, baseline, and verdict. The tab count shows the failing checks |

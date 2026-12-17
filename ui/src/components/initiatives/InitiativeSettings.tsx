@@ -87,10 +87,10 @@ function WaitsOn({
   })
   return (
     <Card className="flex flex-col gap-2 p-5">
-      <label className="text-primary text-sm font-medium" htmlFor="waits-on">
+      <label className="text-sm font-medium text-primary" htmlFor="waits-on">
         Waits on
       </label>
-      <p className="text-tertiary text-[12.5px]">
+      <p className="text-[12.5px] text-tertiary">
         Until these are done, the PM agent makes no implementation tickets for
         this initiative.
       </p>
@@ -100,7 +100,7 @@ function WaitsOn({
         onChange={(next) => change.mutate(next)}
         options={all
           .filter((i) => i.key !== initiative.key)
-          .map((i) => ({ label: `${i.key} ${i.name}`, value: i.key }))}
+          .map((i) => ({ label: `${i.name} (${i.key})`, value: i.key }))}
         placeholder="Add an initiative"
         value={value}
       />
