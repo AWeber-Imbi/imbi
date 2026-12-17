@@ -275,6 +275,16 @@ describe('Tasks', () => {
     )
     expect(await screen.findByText('Project is')).toBeInTheDocument()
     expect(screen.getByText('widget')).toBeInTheDocument()
+    // A new list query does not read the projects again.
+    fireEvent.click(screen.getByRole('button', { name: 'Show swarm runs' }))
+    await waitFor(() =>
+      expect(endpoints.countTickets).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ swarm_runs: true }),
+        expect.anything(),
+      ),
+    )
+    expect(endpoints.getProjectsSlim).toHaveBeenCalledTimes(1)
   })
 
   it('leaves the Project filter out of a project Tickets tab', async () => {

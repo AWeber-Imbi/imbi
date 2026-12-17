@@ -645,8 +645,9 @@ function TaskInbox({
   const { data: projectList } = useQuery({
     enabled: !projectId,
     queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
-    queryKey: ['projects', orgSlug, 'slim'],
-    staleTime: 60_000,
+    // Shared with the other project lists; the default staleness keeps
+    // the inbox polls from reading it again.
+    queryKey: queryKeys.projectsSlim(orgSlug),
   })
   // An archived project is offered only while the filter has it.
   const projects = useMemo(
