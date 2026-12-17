@@ -903,7 +903,8 @@ four groups:
 - The page starts with **Assignee is Me**, so it shows only your tickets.
   To see all tickets, remove this filter. The browser tab keeps your filters;
   a new tab starts with **Assignee is Me** again. A link with filters uses
-  its own filters.
+  its own filters. The address also has the search text and the grouping, so
+  you can send a view of the list as a link.
 - The filter field matches the title, the id, the agent, and the project.
   It searches only the tickets that the filters show.
 - **State**, **Assignee**, **Owner**, **Agent**, **Initiative**, **Label**, and
