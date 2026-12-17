@@ -75,6 +75,21 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.87.0
+
+1. Deploy imbi-api and imbi-slackbot at the same time. A request or a
+   handoff can now have no recipient, and the slackbot of 2.86.0 cannot
+   read it.
+2. Behavior change: the service account of an agent owns a ticket that a
+   workflow makes for the agent when no person started or caused the run.
+   Before, the person who activated the workflow owned it. Requests and
+   reviews of such a ticket go to the Slack channel of a team. See
+   [Tickets that an agent owns](../admin/tickets.md#tickets-that-an-agent-owns).
+    - Before you deploy, find the workflows that use the `owner` of a
+      ticket as an email address. The owner can now be the slug of a
+      service account.
+    - Tickets that exist keep their owner.
+
 ## 2.86.0
 
 1. After you deploy, run `imbi-api setup-permissions`. It adds the
