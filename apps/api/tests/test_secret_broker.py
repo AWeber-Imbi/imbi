@@ -1351,6 +1351,60 @@ class ModelKeyTestCase(secret_support.SecretCase):
             self.assertEqual(event.provider_id, self.ai_provider['id'])
             self.assertEqual(event.purpose, 'model_inference')
 
+    async def test_renewal_writes_no_task_event(self) -> None:
+        """A runner renews the key for as long as its task waits."""
+        result = await self.materialize()
+        await self.broker.release(
+            result.resolution_id,
+            reason='done',
+            actor=f'runner:{self.runner}',
+        )
+        self.assertEqual(await self.task_events(), [])
+        self.assertEqual(
+            [e.type for e in await self.audit_events()],
+            [
+                'secret_resolution_allowed',
+                'secret_materialized',
+                'secret_resolution_released',
+            ],
+        )
+
+    async def test_same_purpose_on_a_binding_writes_task_events(self) -> None:
+        """Only the reserved reference is quiet, not its purpose."""
+        reference = 'secret://production/other/token'
+        binding = await self.add_binding(
+            reference=reference, allowed_delivery_modes=['file_descriptor']
+        )
+        await self.add_grant(
+            [binding['id']],
+            purposes=['model_inference'],
+            delivery_modes=['file_descriptor'],
+        )
+        await self.broker.create_resolution(
+            self.context(), self.model_request(reference=reference)
+        )
+        self.assertEqual(
+            [(e['action'], e['result']) for e in await self.task_events()],
+            [('created', 'succeeded')],
+        )
+
+    async def test_refusal_and_failure_write_task_events(self) -> None:
+        self.ai_provider['credentials_encrypted'] = None
+        with self.assertRaises(providers.BrokerError):
+            await self.materialize()
+        await self.pin(None)
+        await self._denied('secret_access_denied', 'model_not_pinned')
+        self.assertEqual(
+            [
+                (e['action'], e['result'], e['reason'])
+                for e in await self.task_events()
+            ],
+            [
+                ('materialized', 'failed', 'ai_provider_no_credential'),
+                ('created', 'denied', 'model_not_pinned'),
+            ],
+        )
+
     async def test_workload_identity_token_is_bearer(self) -> None:
         self.ai_provider['credentials_encrypted'] = None
         self.ai_provider['workload_identity'] = {
