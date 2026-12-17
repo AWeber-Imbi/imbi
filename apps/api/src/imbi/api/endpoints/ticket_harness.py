@@ -263,6 +263,12 @@ class OutcomeSet(pydantic.BaseModel):
         description='The structured output that the agent returned, for '
         'a task with an output schema.',
     )
+    session_id: uuid.UUID | None = pydantic.Field(
+        default=None,
+        description='The session that did the work. When it is closed, '
+        'the call changes nothing: a repeat cannot finish the next stage '
+        'of a process.',
+    )
 
     @pydantic.model_validator(mode='after')
     def _reason_required(self) -> typing.Self:
@@ -1173,6 +1179,7 @@ async def set_agent_task_outcome(
             _agent_actor(task),
             output,
             agent_id=task['agent_id'],
+            session_id=data.session_id,
         )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err

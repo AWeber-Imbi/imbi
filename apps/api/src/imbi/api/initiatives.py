@@ -141,7 +141,7 @@ async def agent_prompt(db: graph.Graph, task: Row, base: str) -> str:
             'You decide this stage. Change nothing. Return `yes` when the '
             'ticket can go on, `no` when it cannot, or `needs_person` when '
             'a person must decide, and the reason.'
-            if task['output_schema'] == stages.DECISION_SCHEMA
+            if task['deciding']
             else 'Do only the work of this stage. When you finish, Imbi '
             'gives the ticket to the next stage.'
         )

@@ -607,7 +607,7 @@ works a ticket of the initiative. `stages` is the table, in order:
 | `instructions` | What the holder must do. An agent reads it after the guidance |
 | `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes |
 | `holder` | For `finished`: an `agent`, a `team`, or `roles`. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
-| `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent decides first and can ask the person in the role. With neither, the ticket moves on at once |
+| `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent gets the ticket and can ask the person in the role. That person can also decide while the agent does not work on the ticket. With neither, the ticket moves on at once |
 | `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes |
 
 When the ticket leaves the last stage, it closes as done. When an agent
@@ -626,7 +626,10 @@ workflows:
   decides, or, with no role, the owner.
 - When the approver is an agent with no role, the owner can decide only after
   the agent asks for a person or fails.
-- A person can always cancel the ticket, or move it back to an earlier stage.
+- A person can always cancel the ticket.
+- A person can move the ticket back to an earlier stage with no decision, but
+  not while an agent works on it.
+- A yes must wait while a prerequisite holds the ticket.
 - To change `stages` or `guidance`, or who has a role that approves, you must
   be a person with `initiative:process`. You also need it to take a ticket out of an
   initiative before its last gate.

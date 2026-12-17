@@ -81,7 +81,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    `initiative:override`, which lets an administrator move a ticket past the
    approver of a stage (ADR 0039). Only the Administrator role gets it.
 2. At the first start, Imbi adds the columns `stages` to
-   `tickets.initiatives` and `approves` to `tickets.sessions`. Set the stages
+   `tickets.initiatives`, `approves` and `stage` to `tickets.sessions`, and
+   `deciding` and `work_schema` to `tickets.tickets`. Set the stages
    of an initiative only when all the pods have the new release: a pod of the
    earlier release does not stop a ticket at a gate.
 3. The guidance of an initiative now replaces the base prompt of the

@@ -3800,6 +3800,11 @@ def _stage_errors(short_id: str) -> abc.Generator[None]:
                 'message': 'You do not hold the role that approves this stage',
             },
         ) from e
+    except tickets.TicketHeld as e:
+        raise _conflict(
+            'task_held',
+            f'A prerequisite holds task {short_id!r}; close it first',
+        ) from e
     except tickets.TaskChanged as e:
         raise _ticket_changed(short_id) from e
     except tickets.SessionOpen as e:

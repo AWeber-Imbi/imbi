@@ -75,6 +75,11 @@ def is_gate(stage: Row) -> bool:
     return stage['exit'] == 'decision' and any(stage['approver'].values())
 
 
+def passes(stage: Row) -> bool:
+    """Whether a ticket goes past the stage at once."""
+    return stage['exit'] == 'decision' and not is_gate(stage)
+
+
 def gate_at(table: abc.Sequence[Row], stage: str | None) -> int | None:
     """The place of ``stage`` when it is a gate."""
     at = index(table, stage)

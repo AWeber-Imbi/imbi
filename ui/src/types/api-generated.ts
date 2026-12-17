@@ -23480,6 +23480,11 @@ export interface components {
             structured_output?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Session Id
+             * @description The session that did the work. When it is closed, the call changes nothing: a repeat cannot finish the next stage of a process.
+             */
+            session_id?: string | null;
         };
         /** OutputField */
         OutputField: {

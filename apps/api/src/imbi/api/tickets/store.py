@@ -4458,14 +4458,16 @@ class TicketStore:
                 write.conn,
                 'INSERT INTO tickets.sessions'
                 ' (id, ticket_id, agent_id, session_key, harness_instance,'
-                ' approves) VALUES (%s, %s, %s, %s, %s, %s) RETURNING *',
+                ' approves, stage)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *',
                 (
                     uuid.uuid4(),
                     task['id'],
                     task['agent_id'],
                     key,
                     harness_instance,
-                    task['output_schema'] == stages.DECISION_SCHEMA,
+                    task['deciding'],
+                    stages.current(task),
                 ),
             )
             if session is None:  # pragma: no cover - RETURNING yields a row
@@ -5145,6 +5147,7 @@ class TicketStore:
         *,
         attempt: int | None = None,
         agent_id: str | None = None,
+        session_id: uuid.UUID | None = None,
     ) -> Row:
         """Close the task with ``outcome``; see :func:`_close`.
 
@@ -5160,12 +5163,14 @@ class TicketStore:
         example as ``needs_review``) after the caller read it does not
         close. In a process, the agent must have an open session to
         finish a stage: else a repeat of the call finishes the next one,
-        and :func:`_worked` does not see its work.
+        and :func:`_worked` does not see its work. With ``session_id``,
+        that session must be open: the same agent can have the next stage.
 
         Raises:
             TaskNotFound: No such task.
             TaskClosed: The task is closed, or it is not assigned to
                 ``agent_id``.
+            SessionNotFound: The task has no such session.
             SessionClosed: See above.
             AttemptStale: ``attempt`` is not the current attempt.
 
@@ -5187,6 +5192,8 @@ class TicketStore:
                 )
                 if await cursor.fetchone() is None:
                     raise AttemptStale(short_id)
+            if session_id is not None:
+                await _open_session(write.conn, write.task['id'], session_id)
             if (
                 agent_id is not None
                 and outcome in DONE_OUTCOMES
@@ -5194,15 +5201,12 @@ class TicketStore:
                 and await _process(write) is not None
             ):
                 raise SessionClosed(short_id)
-            schema = write.task['output_schema']
+            decided = write.task['deciding']
             await _close(
                 write, outcome, reason, actor, output=structured_output
             )
             # Not a decision of a process: its event has it.
-            if (
-                structured_output is not None
-                and schema != stages.DECISION_SCHEMA
-            ):
+            if structured_output is not None and not decided:
                 await write.update(
                     {'structured_output': _jsonb(structured_output)}
                 )
@@ -5258,6 +5262,7 @@ class TicketStore:
             WrongAssigneeKind: The task is an agent ticket.
             TransitionInvalid: The move is not in
                 :data:`PERSON_TRANSITIONS`.
+            stages.GateOpen: The ticket waits for its approver.
 
         """
         changed = True
@@ -5268,6 +5273,8 @@ class TicketStore:
             if status == 'closed' and outcome is not None:
                 await _close(write, outcome, reason, actor)
             elif task['status'] in PERSON_TRANSITIONS.get(status, ()):
+                if await _at_gate(write):
+                    raise stages.GateOpen('the stage waits for its approver')
                 if status == 'in_progress':
                     await backlog_order.start(write.conn, task)
                 code = 'started'
@@ -5658,6 +5665,7 @@ class TicketStore:
             NotApprover: The actor does not hold the role.
             SessionOpen: An agent works the ticket.
             CancelPending: A cancel waits for the harness.
+            TicketHeld: A yes, but a prerequisite holds the ticket.
 
         """
         async with self._write(organization_id, short_id) as write:
@@ -5668,6 +5676,8 @@ class TicketStore:
                 actor.kind == 'human' and _approves(write.task, *at, actor.id)
             ):
                 raise NotApprover(short_id)
+            if decision == 'yes' and write.task['status'] == 'held':
+                raise TicketHeld(short_id)
             await _check_idle(write)
             await _decide(write, *at, decision, note, actor, override=override)
         return write.task
@@ -5722,14 +5732,15 @@ class TicketStore:
                 return
             process = await _process(write)
             if process is None:
-                if write.task['output_schema'] == stages.DECISION_SCHEMA:
-                    await write.update({'output_schema': None})
+                await _set_deciding(write, False)
                 return
             stage = stages.current(write.task)
             at = stages.index(process['stages'], stage)
             if at < 0:
                 at = stages.nearest(before['stages'], process['stages'], stage)
-            elif _gate_of(before, stage) == _gate_of(process, stage):
+            elif not stages.passes(process['stages'][at]) and (
+                _gate_of(before, stage) == _gate_of(process, stage)
+            ):
                 return
             await _enter(write, process, at, actor)
 
@@ -5919,7 +5930,8 @@ async def _sync_gate(write: _Write, actor: Actor) -> None:
 
     A ``queued`` (agent) or ``open`` (person) ticket that an open gating
     prerequisite holds becomes ``held``. A ``held`` person ticket that
-    nothing holds becomes ``open``. A ``held`` agent ticket becomes
+    nothing holds becomes ``open``, or ``needs_review`` at a gate of its
+    process. A ``held`` agent ticket becomes
     ``queued``, ``paused`` when its control is ``pause``, or ``blocked``
     when it has an open request. Other statuses do not change. The
     caller holds the row lock of the ticket.
@@ -5937,7 +5949,7 @@ async def _sync_gate(write: _Write, actor: Actor) -> None:
     elif task['status'] == 'held':
         status: Status = 'queued'
         if task['assignee_kind'] == 'person':
-            status = 'open'
+            status = 'needs_review' if await _at_gate(write) else 'open'
         elif task['control'] == 'pause':
             status = 'paused'
         elif await _request_open(write.conn, task['id']):
@@ -6537,6 +6549,26 @@ async def _set_stage(write: _Write, stage: str | None, actor: Actor) -> None:
     )
 
 
+async def _set_deciding(write: _Write, decides: bool) -> None:
+    """Make the agent of the ticket return a decision, or again the output
+    that the ticket asks for."""
+    task = write.task
+    if task['deciding'] == decides:
+        return
+    schema, kept = (
+        (stages.DECISION_SCHEMA, task['output_schema'])
+        if decides
+        else (task['work_schema'], None)
+    )
+    await write.update(
+        {
+            'deciding': decides,
+            'output_schema': _jsonb(schema),
+            'work_schema': _jsonb(kept),
+        }
+    )
+
+
 async def _enter(
     write: _Write,
     process: Row,
@@ -6553,11 +6585,7 @@ async def _enter(
     While an agent works the ticket, only the stage changes: the end of
     its session moves the ticket on."""
     table = process['stages']
-    while (
-        to < len(table)
-        and table[to]['exit'] == 'decision'
-        and not stages.is_gate(table[to])
-    ):
+    while to < len(table) and stages.passes(table[to]):
         to += 1
     await _set_stage(write, table[min(to, len(table) - 1)]['stage'], actor)
     if to == len(table):
@@ -6579,13 +6607,7 @@ async def _give(
 ) -> None:
     """Hand the ticket to the holder of a stage. ``decide``: it is a gate,
     so an agent must return a decision."""
-    schema = (
-        stages.DECISION_SCHEMA
-        if decide and to.assignee_kind == 'agent'
-        else None
-    )
-    if write.task['output_schema'] != schema:
-        await write.update({'output_schema': _jsonb(schema)})
+    await _set_deciding(write, decide and to.assignee_kind == 'agent')
     await _hand_off(write, to, actor, decide=decide)
     if to.assignee_kind == 'agent':
         # Each stage has the budget of its agent, and the cost of the
@@ -6692,8 +6714,7 @@ async def _decide(
         },
         actor,
     )
-    if write.task['output_schema'] is not None:
-        await write.update({'output_schema': None})
+    await _set_deciding(write, False)
     if decision == 'yes':
         await _enter(write, process, at + 1, actor, note)
     elif stage['on_no']:
@@ -6722,7 +6743,9 @@ async def _leave(
     """Move the ticket on when its holder ends the work. Return ``False``
     when the ticket closes: it was the last stage.
 
-    An agent that failed stops the ticket: its owner gets it.
+    An agent that failed stops the ticket: its owner gets it. When the
+    process changed the stage while the agent worked, that work does not
+    finish the new stage: the ticket goes to who holds it.
 
     Raises:
         stages.GateOpen: A person closes a ticket that waits for an
@@ -6732,6 +6755,10 @@ async def _leave(
     table, task = process['stages'], write.task
     at = stages.index(table, stages.current(task))
     agent = task['agent_id']
+    if outcome in DONE_OUTCOMES and await _stage_changed(write):
+        await _close_sessions(write, 'handed_off', actor)
+        await _enter(write, process, max(at, 0), actor, reason)
+        return True
     if stages.gate_at(table, stages.current(task)) is not None:
         if agent is None:
             raise stages.GateOpen(
@@ -6763,6 +6790,18 @@ async def _leave(
     await _close_sessions(write, 'handed_off', actor)
     await _enter(write, process, at + 1, actor, reason)
     return True
+
+
+async def _stage_changed(write: _Write) -> bool:
+    """Whether the ticket has an open session, and each one opened in a
+    different stage."""
+    cursor = await write.conn.execute(
+        'SELECT bool_and(stage IS DISTINCT FROM %s) FROM tickets.sessions'
+        ' WHERE ticket_id = %s AND closed_at IS NULL',
+        (stages.current(write.task), write.task['id']),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
 
 
 async def _close_sessions(write: _Write, reason: str, actor: Actor) -> None:
@@ -7093,6 +7132,8 @@ async def _move(
     ]
     process = await _process_of(conn, initiative_id)
     if process is None:
+        for write in moved:
+            await _set_deciding(write, False)
         return moved
     table = process['stages']
     for write in moved:
@@ -7102,7 +7143,7 @@ async def _move(
         at = stages.index(table, stages.current(task))
         if at < 0 or (not skip_gates and stages.gate_between(table, 0, at)):
             at = -1
-        elif not stages.is_gate(table[at]):
+        elif table[at]['exit'] != 'decision':
             continue
         if task['status'] != 'closed':
             await _enter(write, process, max(at, 0), actor)

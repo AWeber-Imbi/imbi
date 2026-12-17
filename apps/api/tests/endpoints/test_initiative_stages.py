@@ -29,6 +29,9 @@ def decision(
     }
 
 
+ACTOR = tickets.Actor('system', 'test', 'api')
+
+
 class ProcessTestCase(test_order_of_work.OrderTestCase):
     """The stream ``LEADS``: triage and build by agents, decide and review
     by the product owner, who is ``member``."""
@@ -84,12 +87,7 @@ class ProcessTestCase(test_order_of_work.OrderTestCase):
         **body: object,
     ) -> httpx.Response:
         """Open a session as the agent and end it with an outcome."""
-        (account,) = await self.service_accounts(agent or self.agent_id)
-        self.act_as(
-            models.ServiceAccount(
-                id=account['id'], slug=account['slug'], display_name='Agent'
-            )
-        )
+        await self.act_as_agent(agent or self.agent_id)
         try:
             self.keys = getattr(self, 'keys', 0) + 1
             await self.open_session(f's-{self.keys}', short_id)
@@ -98,6 +96,14 @@ class ProcessTestCase(test_order_of_work.OrderTestCase):
             )
         finally:
             self.act_as_user()
+
+    async def act_as_agent(self, agent_id: str) -> None:
+        (account,) = await self.service_accounts(agent_id)
+        self.act_as(
+            models.ServiceAccount(
+                id=account['id'], slug=account['slug'], display_name='Agent'
+            )
+        )
 
     async def at(
         self, short_id: str, stage: str | None, status: str, holder: str | None
@@ -243,6 +249,33 @@ class GateTests(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 422, response.text)
         await self.kept()
+
+    async def test_status(self) -> None:
+        response = await self.client.post(
+            self.url(f'{self.lead}/status'), json={'status': 'in_progress'}
+        )
+        self.refused(response, 'gate_open')
+        await self.kept()
+
+    async def test_a_yes_waits_for_a_prerequisite(self) -> None:
+        self.act_as_user()
+        await self.patch('LEADS', stages=self.table[1:2])
+        first = await self.person_ticket()
+        lead = await self.person_ticket()
+        await self.store.add_dependency(
+            self.org, lead, first, ACTOR, gates=True
+        )
+        await self.client.put(
+            self.url(f'{lead}/initiative'), json={'initiative': 'LEADS'}
+        )
+        await self.at(lead, 'decide', 'held', self.member)
+        self.refused(await self.decide(lead, 'decide'), 'task_held')
+        await self.store.set_person_status(
+            self.org, first, 'closed', ACTOR, outcome='done_acted'
+        )
+        await self.at(lead, 'decide', 'needs_review', self.member)
+        response = await self.decide(lead, 'decide')
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def test_hand_off(self) -> None:
         for to in (
@@ -476,12 +509,7 @@ class AgentGateTests(ProcessTestCase):
         self,
     ) -> None:
         await self.person_stages(agent='reviewer')
-        (account,) = await self.service_accounts(self.reviewer_id)
-        self.act_as(
-            models.ServiceAccount(
-                id=account['id'], slug=account['slug'], display_name='Agent'
-            )
-        )
+        await self.act_as_agent(self.reviewer_id)
         session = await self.open_session('s', self.lead)
         response = await self.post(
             f'sessions/{session["session"]["id"]}/hand-off',
@@ -492,12 +520,7 @@ class AgentGateTests(ProcessTestCase):
         await self.at(self.lead, 'gate', 'needs_review', self.email)
 
     async def test_an_outcome_needs_a_session(self) -> None:
-        (account,) = await self.service_accounts(self.reviewer_id)
-        self.act_as(
-            models.ServiceAccount(
-                id=account['id'], slug=account['slug'], display_name='Agent'
-            )
-        )
+        await self.act_as_agent(self.reviewer_id)
         response = await self.post(
             'outcome',
             {
@@ -510,12 +533,7 @@ class AgentGateTests(ProcessTestCase):
         await self.at(self.lead, 'gate', 'queued', self.reviewer_id)
 
     async def test_the_agent_hands_off_to_the_wrong_person(self) -> None:
-        (account,) = await self.service_accounts(self.reviewer_id)
-        self.act_as(
-            models.ServiceAccount(
-                id=account['id'], slug=account['slug'], display_name='Agent'
-            )
-        )
+        await self.act_as_agent(self.reviewer_id)
         session = await self.open_session('s', self.lead)
         response = await self.post(
             f'sessions/{session["session"]["id"]}/hand-off',
@@ -556,6 +574,89 @@ class AgentGateTests(ProcessTestCase):
 
 
 class ChangeTests(ProcessTestCase):
+    async def test_work_does_not_finish_a_stage_that_changed(self) -> None:
+        """The process changed while the agent worked: the new stage still
+        gets its work."""
+        lead = await self.ticket('LEADS')
+        await self.act_as_agent(self.agent_id)
+        await self.open_session('s', lead)
+        self.act_as_user()
+        response = await self.patch(
+            'LEADS', stages=[finished('only', agent='reviewer')]
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.act_as_agent(self.agent_id)
+        response = await self.post('outcome', {'outcome': 'done_acted'}, lead)
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.at(lead, 'only', 'queued', self.reviewer_id)
+
+    async def test_a_repeat_does_not_finish_the_next_stage(self) -> None:
+        self.act_as_user()
+        await self.patch(
+            'LEADS',
+            stages=[
+                finished('one', agent='triage'),
+                finished('two', agent='triage'),
+            ],
+        )
+        lead = await self.ticket('LEADS')
+        await self.act_as_agent(self.agent_id)
+        session = await self.open_session('one', lead)
+        body = {
+            'outcome': 'done_acted',
+            'session_id': session['session']['id'],
+        }
+        await self.post('outcome', body, lead)
+        await self.open_session('two', lead)
+        self.refused(await self.post('outcome', body, lead), 'session_closed')
+        await self.at(lead, 'two', 'running', self.agent_id)
+
+    async def test_a_ticket_keeps_its_own_schema(self) -> None:
+        schema = {'type': 'object'}
+        self.act_as_user()
+        await self.patch(
+            'LEADS',
+            stages=[
+                decision('gate', agent='reviewer'),
+                finished('two', roles=['engineer']),
+            ],
+        )
+        lead = await self.person_ticket()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET output_schema = %s'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (pg_json.Jsonb(schema), self.org, lead),
+            )
+        url = self.url(f'{lead}/initiative')
+        for leave in (False, True):
+            await self.client.put(url, json={'initiative': 'LEADS'})
+            row = await self.at(lead, 'gate', 'queued', self.reviewer_id)
+            self.assertEqual(row['output_schema'], stages.DECISION_SCHEMA)
+            if leave:
+                await self.work(
+                    lead,
+                    agent=self.reviewer_id,
+                    structured_output={'decision': 'yes', 'reason': 'x'},
+                )
+                self.act_as_user()
+            else:
+                await self.client.put(url, json={'initiative': None})
+            row = await self.task_row(lead)
+            self.assertEqual(row['output_schema'], schema)
+
+    async def test_a_stage_that_nobody_decides_is_passed(self) -> None:
+        self.act_as_user()
+        await self.patch(
+            'LEADS', stages=[decision('decide'), finished('b', roles=['qa'])]
+        )
+        await self.patch('HIGH', stages=[finished('decide', roles=['qa'])])
+        lead = await self.person_ticket('HIGH')
+        await self.client.put(
+            self.url(f'{lead}/initiative'), json={'initiative': 'LEADS'}
+        )
+        await self.at(lead, 'b', 'open', self.email)
+
     async def test_a_changed_table_keeps_the_stage(self) -> None:
         lead = await self.ticket('LEADS')
         await self.work(lead)
