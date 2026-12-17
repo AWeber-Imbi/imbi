@@ -19,6 +19,9 @@ export const TASK_STATES: { label: string; value: TicketStatus }[] = [
   { label: 'Closed', value: 'closed' },
 ]
 
+/** The schema params of any ticket: only its `filterable` is read. */
+export const ANY_TICKET = { label: [], priority: 'normal', type: 'task' }
+
 /** Every status of a ticket that is not closed. */
 export const OPEN_STATUSES: TicketStatus[] = [
   'held',

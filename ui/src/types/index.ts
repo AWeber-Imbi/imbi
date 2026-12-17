@@ -1385,6 +1385,8 @@ export type Initiative = Schemas['Initiative']
 
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
+export type InitiativeNumbers = Schemas['InitiativeNumbers']
+
 export type InitiativeWrite = Schemas['InitiativeWrite']
 
 export type InviteResult = Schemas['InviteResult']
@@ -1617,6 +1619,8 @@ export interface PluginVertexLabel {
     nav_label?: null | string
   }
 }
+
+export type PoolShares = Schemas['PoolShares']
 
 // `deprecated` is surfaced on the neighbour summary by the relationships
 // endpoint so the UI can flag deprecated dependencies.

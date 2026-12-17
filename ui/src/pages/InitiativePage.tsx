@@ -1,10 +1,12 @@
 import { Navigate, useParams } from 'react-router-dom'
 
+import { TicketBoard } from '@/components/agents/TicketBoard'
 import {
   initiativePath,
   useInitiative,
 } from '@/components/initiatives/initiativeData'
 import { InitiativeDocuments } from '@/components/initiatives/InitiativeDocuments'
+import { InitiativeNumbers } from '@/components/initiatives/InitiativeNumbers'
 import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
 import { InitiativeSettings } from '@/components/initiatives/InitiativeSettings'
 import { InitiativeTickets } from '@/components/initiatives/InitiativeTickets'
@@ -17,7 +19,9 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 const TABS = [
   ['overview', 'Overview'],
   ['tickets', 'Tickets'],
+  ['board', 'Board'],
   ['documents', 'Documents'],
+  ['numbers', 'Numbers'],
   ['settings', 'Settings'],
 ] as const
 
@@ -63,7 +67,7 @@ export function InitiativePage() {
             active={tab}
             tabs={TABS.map(([id, label]) => ({
               gate:
-                id === 'tickets'
+                id === 'tickets' || id === 'board'
                   ? { anyPermission: ['ticket:read'] }
                   : undefined,
               id,
@@ -83,6 +87,13 @@ export function InitiativePage() {
           {tab === 'tickets' && (
             <InitiativeTickets initiative={initiative} orgSlug={orgSlug} />
           )}
+          {tab === 'board' && (
+            <TicketBoard
+              filter={{ initiative: [initiative.key] }}
+              key={initiative.id}
+              orgSlug={orgSlug}
+            />
+          )}
           {tab === 'documents' && (
             <InitiativeDocuments
               initialAction={subAction}
@@ -90,6 +101,9 @@ export function InitiativePage() {
               initiativeKey={initiative.key}
               orgSlug={orgSlug}
             />
+          )}
+          {tab === 'numbers' && (
+            <InitiativeNumbers initiative={initiative} orgSlug={orgSlug} />
           )}
           {tab === 'settings' && (
             <InitiativeSettings

@@ -152,6 +152,7 @@ import type {
   IncidentResult,
   Initiative,
   InitiativeEvent,
+  InitiativeNumbers,
   InitiativeWrite,
   Integration,
   IntegrationCreate,
@@ -187,6 +188,7 @@ import type {
   PluginEntity,
   PluginEntityCreate,
   PluginPackage,
+  PoolShares,
   ProblemPackagesResponse,
   Project,
   ProjectCreate,
@@ -4657,6 +4659,30 @@ export const removeInitiativeDependency = (
 ) =>
   apiClient.delete<void>(
     `${initiativePath(orgSlug, key)}/depends-on/${encodeURIComponent(other)}`,
+  )
+
+export const getInitiativeNumbers = (
+  orgSlug: string,
+  key: string,
+  days: number,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<InitiativeNumbers>(
+    `${initiativePath(orgSlug, key)}/numbers`,
+    { days },
+    signal,
+  )
+
+/** How the starts of a team, or of all the agents, split. */
+export const listPoolShares = (
+  orgSlug: string,
+  team?: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<PoolShares>(
+    initiativePath(orgSlug, 'pool-shares'),
+    { team },
+    signal,
   )
 
 /** The latest changes of an initiative, newest first. */

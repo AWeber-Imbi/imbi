@@ -8,6 +8,7 @@ same transaction.
 import datetime
 import typing
 import uuid
+from collections import abc
 
 import psycopg
 from psycopg import rows, sql
@@ -65,7 +66,7 @@ RETURN i.id AS id
 
 #: An initiative with the number of its tickets, and what it waits on.
 _SELECT: typing.LiteralString = (
-    'SELECT i.*, c.tickets, c.open_tickets,'
+    'SELECT i.*, c.tickets, c.open_tickets, c.cost_total,'
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('key', o.key,"
     " 'name', o.name, 'status', o.status) ORDER BY o.name, o.key),"
     " '[]'::jsonb) FROM tickets.initiative_dependencies AS d"
@@ -74,7 +75,8 @@ _SELECT: typing.LiteralString = (
     ' AND d.initiative_id = i.id) AS depends_on'
     ' FROM tickets.initiatives AS i'
     ' CROSS JOIN LATERAL (SELECT count(*) AS tickets,'
-    " count(*) FILTER (WHERE t.status <> 'closed') AS open_tickets"
+    " count(*) FILTER (WHERE t.status <> 'closed') AS open_tickets,"
+    ' coalesce(sum(t.cost_total), 0) AS cost_total'
     ' FROM tickets.tickets AS t'
     ' WHERE t.organization_id = i.organization_id'
     ' AND t.initiative_id = i.id) AS c'
@@ -108,6 +110,21 @@ async def get(db: graph.Graph, org_id: str, key: str) -> Row | None:
         (org_id, key),
     )
     return found[0] if found else None
+
+
+async def refs(
+    conn: Conn, org_id: str, ids: abc.Iterable[str]
+) -> dict[str, Row]:
+    """Return the key, the name, the status, and the level of the
+    initiatives, by id."""
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'SELECT id::text AS id, key, name, status, level'
+            ' FROM tickets.initiatives'
+            ' WHERE organization_id = %s AND id::text = ANY(%s)',
+            (org_id, [id_ for id_ in ids if id_]),
+        )
+        return {row['id']: row for row in await cursor.fetchall()}
 
 
 async def create(

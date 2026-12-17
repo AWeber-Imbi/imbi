@@ -485,7 +485,9 @@ see its tabs:
 |---|---|
 | Overview | The progress, the description, the level, the health, who takes the tickets, what it waits on, and the latest changes |
 | Tickets | The open tickets. **Show in Tickets** opens all its tickets on the **Tickets** page |
+| Board | The open tickets, in a column for each stage. See [Ticket board](#ticket-board) |
 | Documents | The documents of the initiative, such as a specification |
+| Numbers | The starts, the tickets done, the agent cost, and the time in each stage. See [Numbers of an initiative](#numbers-of-an-initiative) |
 | Settings | The fields of the initiative, and what it waits on |
 
 To make an initiative, click **New initiative** (needs `initiative:write`).
@@ -658,6 +660,45 @@ PATCH /organizations/{org}
   "value": {"low": 1, "medium": 2, "high": 4, "no_initiative": "medium"}}]
 ```
 
+### Ticket board
+
+The **Board** tab of an initiative and of a team shows the open tickets of
+that initiative or team. It has one column for each value of the custom
+field `stage`, and the column **No stage**. The tickets that a person
+ranked are first, then the newest. To get the columns, add a [`Ticket` blueprint](blueprints.md) with a
+property `stage` that has an `enum`.
+
+To change the stage of a ticket, you need `ticket:manage`:
+
+- **Mouse:** drag the card to a column.
+- **Keyboard:** move the focus to the handle of the card and press Space.
+  Press the left or the right arrow to choose the column, then Space to set
+  it. Escape cancels.
+
+If Imbi refuses the change, the card goes back and shows the reason.
+
+### Numbers of an initiative
+
+The **Numbers** tab of an initiative shows the last 7, 30, or 90 days:
+
+- **Starts per day** in each pool that works on it, with the part that the
+  initiative got and the part that its level gives it now. A Critical
+  ticket does not use the share, so it does not count.
+- **Tickets done per day**, by agents and by people.
+
+It also shows the agent cost of the initiative, the 100 tickets that cost
+the most, and the average time of a ticket in each **Stage**. The time in a
+stage comes from the custom field `stage` of the tickets.
+
+The list of initiatives shows the share of the agents for 30 days. The page
+of a team shows how the starts of its people split. Imbi counts starts from
+the release that adds these numbers, so the first days have none.
+
+```http
+GET /organizations/{org}/initiatives/{key}/numbers?days=30
+GET /organizations/{org}/initiatives/pool-shares?team=platform&days=30
+```
+
 ### Work next
 
 When nothing in **To do** is past its target, **Home** shows **Work next**:
@@ -725,7 +766,7 @@ GET /organizations/{org}/tickets/{short_id}/place
 | `critical` | The ticket goes before the initiatives take turns |
 | `level`, `weight` | The level of the initiative and its weight |
 | `due_share` | The part of the starts that the initiative must get, from 0 to 1 |
-| `actual_share` | The part of the last 100 starts in the pool that it got |
+| `actual_share` | The part of the starts in the pool that it got in the last 30 days |
 | `waits_on` | The prerequisites that hold the ticket |
 | `backlog_rank`, `rank_placed_by` | The rank, and who gave it: `person` or `agent` |
 

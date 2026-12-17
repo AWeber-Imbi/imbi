@@ -391,8 +391,8 @@ class SharedAgentTests(OrderTestCase):
             )
         self.assertEqual({await self.take(), await self.take()}, {low, high})
         async with self.pool.connection() as conn:
-            turns = await order.load(conn, [self.org], order.AGENTS)
-        self.assertEqual(len(turns[self.org].dump()['recent']), 2)
+            starts = await order.starts(conn, self.org, order.AGENTS)
+        self.assertEqual(sum(starts.values()), 2)
 
     async def test_the_ticket_of_a_disabled_agent_is_last(self) -> None:
         await self.make_agent('off')
@@ -501,10 +501,9 @@ class PersonOrderTests(OrderTestCase):
         await self.start(await self.person_ticket('LOW', priority='urgent'))
         self.assertIsNone((await self.place(low))['actual_share'])
 
-    async def recent(self) -> int:
+    async def starts(self) -> int:
         async with self.pool.connection() as conn:
-            turns = await order.load(conn, [self.org], 'team:')
-        return len(turns[self.org].dump()['recent'])
+            return sum((await order.starts(conn, self.org, 'team:')).values())
 
     async def test_a_ticket_that_an_agent_had(self) -> None:
         ticket = await self.ticket('HIGH')
@@ -520,7 +519,7 @@ class PersonOrderTests(OrderTestCase):
         self.claimed.clear()
         self.assertEqual((await self.place(ticket))['pool'], 'team')
         await self.start(ticket)
-        self.assertEqual(await self.recent(), 1)
+        self.assertEqual(await self.starts(), 1)
 
     async def test_a_blocked_ticket_that_starts_counts(self) -> None:
         ticket = await self.person_ticket()
@@ -529,7 +528,7 @@ class PersonOrderTests(OrderTestCase):
             json={'status': 'blocked', 'reason': 'Waits'},
         )
         await self.start(ticket)
-        self.assertEqual(await self.recent(), 1)
+        self.assertEqual(await self.starts(), 1)
 
     async def test_the_last_start_resets_the_counters(self) -> None:
         await self.start(await self.person_ticket('LOW'))
@@ -546,7 +545,7 @@ class PersonOrderTests(OrderTestCase):
             json={'status': 'blocked', 'reason': 'Waits'},
         )
         await self.start(first)
-        self.assertEqual(await self.recent(), 1)
+        self.assertEqual(await self.starts(), 1)
         self.assertEqual((await self.place(other))['actual_share'], 1)
 
 

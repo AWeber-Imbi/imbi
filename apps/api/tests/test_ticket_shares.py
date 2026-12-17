@@ -123,16 +123,6 @@ class TurnsTests(unittest.TestCase):
             turns.start(starts[-1], 4 if starts[-1] == 'g' else 1)
         self.assertGreaterEqual(len(set(starts[:8])), 2)
 
-    def test_actual_share(self) -> None:
-        turns = shares.Turns()
-        self.assertIsNone(turns.actual('a'))
-        turns.ready({'a': 1, 'b': 1})
-        turns.start('a', 1)
-        turns.start('b', 1)
-        self.assertEqual(turns.actual('a'), 0.5)
-        turns.undo('b', 1)
-        self.assertEqual(turns.actual('a'), 1)
-
     def test_undo(self) -> None:
         turns = shares.Turns()
         turns.ready({'a': 4})

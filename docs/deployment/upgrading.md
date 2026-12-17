@@ -105,7 +105,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    The level of the initiative changes the To do targets of its tickets:
    High halves them, and Low doubles them.
 6. **Home** shows **Work next** when nothing in To do is past its target.
-7. Before you set `initiative` on a **Create ticket** step or on the
+7. At the first start, Imbi adds the table `tickets.starts`. The share of
+   an initiative over time starts from this release.
+8. Before you set `initiative` on a **Create ticket** step or on the
    `create_ticket` webhook action, deploy imbi-api, imbi-workflows, and
    imbi-gateway.
 

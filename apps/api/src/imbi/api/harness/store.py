@@ -618,6 +618,7 @@ class HarnessStore:
             counted = ready[organization_id].get(key)
         if counted is not None:
             turns[organization_id].start(key, counted)
+            await order.record(conn, order.AGENTS, task)
         await order.save(
             conn,
             organization_id,
@@ -692,16 +693,7 @@ class HarnessStore:
                 ' AND attempt > %s LIMIT 1',
                 (chain['root_ticket_id'], chain['attempt']),
             ):
-                organization_id = task['organization_id']
-                turns = (
-                    await order.load(conn, [organization_id], order.AGENTS)
-                )[organization_id]
-                turns.undo(
-                    order.lane_key(task['initiative_id']), chain['counted']
-                )
-                await order.save(
-                    conn, organization_id, order.AGENTS, turns, started=False
-                )
+                await order.undo(conn, task, chain['counted'])
             if released is None:
                 return
             state: ChainState = (

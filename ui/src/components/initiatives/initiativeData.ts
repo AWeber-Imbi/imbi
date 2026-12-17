@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { getInitiative, listInitiatives } from '@/api/endpoints'
+import { getInitiative, listInitiatives, listPoolShares } from '@/api/endpoints'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -62,5 +62,16 @@ export function useInitiatives(orgSlug: string, enabled = true) {
     enabled: !!orgSlug && canRead && enabled,
     queryFn: ({ signal }) => listInitiatives(orgSlug, signal),
     queryKey: queryKeys.initiatives(orgSlug),
+  })
+}
+
+/** The shares of a team (a slug), or of all the agents, for 30 days. */
+export function usePoolShares(orgSlug: string, team?: string) {
+  const canRead = useHasPermission('initiative:read', orgSlug)
+  return useQuery({
+    enabled: !!orgSlug && canRead,
+    queryFn: ({ signal }) => listPoolShares(orgSlug, team, signal),
+    // A key has no hyphen, so this is not the key of an initiative.
+    queryKey: queryKeys.initiatives(orgSlug, 'pool-shares', team ?? ''),
   })
 }
