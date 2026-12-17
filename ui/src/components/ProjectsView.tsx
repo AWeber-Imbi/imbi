@@ -3,6 +3,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,7 @@ import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
 import { ColumnPicker, useHiddenColumns } from './admin/ColumnPicker'
+import { useVirtualRows } from './agents/virtualRows'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
@@ -834,20 +836,22 @@ export function ProjectsView() {
               </SortHeader>
             )}
           </div>
-          <div
-            className="divide-tertiary divide-y overflow-y-auto"
-            style={{
-              maxHeight: 'calc(100vh - 320px)',
-            }}
-          >
-            {filteredProjects.map((project) => (
-              <ProjectListRow
-                hidden={hidden}
-                key={`row-${project.id}`}
-                project={project}
-              />
-            ))}
-          </div>
+          {/* A new search or filter starts at the top of its results. */}
+          <ProjectRows
+            hidden={hidden}
+            key={[
+              deferredQuery,
+              teamsParam,
+              typesParam,
+              driftsParam,
+              scoresParam,
+              hasDrift,
+              hasOpenPRs,
+              hasMyOpenPRs,
+              hasMyTeams,
+            ].join('|')}
+            projects={filteredProjects}
+          />
         </Card>
       )}
       {!isLoading && filteredProjects.length === 0 && (
@@ -1262,6 +1266,25 @@ function EqualConnector() {
   )
 }
 
+// The usual height of a table row, used until the row renders and is
+// measured. A close estimate keeps the scrollbar steady.
+// fallow-ignore-next-line complexity
+function estimateRowHeight(
+  project: ProjectListItem,
+  pipelines: boolean,
+): number {
+  const deployable = isProjectDeployable(project)
+  const cards = deployable
+    ? project.environments?.length > 0
+    : isProjectReleasable(project) && !!project.release_summary
+  if (!pipelines || !cards) return 97
+  // A card that is behind has one more line of text.
+  const behind = deployable
+    ? project.drift_pairs.length > 0
+    : project.release_drifted
+  return behind ? 156 : 132
+}
+
 // fallow-ignore-next-line complexity
 function FilterHeader({
   activeFilters,
@@ -1617,6 +1640,78 @@ function LatestDeploymentPill({
       <span>{latest.tag ?? latest.committish ?? '—'}</span>
       <span>{LATEST_LABEL[latest.status]}</span>
     </p>
+  )
+}
+
+// The table body: only the rows in view, plus a few around them, are in
+// the DOM.
+function ProjectRows({
+  hidden,
+  projects,
+}: {
+  hidden: string[]
+  projects: ProjectListItem[]
+}) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const [focusedId, setFocusedId] = useState<string>()
+  const focused = projects.findIndex((p) => p.id === focusedId)
+  const pipelines = !hidden.includes('deployments')
+  // Without the pipeline column a row has a different height, so it needs
+  // a different key: the virtualizer caches each height by key.
+  const getItemKey = useCallback(
+    (index: number) => `${projects[index].id}:${pipelines}`,
+    [pipelines, projects],
+  )
+  const virtualizer = useVirtualRows({
+    count: projects.length,
+    estimateSize: (index) => estimateRowHeight(projects[index], pipelines),
+    getItemKey,
+    // Tab enters the list at its first or last row, and goes from the
+    // focused row to the next one, even when those are out of view.
+    keep: [
+      0,
+      projects.length - 1,
+      ...(focused < 0 ? [] : [focused - 1, focused, focused + 1]),
+    ],
+    scroller,
+  })
+
+  // When the pipeline column hides or shows, every row above changes
+  // height, so scroll to keep the same project at the top of the view.
+  const shown = useRef({ first: 0, pipelines })
+  useLayoutEffect(() => {
+    if (shown.current.pipelines !== pipelines) {
+      virtualizer.scrollToIndex(shown.current.first, { align: 'start' })
+    }
+    shown.current = { first: virtualizer.range?.startIndex ?? 0, pipelines }
+  })
+
+  return (
+    <div
+      className="overflow-y-auto"
+      onFocus={(e) => {
+        const row = e.target.closest<HTMLElement>('[data-index]')
+        if (row) setFocusedId(projects[Number(row.dataset.index)]?.id)
+      }}
+      ref={scroller}
+      style={{
+        maxHeight: 'calc(100vh - 320px)',
+      }}
+    >
+      <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((item) => (
+          <div
+            className={`border-tertiary absolute inset-x-0 top-0${item.index < projects.length - 1 ? ' border-b' : ''}`}
+            data-index={item.index}
+            key={item.key}
+            ref={virtualizer.measureElement}
+            style={{ transform: `translateY(${item.start}px)` }}
+          >
+            <ProjectListRow hidden={hidden} project={projects[item.index]} />
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 
