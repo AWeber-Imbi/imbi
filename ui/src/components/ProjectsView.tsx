@@ -1717,12 +1717,16 @@ function ProjectRows({
 
   // When the pipeline column hides or shows, every row above changes
   // height, so scroll to keep the same project at the top of the view.
-  const shown = useRef({ first: 0, pipelines })
+  // Until that scroll applies, the range is for the old offset: ignore it.
+  const shown = useRef({ first: 0, pipelines, scrolling: false })
   useLayoutEffect(() => {
     if (shown.current.pipelines !== pipelines) {
+      shown.current.pipelines = pipelines
+      shown.current.scrolling = true
       virtualizer.scrollToIndex(shown.current.first, { align: 'start' })
+    } else if (!shown.current.scrolling) {
+      shown.current.first = virtualizer.range?.startIndex ?? 0
     }
-    shown.current = { first: virtualizer.range?.startIndex ?? 0, pipelines }
   })
 
   const onFound = useCallback(
@@ -1739,6 +1743,9 @@ function ProjectRows({
       onFocus={(e) => {
         const row = e.target.closest<HTMLElement>('[data-index]')
         if (row) setFocusedId(projects[Number(row.dataset.index)]?.id)
+      }}
+      onScroll={() => {
+        shown.current.scrolling = false
       }}
       ref={scroller}
       style={{

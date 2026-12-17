@@ -1,7 +1,14 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -671,6 +678,23 @@ describe('ProjectsView long list', () => {
     )
     await waitFor(() => expect(pane().scrollTop).toBe(97 * 100))
     expect(row(100)).toBeInTheDocument()
+  })
+
+  it('keeps the top row when a column hides and shows before the scroll', async () => {
+    renderView()
+    await waitFor(() => expect(row(0)).toBeInTheDocument())
+    scrollPane(pane(), 132 * 100)
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    const column = await screen.findByRole('menuitemcheckbox', {
+      name: 'Current Deployments & Releases',
+    })
+    // No await between the clicks, so no scroll event comes between them.
+    fireEvent.click(column)
+    fireEvent.click(column)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(pane().scrollTop).toBe(132 * 100)
   })
 
   it('lets the browser find a row out of view and scrolls to it', async () => {
