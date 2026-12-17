@@ -980,6 +980,33 @@ class RunTests(SwarmTestCase):
         run = await self.run_row(run['id'])
         self.assertEqual(run['state'], 'cancelled')
 
+    async def test_sweep_finishes_an_interrupted_run_cancel(self) -> None:
+        run = await self.run_in_initiative()
+        row = await initiatives.get(self.graph, self.org, 'LEADS')
+        assert row is not None
+        await initiatives.set_status(
+            self.graph,
+            row,
+            'cancelled',
+            initiatives.Actor('human', self.email),
+            10,
+        )
+        # The cancel of the run stopped after it changed the state.
+        with (
+            mock.patch.object(
+                self.swarms, 'cancel_pending', side_effect=RuntimeError
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await swarms.sweep(self.graph, self.swarms, self.store)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'cancelled')
+        self.assertNotEqual(run['counts'], {'cancelled': 2})
+        await swarms.sweep(self.graph, self.swarms, self.store)
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['counts'], {'cancelled': 2})
+        self.assertEqual(await self.swarms.runs_of_cancelled(row['id']), [])
+
     async def test_initiative_cancel_stops_the_run(self) -> None:
         # Else the run makes the tickets of its pending projects again,
         # outside the initiative.
