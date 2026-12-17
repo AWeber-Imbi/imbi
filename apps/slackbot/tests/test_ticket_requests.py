@@ -4,6 +4,7 @@ import socket
 import typing
 from unittest import mock
 
+import aiohttp
 import httpx
 import orjson
 import pydantic
@@ -444,6 +445,50 @@ class PostTests(FlowTestCase):
         self.assertNotIn('@here', text)
         self.assertNotIn('<!channel>', text)
         self.assertEqual({}, self.store._records)
+
+
+class ChannelNetworkErrorTests(FlowTestCase):
+    """A form or a notice that goes only to a channel."""
+
+    async def _post_both(self, error: type[Exception]) -> None:
+        for name, post in (
+            (
+                'form',
+                lambda: ticket_requests.post(
+                    self.slack,
+                    self.runtime,
+                    entry(recipient=None, slack_channel='ops'),
+                ),
+            ),
+            (
+                'notice',
+                lambda: ticket_requests._post_notice(
+                    self.slack, 'ops', 'T-7', markdown_text='x'
+                ),
+            ),
+        ):
+            with self.subTest(name), self.assertRaises(error):
+                await post()
+
+    async def test_no_connection_keeps_the_entry(self) -> None:
+        self.slack.chat_postMessage = mock.AsyncMock(
+            side_effect=aiohttp.ClientConnectorError(
+                mock.Mock(), OSError('refused')
+            )
+        )
+        await self._post_both(ticket_requests._Retry)
+
+    async def test_failed_lookup_keeps_the_entry(self) -> None:
+        self.slack.conversations_list = mock.AsyncMock(
+            side_effect=TimeoutError
+        )
+        await self._post_both(ticket_requests._Retry)
+        self.assertEqual([], self.slack.posts)
+
+    async def test_timeout_of_the_post_is_raised(self) -> None:
+        # Slack can have the message, so it is not sent again.
+        self.slack.chat_postMessage = mock.AsyncMock(side_effect=TimeoutError)
+        await self._post_both(TimeoutError)
 
 
 RESOLVED = {

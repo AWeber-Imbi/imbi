@@ -1071,16 +1071,25 @@ async def _request_routing(
     The channel is the team channel of the first project of the ticket,
     else the agent's Slack channel, else the agent team's channel. This
     is best effort: when the graph fails, there is no SLA and no
-    channel, and the request goes to the person only.
+    channel. Then the request goes to the person only, or, when no
+    person is on the ticket, to nobody in Slack. It is still stored and
+    shows in the UI.
     """
     try:
         row, channel = await owners.route(db, task, task['agent_id'])
-        sla = _parse_settings(row.get('settings')).response_sla
     except Exception:
         LOGGER.exception(
             'Could not route the requests of %s', task['short_id']
         )
-        row, channel, sla = {}, None, None
+        row, channel = {}, None
+    try:
+        sla = _parse_settings(row.get('settings')).response_sla
+    except Exception:
+        # Keep the channel: it does not depend on the settings.
+        LOGGER.exception(
+            'Could not read the agent settings for %s', task['short_id']
+        )
+        sla = None
     escalation = {
         'org_slug': org_slug,
         'agent_name': row.get('name'),

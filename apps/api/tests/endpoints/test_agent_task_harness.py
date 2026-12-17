@@ -1207,6 +1207,10 @@ class RequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         row['slack_channel'] = None
         self.assertEqual(await self.route(**row), 'agents')
 
+    async def test_bad_settings_keep_the_channel(self) -> None:
+        channel = await self.route(settings='{', slack_channel='agent-chan')
+        self.assertEqual(channel, 'agent-chan')
+
     async def test_graph_failure_routes_to_the_person_only(self) -> None:
         db = mock.AsyncMock()
         db.execute.side_effect = RuntimeError('graph down')

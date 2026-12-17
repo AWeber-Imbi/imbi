@@ -35,6 +35,7 @@ import secrets
 import time
 import typing
 
+import aiohttp
 import httpx
 import orjson
 import pydantic
@@ -277,12 +278,13 @@ async def post(
         else:
             return
     name = entry.get('slack_channel')
-    channel = name and await _channel_id(slack, name)
+    channel = await _find_channel(slack, name, entry['short_id'])
     if not channel:
-        LOGGER.warning('No Slack channel %r for %s', name, entry['short_id'])
         return
     try:
         await _post_form(slack, runtime, entry, channel)
+    except aiohttp.ClientConnectorError as err:
+        raise _Retry(f'no connection for {entry["short_id"]}') from err
     except errors.SlackApiError as err:
         response = err.response
         if response.get('error') not in _NO_CHANNEL:
@@ -314,14 +316,16 @@ async def _post_notice(
     **message: typing.Any,
 ) -> None:
     """Post ``message`` about ``what`` to the channel ``name``."""
+    channel = await _find_channel(slack, name, what)
+    if not channel:
+        return
     try:
-        # In the try, so that a rate limit of the channel lookup also
-        # keeps the entry. No message is posted yet.
-        channel = name and await _channel_id(slack, name)
-        if not channel:
-            LOGGER.warning('No Slack channel %r for %s', name, what)
-            return
         await slack.chat_postMessage(channel=channel, **message)
+    except aiohttp.ClientConnectorError as err:
+        # There was no connection, so Slack did not get the message.
+        # Other network errors, such as a timeout, are raised: Slack can
+        # have sent the message, and a second one would repeat it.
+        raise _Retry(f'no connection for {what}') from err
     except errors.SlackApiError as err:
         response: typing.Any = err.response
         # HTTP 429 is a definite rejection that remains after the retry
@@ -785,6 +789,25 @@ async def _channel_id(slack: SlackClient, name: str) -> str | None:
             return _channels[name]
     _misses[name] = time.monotonic() + _MISS_TTL
     return None
+
+
+async def _find_channel(
+    slack: SlackClient, name: str | None, what: str
+) -> str | None:
+    """Return the id of the channel ``name`` for a post about ``what``.
+
+    No message is posted yet, so a failure that can pass keeps the
+    entry.
+    """
+    try:
+        channel = await _channel_id(slack, name) if name else None
+    except (errors.SlackApiError, OSError, TimeoutError) as err:
+        if handoffs.passing(err):
+            raise _Retry(f'channel lookup for {what} failed: {err}') from err
+        raise
+    if not channel:
+        LOGGER.warning('No Slack channel %r for %s', name, what)
+    return channel
 
 
 async def _direct_channel(slack: SlackClient, email: str) -> str:
