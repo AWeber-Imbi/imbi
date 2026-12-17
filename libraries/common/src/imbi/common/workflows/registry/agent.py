@@ -41,6 +41,16 @@ Outcome = typing.Literal[
     'refused_rate_ceiling',
 ]
 
+#: The ``initiatives`` param of the ticket triggers.
+Initiatives = typing.Annotated[
+    list[str],
+    pydantic.Field(
+        description='Start a run only for tickets in one of these '
+        'initiatives (keys, for example "CSLEAD"). Empty means every '
+        'ticket.',
+    ),
+]
+
 #: The outcomes that take the ``Succeeded`` port. Every other outcome
 #: takes ``Failed``.
 SUCCEEDED = frozenset(

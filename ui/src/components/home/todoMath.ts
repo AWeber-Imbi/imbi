@@ -1,6 +1,7 @@
 /** Pure helpers of the Home › To do tab. */
 import { ApiError } from '@/api/client'
 import { errorMessage } from '@/components/agents/taskQueries'
+import { labelOf } from '@/components/initiatives/initiativeData'
 import { plural } from '@/lib/plural'
 import type { TicketListItem, TicketTodo, TicketTodoItem } from '@/types'
 
@@ -202,7 +203,9 @@ export function todoLine(t: TicketTodoItem): string {
     case 'merge':
       return 'It came back to you to merge. Merge it, then close the ticket.'
     case 'review':
-      return 'The work is back with you. Review the result.'
+      return t.process_stage
+        ? `It waits for you in the stage ${labelOf(t.process_stage)}.`
+        : 'The work is back with you. Review the result.'
     case 'ship': {
       const step = promoteStep(t)
       return (

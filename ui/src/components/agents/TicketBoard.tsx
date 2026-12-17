@@ -21,7 +21,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { GripVertical } from 'lucide-react'
 
 import { listAllTickets, updateTicket } from '@/api/endpoints'
-import { labelOf } from '@/components/initiatives/initiativeData'
+import { labelOf, useInitiative } from '@/components/initiatives/initiativeData'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -81,8 +81,9 @@ interface CardProps {
 
 /**
  * The open tickets of an initiative or of a team, with one column for
- * each value of the custom field `stage`. A move to a column sets the
- * stage. A card that Imbi refuses goes back and shows the reason.
+ * each value of the custom field `stage`, or each stage of the process. A
+ * move to a column sets the stage. A card that Imbi refuses goes back and
+ * shows the reason.
  */
 export function TicketBoard({
   filter,
@@ -94,6 +95,11 @@ export function TicketBoard({
   const queryClient = useQueryClient()
   const canMove = useHasPermission('ticket:manage', orgSlug)
   const { data: agents = [] } = useAgentList(orgSlug)
+  // The page of the initiative has it already. No key: no request.
+  const { data: initiative } = useInitiative(
+    orgSlug,
+    'initiative' in filter ? filter.initiative[0] : '',
+  )
   const schema = useTicketFilterSchema(orgSlug)
   const params = { ...filter, limit: 100, status: OPEN_STATUSES }
   const queryKey = queryKeys.tickets(orgSlug, { all: true, ...params })
@@ -143,18 +149,24 @@ export function TicketBoard({
     )
   }
 
-  const declared =
-    schema.data.filterable.find((f) => f.field === 'stage')?.enum ?? []
+  // The stages of the process of the initiative, else of the blueprint.
+  const table = initiative?.stages ?? []
+  const declared = table.length
+    ? table.map((s) => s.stage)
+    : [
+        NONE,
+        ...(schema.data.filterable.find((f) => f.field === 'stage')?.enum ??
+          []),
+      ]
   const at = (t: TicketListItem) => moves[t.short_id] ?? stageOf(t)
   const columns = [
     ...new Set([
-      NONE,
       ...declared,
       ...tickets.data.map(stageOf),
       ...Object.values(moves),
     ]),
   ]
-  if (columns.length === 1)
+  if (columns.length < 2 && !table.length)
     return (
       <p className="text-secondary text-sm">
         The board has one column for each stage. To use it, add a blueprint of

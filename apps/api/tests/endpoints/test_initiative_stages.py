@@ -473,10 +473,31 @@ class GateTests(ProcessTestCase):
     async def test_a_decision_for_another_stage(self) -> None:
         self.refused(await self.decide(self.lead, 'review'), 'stage_changed')
 
+    async def test_only_the_approver_has_it_in_to_do(self) -> None:
+        self.assertEqual(await self.todo(), [])
+        person = models.User(
+            id=self.member, email=self.member, display_name='P'
+        )
+        with mock.patch.object(self, 'user', person):
+            (item,) = await self.todo()
+        self.assertEqual(
+            (item['stage'], item['initiative'], item['process_stage']),
+            ('review', 'LEADS', 'decide'),
+        )
+
+    async def todo(self) -> list[dict[str, typing.Any]]:
+        self.act_as_user()
+        response = await self.client.get(self.url('todo'))
+        self.assertEqual(response.status_code, 200, response.text)
+        return [
+            t for t in response.json()['tickets'] if t['short_id'] == self.lead
+        ]
+
     async def test_nobody_has_the_role(self) -> None:
         response = await self.patch('LEADS', roles={})
         self.assertEqual(response.status_code, 200, response.text)
         await self.at(self.lead, 'decide', 'needs_review', None)
+        self.assertEqual(await self.todo(), [])
         await self.patch('LEADS', roles={'product-owner': self.member})
         await self.kept()
 
@@ -590,6 +611,12 @@ class AgentGateTests(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         await self.at(self.lead, 'two', 'open', self.email)
+
+    async def test_a_new_owner_gets_the_decision(self) -> None:
+        await self.person_stages(agent='reviewer')
+        await self.answer('needs_person')
+        await self.store.set_owner(self.org, self.lead, self.member, ACTOR)
+        await self.at(self.lead, 'gate', 'needs_review', self.member)
 
     async def test_an_agent_with_no_role_hands_off_to_the_owner(
         self,
@@ -909,6 +936,17 @@ class ChangeTests(ProcessTestCase):
             ],
         )
         await self.at(lead, 'decide', 'needs_review', self.member)
+
+    async def test_a_save_over_the_change_of_another_person(self) -> None:
+        self.act_as_user()
+        url = self.path('LEADS')
+        saved = (await self.client.get(url)).json()['stages']
+        test = {'op': 'test', 'path': '/stages', 'value': saved}
+        save = {'op': 'replace', 'path': '/stages', 'value': saved[:1]}
+        response = await self.client.patch(url, json=[test, save])
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.client.patch(url, json=[test, save])
+        self.assertEqual(response.status_code, 422, response.text)
 
     async def test_tickets_that_join(self) -> None:
         lead = await self.person_ticket('HIGH')

@@ -342,6 +342,7 @@ status starts no run.
 | `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
 | `outcomes` | Start a run for a close, or for a ticket that goes to its owner as `needs_review`, only when the agent ended with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
 | `types` | Start a run only for tickets of one of these types: `bug`, `task`, `feature` | None (every type) |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 A new ticket matches `created` and also its first status (usually
 `queued`).
@@ -437,6 +438,7 @@ the system start no run. The trigger has no agent filter; use the
 | Parameter | What to enter | Default |
 |---|---|---|
 | `states` | Start a run only for a comment on a ticket in one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`. Leave out `running` when the agent of a running ticket should read the comment itself | None (any status) |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 Runs that comments start stop at the same five levels as `Ticket state
 changed` runs. Only people's comments start runs, so they do not count
@@ -482,6 +484,7 @@ changed](#ticket-labels-changed).
 |---|---|---|
 | `fields` | Start a run only when one of these custom fields changed, for example `["stage"]` | None (any custom field) |
 | `to_values` | Start a run only when one of those fields changed to one of these values, for example `["implementing"]`. `null` matches a field that was cleared. A value matches by type: `"3"` does not match `3`, and `true` does not match `1`. The editor takes text values; send numbers, `true`, `false`, and `null` in the workflow JSON | None (any value) |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 One write starts one run of each trigger that it matches, also when it
 changes several fields. A ticket made with custom fields counts as a
@@ -564,6 +567,7 @@ the labels as they were, or only changes their order, starts no run.
 |---|---|---|
 | `added` | Start a run when one of these labels was added, for example `["ticket-flow"]` | None |
 | `removed` | Start a run when one of these labels was removed | None |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 With both empty, any label added or removed starts a run. With either
 set, a run starts when a label of `added` was added or a label of

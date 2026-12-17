@@ -41,6 +41,12 @@ import {
   setTicketPriority,
   updateTicket,
 } from '@/api/endpoints'
+import { GateActions } from '@/components/initiatives/GateActions'
+import {
+  isGate,
+  useProcessStage,
+} from '@/components/initiatives/initiativeData'
+import { StageLine } from '@/components/initiatives/StageLine'
 import { TicketInitiativeField } from '@/components/initiatives/TicketInitiativeField'
 import { BlueprintFields } from '@/components/ProjectAttributesSection'
 import { Button } from '@/components/ui/button'
@@ -977,6 +983,12 @@ function TaskHeader({
   const TriggerIcon = trigger.icon
   const run = task.workflow_run
   const phases = phaseTimeline(events, end)
+  const process = useProcessStage(
+    orgSlug,
+    task.status === 'closed' ? null : task.initiative?.key,
+    task.custom_fields.stage,
+  )
+  const atGate = !!process && isGate(process.stage)
   return (
     <div className="border-tertiary flex shrink-0 flex-col gap-3 border-b px-6 pt-5 pb-4">
       <div className="flex items-start gap-3">
@@ -990,19 +1002,33 @@ function TaskHeader({
           className="mt-1 size-4"
         />
         <StatusBadge status={statusKind(task)}>{statusLabel(task)}</StatusBadge>
+        {atGate && (
+          <GateActions
+            assignee={task.assignee}
+            initiative={task.initiative?.key}
+            orgSlug={orgSlug}
+            shortId={task.short_id}
+            stage={task.custom_fields.stage}
+          />
+        )}
         {task.assignee_kind === 'person' ? (
-          <PersonStatusControls orgSlug={orgSlug} task={task} />
+          <PersonStatusControls
+            cancelOnly={atGate}
+            orgSlug={orgSlug}
+            task={task}
+          />
         ) : (
           <>
             <TaskControls orgSlug={orgSlug} task={task} />
             <TaskRetry orgSlug={orgSlug} task={task} />
           </>
         )}
-        <TakeButton orgSlug={orgSlug} task={task} />
+        {!atGate && <TakeButton orgSlug={orgSlug} task={task} />}
         <HandOffControl orgSlug={orgSlug} task={task} />
         <TicketReopen orgSlug={orgSlug} task={task} />
         <TaskDelete orgSlug={orgSlug} task={task} />
       </div>
+      <StageLine orgSlug={orgSlug} task={task} />
       <ProgressNote orgSlug={orgSlug} task={task} />
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Fact>

@@ -60,6 +60,7 @@ class Params(pydantic.BaseModel):
         '"feature" leave out the tickets of workflow agents. Empty '
         'means every type.',
     )
+    initiatives: agent.Initiatives = []
 
 
 class Output(agent.TicketAttributes):

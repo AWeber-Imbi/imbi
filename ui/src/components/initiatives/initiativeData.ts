@@ -5,7 +5,7 @@ import { getInitiative, listInitiatives, listPoolShares } from '@/api/endpoints'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
-import type { Initiative } from '@/types'
+import type { Initiative, InitiativeStage } from '@/types'
 
 export type Level = Initiative['level']
 
@@ -14,6 +14,30 @@ export const LEVELS: readonly Level[] = ['low', 'medium', 'high']
 /** The label of an enum value: `at_risk` is "At risk". */
 export const labelOf = (value: string) =>
   (value[0].toUpperCase() + value.slice(1)).replace(/_/g, ' ')
+
+/** Whether a ticket waits in the stage for a decision (ADR 0039). */
+export const isGate = ({ approver, exit }: InitiativeStage) =>
+  exit === 'decision' && !!(approver?.agent || approver?.role)
+
+/**
+ * The roles that a stage needs and that nobody has. At a gate, the ticket
+ * then waits. In another stage, it goes to its owner.
+ */
+export function emptyRoles({
+  roles = {},
+  stages = [],
+}: Pick<Initiative, 'roles' | 'stages'>): string[] {
+  return [
+    ...new Set(
+      stages.flatMap((s) => {
+        const needed = s.approver?.role
+          ? [s.approver.role]
+          : (s.holder?.roles ?? [])
+        return needed.some((role) => roles[role]) ? [] : needed
+      }),
+    ),
+  ]
+}
 
 /** The page of the initiative `key`, on `tab` when given. */
 export const initiativePath = (key: string, ...tab: string[]) =>
@@ -74,4 +98,31 @@ export function usePoolShares(orgSlug: string, team?: string) {
     // A key has no hyphen, so this is not the key of an initiative.
     queryKey: queryKeys.initiatives(orgSlug, 'pool-shares', team ?? ''),
   })
+}
+
+/**
+ * The stage of a ticket in the process of its initiative. `undefined`: the
+ * ticket follows no process, or the person cannot read initiatives.
+ */
+export function useProcessStage(
+  orgSlug: string,
+  key: null | string | undefined,
+  name: unknown,
+) {
+  const canRead = useHasPermission('initiative:read', orgSlug)
+  const { data } = useInitiative(orgSlug, canRead && name && key ? key : '')
+  const stages = data?.stages ?? []
+  const at = stages.findIndex((s) => s.stage === name)
+  if (at < 0) return undefined
+  const stage = stages[at]
+  const role = stage.approver?.role
+  return {
+    /** The person in the role that decides; `undefined` with no role. */
+    approver: role ? (data?.roles?.[role] ?? null) : undefined,
+    at,
+    /** Where a yes goes; `undefined`: the ticket closes. */
+    next: stages.slice(at + 1).find((s) => s.exit !== 'decision' || isGate(s)),
+    stage,
+    stages,
+  }
 }

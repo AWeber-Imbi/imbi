@@ -1,0 +1,218 @@
+import { arraySwap } from '@dnd-kit/sortable'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  decideTicketStage,
+  getInitiative,
+  listInitiatives,
+  overrideTicketStage,
+  patchInitiative,
+} from '@/api/endpoints'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
+import type { Initiative, InitiativeStage, Ticket } from '@/types'
+
+import { GateActions } from '../GateActions'
+import { emptyRoles } from '../initiativeData'
+import { InitiativeProcess } from '../InitiativeProcess'
+import { blankStage, holderOf, removeStage, stageErrors } from '../stageTable'
+
+const held = vi.hoisted(() => ({
+  email: '',
+  permissions: new Set<string>(),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  decideTicketStage: vi.fn(),
+  getInitiative: vi.fn(),
+  listAgents: vi.fn(async () => []),
+  listInitiatives: vi.fn(),
+  listTeams: vi.fn(async () => []),
+  overrideTicketStage: vi.fn(),
+  patchInitiative: vi.fn(),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: (name: string) => held.permissions.has(name),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: { email: held.email } }),
+}))
+
+const stage = (over: Partial<InitiativeStage>) => ({ ...blankStage(), ...over })
+
+const TABLE = [
+  stage({ holder: holderOf('agent:triage'), stage: 'triage' }),
+  stage({
+    approver: { agent: null, role: 'product-owner' },
+    exit: 'decision',
+    on_no: 'triage',
+    stage: 'decide',
+  }),
+  stage({ holder: holderOf('agent:coder'), stage: 'build' }),
+]
+
+const leads = {
+  guidance: 'Be brief.',
+  id: 'i1',
+  key: 'LEADS',
+  name: 'Sales leads',
+  roles: { 'product-owner': 'ada@example.com' },
+  stages: TABLE,
+  status: 'active',
+} as unknown as Initiative
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  held.permissions = new Set(['initiative:process', 'initiative:read'])
+  vi.mocked(getInitiative).mockResolvedValue(leads)
+  vi.mocked(listInitiatives).mockResolvedValue([leads])
+})
+
+describe('the stage table', () => {
+  it('finds the problems that the server finds', () => {
+    expect(stageErrors(TABLE)).toEqual([undefined, undefined, undefined])
+    const [triage, decide] = TABLE
+    expect(stageErrors([stage({ stage: 'a' })])[0]).toMatch('Choose who')
+    expect(stageErrors([triage, triage])[1]).toMatch('Two stages')
+    expect(stageErrors(arraySwap([triage, decide], 0, 1))[0]).toMatch(
+      'not before',
+    )
+    const own = { ...decide, approver: { agent: 'triage', role: null } }
+    expect(stageErrors([triage, own])[1]).toMatch('cannot approve')
+  })
+
+  it('closes a ticket after a no when its stage is gone', () => {
+    expect(removeStage(TABLE, 0)[0].on_no).toBeNull()
+  })
+
+  it('names each role that nobody has', () => {
+    expect(emptyRoles(leads)).toEqual([])
+    expect(emptyRoles({ roles: {}, stages: TABLE })).toEqual(['product-owner'])
+    const work = [stage({ holder: { roles: ['dev', 'lead'] }, stage: 'a' })]
+    // One of the roles is sufficient.
+    expect(emptyRoles({ roles: { lead: 'x' }, stages: work })).toEqual([])
+  })
+})
+
+describe('InitiativeProcess', () => {
+  it('saves only its change, over the process that it read', async () => {
+    vi.mocked(patchInitiative).mockResolvedValue(leads)
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    const save = screen.getByRole('button', { name: 'Save process' })
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add stage' }))
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Name of stage 4'), {
+      target: { value: 'check' },
+    })
+    fireEvent.change(screen.getByLabelText('Roles that do check'), {
+      target: { value: 'QA, lead dev' },
+    })
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'test', path: '/guidance', value: 'Be brief.' },
+        { op: 'test', path: '/stages', value: TABLE },
+        {
+          op: 'replace',
+          path: '/stages',
+          value: [
+            ...TABLE,
+            stage({
+              holder: { agent: null, roles: ['qa', 'lead-dev'], team: null },
+              stage: 'check',
+            }),
+          ],
+        },
+      ]),
+    )
+  })
+
+  it('warns about the tickets of a stage that gets a new name', () => {
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText('Name of stage 1'), {
+      target: { value: 'sort' },
+    })
+    expect(screen.getByText(/Tickets in Triage go to/)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'triage is not before this stage',
+    )
+  })
+
+  it('cannot change without initiative:process', () => {
+    held.permissions = new Set(['initiative:read'])
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    expect(screen.getByLabelText('Guidance')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Save process' })).toBeNull()
+  })
+})
+
+describe('GateActions', () => {
+  const show = (email: string, at = 'decide') => {
+    held.email = email
+    render(
+      <GateActions
+        assignee={null}
+        initiative="LEADS"
+        orgSlug="acme"
+        shortId="T-1"
+        stage={at}
+      >
+        other actions
+      </GateActions>,
+    )
+  }
+
+  it('sends the answer of the approver, with where it goes', async () => {
+    vi.mocked(decideTicketStage).mockResolvedValue({} as Ticket)
+    show('Ada@example.com')
+    fireEvent.click(await screen.findByRole('button', { name: 'No' }))
+    fireEvent.change(screen.getByLabelText('Note'), {
+      target: { value: 'Too small' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Triage' }))
+    await waitFor(() =>
+      expect(decideTicketStage).toHaveBeenCalledWith('acme', 'T-1', {
+        decision: 'no',
+        note: 'Too small',
+        stage: 'decide',
+      }),
+    )
+  })
+
+  it('gives an administrator an override that needs a reason', async () => {
+    held.permissions.add('initiative:override')
+    vi.mocked(overrideTicketStage).mockResolvedValue({} as Ticket)
+    show('bob@example.com')
+    fireEvent.click(await screen.findByRole('button', { name: 'Override' }))
+    const send = screen.getByRole('button', { name: 'Go to Build' })
+    expect(send).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Reason'), {
+      target: { value: 'Bob is away' },
+    })
+    fireEvent.click(send)
+    await waitFor(() =>
+      expect(overrideTicketStage).toHaveBeenCalledWith('acme', 'T-1', {
+        reason: 'Bob is away',
+        stage: 'decide',
+      }),
+    )
+  })
+
+  it('gives other people nothing at a gate', async () => {
+    show('bob@example.com')
+    await waitFor(() => expect(screen.queryByText('other actions')).toBeNull())
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('keeps the other actions in a stage that is no gate', async () => {
+    show('ada@example.com', 'build')
+    await waitFor(() => expect(getInitiative).toHaveBeenCalled())
+    expect(screen.getByText('other actions')).toBeInTheDocument()
+  })
+})

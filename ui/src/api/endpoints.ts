@@ -232,6 +232,7 @@ import type {
   TicketAttachment,
   TicketCounts,
   TicketCreate,
+  TicketDecision,
   TicketDetail,
   TicketEvent,
   TicketFilterable,
@@ -240,6 +241,7 @@ import type {
   TicketLink,
   TicketLinkSet,
   TicketListItem,
+  TicketOverride,
   TicketPosition,
   TicketProject,
   TicketRelations,
@@ -4570,6 +4572,20 @@ export const setTicketStatus = (
   shortId: string,
   body: TicketStatusSet,
 ) => apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/status`, body)
+
+/** Answer for a ticket that waits at a gate (ADR 0039). */
+export const decideTicketStage = (
+  orgSlug: string,
+  shortId: string,
+  body: TicketDecision,
+) => apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/decision`, body)
+
+/** Move a ticket past a gate in place of its approver, with a reason. */
+export const overrideTicketStage = (
+  orgSlug: string,
+  shortId: string,
+  body: TicketOverride,
+) => apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/override`, body)
 
 /** Hand a ticket to an agent or a person (ADR 0028). */
 export const handOffTicket = (

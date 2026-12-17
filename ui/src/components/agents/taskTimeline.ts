@@ -39,6 +39,7 @@ const SHOWN = new Set([
   'request.opened',
   'request.resolved',
   'roles.changed',
+  'stage.decided',
   'state.changed',
   'team.changed',
   'title.changed',

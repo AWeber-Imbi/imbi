@@ -1387,6 +1387,8 @@ export type InitiativeEvent = Schemas['InitiativeEvent']
 
 export type InitiativeNumbers = Schemas['InitiativeNumbers']
 
+export type InitiativeStage = Schemas['InitiativeStage']
+
 export type InitiativeWrite = Schemas['InitiativeWrite']
 
 export type InviteResult = Schemas['InviteResult']
@@ -1934,6 +1936,8 @@ export type TicketCounts = Schemas['AgentTaskCounts']
 
 export type TicketCreate = Schemas['AgentTaskCreate']
 
+export type TicketDecision = Schemas['TicketDecision']
+
 export type TicketDetail = Schemas['AgentTaskDetail']
 
 export type TicketEvent = Schemas['AgentTaskEventResponse']
@@ -1950,6 +1954,8 @@ export type TicketLink = Schemas['TicketLink']
 export type TicketLinkSet = Schemas['TicketLinkSet']
 
 export type TicketListItem = Schemas['AgentTaskListItem']
+
+export type TicketOverride = Schemas['TicketOverride']
 
 export type TicketPosition = Schemas['AgentTaskPosition']
 
