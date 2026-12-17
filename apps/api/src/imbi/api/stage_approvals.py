@@ -119,7 +119,9 @@ async def ships(
                 return failed
 
         commit = str(row['sha'] if row['merged'] else row['head_sha'])
-        if not commit:
+        # Git can only add an open pull request: after a force push, the
+        # head that Imbi has is not in its branch.
+        if not commit or (not row['merged'] and _ships_by_time(target, row)):
             return True
         return await has(target.sha, commit, True) and not (
             row['merged']

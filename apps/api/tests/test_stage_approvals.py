@@ -287,6 +287,13 @@ class ApprovalTestCase(ProcessTestCase):
             return (head, commit) == (TARGET, NEW)
 
         await self.refuses('review', 'approve', contains=contains)
+        # After a force push, the old head is not in the branch.
+        self.branch = 'fix'
+
+        async def never(head: str, commit: str) -> bool:
+            return False
+
+        await self.refuses('review', 'approve', contains=never)
 
     async def test_the_gate_names_the_environment(self) -> None:
         self.assertIsNone(await self.check('staging'))
