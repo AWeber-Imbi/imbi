@@ -50,6 +50,7 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import {
+  getProjectsSlim,
   getTicketPosition,
   getTicketSchema,
   listTicketLabels,
@@ -106,6 +107,7 @@ import {
   fieldFilters,
   type FilterField,
   ME,
+  type TaskFilters,
   useTaskFilters,
 } from './taskFilters'
 import {
@@ -461,7 +463,12 @@ function TaskInbox({
     (raw) => (typeof raw === 'string' ? raw : undefined),
     session,
   )
-  const [filters, setFilters] = useTaskFilters()
+  const [allFilters, setAllFilters] = useTaskFilters()
+  // The inbox of one project has no Project filter; the filter that the
+  // Tickets page set stays for that page.
+  const filters = projectId ? { ...allFilters, projects: [] } : allFilters
+  const setFilters = (next: TaskFilters) =>
+    setAllFilters(projectId ? { ...next, projects: allFilters.projects } : next)
   const { user } = useAuth()
   const [creating, setCreating] = useState(false)
   const [collapsed, setCollapsed] = useStoredState<InboxGroupId[]>(
@@ -505,7 +512,7 @@ function TaskInbox({
     owner: nonEmpty(
       filters.owners.flatMap((o) => (o !== ME ? [o] : (user?.email ?? []))),
     ),
-    project_id: projectId ? [projectId] : undefined,
+    project_id: projectId ? [projectId] : nonEmpty(filters.projects),
     q,
     status: nonEmpty(filters.states),
     swarm_runs: filters.swarmRuns || undefined,
@@ -635,6 +642,22 @@ function TaskInbox({
     staleTime: 60_000,
   })
   const { data: teams = [] } = useTeams(orgSlug)
+  const { data: projectList } = useQuery({
+    enabled: !projectId,
+    queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
+    queryKey: ['projects', orgSlug, 'slim'],
+    staleTime: 60_000,
+  })
+  // An archived project is offered only while the filter has it.
+  const projects = useMemo(
+    () =>
+      projectId
+        ? undefined
+        : (projectList ?? [])
+            .filter((p) => !p.archived || filters.projects.includes(p.id))
+            .sort((a, b) => a.slug.localeCompare(b.slug)),
+    [filters.projects, projectId, projectList],
+  )
   // The menu offers only the fields with a fixed set of values.
   const customFields = useMemo(
     () =>
@@ -868,6 +891,7 @@ function TaskInbox({
         onChange={setFilters}
         onLabelSearch={setLabelText}
         owners={owners}
+        projects={projects}
         search={
           <div className="relative min-w-0 flex-1">
             <Search className="text-tertiary pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />

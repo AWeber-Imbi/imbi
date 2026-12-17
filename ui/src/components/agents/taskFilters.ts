@@ -34,6 +34,8 @@ export interface TaskFilters {
   /** Tickets with every one of these labels. */
   labels: string[]
   owners: string[]
+  /** Tickets associated with one of these projects, by id. */
+  projects: string[]
   states: TicketStatus[]
   /** Also list the tickets of swarm runs (ADR 0029). */
   swarmRuns: boolean
@@ -46,6 +48,7 @@ export const NO_FILTERS: TaskFilters = {
   fields: {},
   labels: [],
   owners: [],
+  projects: [],
   states: [],
   swarmRuns: false,
   teams: [],
@@ -58,6 +61,7 @@ export function activeCount(filters: TaskFilters): number {
       filters.assignees,
       filters.labels,
       filters.owners,
+      filters.projects,
       filters.states,
       filters.teams,
       ...Object.values(filters.fields),
@@ -97,6 +101,7 @@ export function readFilters(search: string): TaskFilters {
     fields,
     labels: unique(params.getAll('label')),
     owners: unique(params.getAll('owner')),
+    projects: unique(params.getAll('project')),
     states: TASK_STATES.map((s) => s.value).filter((s) => states.has(s)),
     swarmRuns: params.get('swarm_runs') === '1',
     teams: unique(params.getAll('team')),
@@ -120,6 +125,7 @@ const KEYS = [
   'filter',
   'label',
   'owner',
+  'project',
   'state',
   'swarm_runs',
   'team',
@@ -185,6 +191,7 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const label of filters.labels) params.append('label', label)
   for (const owner of filters.owners) params.append('owner', owner)
   for (const team of filters.teams) params.append('team', team)
+  for (const project of filters.projects) params.append('project', project)
   for (const filter of fieldFilters(filters)) params.append('filter', filter)
   if (filters.swarmRuns) params.set('swarm_runs', '1')
   const text = params.toString()

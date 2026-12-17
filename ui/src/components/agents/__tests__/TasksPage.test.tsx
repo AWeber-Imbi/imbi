@@ -262,6 +262,49 @@ describe('Tasks', () => {
     )
   })
 
+  it('filters the inbox by project', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { archived: false, id: 'p-9', slug: 'widget' },
+    ] as never)
+    renderAt('/tickets?project=p-9')
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-9'] }),
+      expect.anything(),
+    )
+    expect(await screen.findByText('Project is')).toBeInTheDocument()
+    expect(screen.getByText('widget')).toBeInTheDocument()
+  })
+
+  it('leaves the Project filter out of a project Tickets tab', async () => {
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets?project=p-9')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+    expect(endpoints.countTickets).not.toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-9'] }),
+      expect.anything(),
+    )
+    expect(screen.queryByText('Project is')).not.toBeInTheDocument()
+    expect(endpoints.getProjectsSlim).not.toHaveBeenCalled()
+    // No count for a filter the tab does not show.
+    expect(screen.getByRole('button', { name: 'Filter' })).toHaveTextContent(
+      /^Filter$/,
+    )
+  })
+
   it('shows the summary fields of a row as chips', async () => {
     serve([
       task({

@@ -5,6 +5,7 @@ import {
   Bot,
   ChevronRight,
   CircleDot,
+  FolderKanban,
   ListFilter,
   type LucideIcon,
   SlidersHorizontal,
@@ -71,7 +72,14 @@ interface Field {
 /** A list of the filters, or `field:<name>` for a custom field. */
 type FieldKey = `field:${string}` | ListKey
 
-type ListKey = 'agent' | 'assignee' | 'label' | 'owner' | 'state' | 'team'
+type ListKey =
+  | 'agent'
+  | 'assignee'
+  | 'label'
+  | 'owner'
+  | 'project'
+  | 'state'
+  | 'team'
 
 interface Option {
   badge?: StatusKind
@@ -144,6 +152,7 @@ export function TaskFilterBar({
   onChange,
   onLabelSearch,
   owners,
+  projects,
   search,
   teams = [],
 }: {
@@ -159,6 +168,8 @@ export function TaskFilterBar({
   /** The text typed in the menu, to look up more labels. */
   onLabelSearch?: (text: string) => void
   owners: string[]
+  /** The projects to offer; without them there is no Project filter. */
+  projects?: { id: string; slug: string }[]
   search: ReactNode
   /** The teams of the org. */
   teams?: { name: string; slug: string }[]
@@ -221,6 +232,16 @@ export function TaskFilterBar({
       label: 'Team',
       options: teams.map((t) => ({ label: t.name, value: t.slug })),
     },
+    ...(projects
+      ? [
+          {
+            icon: FolderKanban,
+            key: 'project' as const,
+            label: 'Project',
+            options: projects.map((p) => ({ label: p.slug, value: p.id })),
+          },
+        ]
+      : []),
     ...customFields.map((f) => ({
       icon: SlidersHorizontal,
       key: `field:${f.name}` as const,
@@ -479,6 +500,7 @@ const LISTS = {
   assignee: 'assignees',
   label: 'labels',
   owner: 'owners',
+  project: 'projects',
   state: 'states',
   team: 'teams',
 } as const satisfies Record<ListKey, keyof TaskFilters>
