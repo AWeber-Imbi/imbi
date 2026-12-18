@@ -47,10 +47,12 @@ async def _find(
     ]
 
 
-async def resolve(db: graph.Graph, org_id: str, path: str) -> tuple[str, str]:
+async def resolve(
+    db: graph.Graph, org_id: str, path: str, *, by_id: bool = False
+) -> tuple[str, str]:
     """Return the path with the id of its subject, and the path with its
     slug. See :func:`resolve_all`."""
-    return (await resolve_all(db, org_id, [path]))[path]
+    return (await resolve_all(db, org_id, [path], by_id=by_id))[path]
 
 
 async def resolve_all(
@@ -59,9 +61,12 @@ async def resolve_all(
     paths: abc.Iterable[str],
     *,
     skip_gone: bool = False,
+    by_id: bool = False,
 ) -> dict[str, tuple[str, str]]:
     """Return ``{path: (path with the id of its subject, path with its
-    slug)}``. A path can have either, and an id wins over a slug.
+    slug)}``. A path can have either, and an id wins over a slug. With
+    ``by_id``, a path must have the id: use it for a stored path, so a
+    subject whose slug is the id of a deleted subject does not match.
 
     Raises:
         files.Invalid: The organization has no such subject, or more
@@ -86,7 +91,7 @@ async def resolve_all(
             result[path] = (path, path)
             continue
         nodes = [node for node in found[kind] if node[0] == name] or [
-            node for node in found[kind] if node[1] == name
+            node for node in found[kind] if not by_id and node[1] == name
         ]
         if len(nodes) == 1:
             id_, slug = nodes[0]

@@ -142,6 +142,37 @@ class CrudTests(MemoryTestCase):
                 response = await self.put(path, content)
                 self.assertEqual(response.status_code, 422, response.text)
 
+    async def test_a_stored_path_resolves_by_id_only(self) -> None:
+        gone = f'gone-{self.team_id}'
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}})'
+            ' CREATE (t:Team {{id: {id}, slug: {id}, name: {id}}})'
+            '-[:BELONGS_TO]->(o) RETURN t.id AS id',
+            {'org': self.org, 'id': gone},
+            ['id'],
+        )
+        stored, _ = await subjects.resolve(
+            self.graph, self.org, f'teams/{gone}/a.md'
+        )
+        # The team goes, and a new team has its id as the slug.
+        await self.graph.execute(
+            'MATCH (t:Team {{id: {id}}}) SET t.id = {new} RETURN t.id AS id',
+            {'id': gone, 'new': f'new-{gone}'},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (t:Team {{id: {id}}}) DETACH DELETE t RETURN 1 AS ok',
+            {'id': f'new-{gone}'},
+            ['ok'],
+        )
+        with self.assertRaises(files.Invalid):
+            await subjects.resolve(self.graph, self.org, stored, by_id=True)
+        self.assertEqual(
+            (await subjects.resolve(self.graph, self.org, stored))[0],
+            f'teams/new-{gone}/a.md',
+        )
+
     async def test_slug_change_keeps_the_memory(self) -> None:
         await self.made(self.file)
         await self.graph.execute(

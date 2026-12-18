@@ -229,12 +229,15 @@ async def edit(
     change: Change,
     author: Author,
     version: int | None,
+    *,
+    by_id: bool = False,
 ) -> Row | None:
     """Write a revision of a file, and return the file, or ``None``
     after a delete. An edit that changes nothing makes no revision.
 
     ``version`` is the version that the caller read, and ``None`` when
-    there was no file.
+    there was no file. ``by_id`` is for a stored path, with the id of
+    its subject (see :func:`subjects.resolve_all`).
 
     Raises:
         Stale: The file has another version.
@@ -266,7 +269,7 @@ async def edit(
     path = files.check_path(path)
     if version is None:
         await subjects.require_member(db, org_id, path)
-    resolved = await subjects.resolve(db, org_id, path)
+    resolved = await subjects.resolve(db, org_id, path, by_id=by_id)
     return await _write(db, org_id, resolved, result, author)
 
 

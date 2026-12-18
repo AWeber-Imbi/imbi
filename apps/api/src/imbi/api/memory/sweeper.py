@@ -46,6 +46,7 @@ async def remove_expired(db: graph.Graph) -> int:
                 change,
                 _SYSTEM,
                 row['version'],
+                by_id=True,
             )
             changed += 1
         except (ValueError, psycopg.Error) as err:
