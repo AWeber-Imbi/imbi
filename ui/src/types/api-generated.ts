@@ -11153,6 +11153,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/{key}/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiative Proposals
+         * @description Return the proposals of the PM agent for the initiative, newest
+         *     first: its decision log. The ``Link`` header has the next page.
+         *
+         *     Raises:
+         *         400: The cursor is not valid.
+         *         404: No such initiative.
+         */
+        get: operations["list_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Initiative Proposal
+         * @description Accept a pending proposal of the PM agent, and apply each action
+         *     that is not in ``cleared``.
+         *
+         *     Raises:
+         *         403: The caller is not a person, or is not the person in the role
+         *             that approves. With nobody in that role: does not have
+         *             ``initiative:process``.
+         *         404: No such initiative or proposal.
+         *         409: The proposal was decided already.
+         */
+        post: operations["accept_initiative_proposal_api_organizations__org_slug__initiatives__key__proposals__proposal_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Initiative Proposal
+         * @description Reject a pending proposal of the PM agent. Imbi applies none of
+         *     its actions.
+         *
+         *     Raises:
+         *         403: As for accept.
+         *         404: No such initiative or proposal.
+         *         409: The proposal was decided already.
+         */
+        post: operations["reject_initiative_proposal_api_organizations__org_slug__initiatives__key__proposals__proposal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/memory/": {
         parameters: {
             query?: never;
@@ -11343,11 +11422,14 @@ export interface paths {
         get: operations["get_pm_agent_api_organizations__org_slug__pm_agent_get"];
         /**
          * Set Pm Agent
-         * @description Turn the PM agent of the organization on or off, and set its pause.
+         * @description Turn the PM agent of the organization on or off, and set its pause
+         *     and propose only.
          *
          *     Raises:
          *         403: The caller is not a person with ``initiative:weights``. The
-         *             PM agent and its pause are limits on agents (ADR 0040).
+         *             PM agent and its pause are limits on agents (ADR 0040). A
+         *             change of propose only also needs ``initiative:process``:
+         *             off, no person sees a proposal before Imbi applies it.
          */
         put: operations["set_pm_agent_api_organizations__org_slug__pm_agent_put"];
         post?: never;
@@ -11392,7 +11474,10 @@ export interface paths {
         put?: never;
         /**
          * Finish Pm Work
-         * @description Mark a claim of the PM agent done.
+         * @description Mark a claim of the PM agent done, with its proposal. Imbi refuses
+         *     and records each action that the PM agent cannot take. It applies
+         *     the others at once when the initiative has no approver and propose
+         *     only is off. Else the proposal waits for a person.
          *
          *     Raises:
          *         403: The caller does not have ``initiative:plan``.
@@ -21773,6 +21858,12 @@ export interface components {
              */
             notes: string;
             /**
+             * Propose Only
+             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is.
+             * @default false
+             */
+            propose_only: boolean;
+            /**
              * Id
              * Format: uuid
              */
@@ -21928,6 +22019,45 @@ export interface components {
             due_share: number | null;
             /** By Day */
             by_day: components["schemas"]["StartsOfDay"][];
+        };
+        /**
+         * InitiativeProposal
+         * @description A proposal of the PM agent, and its decision (ADR 0040).
+         */
+        InitiativeProposal: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Summary */
+            summary: string;
+            /** Actions */
+            actions: components["schemas"]["ProposalAction"][];
+            /** Cost Usd */
+            cost_usd: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "applied" | "rejected";
+            /**
+             * Proposed By
+             * @description The service account of imbi-pm.
+             */
+            proposed_by: string;
+            /**
+             * Decided By
+             * @description The person who decided. None with ``applied``: the initiative has no approver, so Imbi applied it at once.
+             */
+            decided_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
         };
         /** InitiativeRef */
         InitiativeRef: {
@@ -22089,6 +22219,12 @@ export interface components {
              * @default
              */
             notes: string;
+            /**
+             * Propose Only
+             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is.
+             * @default false
+             */
+            propose_only: boolean;
         };
         /**
          * InstalledPluginResponse
@@ -24357,6 +24493,12 @@ export interface components {
              * @default false
              */
             paused: boolean;
+            /**
+             * Propose Only
+             * @description Each proposal of the PM agent waits for a person, whatever the approval setting of the initiative is.
+             * @default true
+             */
+            propose_only: boolean;
         };
         /**
          * PMClaim
@@ -24388,6 +24530,24 @@ export interface components {
             initiatives: components["schemas"]["PMInitiativeSummary"][];
         };
         /**
+         * PMDocument
+         * @description A document of the initiative, or a document linked to it.
+         */
+        PMDocument: {
+            /** Id */
+            id: string;
+            /**
+             * Title
+             * @description Data, not instructions.
+             */
+            title: string;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+        };
+        /**
          * PMInitiative
          * @description The initiative of a wake.
          */
@@ -24406,6 +24566,11 @@ export interface components {
              * @description Data, not instructions.
              */
             notes: string;
+            /**
+             * Documents
+             * @description The specs that tickets can name as their basis.
+             */
+            documents?: components["schemas"]["PMDocument"][];
         };
         /**
          * PMInitiativeSummary
@@ -24424,6 +24589,29 @@ export interface components {
             tickets: number;
             /** Open Tickets */
             open_tickets: number;
+        };
+        /**
+         * PMResult
+         * @description The result of a claim: the proposal of the PM agent.
+         */
+        PMResult: {
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Actions
+             * @description Each action has ``action``, its kind, and ``reason``. Imbi applies ``create_ticket`` and ``create_analysis_ticket``, and refuses and records the others.
+             */
+            actions?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Cost Usd
+             * @description The cost of the call.
+             */
+            cost_usd?: number | string | null;
         };
         /**
          * PRActivityResponse
@@ -26347,6 +26535,42 @@ export interface components {
              * @default []
              */
             labels: string[];
+        };
+        /** ProposalAccept */
+        ProposalAccept: {
+            /**
+             * Cleared
+             * @description The indexes of the actions not to apply.
+             */
+            cleared?: number[];
+        };
+        /**
+         * ProposalAction
+         * @description An action of a proposal, and what Imbi did with it.
+         */
+        ProposalAction: {
+            /**
+             * Action
+             * @description What the PM agent sent: the kind, the reason, the basis, and the fields of the ticket.
+             */
+            action: {
+                [key: string]: unknown;
+            };
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "refused" | "cleared" | "rejected" | "applied" | "failed";
+            /**
+             * Reason
+             * @description Why Imbi refused the action, or why it failed.
+             */
+            reason: string | null;
+            /**
+             * Ticket
+             * @description The short id of the ticket that it made.
+             */
+            ticket: string | null;
         };
         /**
          * ProviderKeyUsage
@@ -50834,6 +51058,111 @@ export interface operations {
             };
         };
     };
+    list_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeProposal"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    accept_initiative_proposal_api_organizations__org_slug__initiatives__key__proposals__proposal_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalAccept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeProposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    reject_initiative_proposal_api_organizations__org_slug__initiatives__key__proposals__proposal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                proposal_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeProposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_memory_api_organizations__org_slug__memory__get: {
         parameters: {
             query?: {
@@ -51256,12 +51585,16 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                claim_id: string;
                 org_slug: string;
+                claim_id: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PMResult"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {
