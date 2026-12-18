@@ -32,6 +32,7 @@ import { RankPanel } from './RankPanel'
 import { HandedOffActions, TodoActions, WorkNextAction } from './TodoActions'
 import {
   formatWait,
+  formatWaitLong,
   handedOff,
   handoffLine,
   isLate,
@@ -44,6 +45,7 @@ import {
   STAGES,
   targetsLine,
   todoLine,
+  urgentLabel,
 } from './todoMath'
 
 const DAY_MS = 86_400_000
@@ -343,13 +345,13 @@ function DoNext({
   rank: ReactNode
   t: TicketTodoItem
 }) {
-  const why = isUrgent(t)
-    ? t.dependents
-      ? `Urgent, and ${t.dependents} waiting on it`
-      : 'Urgent'
-    : isLate(t)
+  if (t.stage === 'review')
+    return <ReviewNext me={me} orgSlug={orgSlug} t={t} />
+  const why =
+    urgentLabel(t) ||
+    (isLate(t)
       ? `${Math.round(t.waited_hours / (t.target_hours ?? 1))}× past its target`
-      : ''
+      : '')
   return (
     <section
       aria-label="Do next"
@@ -391,6 +393,38 @@ function DoNext({
   )
 }
 
+/** The release of each environment, marked when it has the change. */
+function EnvTrack({ track }: { track: TicketTodoItem['track'] }) {
+  if (track.length === 0) return null
+  return (
+    <div className="mt-1 flex flex-wrap gap-3.5">
+      {track.map((e) => {
+        const on = e.has_change
+        return (
+          <span
+            className="flex items-center gap-1.5 text-[12.5px]"
+            key={e.slug}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'size-2.25 rounded-xs border',
+                on ? 'border-success bg-success' : 'border-secondary',
+              )}
+            />
+            <span className="text-tertiary">{e.name}</span>
+            <span
+              className={cn('font-mono', on ? 'font-medium' : 'text-tertiary')}
+            >
+              {e.tag ?? '—'}
+            </span>
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
 function Filters({
   counts,
   onPick,
@@ -423,12 +457,7 @@ function Filters({
 }
 
 function Meta({ orgSlug, t }: { orgSlug: string; t: TicketTodoItem }) {
-  const projects =
-    t.projects.length === 1
-      ? t.projects[0].slug
-      : t.projects.length > 1
-        ? `${t.projects.length} projects`
-        : null
+  const projects = projectsLabel(t)
   return (
     <div className="text-tertiary text-xs">
       <Link
@@ -440,6 +469,114 @@ function Meta({ orgSlug, t }: { orgSlug: string; t: TicketTodoItem }) {
       {projects && ` · ${projects}`}
     </div>
   )
+}
+
+/** The project of a ticket, or how many it has; null with none. */
+function projectsLabel(t: TicketTodoItem): null | string {
+  if (t.projects.length > 1) return `${t.projects.length} projects`
+  return t.projects[0]?.slug ?? null
+}
+
+function PullRequestLink({
+  pr,
+}: {
+  pr: TicketTodoItem['pull_requests'][number]
+}) {
+  return (
+    <a
+      className="text-info font-mono hover:underline"
+      href={pr.url}
+      rel="noreferrer"
+      target="_blank"
+    >
+      {pr.url.split('/')[4] ?? 'PR'}#{pr.number}
+    </a>
+  )
+}
+
+/** The Do next card of a ticket to review: the wait shows one time. */
+function ReviewNext({
+  me,
+  orgSlug,
+  t,
+}: {
+  me: string
+  orgSlug: string
+  t: TicketTodoItem
+}) {
+  const { displayNames } = useUserDisplayNames()
+  const pr = shownPullRequest(t)
+  const projects = projectsLabel(t)
+  const note = t.handoff?.note?.trim()
+  const from = handoffLine(t, me, displayNames)
+  const alerts = [isLate(t) ? 'Past target' : '', urgentLabel(t)].filter(
+    Boolean,
+  )
+  const dot = <span className="text-tertiary">·</span>
+  return (
+    <section
+      aria-label="Do next"
+      className="border-tertiary bg-primary flex flex-col rounded-lg border border-t-[3px] px-5.5 pt-5.25 pb-5.75"
+      style={{ borderTopColor: STAGES.review.color }}
+    >
+      <p className="text-sm leading-5 font-medium">
+        Waiting {formatWaitLong(t.waited_hours)}
+        {alerts.map((alert) => (
+          <span className="text-danger" key={alert}>
+            {' '}
+            <span className="mx-1">·</span> {alert}
+          </span>
+        ))}
+      </p>
+      <h2 className="mt-1.75 text-[21px] leading-6.25 font-medium wrap-anywhere">
+        <TicketTitle orgSlug={orgSlug} t={t} />
+      </h2>
+      <p className="text-secondary mt-2.25 font-mono text-xs leading-5 wrap-anywhere">
+        <Link className="hover:underline" to={ticketsPath(orgSlug, t.short_id)}>
+          {t.short_id}
+        </Link>
+        {pr && (
+          <>
+            {' '}
+            {dot} <PullRequestLink pr={pr} />
+            {(pr.state === 'merged' || pr.state === 'closed') && ` ${pr.state}`}
+          </>
+        )}
+        {projects && (
+          <>
+            {' '}
+            {dot} {projects}
+          </>
+        )}
+      </p>
+      <SummaryChips className="mt-2" fields={t.summary_fields} />
+      {note && (
+        <p
+          className="text-secondary mt-2 line-clamp-3 text-sm whitespace-pre-line"
+          title={note}
+        >
+          {note}
+        </p>
+      )}
+      {from && <p className="text-secondary mt-1 text-xs">{from}</p>}
+      <EnvTrack track={t.track} />
+      <div className="mt-6.25 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <TodoActions layout="card" onRank={() => {}} orgSlug={orgSlug} t={t} />
+        {t.assignee?.toLowerCase() === me && (
+          <ProgressNote
+            buttonClassName="text-secondary whitespace-nowrap"
+            orgSlug={orgSlug}
+            task={t}
+          />
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** The pull request of a row: the first unshipped one, else the first. */
+function shownPullRequest(t: TicketTodoItem) {
+  return t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
 }
 
 function StageMark({ stage }: { stage: Stage }) {
@@ -555,7 +692,7 @@ function WhatToDo({
   t: TicketTodoItem
 }) {
   const { displayNames } = useUserDisplayNames()
-  const pr = t.pull_requests.find((p) => p.unshipped) ?? t.pull_requests[0]
+  const pr = shownPullRequest(t)
   const note = t.handoff?.note?.trim()
   const from = handoffLine(t, me, displayNames)
   return (
@@ -577,14 +714,7 @@ function WhatToDo({
       )}
       {pr && (
         <div className="mt-0.5 text-[12.5px]">
-          <a
-            className="text-info font-mono hover:underline"
-            href={pr.url}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {pr.url.split('/')[4] ?? 'PR'}#{pr.number}
-          </a>{' '}
+          <PullRequestLink pr={pr} />{' '}
           <span className="text-tertiary">
             {pr.state === 'open' && pr.created_at
               ? `open ${Math.round((Date.now() - Date.parse(pr.created_at)) / DAY_MS)} days`
@@ -592,36 +722,7 @@ function WhatToDo({
           </span>
         </div>
       )}
-      {t.track.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-3.5">
-          {t.track.map((e) => {
-            const on = e.has_change
-            return (
-              <span
-                className="flex items-center gap-1.5 text-[12.5px]"
-                key={e.slug}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'size-2.25 rounded-xs border',
-                    on ? 'border-success bg-success' : 'border-secondary',
-                  )}
-                />
-                <span className="text-tertiary">{e.name}</span>
-                <span
-                  className={cn(
-                    'font-mono',
-                    on ? 'font-medium' : 'text-tertiary',
-                  )}
-                >
-                  {e.tag ?? '—'}
-                </span>
-              </span>
-            )
-          })}
-        </div>
-      )}
+      <EnvTrack track={t.track} />
     </>
   )
 }

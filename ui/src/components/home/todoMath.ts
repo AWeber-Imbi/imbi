@@ -45,6 +45,17 @@ export function formatWait(hours: number): string {
   return `${Math.round(hours / 24)}d`
 }
 
+/** formatWait in words: "45 minutes", "1 hour", "89 days". */
+export function formatWaitLong(hours: number): string {
+  const minutes = Math.max(1, Math.round(hours * 60))
+  if (minutes < 60)
+    return plural(minutes, { one: '# minute', other: '# minutes' })
+  const whole = Math.round(hours)
+  return whole < 48
+    ? plural(whole, { one: '# hour', other: '# hours' })
+    : plural(Math.round(hours / 24), { one: '# day', other: '# days' })
+}
+
 /**
  * The user's handed-off tickets (the server filters them) that are not
  * in To do, grouped: agents at work (In flight), people who hand it back to
@@ -217,6 +228,12 @@ export function todoLine(t: TicketTodoItem): string {
     case 'verify':
       return 'It came back to you to verify. Check the result, then close it.'
   }
+}
+
+/** "Urgent", "Urgent, and 2 waiting on it", or "" when not urgent. */
+export function urgentLabel(t: TicketTodoItem): string {
+  if (!isUrgent(t)) return ''
+  return t.dependents ? `Urgent, and ${t.dependents} waiting on it` : 'Urgent'
 }
 
 const PRIORITY_RANK: Record<string, number> = {

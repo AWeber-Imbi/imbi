@@ -267,12 +267,123 @@ describe('Work next', () => {
   })
 })
 
+describe('Do next', () => {
+  const PR = {
+    created_at: '2026-01-01T00:00:00Z',
+    number: 42,
+    project_id: 'p1',
+    state: 'open' as const,
+    unshipped: false,
+    url: 'https://github.com/o/demo-app/pull/42',
+  }
+  const card = async (over: Partial<TicketTodoItem>) => {
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      targets: {
+        answer: 4,
+        by_level: { high: 0.5, low: 2, medium: 1 },
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
+      tickets: [
+        todo({
+          short_id: 'T-60',
+          stage: 'review',
+          status: 'needs_review',
+          target_hours: 24,
+          title: 'Fix the importer',
+          waited_hours: 168,
+          ...over,
+        }),
+      ],
+    })
+    render(<TodoTab orgSlug="acme" />)
+    return screen.findByRole('region', { name: 'Do next' })
+  }
+
+  it('shows the wait of a late review one time', async () => {
+    const next = await card({ pull_requests: [PR] })
+    expect(next).toHaveTextContent(/^Waiting 7 days · Past targetFix/)
+    expect(next).toHaveTextContent('T-60 · demo-app#42')
+    expect(
+      within(next).getByRole('link', { name: 'demo-app#42' }),
+    ).toHaveAttribute('href', PR.url)
+    // No multiplier, short timer, stage label, or age of the pull request.
+    expect(next).not.toHaveTextContent(/×|7d|Review(?! result)|open \d+ days/)
+  })
+
+  it('has the actions in order, with the note action last', async () => {
+    const next = await card({ pull_requests: [PR] })
+    expect(
+      within(next)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual([
+      'Accept and close',
+      'Send back',
+      'Request reviewer',
+      'Add progress note',
+    ])
+    expect(
+      within(next).getByRole('link', { name: 'Review result' }),
+    ).toHaveAttribute('href', expect.stringContaining('T-60'))
+  })
+
+  it('leaves out the target and the pull request when there is none', async () => {
+    const next = await card({ waited_hours: 1 })
+    expect(next).toHaveTextContent(/^Waiting 1 hourFix the importerT-60Review/)
+    expect(
+      within(next).queryByRole('button', { name: 'Request reviewer' }),
+    ).toBeNull()
+  })
+
+  it('keeps the urgency, the state, the project and the note', async () => {
+    const next = await card({
+      dependents: 2,
+      handoff: {
+        at: null,
+        by: 'jenn@x.com',
+        by_kind: 'human',
+        note: 'Check the retry path.',
+      },
+      priority: 'urgent',
+      projects: [{ id: 'p1', slug: 'importer' }],
+      pull_requests: [{ ...PR, state: 'merged' }],
+      summary_fields: [{ key: 'area', title: 'Area', value: 'data' }],
+      track: [
+        {
+          deployed_at: '2026-12-01T00:00:00Z',
+          has_change: true,
+          name: 'Testing',
+          slug: 'testing',
+          tag: '2.4.1',
+        },
+      ],
+    })
+    expect(next).toHaveTextContent(
+      'Waiting 7 days · Past target · Urgent, and 2 waiting on it',
+    )
+    expect(next).toHaveTextContent('T-60 · demo-app#42 merged · importer')
+    expect(within(next).getByTitle('Area: data')).toBeInTheDocument()
+    expect(within(next).getByText('Check the retry path.')).toBeInTheDocument()
+    expect(await within(next).findByText('from Jenn F')).toBeInTheDocument()
+    expect(within(next).getByText('2.4.1')).toBeInTheDocument()
+  })
+
+  it('keeps the multiplier and the timer on the other stages', async () => {
+    const next = await card({ stage: 'verify', status: 'in_progress' })
+    expect(next).toHaveTextContent('Verify · you7× past its target')
+    expect(within(next).getByText('7d')).toBeInTheDocument()
+    expect(within(next).getByText('7× its target')).toBeInTheDocument()
+  })
+})
+
 describe('TodoTab', () => {
   it('shows Do next, the Then rows, Held and Handed off', async () => {
     render(<TodoTab orgSlug="acme" />)
     const next = await screen.findByRole('region', { name: 'Do next' })
     expect(within(next).getByText('Review the result')).toBeInTheDocument()
-    expect(within(next).getByText('urgent')).toBeInTheDocument()
+    expect(within(next).getByText(/Urgent/)).toBeInTheDocument()
     expect(screen.getByText(/4 tickets wait/)).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'All 3' })).toBeInTheDocument()
     expect(screen.getByText('40× its target')).toBeInTheDocument()
@@ -335,10 +446,8 @@ describe('TodoTab', () => {
     })
     render(<TodoTab orgSlug="acme" />)
     const next = await screen.findByRole('region', { name: 'Do next' })
-    // No note: the stage text stays, with who handed it over.
-    expect(
-      within(next).getByText('The work is back with you. Review the result.'),
-    ).toBeInTheDocument()
+    // No note: the review card has no stage text, only who handed it over.
+    expect(within(next).queryByText(/The work is back/)).toBeNull()
     expect(within(next).getByText('from Imbi')).toBeInTheDocument()
     const shown = await screen.findByText(note)
     expect(shown).toHaveAttribute('title', note)

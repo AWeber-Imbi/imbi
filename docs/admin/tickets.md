@@ -270,7 +270,8 @@ The **What to do** column of the To do list on Home, and the **Do next**
 card, show why a ticket is with you: the note of the newest handoff that
 gave it to you, with who sent it and when, for example "from Jenn F ·
 Dec 14". A workflow shows as Imbi. A handoff with no note keeps the text
-of the stage and adds who sent it. Only a handoff that still holds
+of the stage and adds who sent it. The card of a ticket to review has no
+stage text, so it shows only who sent it. Only a handoff that still holds
 counts: a ticket that you handed on to someone else shows no note. A
 note to the person who already has the ticket shows as the newest note,
 but does not restart the wait clock of the row.
