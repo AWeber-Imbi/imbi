@@ -457,3 +457,13 @@ class DeployApprovalTestCase(ProcessTestCase):
             )
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn('in progress', response.text)
+
+    async def test_a_repeated_add_keeps_the_membership(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        response = await self.client.post(
+            f'/organizations/{self.org}/teams/ops/members',
+            json={'email': self.email},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.check(), SHA)

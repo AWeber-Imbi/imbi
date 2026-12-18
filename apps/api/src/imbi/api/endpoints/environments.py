@@ -5,6 +5,7 @@ import logging
 import typing
 
 import fastapi
+import psycopg
 import pydantic
 
 from imbi.api import deploy_approvals, release_periods
@@ -36,9 +37,14 @@ def _environment_relationships(
     }
 
 
-async def _assert_team(db: graph.Pool, org_slug: str, team: str) -> None:
+async def _assert_team(
+    db: graph.Pool,
+    org_slug: str,
+    team: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None,
+) -> None:
     """The Approval Team must be a team of the organization."""
-    if not await deploy_approvals.team_exists(db, org_slug, team):
+    if not await deploy_approvals.team_exists(db, org_slug, team, conn):
         raise fastapi.HTTPException(
             status_code=400, detail=f'No team {team!r} in this organization'
         )
@@ -135,13 +141,11 @@ async def create_environment(
     with conflict_on_unique_violation(
         f'Environment with slug {props["slug"]!r} already exists',
     ):
-        async with deploy_approvals.team_lock(db, org_slug, team):
+        async with deploy_approvals.team_lock(db, org_slug, team) as conn:
             if team:
-                await _assert_team(db, org_slug, team)
+                await _assert_team(db, org_slug, team, conn)
             records = await db.execute(
-                query,
-                params,
-                columns=['e', 'o'],
+                query, params, columns=['e', 'o'], conn=conn
             )
 
     if not records:
@@ -283,6 +287,7 @@ async def _persist_environment(
     *,
     expected_team: str | None = None,
     expected_since: str | None = None,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, typing.Any]:
     """Validate, stamp timestamps, and persist an environment to the graph.
 
@@ -361,6 +366,7 @@ async def _persist_environment(
             update_query,
             params,
             columns=['e', 'o', 'project_count'],
+            conn=conn,
         )
 
     if not updated:
@@ -482,9 +488,9 @@ async def patch_environment(
             )
 
     team = patched.get('approval_team')
-    async with deploy_approvals.team_lock(db, org_slug, team):
+    async with deploy_approvals.team_lock(db, org_slug, team) as conn:
         if team:
-            await _assert_team(db, org_slug, team)
+            await _assert_team(db, org_slug, team, conn)
         return await _persist_environment(
             slug,
             org_slug,
@@ -496,6 +502,7 @@ async def patch_environment(
             db,
             expected_team=existing.get('approval_team'),
             expected_since=existing.get('approval_team_since'),
+            conn=conn,
         )
 
 

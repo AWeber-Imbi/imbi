@@ -128,6 +128,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    with a line that names the workflow and links to the run. Text written
    in Slack mrkdwn renders differently: `*bold*` is now italic, so change
    it to `**bold**`.
+9. Imbi now keeps the time a person joins a team. A membership from before
+   this release has no time, so an approval by a person who left the team
+   and joined it again before this release still counts. If an environment
+   had an **Approval Team** before this release, set its Approval Team again
+   after you deploy (to another team, then back). Then only approvals from
+   after that count.
 
 ## 2.87.0
 

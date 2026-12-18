@@ -11,6 +11,7 @@ import typing
 from collections import abc
 
 import fastapi
+import psycopg
 import pydantic
 from psycopg import rows
 
@@ -67,32 +68,47 @@ class Team(typing.NamedTuple):
     since: datetime.datetime
 
 
-async def database_now(db: graph.Graph) -> datetime.datetime:
+async def database_now(
+    db: graph.Graph, conn: psycopg.AsyncConnection[typing.Any] | None = None
+) -> datetime.datetime:
     """The time on the clock of the database. The team time and the time
     of each approval both use it, so a difference between the clocks of
     the API instances cannot change their order."""
-    async with db.pool.connection() as conn:
-        cursor = await conn.execute('SELECT now()')
-        row = await cursor.fetchone()
+    if conn is not None:
+        row = await (await conn.execute('SELECT now()')).fetchone()
+    else:
+        async with db.pool.connection() as own:
+            row = await (await own.execute('SELECT now()')).fetchone()
     assert row is not None  # noqa: S101 - SELECT now() has one row
     return typing.cast('datetime.datetime', row[0])
 
 
-async def team_exists(db: graph.Graph, org_slug: str, team: str) -> bool:
+async def team_exists(
+    db: graph.Graph,
+    org_slug: str,
+    team: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
+) -> bool:
     """Whether ``team`` is a team of the organization."""
     return bool(
         await db.execute(
-            _TEAM_EXISTS, {'team': team, 'org_slug': org_slug}, ['slug']
+            _TEAM_EXISTS,
+            {'team': team, 'org_slug': org_slug},
+            ['slug'],
+            conn=conn,
         )
     )
 
 
 async def environments_of(
-    db: graph.Graph, org_slug: str, team: str
+    db: graph.Graph,
+    org_slug: str,
+    team: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> list[str]:
     """The environments for which ``team`` approves each deploy."""
     found = await db.execute(
-        _NAMED_BY, {'team': team, 'org_slug': org_slug}, ['slug']
+        _NAMED_BY, {'team': team, 'org_slug': org_slug}, ['slug'], conn=conn
     )
     return sorted(str(graph.parse_agtype(row['slug'])) for row in found)
 
@@ -119,13 +135,15 @@ async def team_of(
 @contextlib.asynccontextmanager
 async def team_lock(
     db: graph.Graph, org_slug: str, team: str | None
-) -> abc.AsyncGenerator[None]:
+) -> abc.AsyncGenerator[psycopg.AsyncConnection[typing.Any] | None]:
     """Hold the lock of an Approval Team while a change commits. A change
     of the team (slug, delete, members) and an environment that names
     the team check each other under this lock, so neither misses the
-    other. No team: no lock. A team that is locked: 409."""
+    other. Yields the connection that holds the lock: run the guarded
+    work on it, so a request uses one connection of the pool. No team:
+    no lock, and ``None``. A team that is locked: 409."""
     if not team:
-        yield
+        yield None
         return
     async with db.pool.connection() as conn, conn.transaction():
         cursor = await conn.execute(
@@ -133,9 +151,8 @@ async def team_lock(
             (f'approval-team:{org_slug}:{team}',),
         )
         row = await cursor.fetchone()
-        # The guarded work takes a second connection. A request that
-        # waited here would hold a connection of the pool, and many of
-        # them could leave none for the holder: refuse at once instead.
+        # A request that waited here would hold a connection of the
+        # pool while it waits: refuse at once instead.
         if not (row and row[0]):
             raise fastapi.HTTPException(
                 status_code=409,
@@ -144,7 +161,7 @@ async def team_lock(
                     'try again'
                 ),
             )
-        yield
+        yield conn
 
 
 async def member_since(

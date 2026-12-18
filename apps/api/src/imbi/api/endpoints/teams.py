@@ -7,6 +7,7 @@ import typing
 from collections import abc
 
 import fastapi
+import psycopg
 import pydantic
 
 from imbi.api import deploy_approvals, teams
@@ -253,6 +254,7 @@ async def _persist_team(
     existing_created_at: str | None,
     request: fastapi.Request,
     db: graph.Pool,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, typing.Any]:
     """Validate, stamp timestamps, and persist a team to the graph.
 
@@ -317,6 +319,7 @@ async def _persist_team(
             update_query,
             params,
             columns=['t', 'o', 'project_count', 'member_count'],
+            conn=conn,
         )
 
     if not updated:
@@ -338,11 +341,17 @@ async def _persist_team(
 
 
 async def _assert_approves_nothing(
-    db: graph.Pool, org_slug: str, slug: str, action: str
+    db: graph.Pool,
+    org_slug: str,
+    slug: str,
+    action: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None,
 ) -> None:
     """Refuse to rename or delete a team that approves deploys: a team
     made later with the old slug would get the right to approve."""
-    environments = await deploy_approvals.environments_of(db, org_slug, slug)
+    environments = await deploy_approvals.environments_of(
+        db, org_slug, slug, conn
+    )
     if environments:
         raise fastapi.HTTPException(
             status_code=409,
@@ -359,12 +368,13 @@ async def _assert_person_if_approves(
     org_slug: str,
     slug: str,
     auth: permissions.AuthContext,
+    conn: psycopg.AsyncConnection[typing.Any] | None,
 ) -> None:
     """Only a person can change the members of a team that approves
     deploys, because its members can approve."""
     if (
         auth.user is None or auth.user.is_service_account
-    ) and await deploy_approvals.environments_of(db, org_slug, slug):
+    ) and await deploy_approvals.environments_of(db, org_slug, slug, conn):
         raise fastapi.HTTPException(
             status_code=403,
             detail=(
@@ -437,9 +447,9 @@ async def patch_team(
     renamed = patched['slug'] != slug
     async with deploy_approvals.team_lock(
         db, org_slug, slug if renamed else None
-    ):
+    ) as conn:
         if renamed:
-            await _assert_approves_nothing(db, org_slug, slug, 'rename')
+            await _assert_approves_nothing(db, org_slug, slug, 'rename', conn)
         return await _persist_team(
             slug,
             org_slug,
@@ -449,6 +459,7 @@ async def patch_team(
             existing.get('created_at'),
             request,
             db,
+            conn,
         )
 
 
@@ -480,12 +491,13 @@ async def delete_team(
     DETACH DELETE t
     RETURN id, o.id AS org_id
     """
-    async with deploy_approvals.team_lock(db, org_slug, slug):
-        await _assert_approves_nothing(db, org_slug, slug, 'delete')
+    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
+        await _assert_approves_nothing(db, org_slug, slug, 'delete', conn)
         records = await db.execute(
             query,
             {'slug': slug, 'org_slug': org_slug},
             ['id', 'org_id'],
+            conn=conn,
         )
 
     if not records:
@@ -686,27 +698,28 @@ async def add_team_member(
             status_code=400,
             detail='email is required',
         )
-    # The join time: an approval of a person counts only after it.
-    query = """
+    match = """
     MATCH (u:User {{email: {email}}}),
           (t:Team {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
-    MERGE (u)-[m:MEMBER_OF]->(t)
-    SET m.since = coalesce(m.since, {since})
-    RETURN u, t
     """
-    async with deploy_approvals.team_lock(db, org_slug, slug):
-        await _assert_person_if_approves(db, org_slug, slug, auth)
-        since = await deploy_approvals.database_now(db)
+    params = {'email': email, 'slug': slug, 'org_slug': org_slug}
+    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
+        await _assert_person_if_approves(db, org_slug, slug, auth, conn)
+        # A new membership gets the join time: an approval of the
+        # person counts only after it. A membership that is there
+        # does not change.
+        since = await deploy_approvals.database_now(db, conn)
+        await db.execute(
+            match + ' WHERE NOT EXISTS((u)-[:MEMBER_OF]->(t))'
+            ' CREATE (u)-[:MEMBER_OF {{since: {since}}}]->(t)'
+            ' RETURN u.email AS email',
+            params | {'since': since.isoformat()},
+            ['email'],
+            conn=conn,
+        )
         records = await db.execute(
-            query,
-            {
-                'email': email,
-                'slug': slug,
-                'org_slug': org_slug,
-                'since': since.isoformat(),
-            },
-            columns=['u', 't'],
+            match + ' RETURN u, t', params, columns=['u', 't'], conn=conn
         )
 
     if not records:
@@ -750,12 +763,13 @@ async def remove_team_member(
     DELETE m
     RETURN m
     """
-    async with deploy_approvals.team_lock(db, org_slug, slug):
-        await _assert_person_if_approves(db, org_slug, slug, auth)
+    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
+        await _assert_person_if_approves(db, org_slug, slug, auth, conn)
         records = await db.execute(
             query,
             {'email': email, 'slug': slug, 'org_slug': org_slug},
             columns=['m'],
+            conn=conn,
         )
 
     if not records:
