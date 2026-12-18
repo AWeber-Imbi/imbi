@@ -96,6 +96,18 @@ class PMWakeTests(test_pm_agent.PMAgentTestCase):
         self.assertNotEqual(again['id'], first['id'])
         self.assertEqual(await self.done(first), 404)
 
+    async def test_an_ended_initiative_has_no_wake(self) -> None:
+        await self.ticket(initiative='LEADS')
+        await self.claim()  # the daily pass
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.initiatives SET status = 'done'"
+                " WHERE organization_id = %s AND key = 'LEADS'",
+                (self.org,),
+            )
+        await self.due()
+        self.assertIsNone(await self.claim())
+
     async def test_a_paused_pm_agent_has_no_work(self) -> None:
         await self.turn(enabled=True, paused=True)
         await self.ticket(initiative='LEADS')

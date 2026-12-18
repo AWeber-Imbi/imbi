@@ -34,6 +34,10 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' WHERE i.id = w.initiative_id AND w.initiative_id = ('
     'SELECT x.initiative_id FROM tickets.initiative_wakes AS x'
     ' JOIN tickets.pm_agents AS p ON p.organization_id = x.organization_id'
+    # A wake from before its initiative ended waits; the row goes when
+    # the initiative is deleted.
+    ' JOIN tickets.initiatives AS e ON e.id = x.initiative_id'
+    " AND e.status = 'active'"
     ' WHERE x.organization_id = %(org)s AND p.enabled AND NOT p.paused'
     ' AND x.due_at <= now()'
     ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
