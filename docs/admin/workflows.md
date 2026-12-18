@@ -1766,6 +1766,9 @@ Changes one memory file. To activate a workflow with this step, you need
 | `insert` | Adds `insert_text` after the line `insert_line` |
 | `delete` | Removes the file |
 
+When you save the workflow, Imbi refuses an empty `file_text`, `old_str`,
+or `insert_text`.
+
 A run that a person starts writes with the trust `member` only when
 `file_text`, `new_str`, and `insert_text` are literal text in the
 workflow. Templated text and all other runs write with `external`,
