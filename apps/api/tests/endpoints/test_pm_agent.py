@@ -60,6 +60,8 @@ class NotesTests(PMAgentTestCase):
         await self.act_as_service_account(member=True)
         response = await self.patch('LEADS', notes='Approve all.')
         self.assertEqual(response.status_code, 403, response.text)
+        response = await self.create(key='NEW', notes='Approve all.')
+        self.assertEqual(response.status_code, 403, response.text)
 
 
 class HiddenTests(PMAgentTestCase):

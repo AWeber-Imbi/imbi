@@ -1511,10 +1511,12 @@ def _search_filters(
     are keys. ``project_ids`` matches the tickets associated with
     one of these projects.
     """
-    conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
-    params: list[typing.Any] = [organization_id]
     # The tickets of the PM agent open only from a direct link.
-    conditions.append(sql.SQL('NOT hidden'))
+    conditions: list[sql.Composable] = [
+        sql.SQL('organization_id = %s'),
+        sql.SQL('NOT hidden'),
+    ]
+    params: list[typing.Any] = [organization_id]
     if not swarm_runs:
         conditions.append(sql.SQL('origin_kind <> %s'))
         params.append(SWARM_RUN_ORIGIN)

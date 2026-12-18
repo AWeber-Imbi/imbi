@@ -757,10 +757,8 @@ async def create_initiative(
         422: A team, a person, or an agent is not in the org.
 
     """
-    _authorize(
-        auth,
-        data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
-    )
+    # Each field that is given, so that the person-only fields count.
+    _authorize(auth, data.model_dump(exclude_defaults=True).keys())
     values = await _values(db, org_slug, org_id, data)
     with teams_api.key_conflicts(data.key):
         await initiatives.create(

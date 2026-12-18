@@ -10,14 +10,16 @@ import { Combobox } from '@/components/ui/combobox'
 import { Switch } from '@/components/ui/switch'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { queryKeys } from '@/lib/queryKeys'
 import type { PMAgent } from '@/types'
+
+// Not under the initiatives key: a ticket change does not change it.
+const pmAgentKey = (orgSlug: string) => ['pm-agent', orgSlug]
 
 /** The PM agent of the organization and its pause (ADR 0040). */
 export function PMAgentSettings({ orgSlug }: { orgSlug: string }) {
   const { data } = useQuery({
     queryFn: ({ signal }) => getPmAgent(orgSlug, signal),
-    queryKey: queryKeys.initiatives(orgSlug, 'pm-agent'),
+    queryKey: pmAgentKey(orgSlug),
   })
   if (!data) return null
   // Keyed on the saved value, so that the form starts again from it.
@@ -33,10 +35,8 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
   const [value, setValue] = useState(saved)
   const save = useMutation({
     mutationFn: (next: PMAgent) => setPmAgent(orgSlug, next),
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.initiatives(orgSlug, 'pm-agent'),
-      }),
+    // The PUT returns what it saved.
+    onSuccess: (data) => queryClient.setQueryData(pmAgentKey(orgSlug), data),
   })
   const disabled = !canSet || save.isPending
   const changed = value.agent !== saved.agent || value.paused !== saved.paused
