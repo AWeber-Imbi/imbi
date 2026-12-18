@@ -892,7 +892,8 @@ itself.
   An initiative also has `propose_only`, which only a person with
   `initiative:process` can change.
 - The PM agent, its pause, and propose only are limits on agents. Only a
-  person with `initiative:weights` can change them. Agents can read them.
+  person with `initiative:weights` can change them, and a change of
+  propose only also needs `initiative:process`. Agents can read them.
 - When paused, the PM agent does not wake. Tickets keep moving by the order
   of work and their processes.
 - **Wakes:** when the PM agent is on, these changes wake it for an
@@ -926,7 +927,9 @@ itself.
       assignee, it goes to the team that owns all its projects. While the
       initiative waits on another active initiative, Imbi refuses it.
     - `create_analysis_ticket`: work for an agent. The ticket is hidden,
-      and it does not follow the process of the initiative.
+      and it does not follow the process of the initiative. It has no
+      projects: Imbi refuses one with projects, because an analysis only
+      reads.
 
     Imbi refuses each other kind, and each action with a field that it
     does not know, such as an owner, and records why. The PM agent cannot

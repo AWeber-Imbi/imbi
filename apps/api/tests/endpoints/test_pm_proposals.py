@@ -186,16 +186,22 @@ class ApplyTests(PMProposalTestCase):
             {'action': 'change_approval', 'reason': 'Faster.'},
             _ticket(owner=self.email),
             _ticket(action='create_analysis_ticket', assignee=self.email),
+            _ticket(
+                action='create_analysis_ticket',
+                assignee='triage',
+                projects=self.project_id,
+            ),
         )
         self.assertEqual(proposal['status'], 'applied')
         self.assertEqual(
-            [a['state'] for a in proposal['actions']], ['refused'] * 4
+            [a['state'] for a in proposal['actions']], ['refused'] * 5
         )
         reasons = [a['reason'] for a in proposal['actions']]
         self.assertIn('yet', reasons[0])
         self.assertIn('section H', reasons[1])
         self.assertIn('owner', reasons[2])
         self.assertIn('agent', reasons[3])
+        self.assertIn('no projects', reasons[4])
         self.assertEqual(await self.pm_tickets(), 0)
 
     async def test_a_failed_action_is_logged(self) -> None:

@@ -49,6 +49,22 @@ class SettingTests(PMAgentTestCase):
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn('person', response.json()['detail'])
 
+    async def test_propose_only_needs_the_process_permission(self) -> None:
+        self.permissions -= {'initiative:process'}
+        response = await self.client.put(
+            self.pm(), json={'enabled': True, 'propose_only': False}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('initiative:process', response.json()['detail'])
+        # The other fields do not need it while propose only stays.
+        response = await self.client.put(self.pm(), json={'enabled': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.permissions |= {'initiative:process'}
+        response = await self.client.put(
+            self.pm(), json={'enabled': True, 'propose_only': False}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
 
 class NotesTests(PMAgentTestCase):
     async def test_only_a_person_changes_the_notes(self) -> None:

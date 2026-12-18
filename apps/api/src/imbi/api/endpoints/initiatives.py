@@ -1184,7 +1184,9 @@ async def set_pm_agent(
 
     Raises:
         403: The caller is not a person with ``initiative:weights``. The
-            PM agent and its pause are limits on agents (ADR 0040).
+            PM agent and its pause are limits on agents (ADR 0040). A
+            change of propose only also needs ``initiative:process``:
+            off, no person sees a proposal before Imbi applies it.
 
     """
     if auth.user is None:
@@ -1192,6 +1194,10 @@ async def set_pm_agent(
             status_code=403, detail='Only a person can change the PM agent'
         )
     _require(auth, 'initiative:weights', 'the PM agent')
+    row = await initiatives.pm_agent(db, org_id)
+    stored = PMAgent() if row is None else PMAgent.model_validate(row)
+    if data.propose_only != stored.propose_only:
+        _require(auth, 'initiative:process', 'propose only')
     await initiatives.set_pm_agent(
         db,
         org_id,

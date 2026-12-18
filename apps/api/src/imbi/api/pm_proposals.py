@@ -124,6 +124,11 @@ def _refusal(action: Row, initiative: Row | None) -> str | None:
         new.assignee is None or '@' in new.assignee
     ):
         return 'An analysis ticket goes to an agent'
+    if new.action == 'create_analysis_ticket' and _split(new.projects):
+        # It skips the process, so it has no gates. With no projects,
+        # the runner clones no repository and the agent gets no grant
+        # that is scoped to a project.
+        return 'An analysis ticket has no projects: it only reads'
     if new.action == 'create_ticket' and initiative['waits_on']:
         return 'The initiative waits on another initiative'
     return None
